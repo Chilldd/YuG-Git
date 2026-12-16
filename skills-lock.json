@@ -1,0 +1,19 @@
+{
+  "skills": {
+    "nsh": {
+      "commit": "6e18f480342dd7def08144453fd9e9041c388c7b",
+      "computedHash": "e51b84d2d5d810d8568407ded8296f14780b3333ec8c12ab2c032266de1fb635",
+      "skillPath": "skills/nsh/SKILL.md",
+      "source": "longbridge/nsh",
+      "sourceType": "github"
+    },
+    "nsh-design-guides": {
+      "commit": "6e18f480342dd7def08144453fd9e9041c388c7b",
+      "computedHash": "075290de80d91c8b085d30eef4ce71c66575aa8f96125f4f1b0e9b147dbf90f6",
+      "skillPath": "skills/nsh-design-guides/SKILL.md",
+      "source": "longbridge/nsh",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
