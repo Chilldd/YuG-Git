@@ -1,6 +1,6 @@
 import { expect, open, test } from "nsh/test";
 async function start() {
-  const app = await open("./App.tsx", { width: 1280, height: 800, platform: "windows", reducedMotion: true });
+  const app = await open("./MockApp.tsx", { width: 1280, height: 800, platform: "windows", reducedMotion: true });
   await app.waitFor("id:file-TenderSubmissionService.cs");
   return app;
 }
@@ -65,12 +65,12 @@ test("快速切换以最后选择为准，远程失败保留状态", async () =>
   const app = await start();
   await app.press("yug-admin");
   await app.press("yug-git");
-  await app.waitFor("yug-git · Tender_2 · 模拟工作区");
+  await app.waitFor("yug-git · Tender_2");
   await app.press("id:repos");
   await app.waitFor("id:repoSearch");
   await app.type("id:repoSearch", "lgcy");
   await app.press("legacy-sync");
-  await app.waitFor("legacy-sync · Tender_2 · 模拟工作区");
+  await app.waitFor("legacy-sync · Tender_2");
   await app.press("拉取 2");
   await app.waitFor("远程连接超时，模拟仓库 legacy-sync 当前离线");
   expect(app.texts()).toContain("拉取 2");

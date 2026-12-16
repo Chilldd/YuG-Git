@@ -1,8 +1,51 @@
-import { pathOf, type GitService, type Workspace, type Commit } from "../../contracts/git";
+import type { GitService } from "../../contracts/git";
+import { pathOf } from "../../contracts/diff";
+import type { Commit } from "../../contracts/history";
+import type { RepositoryEntry, WorktreeInfo } from "../../contracts/repository";
+import { failed, succeeded, type GitErrorKind, type ServiceResult } from "../../contracts/result";
+import type { Action, Workspace } from "../../contracts/workspace";
 import { repos, changes, branches, history } from "./fixtures";
+
+const mockGitVersion = "git version 2.55.0.windows.3";
+
+function mockError(
+  kind: GitErrorKind,
+  operation: string,
+  target: string,
+  reason: string,
+  nextStep: string,
+): ServiceResult<never> {
+  return failed({
+    kind,
+    operation,
+    target,
+    reason,
+    nextStep,
+    diagnostics: null,
+    affectedPaths: [],
+  });
+}
+
+function notInitialized(operation: string, target: string) {
+  return mockError(
+    "notInitialized",
+    operation,
+    target,
+    "本机 Git 服务尚未初始化",
+    "先初始化 Git 服务，再重试当前操作",
+  );
+}
+
+function normalizePath(value: string) {
+  return value.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
+}
+
 export function mockService(): GitService {
+  const repositories: RepositoryEntry[] = repos.map((repo) => ({ ...repo }));
   const workspaces = new Map<string, Workspace>();
   let sequence = 0;
+  let ready = false;
+
   function workspace(id: string) {
     let w = workspaces.get(id);
     if (!w) {
@@ -11,24 +54,185 @@ export function mockService(): GitService {
     }
     return w;
   }
+
+  function repository(id: string) {
+    return repositories.find((repo) => repo.id === id);
+  }
+
+  function worktree(entry: RepositoryEntry): WorktreeInfo {
+    return { id: entry.id, root: entry.path };
+  }
+
+  function actionTitle(action: Action) {
+    switch (action.kind) {
+      case "commit":
+        return action.mode === "push" ? "提交并推送" : "提交";
+      case "discard":
+        return "撤销改动";
+      case "create":
+        return "创建分支";
+      case "switch":
+        return "切换分支";
+      case "delete":
+        return "删除分支";
+      case "merge":
+        return "合并";
+      case "update":
+        return "更新并合入";
+      case "pull":
+        return "拉取";
+      case "push":
+        return "推送";
+    }
+  }
+
   return {
-    repositories: repos,
-    async read(id) {
-      return workspace(id);
+    async initialize() {
+      ready = true;
+      return succeeded(undefined);
     },
-    async execute(id, a) {
-      const w = { ...workspace(id) };
+    async gitVersion() {
+      return succeeded(mockGitVersion);
+    },
+    async repositories() {
+      if (!ready) return notInitialized("读取仓库列表", "Git 服务");
+      return succeeded(repositories.map((repo) => ({ ...repo })));
+    },
+    async openFolder(folder) {
+      if (!ready) return notInitialized("打开工作树", folder);
+      const target = folder.trim();
+      if (!target) {
+        return mockError(
+          "invalidRequest",
+          "打开工作树",
+          folder,
+          "未指定仓库目录",
+          "选择一个 Git 工作树目录",
+        );
+      }
+      const existing = repositories.find(
+        (repo) => normalizePath(repo.path) === normalizePath(target),
+      );
+      if (existing) return succeeded(worktree(existing));
+      const base =
+        target
+          .replaceAll("\\", "/")
+          .replace(/\/+$/, "")
+          .split("/")
+          .pop() || "repo";
+      let id = base;
+      for (let suffix = 2; repository(id); suffix++) id = base + "-" + suffix;
+      const entry: RepositoryEntry = { id, path: target, pinned: false };
+      repositories.push(entry);
+      return succeeded(worktree(entry));
+    },
+    async activateRepository(id) {
+      if (!ready) return notInitialized("切换仓库", id);
+      const entry = repository(id);
+      if (!entry) {
+        return mockError(
+          "repositoryNotRegistered",
+          "切换仓库",
+          id,
+          "仓库列表中不存在该工作树",
+          "刷新仓库列表后重新选择",
+        );
+      }
+      return succeeded(worktree(entry));
+    },
+    async setPinned(id, pinned) {
+      if (!ready) return notInitialized("更新仓库置顶", id);
+      const entry = repository(id);
+      if (!entry) {
+        return mockError(
+          "repositoryNotRegistered",
+          "更新仓库置顶",
+          id,
+          "仓库列表中不存在该工作树",
+          "刷新仓库列表后重新选择",
+        );
+      }
+      entry.pinned = pinned;
+      return succeeded(undefined);
+    },
+    async removeRepository(id) {
+      if (!ready) return notInitialized("从列表移除仓库", id);
+      const position = repositories.findIndex((repo) => repo.id === id);
+      if (position < 0) {
+        return mockError(
+          "repositoryNotRegistered",
+          "从列表移除仓库",
+          id,
+          "仓库列表中不存在该工作树",
+          "刷新仓库列表后重新选择",
+        );
+      }
+      repositories.splice(position, 1);
+      workspaces.delete(id);
+      return succeeded(undefined);
+    },
+    async relocateRepository(id, folder) {
+      if (!ready) return notInitialized("重新定位仓库", id);
+      const entry = repository(id);
+      if (!entry) {
+        return mockError(
+          "repositoryNotRegistered",
+          "重新定位仓库",
+          id,
+          "仓库列表中不存在该工作树",
+          "刷新仓库列表后重新选择",
+        );
+      }
+      const target = folder.trim();
+      if (!target) {
+        return mockError(
+          "invalidRequest",
+          "重新定位仓库",
+          id,
+          "未指定仓库目录",
+          "选择一个 Git 工作树目录",
+        );
+      }
+      const occupied = repositories.find(
+        (repo) => repo.id !== id && normalizePath(repo.path) === normalizePath(target),
+      );
+      if (occupied) {
+        return mockError(
+          "repositoryPathConflict",
+          "重新定位仓库",
+          target,
+          "该目录已是仓库 " + occupied.id + " 的工作树",
+          "先移除列表中的另一个条目，或选择其他目录",
+        );
+      }
+      entry.path = target;
+      return succeeded(worktree(entry));
+    },
+    async read(id) {
+      if (!ready) return notInitialized("读取工作区", id);
+      return succeeded(workspace(id));
+    },
+    async execute(id, action) {
+      if (!ready) return notInitialized(actionTitle(action), id);
       if (
         id === "legacy-sync" &&
-        (a.kind === "pull" ||
-          a.kind === "push" ||
-          a.kind === "update" ||
-          (a.kind === "commit" && a.mode === "push"))
-      )
-        throw Error("远程连接超时，模拟仓库 legacy-sync 当前离线");
-      switch (a.kind) {
+        (action.kind === "pull" ||
+          action.kind === "push" ||
+          action.kind === "update" ||
+          (action.kind === "commit" && action.mode === "push"))
+      ) {
+        return mockError(
+          "gitCommandFailed",
+          actionTitle(action),
+          id,
+          "远程连接超时，模拟仓库 legacy-sync 当前离线",
+          "检查网络连接后重试",
+        );
+      }
+      const w = { ...workspace(id) };
+      switch (action.kind) {
         case "discard":
-          w.files = w.files.filter((f) => pathOf(f) !== a.path);
+          w.files = w.files.filter((f) => pathOf(f) !== action.path);
           break;
         case "pull":
           w.behind = 0;
@@ -37,37 +241,79 @@ export function mockService(): GitService {
           w.ahead = 0;
           break;
         case "switch":
-          w.branch = a.branch;
+          w.branch = action.branch;
           break;
         case "create":
-          if (!a.branch || w.branches.includes(a.branch) || /\s/.test(a.branch))
-            throw Error("分支名为空、重复或包含空格");
-          w.branches = [a.branch, ...w.branches];
-          w.branch = a.branch;
+          if (!action.branch || w.branches.includes(action.branch) || /\s/.test(action.branch)) {
+            return mockError(
+              "invalidRequest",
+              "创建分支",
+              action.branch,
+              "分支名为空、重复或包含空格",
+              "修改分支名称后重试",
+            );
+          }
+          w.branches = [action.branch, ...w.branches];
+          w.branch = action.branch;
           break;
         case "delete":
-          if (a.branch === w.branch) throw Error("不能删除当前分支");
-          w.branches = w.branches.filter((b) => b !== a.branch);
-          w.commits = w.commits.map((c) => ({ ...c, refs: c.refs.filter((ref) => ref !== a.branch) }));
+          if (action.branch === w.branch) {
+            return mockError(
+              "invalidRequest",
+              "删除分支",
+              action.branch,
+              "不能删除当前分支",
+              "切换到其他分支后再删除",
+            );
+          }
+          w.branches = w.branches.filter((b) => b !== action.branch);
+          w.commits = w.commits.map((c) => ({
+            ...c,
+            refs: c.refs.filter((ref) => ref !== action.branch),
+          }));
           break;
         case "merge":
         case "update":
         case "commit": {
           const previous = w.commits[0];
-          const amend = a.kind === "commit" && a.mode === "amend";
-          const files = a.kind === "commit" ? w.files.filter((f) => a.paths.includes(pathOf(f))) : [];
-          if (a.kind === "commit") {
-            if (!files.length && !amend) throw Error("请先勾选要提交的文件");
-            if (!a.message && !amend) throw Error("请填写提交说明");
+          const amend = action.kind === "commit" && action.mode === "amend";
+          const files =
+            action.kind === "commit"
+              ? w.files.filter((f) => action.paths.includes(pathOf(f)))
+              : [];
+          if (action.kind === "commit") {
+            if (!files.length && !amend) {
+              return mockError(
+                "invalidRequest",
+                actionTitle(action),
+                id,
+                "请先勾选要提交的文件",
+                "勾选要提交的文件后重试",
+              );
+            }
+            if (!action.message && !amend) {
+              return mockError(
+                "invalidRequest",
+                actionTitle(action),
+                id,
+                "请填写提交说明",
+                "填写提交说明后重试",
+              );
+            }
             w.files = w.files.filter((f) => !files.includes(f));
           }
           const sha = (0xc120000 + ++sequence).toString(16);
-          const parent = a.kind !== "commit" ? w.commits.find((c) => c.refs.includes(a.branch)) : undefined;
+          const parent =
+            action.kind !== "commit"
+              ? w.commits.find((c) => c.refs.includes(action.branch))
+              : undefined;
           const entry: Commit = {
             sha,
             fullSha: sha.repeat(6).slice(0, 40),
             subject:
-              a.kind === "commit" ? a.message || previous.subject : "合并 " + a.branch + " 到 " + w.branch,
+              action.kind === "commit"
+                ? action.message || previous.subject
+                : "合并 " + action.branch + " 到 " + w.branch,
             author: "我",
             date: "刚刚",
             time: "刚刚",
@@ -76,18 +322,26 @@ export function mockService(): GitService {
             lane: 0,
             parents: amend
               ? previous.parents
-              : [previous.sha, ...(parent && parent !== previous ? [parent.sha] : [])],
+              : [
+                  previous.sha,
+                  ...(parent && parent !== previous ? [parent.sha] : []),
+                ],
             files: amend
-              ? [...previous.files.filter((old) => !files.some((f) => pathOf(f) === pathOf(old))), ...files]
+              ? [
+                  ...previous.files.filter(
+                    (old) => !files.some((f) => pathOf(f) === pathOf(old)),
+                  ),
+                  ...files,
+                ]
               : (parent?.files ?? files),
           };
           w.commits = [entry, ...w.commits.slice(amend ? 1 : 0)];
-          w.ahead = a.kind === "commit" && a.mode === "push" ? 0 : w.ahead + (amend ? 0 : 1);
+          w.ahead = action.kind === "commit" && action.mode === "push" ? 0 : w.ahead + (amend ? 0 : 1);
           break;
         }
       }
       workspaces.set(id, w);
-      return w;
+      return succeeded(w);
     },
   };
 }

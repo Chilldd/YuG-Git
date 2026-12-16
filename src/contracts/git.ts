@@ -1,41 +1,24 @@
-export interface Change {
-  dir: string;
-  name: string;
-  status: "M" | "A" | "D";
-  checked: boolean;
-  patch: string;
-  expandedPatch?: string;
-}
-export const pathOf = (f: Change) => f.dir + "/" + f.name;
-export interface Commit {
-  sha: string;
-  fullSha: string;
-  parents: string[];
-  subject: string;
-  author: string;
-  time: string;
-  date: string;
-  refs: string[];
-  current: boolean;
-  lane: number;
-  files: Change[];
-}
-export interface Workspace {
-  branch: string;
-  branches: string[];
-  files: Change[];
-  commits: Commit[];
-  ahead: number;
-  behind: number;
-}
-export type Mode = "commit" | "push" | "amend";
-export type Action =
-  | { kind: "commit"; mode: Mode; paths: string[]; message: string }
-  | { kind: "discard"; path: string }
-  | { kind: "create" | "switch" | "delete" | "merge" | "update"; branch: string }
-  | { kind: "pull" | "push" };
+import type { RepositoryEntry, WorktreeInfo } from "./repository";
+import type { ServiceResult } from "./result";
+import type { Action, Workspace } from "./workspace";
+
+export { pathOf } from "./diff";
+export type { Change } from "./diff";
+export type { Commit } from "./history";
+export type { Mode } from "./commit";
+export type { Action, Workspace } from "./workspace";
+export type { RepositoryEntry, WorktreeInfo } from "./repository";
+export type { GitError, GitErrorKind, ServiceResult } from "./result";
+
 export interface GitService {
-  repositories: readonly { id: string; path: string; pinned: boolean }[];
-  read(id: string): Promise<Workspace>;
-  execute(id: string, action: Action): Promise<Workspace>;
+  initialize(): Promise<ServiceResult<void>>;
+  gitVersion(): Promise<ServiceResult<string>>;
+  repositories(): Promise<ServiceResult<RepositoryEntry[]>>;
+  openFolder(folder: string): Promise<ServiceResult<WorktreeInfo>>;
+  activateRepository(id: string): Promise<ServiceResult<WorktreeInfo>>;
+  setPinned(id: string, pinned: boolean): Promise<ServiceResult<void>>;
+  removeRepository(id: string): Promise<ServiceResult<void>>;
+  relocateRepository(id: string, folder: string): Promise<ServiceResult<WorktreeInfo>>;
+  read(id: string): Promise<ServiceResult<Workspace>>;
+  execute(id: string, action: Action): Promise<ServiceResult<Workspace>>;
 }

@@ -1,10 +1,18 @@
 import { signal, computed, cleanup, effect, Storage, setColorScheme, windowSize, Clipboard } from "nsh";
-import { pathOf, type GitService, type Action, type Workspace, type Mode } from "../contracts/git";
+import {
+  pathOf,
+  type GitService,
+  type Action,
+  type Workspace,
+  type Mode,
+  type RepositoryEntry,
+} from "../contracts/git";
+import { errorMessage } from "../contracts/result";
 import { dim } from "../design/theme";
 type Appearance = "system" | "dark" | "light";
 export function createState(service: GitService) {
-  const repos = service.repositories;
-  const repo = signal(repos[0].id),
+  const repos = signal<RepositoryEntry[]>([]);
+  const repo = signal(""),
     data = signal<Workspace>(),
     history = signal(false);
   const status = signal("就绪"),
@@ -32,7 +40,7 @@ export function createState(service: GitService) {
     tree: false,
     historyTree: true,
     mode: "commit" as Mode,
-    pins: repos.filter((r) => r.pinned).map((r) => r.id),
+    pins: [] as string[],
   });
   const dragged = signal<number>(),
     measured = signal<number>();
@@ -61,11 +69,23 @@ export function createState(service: GitService) {
     version++;
     for (const timer of timers) clearTimeout(timer);
   });
+  let storedPins = false;
   Storage.getItem("preferences")
     .then((value) => {
-      if (value && !disposed) pref.set({ ...pref(), ...JSON.parse(value) });
+      if (value && !disposed) {
+        const saved = JSON.parse(value);
+        if (Array.isArray(saved.pins)) storedPins = true;
+        pref.set({ ...pref(), ...saved });
+      }
     })
     .catch(() => status.set("偏好读取失败"));
+  function applyRepositoryDefaults(list: RepositoryEntry[]) {
+    if (storedPins) return;
+    pref.update((value) => ({
+      ...value,
+      pins: list.filter((entry) => entry.pinned).map((entry) => entry.id),
+    }));
+  }
   function reset() {
     empty.set(false);
     conflict.set(false);
@@ -75,6 +95,7 @@ export function createState(service: GitService) {
     popup.set("");
   }
   async function load(id: string) {
+    if (!id) return;
     const ticket = ++version;
     if (data()) selections.set(repo(), chosen());
     drafts.set(repo(), draft());
@@ -87,10 +108,16 @@ export function createState(service: GitService) {
     try {
       const result = await service.read(id);
       if (ticket !== version) return;
-      data.set(result);
+      if (!result.ok) {
+        status.set(errorMessage(result.error));
+        loading.set(false);
+        return;
+      }
+      const next = result.value;
+      data.set(next);
       const previous = selections.get(id);
       chosen.set(
-        result.files.filter((f) => (previous ? previous.includes(pathOf(f)) : f.checked)).map(pathOf),
+        next.files.filter((f) => (previous ? previous.includes(pathOf(f)) : f.checked)).map(pathOf),
       );
       status.set("就绪");
       loading.set(false);
@@ -100,6 +127,30 @@ export function createState(service: GitService) {
         loading.set(false);
       }
     }
+  }
+  async function bootstrap() {
+    const initialized = await service.initialize();
+    if (disposed) return;
+    if (!initialized.ok) {
+      status.set(errorMessage(initialized.error));
+      loading.set(false);
+      return;
+    }
+    const listed = await service.repositories();
+    if (disposed) return;
+    if (!listed.ok) {
+      status.set(errorMessage(listed.error));
+      loading.set(false);
+      return;
+    }
+    repos.set(listed.value);
+    applyRepositoryDefaults(listed.value);
+    if (!listed.value.length) {
+      status.set("尚未打开仓库");
+      loading.set(false);
+      return;
+    }
+    await load(listed.value[0].id);
   }
   function switchRepo(id: string) {
     popup.set("");
@@ -115,7 +166,7 @@ export function createState(service: GitService) {
       if (ticket === version) void load(id);
     }, 320);
   }
-  void load(repo());
+  void bootstrap();
   function run(action: Action) {
     if (busy() || loading() || !data()) return;
     popup.set("");
@@ -143,8 +194,13 @@ export function createState(service: GitService) {
     later(
       async () => {
         try {
-          const next = await service.execute(id, action);
+          const result = await service.execute(id, action);
           if (disposed || repo() !== id) return;
+          if (!result.ok) {
+            status.set(errorMessage(result.error));
+            return;
+          }
+          const next = result.value;
           data.set(next);
           chosen.update((list) => list.filter((p) => next.files.some((f) => pathOf(f) === p)));
           if (action.kind === "commit") draft.set("");

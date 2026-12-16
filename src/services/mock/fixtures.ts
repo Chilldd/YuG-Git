@@ -1,5 +1,8 @@
-import type { Change, Commit } from "../../contracts/git";
-export const repos = [
+import type { Change } from "../../contracts/diff";
+import type { Commit } from "../../contracts/history";
+import type { RepositoryEntry } from "../../contracts/repository";
+
+export const repos: RepositoryEntry[] = [
   {
     id: "yug-tender",
     path: "D:/WorkSpace/YuG/yug-tender",

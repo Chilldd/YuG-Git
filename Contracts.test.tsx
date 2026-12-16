@@ -1,0 +1,118 @@
+import { expect, open, test } from "nsh/test";
+import { GitClient } from "yug-git-native";
+import type { GitService } from "./src/contracts/git";
+import contractSamples from "./src/contracts/samples.json";
+import { mockService } from "./src/services/mock/service";
+import { createNativeService, type NativeGitClient } from "./src/services/native/service";
+
+interface ContractSamples {
+  gitVersionPrefix: string;
+  repositoriesBeforeInitialize: {
+    ok: false;
+    error: {
+      kind: string;
+      operation: string;
+      target: string;
+      reason: string;
+      nextStep: string;
+      diagnostics: string | null;
+      affectedPaths: string[];
+    };
+  };
+  repositories: { id: string; path: string; pinned: boolean }[];
+}
+
+const samples = contractSamples as ContractSamples;
+
+function unexpected(): Promise<never> {
+  return Promise.reject(new Error("unexpected bridge call"));
+}
+
+function fakeClient(samples: ContractSamples): NativeGitClient {
+  let ready = false;
+  return {
+    async initialize() {
+      ready = true;
+      return { ok: true, error: null };
+    },
+    async gitVersion() {
+      return { ok: true, version: samples.gitVersionPrefix + "2.55.0", error: null };
+    },
+    async repositories() {
+      if (!ready) {
+        return {
+          ok: false,
+          repositories: [],
+          error: samples.repositoriesBeforeInitialize.error as never,
+        };
+      }
+      return { ok: true, repositories: samples.repositories, error: null };
+    },
+    openFolder: unexpected,
+    activateRepository: unexpected,
+    setPinned: unexpected,
+    removeRepository: unexpected,
+    relocateRepository: unexpected,
+  } as NativeGitClient;
+}
+
+test("真实桥接读取 Git 版本并在无数据目录时返回结构化错误", async () => {
+  const client = new GitClient();
+  const version = await client.gitVersion();
+  expect(version.ok).toBe(true);
+  expect(version.version?.startsWith(samples.gitVersionPrefix)).toBe(true);
+  const before = await client.repositories();
+  expect(before.ok).toBe(false);
+  expect(before.error).toEqual(samples.repositoriesBeforeInitialize.error);
+  const initialized = await client.initialize();
+  expect(initialized.ok).toBe(false);
+  expect(initialized.error?.kind).toBe("settingsReadFailed");
+  expect(initialized.error?.operation).toBe("初始化本机设置");
+  expect(initialized.error?.reason).toBe("当前运行环境没有可用的应用数据目录");
+});
+
+test("真实服务适配器与 Mock 共用仓库列表和结构化错误样例", async () => {
+  const mock: GitService = mockService();
+  expect(await mock.repositories()).toEqual(samples.repositoriesBeforeInitialize);
+  expect((await mock.initialize()).ok).toBe(true);
+  expect(await mock.repositories()).toEqual({ ok: true, value: samples.repositories });
+
+  const native = createNativeService(fakeClient(samples));
+  expect(await native.repositories()).toEqual(samples.repositoriesBeforeInitialize);
+  expect((await native.initialize()).ok).toBe(true);
+  expect(await native.repositories()).toEqual({ ok: true, value: samples.repositories });
+  expect(await native.gitVersion()).toEqual({ ok: true, value: samples.gitVersionPrefix + "2.55.0" });
+});
+
+test("桥接调用异常转换为通信错误", async () => {
+  const broken = {
+    initialize: () => Promise.reject(new Error("桥接断开")),
+    gitVersion: () => Promise.reject(new Error("桥接断开")),
+    repositories: () => Promise.reject(new Error("桥接断开")),
+    openFolder: () => Promise.reject(new Error("桥接断开")),
+    activateRepository: () => Promise.reject(new Error("桥接断开")),
+    setPinned: () => Promise.reject(new Error("桥接断开")),
+    removeRepository: () => Promise.reject(new Error("桥接断开")),
+    relocateRepository: () => Promise.reject(new Error("桥接断开")),
+  } as NativeGitClient;
+  const service = createNativeService(broken);
+  const result = await service.gitVersion();
+  expect(result.ok).toBe(false);
+  if (!result.ok) {
+    expect(result.error.kind).toBe("communication");
+    expect(result.error.operation).toBe("读取 Git 版本");
+    expect(result.error.reason).toBe("桥接断开");
+  }
+});
+
+test("生产入口使用真实服务，空仓库列表不崩溃", async () => {
+  const app = await open("./App.tsx", {
+    width: 1280,
+    height: 800,
+    platform: "windows",
+    reducedMotion: true,
+  });
+  await app.waitFor("当前运行环境没有可用的应用数据目录");
+  await app.waitFor("尚未打开仓库");
+  expect(app.texts()).not.toContain("TenderSubmissionService.cs");
+});

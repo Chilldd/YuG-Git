@@ -190,7 +190,10 @@ function Repositories(props: { s: State }) {
   const scrollX = signal(0);
   let scroller: ScrollRef | undefined;
   const pins = () => s.pref().pins;
-  const visible = computed(() => (pins().includes(s.repo()) ? pins() : [s.repo(), ...pins()]));
+  const visible = computed(() => {
+    if (!s.repo()) return [];
+    return pins().includes(s.repo()) ? pins() : [s.repo(), ...pins()];
+  });
   const totalWidth = computed(() =>
     visible().reduce((max, id) => {
       const r = rects()[id];
@@ -209,7 +212,7 @@ function Repositories(props: { s: State }) {
     scroller.scrollTo({ x: targetX, animated: !reduceMotion() });
   });
   const matches = computed(() =>
-    s.repos.filter((r) => {
+    s.repos().filter((r) => {
       let i = 0;
       const target = q().trim().toLowerCase();
       for (const ch of r.id.toLowerCase()) if (ch === target[i]) i++;
@@ -333,7 +336,7 @@ function Repositories(props: { s: State }) {
         trigger={
           <Btn
             id="repos"
-            label={"全部 " + s.repos.length}
+            label={"全部 " + s.repos().length}
             size={12}
             style={{ height: 26, paddingHorizontal: 8 }}
           >

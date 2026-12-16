@@ -1,0 +1,198 @@
+//! 同步业务实现：持有共享服务实例、已打开工作树和仓库标识映射。
+//!
+//! 所有操作都显式绑定工作树；设置写入通过服务实例串行化，读取使用共享锁，
+//! 后续提交写入可在同一工作树内由核心库的并发保护直接拒绝。
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
+
+use yug_git_core::{GitCli, RepositoryId, WorkspaceService, Worktree};
+
+use crate::model::{GitError, GitErrorKind, RepositoryDto, WorktreeDto};
+
+pub(crate) const SETTINGS_FILE_NAME: &str = "local-git.json";
+
+#[derive(Default)]
+struct Catalog {
+    ids: HashMap<String, RepositoryId>,
+    opened: HashMap<String, Worktree>,
+}
+
+pub(crate) struct BridgeState {
+    version_git: GitCli,
+    core: RwLock<Option<WorkspaceService>>,
+    catalog: Mutex<Catalog>,
+}
+
+impl BridgeState {
+    pub(crate) fn new(version_git: GitCli) -> Self {
+        Self {
+            version_git,
+            core: RwLock::new(None),
+            catalog: Mutex::new(Catalog::default()),
+        }
+    }
+
+    fn read_core(&self) -> RwLockReadGuard<'_, Option<WorkspaceService>> {
+        self.core
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn write_core(&self) -> RwLockWriteGuard<'_, Option<WorkspaceService>> {
+        self.core
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn catalog(&self) -> std::sync::MutexGuard<'_, Catalog> {
+        self.catalog
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn repository_id(&self, operation: &str, id: &str) -> Result<RepositoryId, GitError> {
+        self.catalog()
+            .ids
+            .get(id)
+            .cloned()
+            .ok_or_else(|| GitError::repository_not_registered(operation, id))
+    }
+
+    fn store_worktree(&self, worktree: Worktree) {
+        let id = worktree.id().as_str().to_owned();
+        let repository_id = worktree.id().clone();
+        let mut catalog = self.catalog();
+        catalog.ids.insert(id.clone(), repository_id);
+        catalog.opened.insert(id, worktree);
+    }
+
+    pub(crate) fn initialize(
+        &self,
+        data_dir: Option<PathBuf>,
+        service_git: GitCli,
+    ) -> Result<(), GitError> {
+        if self.read_core().is_some() {
+            return Ok(());
+        }
+        let Some(data_dir) = data_dir else {
+            return Err(GitError::settings_directory_unavailable());
+        };
+        if let Err(error) = std::fs::create_dir_all(&data_dir) {
+            return Err(GitError::new(
+                GitErrorKind::SettingsReadFailed,
+                "初始化本机设置",
+                data_dir.display().to_string(),
+                format!("无法创建应用数据目录：{error}"),
+                "确认应用数据目录可写后重试",
+            ));
+        }
+        let settings_path = data_dir.join(SETTINGS_FILE_NAME);
+        let service = WorkspaceService::with_git(settings_path, service_git)
+            .map_err(|error| GitError::from_core(&error))?;
+        let entries = service.repositories();
+        let mut guard = self.write_core();
+        if guard.is_some() {
+            return Ok(());
+        }
+        *guard = Some(service);
+        let mut catalog = self.catalog();
+        catalog.ids.clear();
+        catalog.opened.clear();
+        for entry in entries {
+            catalog.ids.insert(entry.id.as_str().to_owned(), entry.id);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn git_version(&self) -> Result<String, GitError> {
+        self.version_git
+            .version()
+            .map_err(|error| GitError::from_core(&error))
+    }
+
+    pub(crate) fn repositories(&self) -> Result<Vec<RepositoryDto>, GitError> {
+        let entries = {
+            let guard = self.read_core();
+            let Some(service) = guard.as_ref() else {
+                return Err(GitError::not_initialized("读取仓库列表", "Git 服务"));
+            };
+            service.repositories()
+        };
+        entries.iter().map(RepositoryDto::from_entry).collect()
+    }
+
+    pub(crate) fn open_folder(&self, folder: &str) -> Result<WorktreeDto, GitError> {
+        let mut guard = self.write_core();
+        let Some(service) = guard.as_mut() else {
+            return Err(GitError::not_initialized("打开工作树", folder));
+        };
+        let worktree = service
+            .open_folder(Path::new(folder))
+            .map_err(|error| GitError::from_core(&error))?;
+        let worktree_dto = WorktreeDto::from_worktree(&worktree, "打开工作树")?;
+        self.store_worktree(worktree);
+        Ok(worktree_dto)
+    }
+
+    pub(crate) fn activate_repository(&self, id: &str) -> Result<WorktreeDto, GitError> {
+        let mut guard = self.write_core();
+        let Some(service) = guard.as_mut() else {
+            return Err(GitError::not_initialized("切换仓库", id));
+        };
+        let repository_id = self.repository_id("切换仓库", id)?;
+        let worktree = service
+            .activate_repository(&repository_id)
+            .map_err(|error| GitError::from_core(&error))?;
+        let worktree_dto = WorktreeDto::from_worktree(&worktree, "切换仓库")?;
+        self.store_worktree(worktree);
+        Ok(worktree_dto)
+    }
+
+    pub(crate) fn set_pinned(&self, id: &str, pinned: bool) -> Result<(), GitError> {
+        let mut guard = self.write_core();
+        let Some(service) = guard.as_mut() else {
+            return Err(GitError::not_initialized("更新仓库置顶", id));
+        };
+        let repository_id = self.repository_id("更新仓库置顶", id)?;
+        service
+            .set_pinned(&repository_id, pinned)
+            .map_err(|error| GitError::from_core(&error))
+    }
+
+    pub(crate) fn remove_repository(&self, id: &str) -> Result<(), GitError> {
+        let mut guard = self.write_core();
+        let Some(service) = guard.as_mut() else {
+            return Err(GitError::not_initialized("从列表移除仓库", id));
+        };
+        let repository_id = self.repository_id("从列表移除仓库", id)?;
+        service
+            .remove_repository(&repository_id)
+            .map_err(|error| GitError::from_core(&error))?;
+        let mut catalog = self.catalog();
+        catalog.ids.remove(id);
+        catalog.opened.remove(id);
+        Ok(())
+    }
+
+    pub(crate) fn relocate_repository(
+        &self,
+        id: &str,
+        folder: &str,
+    ) -> Result<WorktreeDto, GitError> {
+        let mut guard = self.write_core();
+        let Some(service) = guard.as_mut() else {
+            return Err(GitError::not_initialized("重新定位仓库", id));
+        };
+        let repository_id = self.repository_id("重新定位仓库", id)?;
+        let worktree = service
+            .relocate_repository(&repository_id, Path::new(folder))
+            .map_err(|error| GitError::from_core(&error))?;
+        let worktree_dto = WorktreeDto::from_worktree(&worktree, "重新定位仓库")?;
+        self.store_worktree(worktree);
+        Ok(worktree_dto)
+    }
+}
+
+pub(crate) type SharedBridge = Arc<BridgeState>;

@@ -1,8 +1,10 @@
 import { setLocale } from "nsh/i18n";
 import { mount } from "nsh";
+import { GitClient } from "yug-git-native";
 import { Shell } from "./src/app/Shell";
-import { mockService } from "./src/services/mock/service";
+import { createNativeService } from "./src/services/native/service";
 import { installTheme } from "./src/design/theme";
 setLocale("zh-CN");
 installTheme();
-mount(() => <Shell service={mockService()} />);
+const service = createNativeService(new GitClient());
+mount(() => <Shell service={service} />);

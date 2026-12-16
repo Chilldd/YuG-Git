@@ -10,7 +10,7 @@ test("置顶仓库名为下伸笔画留出行高，超过 480 像素时可横向
     "auth-gateway",
     "doc-parser",
   ];
-  const app = await open("./App.tsx", {
+  const app = await open("./MockApp.tsx", {
     platform: "windows",
     storage: { preferences: JSON.stringify({ pins }) },
   });
@@ -24,7 +24,7 @@ test("置顶仓库名为下伸笔画留出行高，超过 480 像素时可横向
 });
 
 test("浅深色和窗口缩放下保留分栏对齐及主要操作", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 800, platform: "windows" });
+  const app = await open("./MockApp.tsx", { width: 1280, height: 800, platform: "windows" });
   await app.waitFor("id:file-TenderSubmissionService.cs");
   for (const [width, height] of [
     [1024, 720],

@@ -1,0 +1,144 @@
+//! TypeScript 可见的本机 Git 客户端：异步方法只做参数转换和后台调度。
+
+use std::sync::Arc;
+
+use nsh_core::prelude::*;
+use yug_git_core::GitCli;
+
+use crate::bridge::{BridgeState, SharedBridge};
+use crate::model::{
+    GitError, GitVersionResult, InitializeResult, OperationResult, RepositoriesResult,
+    WorktreeResult,
+};
+
+async fn run_blocking<T: Send + 'static>(
+    operation: &'static str,
+    target: String,
+    work: impl FnOnce() -> Result<T, GitError> + Send + 'static,
+) -> Result<T, GitError> {
+    match blocking(work).await {
+        Ok(result) => result,
+        Err(error) => Err(GitError::internal(
+            operation,
+            target,
+            format!("后台任务未完成：{error}"),
+        )),
+    }
+}
+
+/// 本机 Git 客户端，持有共享的设置服务和已打开工作树。
+#[class]
+pub struct GitClient {
+    shared: SharedBridge,
+}
+
+#[class]
+impl GitClient {
+    /// 创建尚未初始化的本机 Git 客户端。
+    pub fn new() -> Self {
+        Self {
+            shared: Arc::new(BridgeState::new(GitCli::new())),
+        }
+    }
+
+    /// 从应用数据目录加载本机设置并初始化共享服务。
+    pub async fn initialize(this: Instance<Self>) -> InitializeResult {
+        let shared = this.with(|client| client.shared.clone());
+        let data_dir = data_dir();
+        let git = GitCli::new();
+        InitializeResult::from_result(
+            run_blocking(
+                "初始化本机设置",
+                "应用数据目录".to_owned(),
+                move || shared.initialize(data_dir, git),
+            )
+            .await,
+        )
+    }
+
+    /// 读取本机 Git 版本，不依赖设置文件是否初始化。
+    pub async fn git_version(this: Instance<Self>) -> GitVersionResult {
+        let shared = this.with(|client| client.shared.clone());
+        GitVersionResult::from_result(
+            run_blocking("读取 Git 版本", "Git 服务".to_owned(), move || {
+                shared.git_version()
+            })
+            .await,
+        )
+    }
+
+    /// 读取仓库列表，置顶项在前，其余按最近打开顺序排列。
+    pub async fn repositories(this: Instance<Self>) -> RepositoriesResult {
+        let shared = this.with(|client| client.shared.clone());
+        RepositoriesResult::from_result(
+            run_blocking("读取仓库列表", "Git 服务".to_owned(), move || {
+                shared.repositories()
+            })
+            .await,
+        )
+    }
+
+    /// 从目录或任意子目录打开本地工作树。
+    pub async fn open_folder(this: Instance<Self>, folder: String) -> WorktreeResult {
+        let shared = this.with(|client| client.shared.clone());
+        let target = folder.clone();
+        WorktreeResult::from_result(
+            run_blocking("打开工作树", target, move || {
+                shared.open_folder(&folder)
+            })
+            .await,
+        )
+    }
+
+    /// 切换到仓库列表中的已登记工作树。
+    pub async fn activate_repository(this: Instance<Self>, id: String) -> WorktreeResult {
+        let shared = this.with(|client| client.shared.clone());
+        let target = id.clone();
+        WorktreeResult::from_result(
+            run_blocking("切换仓库", target, move || {
+                shared.activate_repository(&id)
+            })
+            .await,
+        )
+    }
+
+    /// 修改仓库置顶偏好并保存到本机设置。
+    pub async fn set_pinned(this: Instance<Self>, id: String, pinned: bool) -> OperationResult {
+        let shared = this.with(|client| client.shared.clone());
+        let target = id.clone();
+        OperationResult::from_result(
+            run_blocking("更新仓库置顶", target, move || {
+                shared.set_pinned(&id, pinned)
+            })
+            .await,
+        )
+    }
+
+    /// 从仓库列表移除工作树并清理草稿，不删除磁盘文件。
+    pub async fn remove_repository(this: Instance<Self>, id: String) -> OperationResult {
+        let shared = this.with(|client| client.shared.clone());
+        let target = id.clone();
+        OperationResult::from_result(
+            run_blocking("从列表移除仓库", target, move || {
+                shared.remove_repository(&id)
+            })
+            .await,
+        )
+    }
+
+    /// 将失效或已移动的仓库条目重新绑定到新的工作树目录。
+    pub async fn relocate_repository(
+        this: Instance<Self>,
+        id: String,
+        folder: String,
+    ) -> WorktreeResult {
+        let shared = this.with(|client| client.shared.clone());
+        let target = id.clone();
+        WorktreeResult::from_result(
+            run_blocking("重新定位仓库", target, move || {
+                shared.relocate_repository(&id, &folder)
+            })
+            .await,
+        )
+    }
+}

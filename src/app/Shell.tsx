@@ -45,7 +45,7 @@ function Footer(props: { s: State }) {
         }}
       />
       <Text style={{ ...font(11.5, c().ink3), fontWeight: 500 }}>
-        {s.repo()} · {s.data()?.branch} · 模拟工作区
+        {s.repo() ? `${s.repo()} · ${s.data()?.branch ?? "…"}` : "尚未打开仓库"}
       </Text>
       <View style={{ width: 1, height: 12, backgroundColor: c().line }} />
       <Text accessibilityLiveRegion="polite" style={{ ...fill, ...font(11.5, c().ink2), numberOfLines: 1 }}>

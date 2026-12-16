@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "yug-git-native",
+      "version": "0.1.0",
+      "path": "ext/yug-git-native",
+      "module": "yug-git-native"
+    }
+  ]
+}

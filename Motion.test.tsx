@@ -1,7 +1,7 @@
 import { open, test, expect } from "nsh/test";
 
 test("过渡期间连续切换布局和提交，只展示最后选择的内容", async () => {
-  const app = await open("./App.tsx", {
+  const app = await open("./MockApp.tsx", {
     clock: {},
     platform: "windows",
     width: 1280,

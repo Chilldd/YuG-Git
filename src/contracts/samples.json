@@ -1,0 +1,31 @@
+{
+  "gitVersionPrefix": "git version ",
+  "repositoriesBeforeInitialize": {
+    "ok": false,
+    "error": {
+      "kind": "notInitialized",
+      "operation": "读取仓库列表",
+      "target": "Git 服务",
+      "reason": "本机 Git 服务尚未初始化",
+      "nextStep": "先初始化 Git 服务，再重试当前操作",
+      "diagnostics": null,
+      "affectedPaths": []
+    }
+  },
+  "repositories": [
+    { "id": "yug-tender", "path": "D:/WorkSpace/YuG/yug-tender", "pinned": true },
+    { "id": "yug-admin", "path": "D:/WorkSpace/YuG/yug-admin", "pinned": true },
+    { "id": "yug-git", "path": "D:/WorkSpace/YuG/nsh/yug-git", "pinned": true },
+    { "id": "expert-extract", "path": "D:/WorkSpace/YuG/expert-extract", "pinned": true },
+    { "id": "bid-report-svc", "path": "D:/WorkSpace/YuG/bid-report-svc", "pinned": false },
+    { "id": "auth-gateway", "path": "D:/WorkSpace/YuG/auth-gateway", "pinned": false },
+    { "id": "doc-parser", "path": "D:/WorkSpace/YuG/doc-parser", "pinned": false },
+    { "id": "file-storage", "path": "D:/WorkSpace/YuG/file-storage", "pinned": false },
+    { "id": "notice-center", "path": "D:/WorkSpace/YuG/notice-center", "pinned": false },
+    { "id": "price-engine", "path": "D:/WorkSpace/YuG/price-engine", "pinned": false },
+    { "id": "portal-web", "path": "D:/WorkSpace/YuG/portal-web", "pinned": false },
+    { "id": "ops-scripts", "path": "D:/WorkSpace/YuG/ops-scripts", "pinned": false },
+    { "id": "shared-sdk", "path": "D:/WorkSpace/YuG/shared-sdk", "pinned": false },
+    { "id": "legacy-sync", "path": "D:/WorkSpace/YuG/legacy-sync", "pinned": false }
+  ]
+}
