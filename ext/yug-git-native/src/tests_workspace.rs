@@ -1,0 +1,323 @@
+//! 工作树桥接隔离测试：覆盖概览、上游、分离 HEAD、失效目录、关联工作树、草稿清理与目录选择。
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use nsh_core::file_dialog::OpenDialogKind;
+use yug_git_core::{CommitDraft, WorkspaceService};
+
+use super::TempSandbox;
+use crate::bridge::{BridgeState, SETTINGS_FILE_NAME};
+use crate::model::{
+    CommitBlockReasonDto, FileKindDto, FileStateKind, GitErrorKind, HeadKind, StatusCodeDto,
+    folder_dialog, single_folder,
+};
+
+fn configure_repo(sandbox: &TempSandbox, repo: &Path) {
+    sandbox.assert_git_root(repo);
+    sandbox.git_ok(repo, &["config", "user.name", "测试用户"]);
+    sandbox.git_ok(repo, &["config", "user.email", "test@example.com"]);
+    sandbox.git_ok(repo, &["config", "commit.gpgsign", "false"]);
+    sandbox.git_ok(repo, &["config", "core.autocrlf", "false"]);
+    let hooks = sandbox.path("empty-hooks");
+    let hooks_arg = hooks.to_string_lossy().replace('\\', "/");
+    sandbox.git_ok(repo, &["config", "core.hooksPath", &hooks_arg]);
+}
+
+fn commit_file(sandbox: &TempSandbox, repo: &Path, relative: &str, content: &str, message: &str) {
+    sandbox.assert_git_root(repo);
+    let target = repo.join(relative);
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).expect("创建文件父目录");
+    }
+    fs::write(&target, content).expect("写入临时仓库文件");
+    sandbox.git_ok(repo, &["add", "--", relative]);
+    sandbox.git_ok(repo, &["commit", "-m", message]);
+}
+
+fn rev_parse_head(sandbox: &TempSandbox, repo: &Path) -> String {
+    sandbox.assert_git_root(repo);
+    let output = sandbox
+        .git_command()
+        .current_dir(repo)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .expect("读取 HEAD");
+    assert!(output.status.success());
+    String::from_utf8(output.stdout)
+        .expect("HEAD UTF-8")
+        .trim()
+        .to_owned()
+}
+
+#[test]
+fn folder_dialog_uses_single_folder_mode_and_converts_selection() {
+    let dialog = folder_dialog();
+    assert_eq!(dialog.kind, OpenDialogKind::Folders);
+    assert!(!dialog.multiple);
+    assert_eq!(single_folder(None).expect("取消选择"), None);
+    assert_eq!(
+        single_folder(Some(Vec::new())).expect("空列表视为取消"),
+        None
+    );
+    assert_eq!(
+        single_folder(Some(vec![
+            PathBuf::from("C:/repos/first"),
+            PathBuf::from("C:/repos/second"),
+        ]))
+        .expect("收敛为首个目录"),
+        Some("C:/repos/first".to_owned())
+    );
+}
+
+#[test]
+fn overview_covers_unborn_uncommitted_upstream_and_detached_head() {
+    let sandbox = TempSandbox::new();
+    let appdata = sandbox.path("appdata");
+    let state = BridgeState::new(sandbox.git_cli());
+    state
+        .initialize(Some(appdata), sandbox.git_cli())
+        .expect("初始化设置");
+
+    let repo = sandbox.init_repo("overview-repo");
+    configure_repo(&sandbox, &repo);
+    let nested = repo.join("src/nested");
+    fs::create_dir_all(&nested).expect("创建子目录");
+    let opened = state
+        .open_folder(nested.to_str().unwrap())
+        .expect("从子目录打开仓库");
+    assert_eq!(opened.root, sandbox.assert_inside(&repo).to_str().unwrap());
+
+    // 1. 尚无提交的仓库
+    let unborn = state.overview(&opened.id).expect("读取空仓库概览");
+    assert_eq!(unborn.head.kind, HeadKind::Unborn);
+    assert_eq!(unborn.head.branch.as_deref(), Some("main"));
+    assert_eq!(unborn.head.commit, None);
+    assert_eq!(unborn.head.upstream, None);
+    assert!(unborn.is_clean);
+    assert!(unborn.files.is_empty());
+
+    // 2. 正常分支、无上游、多类未提交改动（保留原始路径、两列状态和资格）
+    commit_file(&sandbox, &repo, "README.md", "init\n", "首次提交");
+    commit_file(
+        &sandbox,
+        &repo,
+        "src/two_layer.txt",
+        "v1\n",
+        "添加两层测试文件",
+    );
+    commit_file(
+        &sandbox,
+        &repo,
+        "src/old_name.txt",
+        "rename me\n",
+        "添加重命名文件",
+    );
+    let base_sha = rev_parse_head(&sandbox, &repo);
+
+    fs::write(repo.join("README.md"), "modified\n").expect("修改工作区文件");
+    fs::write(repo.join("src/two_layer.txt"), "v2 staged\n").expect("暂存改动");
+    sandbox.git_ok(&repo, &["add", "--", "src/two_layer.txt"]);
+    fs::write(repo.join("src/two_layer.txt"), "v3 worktree\n").expect("工作区再次修改");
+    fs::write(repo.join("中文 路径.txt"), "untracked\n").expect("创建未跟踪文件");
+    sandbox.git_ok(&repo, &["mv", "src/old_name.txt", "src/new_name.txt"]);
+
+    let changed = state.overview(&opened.id).expect("读取改动概览");
+    assert_eq!(changed.head.kind, HeadKind::Branch);
+    assert_eq!(changed.head.branch.as_deref(), Some("main"));
+    assert_eq!(changed.head.commit.as_deref(), Some(base_sha.as_str()));
+    assert_eq!(changed.head.upstream, None);
+    assert!(!changed.is_clean);
+
+    let readme = changed
+        .files
+        .iter()
+        .find(|file| file.path == "README.md")
+        .expect("包含工作区修改文件");
+    assert_eq!(readme.state.kind, FileStateKind::Changed);
+    assert_eq!(readme.state.index, Some(StatusCodeDto::Unchanged));
+    assert_eq!(readme.state.worktree, Some(StatusCodeDto::Modified));
+    assert_eq!(readme.kind, FileKindDto::Regular);
+    assert!(readme.eligibility.allowed);
+
+    let two_layer = changed
+        .files
+        .iter()
+        .find(|file| file.path == "src/two_layer.txt")
+        .expect("包含两层变化文件");
+    assert_eq!(two_layer.state.index, Some(StatusCodeDto::Modified));
+    assert_eq!(two_layer.state.worktree, Some(StatusCodeDto::Modified));
+    assert!(!two_layer.eligibility.allowed);
+    assert_eq!(
+        two_layer.eligibility.block_reason,
+        Some(CommitBlockReasonDto::TwoLayerChanges)
+    );
+    assert!(two_layer.eligibility.reason_message.is_some());
+
+    let renamed = changed
+        .files
+        .iter()
+        .find(|file| file.path == "src/new_name.txt")
+        .expect("包含重命名文件");
+    assert_eq!(renamed.original_path.as_deref(), Some("src/old_name.txt"));
+    assert_eq!(renamed.state.index, Some(StatusCodeDto::Renamed));
+    assert!(renamed.eligibility.allowed);
+
+    let untracked = changed
+        .files
+        .iter()
+        .find(|file| file.path == "中文 路径.txt")
+        .expect("保留原始中文与空格路径");
+    assert_eq!(untracked.state.kind, FileStateKind::Untracked);
+    assert!(untracked.eligibility.allowed);
+
+    // 3. 本地已知上游跟踪信息（不访问远程）
+    commit_file(&sandbox, &repo, "ahead.txt", "ahead\n", "本地领先提交");
+    sandbox.git_ok(
+        &repo,
+        &["update-ref", "refs/remotes/origin/main", &base_sha],
+    );
+    sandbox.git_ok(
+        &repo,
+        &[
+            "config",
+            "remote.origin.fetch",
+            "+refs/heads/*:refs/remotes/origin/*",
+        ],
+    );
+    sandbox.git_ok(&repo, &["config", "branch.main.remote", "origin"]);
+    sandbox.git_ok(&repo, &["config", "branch.main.merge", "refs/heads/main"]);
+
+    let tracked = state.overview(&opened.id).expect("读取带上游概览");
+    let upstream = tracked.head.upstream.as_ref().expect("应识别本地上游跟踪");
+    assert_eq!(upstream.name, "origin/main");
+    let counts = upstream.ahead_behind.as_ref().expect("应计算领先落后数");
+    assert_eq!(counts.ahead, 1);
+    assert_eq!(counts.behind, 0);
+
+    // 4. 分离 HEAD 状态：概览保留真实提交，文件提交资格全部受阻
+    sandbox.git_ok(&repo, &["checkout", "--detach", "HEAD"]);
+    let detached = state.overview(&opened.id).expect("读取分离 HEAD 概览");
+    assert_eq!(detached.head.kind, HeadKind::Detached);
+    assert_eq!(detached.head.branch, None);
+    assert!(detached.head.commit.is_some());
+    assert_eq!(detached.head.upstream, None);
+    assert!(detached.files.iter().all(|file| !file.eligibility.allowed
+        && file.eligibility.block_reason == Some(CommitBlockReasonDto::DetachedHead)));
+}
+
+#[test]
+fn linked_worktrees_relocate_invalid_dir_and_remove_clears_draft() {
+    let sandbox = TempSandbox::new();
+    let appdata = sandbox.path("appdata");
+    let main_repo = sandbox.init_repo("main-wt");
+    configure_repo(&sandbox, &main_repo);
+    commit_file(&sandbox, &main_repo, "base.txt", "base\n", "初始化提交");
+
+    let linked_wt = sandbox.path("linked-wt");
+    sandbox.git_ok(
+        &main_repo,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "feat/linked",
+            linked_wt.to_str().unwrap(),
+        ],
+    );
+    sandbox.assert_git_root(&linked_wt);
+    fs::write(linked_wt.join("linked_only.txt"), "wt2\n").expect("写入关联工作树文件");
+
+    let state = BridgeState::new(sandbox.git_cli());
+    state
+        .initialize(Some(appdata.clone()), sandbox.git_cli())
+        .expect("初始化设置");
+
+    let wt1 = state
+        .open_folder(main_repo.to_str().unwrap())
+        .expect("打开主工作树");
+    let wt2 = state
+        .open_folder(linked_wt.to_str().unwrap())
+        .expect("打开关联工作树");
+    assert_ne!(wt1.id, wt2.id);
+
+    let ov1 = state.overview(&wt1.id).expect("主工作树概览");
+    let ov2 = state.overview(&wt2.id).expect("关联工作树概览");
+    assert_eq!(ov1.head.branch.as_deref(), Some("main"));
+    assert_eq!(ov2.head.branch.as_deref(), Some("feat/linked"));
+    assert!(ov1.is_clean);
+    assert_eq!(ov2.files.len(), 1);
+    assert_eq!(ov2.files[0].path, "linked_only.txt");
+
+    // 写入草稿，随后移除条目并验证草稿被清理且磁盘目录仍存在
+    {
+        let mut core =
+            WorkspaceService::with_git(appdata.join(SETTINGS_FILE_NAME), sandbox.git_cli())
+                .expect("打开设置核对草稿");
+        let worktree = core.open_folder(&linked_wt).expect("定位关联工作树");
+        core.save_draft(
+            &worktree,
+            CommitDraft {
+                message: "待清理草稿".to_owned(),
+                selected_paths: vec!["linked_only.txt".to_owned()],
+            },
+        )
+        .expect("保存草稿");
+        assert!(core.load_draft(&worktree).is_some());
+    }
+    let reloaded = BridgeState::new(sandbox.git_cli());
+    reloaded
+        .initialize(Some(appdata.clone()), sandbox.git_cli())
+        .expect("重新加载含草稿的设置");
+    reloaded.remove_repository(&wt2.id).expect("移除关联工作树");
+    assert!(linked_wt.is_dir(), "移除不应删除磁盘目录");
+    {
+        let core = WorkspaceService::with_git(appdata.join(SETTINGS_FILE_NAME), sandbox.git_cli())
+            .expect("核对草稿已清理");
+        let raw = fs::read_to_string(appdata.join(SETTINGS_FILE_NAME)).expect("读取设置文件");
+        assert!(!raw.contains("待清理草稿"), "移除仓库后应清理该工作树草稿");
+        assert_eq!(core.repositories().len(), 1);
+    }
+
+    // 失效目录：删除仓库目录后切换与刷新都返回 RepositoryUnavailable，重新定位后可恢复
+    let moved_src = sandbox.init_repo("moved-src");
+    configure_repo(&sandbox, &moved_src);
+    commit_file(&sandbox, &moved_src, "a.txt", "a\n", "提交 a");
+    let moved_dst = sandbox.init_repo("moved-dst");
+    configure_repo(&sandbox, &moved_dst);
+    commit_file(&sandbox, &moved_dst, "b.txt", "b\n", "提交 b");
+    sandbox.git_ok(&moved_dst, &["checkout", "-b", "relocated-branch"]);
+
+    let tracked = reloaded
+        .open_folder(moved_src.to_str().unwrap())
+        .expect("打开待移动仓库");
+    reloaded.set_pinned(&tracked.id, true).expect("置顶仓库");
+    fs::remove_dir_all(&moved_src).expect("移除原目录模拟失效");
+
+    let missing_activate = reloaded
+        .activate_repository(&tracked.id)
+        .expect_err("失效目录切换应失败");
+    assert_eq!(missing_activate.kind, GitErrorKind::RepositoryUnavailable);
+    let missing_overview = reloaded
+        .overview(&tracked.id)
+        .expect_err("失效目录概览不能伪造干净");
+    assert_eq!(missing_overview.kind, GitErrorKind::RepositoryUnavailable);
+
+    let relocated = reloaded
+        .relocate_repository(&tracked.id, moved_dst.to_str().unwrap())
+        .expect("重新定位到新目录");
+    assert_eq!(relocated.id, tracked.id);
+    let repos = reloaded.repositories().expect("读取仓库列表");
+    let entry = repos
+        .iter()
+        .find(|item| item.id == tracked.id)
+        .expect("保留原标识");
+    assert!(entry.pinned, "重新定位应保留置顶偏好");
+    let new_overview = reloaded
+        .overview(&tracked.id)
+        .expect("重新定位后读取新概览");
+    assert_eq!(
+        new_overview.head.branch.as_deref(),
+        Some("relocated-branch")
+    );
+}

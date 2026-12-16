@@ -1,3 +1,4 @@
+import type { WorkspaceOverview } from "./overview";
 import type { RepositoryEntry, WorktreeInfo } from "./repository";
 import type { ServiceResult } from "./result";
 import type { Action, Workspace } from "./workspace";
@@ -6,19 +7,49 @@ export { pathOf } from "./diff";
 export type { Change } from "./diff";
 export type { Commit } from "./history";
 export type { Mode } from "./commit";
+export { repoName, splitGitPath } from "./overview";
+export type {
+  AheadBehind,
+  CommitBlockReason,
+  FileEligibility,
+  FileKind,
+  FileState,
+  FileStateKind,
+  FileStatus,
+  HeadInfo,
+  HeadKind,
+  LocalBranch,
+  OngoingOperation,
+  StatusCode,
+  UpstreamTracking,
+  WorkspaceOverview,
+} from "./overview";
 export type { Action, Workspace } from "./workspace";
 export type { RepositoryEntry, WorktreeInfo } from "./repository";
 export type { GitError, GitErrorKind, ServiceResult } from "./result";
 
+export interface GitCapabilities {
+  demoControls: boolean;
+  branchWrite: boolean;
+  remoteSync: boolean;
+  discard: boolean;
+  commit: boolean;
+  history: boolean;
+  diff: boolean;
+}
+
 export interface GitService {
+  readonly capabilities: GitCapabilities;
   initialize(): Promise<ServiceResult<void>>;
   gitVersion(): Promise<ServiceResult<string>>;
   repositories(): Promise<ServiceResult<RepositoryEntry[]>>;
+  pickFolder(): Promise<ServiceResult<string | null>>;
   openFolder(folder: string): Promise<ServiceResult<WorktreeInfo>>;
   activateRepository(id: string): Promise<ServiceResult<WorktreeInfo>>;
   setPinned(id: string, pinned: boolean): Promise<ServiceResult<void>>;
   removeRepository(id: string): Promise<ServiceResult<void>>;
   relocateRepository(id: string, folder: string): Promise<ServiceResult<WorktreeInfo>>;
+  overview(id: string): Promise<ServiceResult<WorkspaceOverview>>;
   read(id: string): Promise<ServiceResult<Workspace>>;
   execute(id: string, action: Action): Promise<ServiceResult<Workspace>>;
 }

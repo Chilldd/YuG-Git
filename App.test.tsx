@@ -137,8 +137,9 @@ test("全选切换与仓库置顶星标实时响应", async () => {
   await app.waitFor("id:pin-bid-report-svc");
   await app.press("id:pin-bid-report-svc");
   await app.waitFor("id:unpin-bid-report-svc");
-  expect(JSON.parse(app.storage().preferences).pins).toContain("bid-report-svc");
+  expect(app.shows("id:repoTab-bid-report-svc")).toBe(true);
+  expect(JSON.parse(app.storage().preferences ?? "{}").pins).toBeUndefined();
   await app.press("id:unpin-bid-report-svc");
   await app.waitFor("id:pin-bid-report-svc");
-  expect(JSON.parse(app.storage().preferences).pins).not.toContain("bid-report-svc");
+  expect(app.shows("id:repoTab-bid-report-svc")).toBe(false);
 });

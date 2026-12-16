@@ -1,26 +1,27 @@
 import { open, test, expect } from "nsh/test";
 
 test("置顶仓库名为下伸笔画留出行高，超过 480 像素时可横向滚动", async () => {
-  const pins = [
-    "yug-tender",
-    "yug-admin",
-    "yug-git",
-    "expert-extract",
-    "bid-report-svc",
-    "auth-gateway",
-    "doc-parser",
-  ];
   const app = await open("./MockApp.tsx", {
     platform: "windows",
-    storage: { preferences: JSON.stringify({ pins }) },
+    storage: { preferences: JSON.stringify({ pins: ["legacy-ignored-pin"] }) },
   });
   await app.setViewport(1920, 1080);
   await app.waitFor("id:file-TenderSubmissionService.cs");
+  expect(app.texts()).not.toContain("legacy-ignored-pin");
+  await app.press("id:repos");
+  for (const id of ["bid-report-svc", "auth-gateway", "doc-parser"]) {
+    await app.waitFor("id:pin-" + id);
+    await app.press("id:pin-" + id);
+    await app.waitFor("id:unpin-" + id);
+  }
+  await app.press("id:repos");
+  await app.waitUntil(() => !app.shows("id:repoSearch"));
+  await app.waitFor("id:repoTab-doc-parser");
   expect(app.layout("text:yug-tender")!.height).toBeGreaterThanOrEqual(16);
   expect(app.layout("id:pinnedRepos")!.width).toBe(480);
-  expect(app.layout("label:doc-parser")!.clipped).toBe(true);
+  expect(app.layout("id:repoTab-doc-parser")!.clipped).toBe(true);
   await app.scroll("id:pinnedRepos", 480);
-  await app.waitUntil(() => app.layout("label:doc-parser")?.clipped === false);
+  await app.waitUntil(() => app.layout("id:repoTab-doc-parser")?.clipped === false);
 });
 
 test("浅深色和窗口缩放下保留分栏对齐及主要操作", async () => {

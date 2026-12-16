@@ -1,25 +1,43 @@
 import { reduceMotion, computed, Text, View, signal, cleanup } from "nsh";
 import { Dialog, ResizablePanelGroup, ResizablePanel } from "nsh/base";
 import { Window } from "nsh/desktop";
-import { pathOf, type GitService } from "../contracts/git";
+import { pathOf, type GitError, type GitService, type OngoingOperation } from "../contracts/git";
 import { dim, fill, font, monoFont, motion, palette as c, pulse, row, border } from "../design/theme";
-import { Banner, Btn, Flyout, Skeleton } from "../ui/controls";
-import { Files } from "../features/Files";
-import { Diff } from "../features/Diff";
+import { Banner, Btn, Flyout, Icon, Skeleton } from "../ui/controls";
+import { Files, OverviewFiles } from "../features/Files";
+import { Diff, OverviewDetail } from "../features/Diff";
 import { TopBar } from "../features/Navigation";
 import { CommitPanel } from "../features/CommitPanel";
 import { History, historyState } from "../features/History";
 import { t } from "nsh/i18n";
 import { createState, type State } from "./state";
 
+const operationLabel: Record<OngoingOperation, string> = {
+  merge: "合并 (Merge)",
+  rebase: "变基 (Rebase)",
+  cherryPick: "挑选提交 (Cherry-pick)",
+  revert: "回退提交 (Revert)",
+};
+
+function footerHeadLabel(s: State): string {
+  const entry = s.currentRepo();
+  if (!entry) return "尚未打开仓库";
+  const name = s.displayName(entry);
+  if (s.capabilities.diff) return `${name} · ${s.data()?.branch ?? "…"}`;
+  const head = s.overview()?.head;
+  if (!head) return `${name} · ${s.workspaceError() ? "读取失败" : "…"}`;
+  if (head.kind === "unborn") return `${name} · ${head.branch ?? "main"} (尚无提交)`;
+  if (head.kind === "detached") return `${name} · 分离 HEAD`;
+  return `${name} · ${head.branch ?? "…"}`;
+}
+
 function Footer(props: { s: State }) {
   const s = props.s;
   function scenario(key: "empty" | "blocked" | "conflict") {
     if (s.busy()) return;
-
     const value = !s[key]();
     s.reset();
-    s.history.set(false);
+    s.setHistory(false);
     s[key].set(value);
   }
   return (
@@ -39,29 +57,29 @@ function Footer(props: { s: State }) {
           width: 6,
           height: 6,
           borderRadius: 3,
-          backgroundColor: s.busy() ? c().accent : c().dotAccent,
+          backgroundColor: s.busy() || s.refreshing() ? c().accent : c().dotAccent,
           ...motion(260, "background-color, opacity"),
-          ...(s.busy() ? pulse(900) : {}),
+          ...(s.busy() || s.refreshing() ? pulse(900) : {}),
         }}
       />
-      <Text style={{ ...font(11.5, c().ink3), fontWeight: 500 }}>
-        {s.repo() ? `${s.repo()} · ${s.data()?.branch ?? "…"}` : "尚未打开仓库"}
-      </Text>
+      <Text style={{ ...font(11.5, c().ink3), fontWeight: 500 }}>{footerHeadLabel(s)}</Text>
       <View style={{ width: 1, height: 12, backgroundColor: c().line }} />
       <Text accessibilityLiveRegion="polite" style={{ ...fill, ...font(11.5, c().ink2), numberOfLines: 1 }}>
         {s.status()}
       </Text>
-      <View style={{ ...row, gap: 4 }}>
-        {(["empty", "blocked", "conflict"] as const).map((k, i) => (
-          <Btn
-            label={["空工作区", "模拟受阻", "模拟冲突"][i]}
-            selected={s[k]()}
-            size={11}
-            style={{ height: 22, paddingHorizontal: 8, borderRadius: 5 }}
-            onPress={() => scenario(k)}
-          />
-        ))}
-      </View>
+      {s.capabilities.demoControls ? (
+        <View style={{ ...row, gap: 4 }}>
+          {(["empty", "blocked", "conflict"] as const).map((k, i) => (
+            <Btn
+              label={["空工作区", "模拟受阻", "模拟冲突"][i]}
+              selected={s[k]()}
+              size={11}
+              style={{ height: 22, paddingHorizontal: 8, borderRadius: 5 }}
+              onPress={() => scenario(k)}
+            />
+          ))}
+        </View>
+      ) : null}
       <View style={{ width: 1, height: 12, backgroundColor: c().line }} />
       <Flyout
         open={s.popup}
@@ -128,6 +146,93 @@ function Blocker(props: { s: State }) {
   );
 }
 
+function ErrorPanel(props: {
+  error: GitError;
+  onRetry: () => void;
+  retryLabel: string;
+  onRelocate?: () => void;
+  onRemove?: () => void;
+}) {
+  return (
+    <View style={{ ...fill, alignItems: "center", justifyContent: "center", padding: 32 }}>
+      <View
+        style={{
+          width: 460,
+          maxWidth: "100%",
+          padding: 22,
+          gap: 12,
+          backgroundColor: c().surface,
+          ...border(12),
+          borderColor: c().line,
+        }}
+      >
+        <Text style={{ ...font(14.5, c().ink), fontWeight: 600 }}>
+          {props.error.operation}失败
+        </Text>
+        <Text style={{ ...font(13, c().ink2), lineHeight: 20 }}>{props.error.reason}</Text>
+        {props.error.target ? (
+          <Text style={{ ...monoFont(11.5, c().ink3), numberOfLines: 2 }}>{props.error.target}</Text>
+        ) : null}
+        {props.error.nextStep ? (
+          <Text style={{ ...font(12, c().ink3), lineHeight: 18 }}>{props.error.nextStep}</Text>
+        ) : null}
+        <View style={{ ...row, gap: 8, paddingTop: 4 }}>
+          <Btn id="retryAction" main label={props.retryLabel} onPress={props.onRetry} />
+          {props.onRelocate ? (
+            <Btn
+              id="relocateCurrent"
+              framed
+              label="重新定位…"
+              style={{ backgroundColor: c().canvas }}
+              onPress={props.onRelocate}
+            />
+          ) : null}
+          {props.onRemove ? (
+            <Btn
+              id="removeCurrent"
+              framed
+              label="从列表移除"
+              color={c().delInk}
+              style={{ backgroundColor: c().canvas }}
+              onPress={props.onRemove}
+            />
+          ) : null}
+        </View>
+      </View>
+    </View>
+  );
+}
+
+function EmptyRepoPanel(props: { s: State }) {
+  const s = props.s;
+  return (
+    <View style={{ ...fill, alignItems: "center", justifyContent: "center", gap: 14, padding: 32 }}>
+      <View
+        style={{
+          width: 48,
+          height: 48,
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: c().surface,
+          ...border(24),
+          borderColor: c().line,
+        }}
+      >
+        <Icon name="folder" size={18} color={c().accent} />
+      </View>
+      <Text style={{ ...font(15.5, c().ink), fontWeight: 500 }}>尚未打开本地 Git 仓库</Text>
+      <Text style={{ ...font(12.5, c().ink3) }}>选择任意本地工作树目录或其子目录以开始查看状态</Text>
+      <Btn
+        id="emptyOpenRepo"
+        main
+        icon="plus"
+        label="打开仓库…"
+        onPress={() => void s.pickAndOpenFolder()}
+      />
+    </View>
+  );
+}
+
 function Workspace(props: { s: State }) {
   const s = props.s;
   const h = historyState(s);
@@ -135,11 +240,13 @@ function Workspace(props: { s: State }) {
   const active = computed(() =>
     s.history() ? (items().find((f) => pathOf(f) === h.path()) ?? items()[0]) : s.file(),
   );
-  const ready = computed(() => !!s.data());
-  const hasFiles = computed(() => s.files().length > 0);
+  const ready = computed(() => (s.capabilities.diff ? !!s.data() : !!s.overview()));
+  const hasFiles = computed(() =>
+    s.capabilities.diff ? s.files().length > 0 : s.overviewFiles().length > 0,
+  );
   const loadingHistory = signal(false);
-  let first = true,
-    timer: ReturnType<typeof setTimeout>;
+  let first = true;
+  let timer: ReturnType<typeof setTimeout>;
   cleanup(() => clearTimeout(timer));
   function log() {
     if (first) {
@@ -150,8 +257,9 @@ function Workspace(props: { s: State }) {
     return <View style={fill}>{loadingHistory() ? <Skeleton log /> : <History s={s} h={h} />}</View>;
   }
   const handle = () => ({ backgroundColor: c().line });
-  let lastAxis = "",
-    lastTime = 0;
+  let lastAxis = "";
+  let lastTime = 0;
+
   return (
     <View
       testID="workspace"
@@ -189,12 +297,31 @@ function Workspace(props: { s: State }) {
         >
           {s.loading() ? (
             <Skeleton />
-          ) : s.history() ? (
-            <Files s={s} items={items()} active={active()} readOnly select={(f) => h.path.set(pathOf(f))} />
+          ) : s.initError() || !s.repo() || s.workspaceError() ? (
+            <View style={{ ...fill, alignItems: "center", justifyContent: "center", padding: 24 }}>
+              <Text style={{ ...font(12.5, c().ink3), textAlign: "center" }}>
+                {s.initError()
+                  ? "设置初始化未完成"
+                  : !s.repo()
+                    ? "尚未打开仓库"
+                    : "工作树读取失败"}
+              </Text>
+            </View>
+          ) : s.capabilities.diff ? (
+            s.history() ? (
+              <Files s={s} items={items()} active={active()} readOnly select={(f) => h.path.set(pathOf(f))} />
+            ) : (
+              <Files s={s} items={items()} active={active()} select={(f) => s.selected.set(pathOf(f))} />
+            )
           ) : (
-            <Files s={s} items={items()} active={active()} select={(f) => s.selected.set(pathOf(f))} />
+            <OverviewFiles
+              s={s}
+              items={s.overviewFiles()}
+              active={s.activeOverviewFile()}
+              select={(f) => s.selected.set(f.path)}
+            />
           )}
-          {!s.history() && !s.loading() && hasFiles() ? <CommitPanel s={s} /> : null}
+          {!s.history() && !s.loading() && ready() && hasFiles() ? <CommitPanel s={s} /> : null}
         </ResizablePanel>
         <ResizablePanel minSize={340}>
           {s.loading() ? (
@@ -202,32 +329,56 @@ function Workspace(props: { s: State }) {
               <Skeleton code />
               {s.pref().split ? <Skeleton code /> : null}
             </View>
-          ) : !ready() ? (
-            <View style={{ ...fill, alignItems: "center", justifyContent: "center" }}>
-              <Btn label="重新加载" framed onPress={() => void s.load(s.repo())} />
-            </View>
-          ) : s.history() ? (
-            <ResizablePanelGroup
-              axis="vertical"
-              style={fill}
-              handleStyle={handle()}
-              handleThumbStyle={{ opacity: 0 }}
-            >
-              <ResizablePanel
-                testID="log"
-                size={s.log()}
-                minSize={140}
-                maxSize={s.maxLog()}
-                onResize={(e) => s.save({ log: e.size })}
+          ) : s.initError() ? (
+            <ErrorPanel
+              error={s.initError()!}
+              retryLabel="重试初始化"
+              onRetry={() => void s.bootstrap()}
+            />
+          ) : !s.repo() ? (
+            <EmptyRepoPanel s={s} />
+          ) : s.workspaceError() ? (
+            <ErrorPanel
+              error={s.workspaceError()!}
+              retryLabel="重新读取"
+              onRetry={() => void s.load(s.repo())}
+              onRelocate={
+                s.workspaceError()!.kind === "repositoryUnavailable"
+                  ? () => void s.pickAndRelocate(s.repo())
+                  : undefined
+              }
+              onRemove={
+                s.workspaceError()!.kind === "repositoryUnavailable"
+                  ? () => s.requestRemoveRepository(s.repo())
+                  : undefined
+              }
+            />
+          ) : s.capabilities.diff ? (
+            s.history() ? (
+              <ResizablePanelGroup
+                axis="vertical"
+                style={fill}
+                handleStyle={handle()}
+                handleThumbStyle={{ opacity: 0 }}
               >
-                {log()}
-              </ResizablePanel>
-              <ResizablePanel minSize={160}>
-                <Diff s={s} file={active()} commit={h.current()} />
-              </ResizablePanel>
-            </ResizablePanelGroup>
+                <ResizablePanel
+                  testID="log"
+                  size={s.log()}
+                  minSize={140}
+                  maxSize={s.maxLog()}
+                  onResize={(e) => s.save({ log: e.size })}
+                >
+                  {log()}
+                </ResizablePanel>
+                <ResizablePanel minSize={160}>
+                  <Diff s={s} file={active()} commit={h.current()} />
+                </ResizablePanel>
+              </ResizablePanelGroup>
+            ) : (
+              <Diff s={s} file={active()} />
+            )
           ) : (
-            <Diff s={s} file={active()} />
+            <OverviewDetail s={s} file={s.activeOverviewFile()} />
           )}
         </ResizablePanel>
       </ResizablePanelGroup>
@@ -249,6 +400,49 @@ export function Shell(props: { service: GitService }) {
     >
       <View style={{ ...fill, backgroundColor: c().canvas }}>
         <TopBar s={s} />
+        {s.gitError() ? (
+          <Banner tone="danger" style={{ ...row, gap: 10 }}>
+            <Text style={{ ...fill, ...font(12.5, c().warnInk), fontWeight: 500 }}>
+              Git 不可用 · {s.gitError()!.reason}（{s.gitError()!.nextStep}）
+            </Text>
+            <Btn
+              id="retryGit"
+              label="重新检测"
+              size={12}
+              framed
+              style={{ height: 26, backgroundColor: c().surface }}
+              onPress={() => void s.bootstrap()}
+            />
+          </Banner>
+        ) : null}
+        {s.noticeError() ? (
+          <Banner reveal tone="warn" style={{ ...row, gap: 10 }}>
+            <Text style={{ ...fill, ...font(12.5, c().warnInk), fontWeight: 500 }}>
+              {s.noticeError()!.operation}失败 · {s.noticeError()!.reason}
+            </Text>
+            <Btn
+              label="知道了"
+              size={12}
+              framed
+              style={{ height: 26, backgroundColor: c().surface }}
+              onPress={() => s.noticeError.set(undefined)}
+            />
+          </Banner>
+        ) : null}
+        {!s.capabilities.diff && s.overview()?.operation ? (
+          <Banner tone="warn" style={{ ...row, gap: 10 }}>
+            <Text style={{ ...fill, ...font(12.5, c().warnInk), fontWeight: 500 }}>
+              正在进行 {operationLabel[s.overview()!.operation!]}，当前工作树只读
+            </Text>
+          </Banner>
+        ) : null}
+        {!s.capabilities.diff && s.overview()?.head.kind === "detached" ? (
+          <Banner tone="warn" style={{ ...row, gap: 10 }}>
+            <Text style={{ ...fill, ...font(12.5, c().warnInk), fontWeight: 500 }}>
+              当前处于分离 HEAD 状态（{(s.overview()!.head.commit ?? "").slice(0, 7)}），提交功能只读
+            </Text>
+          </Banner>
+        ) : null}
         {s.blocked() ? <Blocker s={s} /> : null}
         <Workspace s={s} />
         <Footer s={s} />
@@ -266,20 +460,18 @@ export function Shell(props: { service: GitService }) {
             boxShadow: c().dialogShadow,
             padding: 22,
             gap: 20,
-            width: 372,
+            width: 388,
           }}
         >
           <Text style={{ ...font(14, c().ink), lineHeight: 22, fontWeight: 500 }}>{s.confirm()?.message}</Text>
           <View style={{ ...row, justifyContent: "flex-end", gap: 8 }}>
             <Btn label={t("cancel")} framed style={{ height: 30, paddingHorizontal: 14 }} onPress={() => s.confirm.set(undefined)} />
             <Btn
+              id="confirmAction"
               main
               label={t("confirm")}
               style={{ height: 30, paddingHorizontal: 16 }}
-              onPress={() => {
-                const v = s.confirm();
-                if (v) s.run(v.action);
-              }}
+              onPress={() => s.confirmDialogAction()}
             />
           </View>
         </Dialog>

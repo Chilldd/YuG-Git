@@ -48,11 +48,47 @@ function fakeClient(samples: ContractSamples): NativeGitClient {
       }
       return { ok: true, repositories: samples.repositories, error: null };
     },
+    async pickFolder() {
+      return { ok: true, folder: null, error: null };
+    },
     openFolder: unexpected,
     activateRepository: unexpected,
     setPinned: unexpected,
     removeRepository: unexpected,
     relocateRepository: unexpected,
+    async overview() {
+      return {
+        ok: true,
+        overview: {
+          head: {
+            kind: "branch",
+            branch: "main",
+            commit: "1".repeat(40),
+            upstream: { name: "origin/main", aheadBehind: { ahead: 1, behind: 0 } },
+          },
+          branches: [
+            {
+              name: "main",
+              commit: "1".repeat(40),
+              isCurrent: true,
+              upstream: { name: "origin/main", aheadBehind: { ahead: 1, behind: 0 } },
+            },
+          ],
+          operation: null,
+          files: [
+            {
+              path: "src/new name.ts",
+              originalPath: "src/old name.ts",
+              state: { kind: "changed", index: "renamed", worktree: "unchanged" },
+              kind: "regular",
+              eligibility: { allowed: true, blockReason: null, reasonMessage: null },
+            },
+          ],
+          isClean: false,
+        },
+        error: null,
+      };
+    },
   } as NativeGitClient;
 }
 
@@ -71,17 +107,29 @@ test("真实桥接读取 Git 版本并在无数据目录时返回结构化错误
   expect(initialized.error?.reason).toBe("当前运行环境没有可用的应用数据目录");
 });
 
-test("真实服务适配器与 Mock 共用仓库列表和结构化错误样例", async () => {
+test("真实服务适配器与 Mock 共用仓库列表、概览和结构化错误样例", async () => {
   const mock: GitService = mockService();
   expect(await mock.repositories()).toEqual(samples.repositoriesBeforeInitialize);
   expect((await mock.initialize()).ok).toBe(true);
   expect(await mock.repositories()).toEqual({ ok: true, value: samples.repositories });
+  expect(mock.capabilities.demoControls).toBe(true);
 
   const native = createNativeService(fakeClient(samples));
+  expect(native.capabilities.demoControls).toBe(false);
+  expect(native.capabilities.commit).toBe(false);
   expect(await native.repositories()).toEqual(samples.repositoriesBeforeInitialize);
   expect((await native.initialize()).ok).toBe(true);
   expect(await native.repositories()).toEqual({ ok: true, value: samples.repositories });
   expect(await native.gitVersion()).toEqual({ ok: true, value: samples.gitVersionPrefix + "2.55.0" });
+  expect(await native.pickFolder()).toEqual({ ok: true, value: null });
+  const ov = await native.overview("yug-git");
+  expect(ov.ok).toBe(true);
+  if (ov.ok) {
+    expect(ov.value.head.branch).toBe("main");
+    expect(ov.value.files[0].path).toBe("src/new name.ts");
+    expect(ov.value.files[0].originalPath).toBe("src/old name.ts");
+    expect(ov.value.files[0].eligibility.allowed).toBe(true);
+  }
 });
 
 test("桥接调用异常转换为通信错误", async () => {
@@ -89,11 +137,13 @@ test("桥接调用异常转换为通信错误", async () => {
     initialize: () => Promise.reject(new Error("桥接断开")),
     gitVersion: () => Promise.reject(new Error("桥接断开")),
     repositories: () => Promise.reject(new Error("桥接断开")),
+    pickFolder: () => Promise.reject(new Error("桥接断开")),
     openFolder: () => Promise.reject(new Error("桥接断开")),
     activateRepository: () => Promise.reject(new Error("桥接断开")),
     setPinned: () => Promise.reject(new Error("桥接断开")),
     removeRepository: () => Promise.reject(new Error("桥接断开")),
     relocateRepository: () => Promise.reject(new Error("桥接断开")),
+    overview: () => Promise.reject(new Error("桥接断开")),
   } as NativeGitClient;
   const service = createNativeService(broken);
   const result = await service.gitVersion();
@@ -105,7 +155,7 @@ test("桥接调用异常转换为通信错误", async () => {
   }
 });
 
-test("生产入口使用真实服务，空仓库列表不崩溃", async () => {
+test("生产入口使用真实服务，不显示模拟数据和演示控件", async () => {
   const app = await open("./App.tsx", {
     width: 1280,
     height: 800,
@@ -113,6 +163,9 @@ test("生产入口使用真实服务，空仓库列表不崩溃", async () => {
     reducedMotion: true,
   });
   await app.waitFor("当前运行环境没有可用的应用数据目录");
-  await app.waitFor("尚未打开仓库");
+  await app.waitFor("重试初始化");
   expect(app.texts()).not.toContain("TenderSubmissionService.cs");
+  expect(app.texts()).not.toContain("工作区干净");
+  expect(app.texts()).not.toContain("模拟受阻");
+  expect(app.texts()).not.toContain("模拟冲突");
 });

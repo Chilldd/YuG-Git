@@ -1,6 +1,7 @@
 import { computed, effect, reduceMotion, signal, Scroll, View, Text, windowSize, type ScrollRef } from "nsh";
 import { TitleBar } from "nsh/base";
 import { titleBar } from "nsh/desktop";
+import type { HeadInfo, LocalBranch, UpstreamTracking } from "../contracts/git";
 import { ActiveBar, Badge, Btn, Flyout, Icon, Search } from "../ui/controls";
 import {
   palette as c,
@@ -17,17 +18,54 @@ import {
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 
+function shortSha(sha: string | null): string {
+  return sha ? sha.slice(0, 7) : "";
+}
+
+function headSummary(head: HeadInfo | undefined, hasRepo: boolean, loading: boolean, failed: boolean): string {
+  if (!hasRepo) return "未打开";
+  if (loading) return "…";
+  if (failed || !head) return "读取失败";
+  if (head.kind === "unborn") return `${head.branch ?? "main"} · 尚无提交`;
+  if (head.kind === "detached") return `分离 HEAD · ${shortSha(head.commit)}`;
+  return head.branch ?? "…";
+}
+
+function upstreamSummary(head: HeadInfo): { label: string; tone: "neutral" | "accent" } {
+  if (head.kind === "detached") return { label: "分离 HEAD", tone: "neutral" };
+  if (!head.upstream) return { label: "无上游", tone: "neutral" };
+  if (!head.upstream.aheadBehind) return { label: `${head.upstream.name} · 数量未知`, tone: "neutral" };
+  const { ahead, behind } = head.upstream.aheadBehind;
+  return {
+    label: `${head.upstream.name} · ↑${ahead} ↓${behind}`,
+    tone: ahead > 0 || behind > 0 ? "accent" : "neutral",
+  };
+}
+
+function branchUpstreamBadge(upstream: UpstreamTracking | null): string {
+  if (!upstream) return "无上游";
+  if (!upstream.aheadBehind) return `${upstream.name} · ?`;
+  return `${upstream.name} ↑${upstream.aheadBehind.ahead} ↓${upstream.aheadBehind.behind}`;
+}
+
 function Branches(props: { s: State }) {
   const s = props.s;
-  const q = signal(""),
-    name = signal(""),
-    adding = signal(false),
-    hover = signal("");
-  const branch = () => s.data()?.branch ?? "…";
-  const list = computed(
-    () => s.data()?.branches.filter((b) => b.toLowerCase().includes(q().toLowerCase())) ?? [],
-  );
+  const q = signal("");
+  const name = signal("");
+  const adding = signal(false);
+  const hover = signal("");
+  const head = () => s.overview()?.head;
+  const branchLabel = () =>
+    s.capabilities.diff
+      ? (s.data()?.branch ?? "…")
+      : headSummary(head(), !!s.repo(), s.loading(), !!s.workspaceError());
+  const localBranches = computed<LocalBranch[]>(() => {
+    const query = q().trim().toLowerCase();
+    const items = s.overview()?.branches ?? [];
+    return items.filter((b) => b.name.toLowerCase().includes(query));
+  });
   function create() {
+    if (!s.capabilities.branchWrite) return;
     if (name().trim()) {
       s.run({ kind: "create", branch: name().trim() });
       name.set("");
@@ -43,15 +81,16 @@ function Branches(props: { s: State }) {
         <Btn
           id="branch"
           icon="branch"
-          label={branch()}
+          label={branchLabel()}
           weight={500}
           color={c().ink}
           framed
+          disabled={!s.repo()}
           style={{
             backgroundColor: c().surface,
             borderColor: c().line,
             paddingHorizontal: 10,
-            maxWidth: Math.max(92, Math.min(168, windowSize().width - s.left() - 500)),
+            maxWidth: Math.max(92, Math.min(200, windowSize().width - s.left() - 500)),
           }}
         >
           <Icon name="down" size={12} color={c().ink3} />
@@ -65,7 +104,8 @@ function Branches(props: { s: State }) {
         <Btn
           icon="plus"
           label="新建"
-          tip="新建分支"
+          tip={s.capabilities.branchWrite ? "新建分支" : "暂不支持新建分支"}
+          disabled={!s.capabilities.branchWrite}
           framed
           size={12.5}
           color={c().ink}
@@ -79,7 +119,7 @@ function Branches(props: { s: State }) {
           onPress={() => adding.set(!adding())}
         />
       </View>
-      {adding() ? (
+      {adding() && s.capabilities.branchWrite ? (
         <View style={{ ...row, gap: 8 }}>
           <View style={fill}>
             <Search focus id="newBranch" value={name} hint="输入新分支名称" submit={create} />
@@ -87,10 +127,42 @@ function Branches(props: { s: State }) {
           <Btn main label="创建" style={{ height: 34, paddingHorizontal: 12 }} onPress={create} />
         </View>
       ) : null}
+      {head()?.kind === "unborn" ? (
+        <View
+          style={{
+            ...row,
+            paddingHorizontal: 10,
+            paddingVertical: 6,
+            borderRadius: 8,
+            backgroundColor: c().selectedSoft,
+            justifyContent: "space-between",
+          }}
+        >
+          <Text style={{ ...monoFont(12, c().ink), fontWeight: 500 }}>{head()?.branch ?? "main"}</Text>
+          <Badge label="尚无提交" tone="accent" />
+        </View>
+      ) : null}
+      {head()?.kind === "detached" ? (
+        <View
+          style={{
+            ...row,
+            paddingHorizontal: 10,
+            paddingVertical: 6,
+            borderRadius: 8,
+            backgroundColor: c().warnBg,
+            justifyContent: "space-between",
+          }}
+        >
+          <Text style={{ ...font(12, c().warnInk), fontWeight: 500 }}>
+            分离 HEAD · {shortSha(head()?.commit ?? null)}
+          </Text>
+          <Badge label="只读" tone="neutral" />
+        </View>
+      ) : null}
       <Scroll style={{ maxHeight: 320 }}>
-        {list().map((b) => {
-          const isCurrent = () => b === branch();
-          const isHover = () => hover() === b;
+        {localBranches().map((b) => {
+          const isCurrent = () => b.isCurrent;
+          const isHover = () => hover() === b.name;
           return (
             <View
               style={{
@@ -105,17 +177,27 @@ function Branches(props: { s: State }) {
                 gap: 8,
                 ...motion(120),
               }}
-              onMouseEnter={() => hover.set(b)}
+              onMouseEnter={() => hover.set(b.name)}
               onMouseLeave={() => hover.set("")}
               hoverStyle={{ backgroundColor: isCurrent() ? c().selectedSoft : c().hover }}
             >
               <View
-                testID={"branch-" + b}
+                testID={"branch-" + b.name}
                 focusable
                 role="button"
-                onFocus={() => hover.set(b)}
-                onPress={() => (!isCurrent() ? s.run({ kind: "switch", branch: b }) : s.popup.set(""))}
-                style={{ ...row, ...fill, gap: 7, height: "100%", cursor: "pointer" }}
+                tooltip={s.capabilities.branchWrite || isCurrent() ? b.name : "暂不支持切换分支"}
+                onFocus={() => hover.set(b.name)}
+                onPress={() => {
+                  if (isCurrent()) s.popup.set("");
+                  else if (s.capabilities.branchWrite) s.run({ kind: "switch", branch: b.name });
+                }}
+                style={{
+                  ...row,
+                  ...fill,
+                  gap: 7,
+                  height: "100%",
+                  cursor: s.capabilities.branchWrite || isCurrent() ? "pointer" : "default",
+                }}
               >
                 <View
                   style={{
@@ -133,46 +215,54 @@ function Branches(props: { s: State }) {
                     flexShrink: 1,
                   }}
                 >
-                  {b}
+                  {b.name}
                 </Text>
               </View>
               {isCurrent() ? (
-                <Badge label="当前分支" tone="accent" />
-              ) : isHover() ? (
+                <View style={{ ...row, gap: 4 }}>
+                  {!s.capabilities.branchWrite ? (
+                    <Badge label={branchUpstreamBadge(b.upstream)} tone="neutral" mono size={10.5} />
+                  ) : null}
+                  <Badge label="当前分支" tone="accent" />
+                </View>
+              ) : s.capabilities.branchWrite && isHover() ? (
                 <View style={{ ...row, gap: 4 }}>
                   <Btn
                     label="更新并合入"
                     size={11.5}
                     main
                     style={{ height: 24, paddingHorizontal: 8, borderRadius: 6 }}
-                    onPress={() => s.run({ kind: "update", branch: b })}
+                    onPress={() => s.run({ kind: "update", branch: b.name })}
                   />
                   <Btn
                     label="合并"
                     size={11.5}
                     framed
                     style={{ height: 24, paddingHorizontal: 8, borderRadius: 6, backgroundColor: c().surface }}
-                    onPress={() => s.run({ kind: "merge", branch: b })}
+                    onPress={() => s.run({ kind: "merge", branch: b.name })}
                   />
                   <Btn
                     icon="trash"
-                    tip={"删除分支 " + b}
+                    tip={"删除分支 " + b.name}
                     color={c().delInk}
                     style={{ height: 24, width: 24, paddingHorizontal: 0, borderRadius: 6 }}
                     onPress={() => {
                       s.popup.set("");
                       s.confirm.set({
-                        message: "确定删除分支 " + b + " 吗？",
-                        action: { kind: "delete", branch: b },
+                        kind: "action",
+                        message: "确定删除分支 " + b.name + " 吗？",
+                        action: { kind: "delete", branch: b.name },
                       });
                     }}
                   />
                 </View>
+              ) : !s.capabilities.branchWrite && b.upstream ? (
+                <Badge label={branchUpstreamBadge(b.upstream)} tone="neutral" mono size={10.5} />
               ) : null}
             </View>
           );
         })}
-        {!list().length ? (
+        {!localBranches().length && head()?.kind !== "unborn" ? (
           <Text style={{ ...font(12.5, c().ink3), paddingVertical: 20, textAlign: "center" }}>
             没有匹配的分支
           </Text>
@@ -189,14 +279,16 @@ function Repositories(props: { s: State }) {
   const viewportWidth = signal(0);
   const scrollX = signal(0);
   let scroller: ScrollRef | undefined;
-  const pins = () => s.pref().pins;
+
   const visible = computed(() => {
-    if (!s.repo()) return [];
-    return pins().includes(s.repo()) ? pins() : [s.repo(), ...pins()];
+    const pinned = s.pinnedRepos();
+    const active = s.currentRepo();
+    if (!active) return pinned;
+    return pinned.some((item) => item.id === active.id) ? pinned : [active, ...pinned];
   });
   const totalWidth = computed(() =>
-    visible().reduce((max, id) => {
-      const r = rects()[id];
+    visible().reduce((max, item) => {
+      const r = rects()[item.id];
       return r ? Math.max(max, r.x + r.width) : max;
     }, 0),
   );
@@ -213,12 +305,15 @@ function Repositories(props: { s: State }) {
   });
   const matches = computed(() =>
     s.repos().filter((r) => {
-      let i = 0;
       const target = q().trim().toLowerCase();
-      for (const ch of r.id.toLowerCase()) if (ch === target[i]) i++;
+      if (!target) return true;
+      const haystack = `${s.displayName(r)} ${r.path}`.toLowerCase();
+      let i = 0;
+      for (const ch of haystack) if (ch === target[i]) i++;
       return i === target.length;
     }),
   );
+
   return (
     <View style={{ ...row, ...fill, gap: 4 }}>
       <Icon name="folder" size={13} color={c().ink3} />
@@ -264,22 +359,23 @@ function Repositories(props: { s: State }) {
           }}
         >
           <View style={{ ...row, gap: 2, height: dim.bar }}>
-            {visible().map((id) => {
-              const active = () => s.repo() === id;
+            {visible().map((item) => {
+              const active = () => s.repo() === item.id;
               return (
                 <View
                   style={{ flexShrink: 0, height: "100%", justifyContent: "center" }}
                   onLayout={(e) => {
                     const { x } = e.bounds.origin;
                     const { width } = e.bounds.size;
-                    const prev = rects()[id];
+                    const prev = rects()[item.id];
                     if (!prev || Math.abs(prev.x - x) > 0.5 || Math.abs(prev.width - width) > 0.5) {
-                      rects.set({ ...rects(), [id]: { x, width } });
+                      rects.set({ ...rects(), [item.id]: { x, width } });
                     }
                   }}
                 >
                   <Btn
-                    label={id}
+                    id={"repoTab-" + item.id}
+                    label={s.displayName(item)}
                     labelLineHeight={18}
                     weight={500}
                     size={12.5}
@@ -292,7 +388,7 @@ function Repositories(props: { s: State }) {
                       backgroundColor: "transparent",
                       boxShadow: undefined,
                     }}
-                    onPress={() => s.switchRepo(id)}
+                    onPress={() => s.switchRepo(item.id)}
                   />
                 </View>
               );
@@ -332,7 +428,7 @@ function Repositories(props: { s: State }) {
         id="repos"
         open={s.popup}
         end
-        width={388}
+        width={412}
         trigger={
           <Btn
             id="repos"
@@ -344,10 +440,32 @@ function Repositories(props: { s: State }) {
           </Btn>
         }
       >
-        <Search focus id="repoSearch" value={q} hint={t("repoSearch")} />
+        <View style={{ ...row, gap: 8 }}>
+          <View style={fill}>
+            <Search focus id="repoSearch" value={q} hint={t("repoSearch")} />
+          </View>
+          <Btn
+            id="openRepo"
+            icon="plus"
+            label="打开"
+            tip="打开本地 Git 仓库目录"
+            framed
+            size={12.5}
+            color={c().ink}
+            disabled={!!s.busy()}
+            style={{
+              height: 34,
+              borderRadius: 8,
+              paddingHorizontal: 11,
+              borderColor: c().line,
+              backgroundColor: c().surface,
+            }}
+            onPress={() => void s.pickAndOpenFolder()}
+          />
+        </View>
         <Scroll style={{ maxHeight: 380 }}>
           {[true, false].map((pin) => {
-            const group = () => matches().filter((r) => pins().includes(r.id) === pin);
+            const group = () => matches().filter((r) => r.pinned === pin);
             return (
               <View>
                 {group().length ? (
@@ -360,7 +478,7 @@ function Repositories(props: { s: State }) {
                       paddingBottom: 4,
                     }}
                   >
-                    {pin ? "常用置顶" : "其他仓库"}
+                    {pin ? "常用置顶" : "最近仓库"}
                   </Text>
                 ) : null}
                 {group().map((r) => {
@@ -374,6 +492,7 @@ function Repositories(props: { s: State }) {
                         borderRadius: 8,
                         borderCurve: "continuous",
                         marginBottom: 2,
+                        gap: 4,
                         backgroundColor: active() ? c().selectedSoft : "transparent",
                         ...motion(120),
                       }}
@@ -381,6 +500,7 @@ function Repositories(props: { s: State }) {
                     >
                       {active() ? <ActiveBar inset={11} /> : null}
                       <View
+                        testID={"repoItem-" + r.id}
                         role="button"
                         focusable
                         onPress={() => {
@@ -393,9 +513,10 @@ function Repositories(props: { s: State }) {
                           style={{
                             ...font(13, active() ? c().ink : c().ink2),
                             fontWeight: active() ? 500 : 400,
+                            numberOfLines: 1,
                           }}
                         >
-                          {r.id}
+                          {s.displayName(r)}
                         </Text>
                         <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 1 }}>{r.path}</Text>
                       </View>
@@ -403,11 +524,25 @@ function Repositories(props: { s: State }) {
                         id={(pin ? "unpin-" : "pin-") + r.id}
                         tip={pin ? "取消置顶" : "置顶"}
                         style={{ width: 26, height: 26, paddingHorizontal: 0 }}
-                        onPress={() =>
-                          s.save({ pins: pin ? pins().filter((id) => id !== r.id) : [...pins(), r.id] })
-                        }
+                        onPress={() => void s.togglePin(r.id)}
                       >
                         <Icon name="star" size={13} solid={pin} color={pin ? c().accent : c().ink3} />
+                      </Btn>
+                      <Btn
+                        id={"relocate-" + r.id}
+                        tip={"重新定位 " + s.displayName(r)}
+                        style={{ width: 26, height: 26, paddingHorizontal: 0 }}
+                        onPress={() => void s.pickAndRelocate(r.id)}
+                      >
+                        <Icon name="folder" size={13} color={c().ink3} />
+                      </Btn>
+                      <Btn
+                        id={"remove-" + r.id}
+                        tip={"从列表移除 " + s.displayName(r)}
+                        style={{ width: 26, height: 26, paddingHorizontal: 0 }}
+                        onPress={() => s.requestRemoveRepository(r.id)}
+                      >
+                        <Icon name="trash" size={13} color={c().delInk} />
                       </Btn>
                     </View>
                   );
@@ -417,7 +552,7 @@ function Repositories(props: { s: State }) {
           })}
           {!matches().length ? (
             <Text style={{ ...font(12.5, c().ink3), paddingVertical: 20, textAlign: "center" }}>
-              未匹配到仓库
+              {s.repos().length ? "未匹配到仓库" : "尚未打开任何仓库"}
             </Text>
           ) : null}
         </Scroll>
@@ -430,6 +565,15 @@ export function TopBar(props: { s: State }) {
   const s = props.s;
   const tabWidths = [74, 54];
   const tabGap = 6;
+  const changesCount = () => {
+    if (s.workspaceError() || !s.repo()) return "0";
+    return String(s.capabilities.diff ? s.files().length : s.overviewFiles().length);
+  };
+  const upstreamInfo = computed(() => {
+    const head = s.overview()?.head;
+    if (!head || s.capabilities.remoteSync) return undefined;
+    return upstreamSummary(head);
+  });
   return (
     <TitleBar
       style={{
@@ -454,9 +598,13 @@ export function TopBar(props: { s: State }) {
       >
         {[t("changes"), t("history")].map((label, i) => {
           const active = () => s.history() === (i === 1);
+          const disabled = () => i === 1 && !s.capabilities.history;
           return (
             <Btn
+              id={i === 0 ? "tabChanges" : "tabHistory"}
               label={label}
+              tip={disabled() ? "暂不支持查看历史" : undefined}
+              disabled={disabled()}
               size={13.5}
               weight={active() ? 600 : 400}
               color={active() ? c().ink : c().ink3}
@@ -467,11 +615,11 @@ export function TopBar(props: { s: State }) {
                 borderRadius: 7,
                 backgroundColor: "transparent",
               }}
-              onPress={() => s.history.set(i === 1)}
+              onPress={() => s.setHistory(i === 1)}
             >
               {i === 0 ? (
                 <Badge
-                  label={String(s.files().length)}
+                  label={changesCount()}
                   tone={active() ? "accent" : "neutral"}
                   size={10.5}
                   weight={600}
@@ -515,10 +663,25 @@ export function TopBar(props: { s: State }) {
           ...fill,
           paddingLeft: 14,
           paddingRight: Math.max(14, 144 - titleBar().right),
-          gap: 10,
+          gap: 8,
         }}
       >
         <Branches s={s} />
+        <Btn
+          id="refresh"
+          icon="refresh"
+          tip="刷新当前工作树"
+          framed
+          busy={s.refreshing()}
+          disabled={!s.repo() || !!s.busy() || s.loading() || s.refreshing()}
+          style={{
+            width: dim.control,
+            paddingHorizontal: 0,
+            backgroundColor: c().surface,
+            borderColor: c().line,
+          }}
+          onPress={() => void s.refresh()}
+        />
         <View
           style={{
             ...row,
@@ -531,12 +694,19 @@ export function TopBar(props: { s: State }) {
           }}
         >
           {(["pull", "push"] as const).map((kind) => {
-            const count = () => (kind === "pull" ? s.data()?.behind : s.data()?.ahead) ?? 0;
-            const highlight = () => kind === "pull" && count() > 0;
+            const counts = () => s.overview()?.head.upstream?.aheadBehind ?? null;
+            const count = () =>
+              s.capabilities.remoteSync
+                ? ((kind === "pull" ? s.data()?.behind : s.data()?.ahead) ?? 0)
+                : (counts() ? (kind === "pull" ? counts()!.behind : counts()!.ahead) : 0);
+            const showCount = () =>
+              s.capabilities.remoteSync ? count() > 0 : counts() !== null && count() > 0;
+            const highlight = () => kind === "pull" && showCount();
             const iconColor = () => (highlight() ? c().ink : c().ink2);
             return (
               <Btn
                 id={kind}
+                tip={s.capabilities.remoteSync ? undefined : "暂不支持拉取与推送"}
                 style={{
                   height: dim.control - 2,
                   paddingHorizontal: 10,
@@ -546,7 +716,7 @@ export function TopBar(props: { s: State }) {
                   borderLeftWidth: kind === "push" ? 1 : 0,
                   borderColor: c().line,
                 }}
-                disabled={!!s.busy()}
+                disabled={!!s.busy() || !s.capabilities.remoteSync}
                 onPress={() => s.run({ kind })}
               >
                 <View style={{ ...row, gap: 5 }}>
@@ -583,7 +753,7 @@ export function TopBar(props: { s: State }) {
                         fontSize: 12,
                         fontWeight: 600,
                         color: highlight() ? c().dotAccent : c().ink2,
-                        visibility: count() > 0 ? "visible" : "hidden",
+                        visibility: showCount() ? "visible" : "hidden",
                       }}
                     >
                       {" " + count()}
@@ -594,6 +764,16 @@ export function TopBar(props: { s: State }) {
             );
           })}
         </View>
+        {upstreamInfo() ? (
+          <Badge
+            label={upstreamInfo()!.label}
+            tone={upstreamInfo()!.tone}
+            mono
+            bordered
+            size={11}
+            style={{ maxWidth: 180, paddingHorizontal: 7, paddingVertical: 3 }}
+          />
+        ) : null}
         <View style={{ height: 16, width: 1, backgroundColor: c().line }} />
         <Repositories s={s} />
       </View>

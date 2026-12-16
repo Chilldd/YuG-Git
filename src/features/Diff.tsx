@@ -2,9 +2,27 @@ import { computed, Text, View, signal, effect } from "nsh";
 import { DiffView } from "nsh/base";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
-import { pathOf, type Change, type Commit } from "../contracts/git";
+import { pathOf, type Change, type Commit, type FileStatus, type StatusCode } from "../contracts/git";
 import { palette as c, font, monoFont, mono, dim, row, fill, border } from "../design/theme";
 import { Badge, Banner, Btn, Icon, PanelHeader, Segmented, contentOpacity } from "../ui/controls";
+
+const statusName: Record<StatusCode, string> = {
+  unchanged: "无变化",
+  modified: "修改",
+  added: "新增",
+  deleted: "删除",
+  renamed: "重命名",
+  copied: "复制",
+  typeChanged: "类型变化",
+  unmerged: "未合并冲突",
+  untracked: "未跟踪",
+};
+
+const kindName = {
+  regular: "普通文件",
+  submodule: "子模块",
+  directory: "未跟踪目录",
+} as const;
 
 export function Diff(p: { s: State; file?: Change; commit?: Commit }) {
   const s = p.s,
@@ -79,6 +97,8 @@ export function Diff(p: { s: State; file?: Change; commit?: Commit }) {
           {!p.commit ? (
             <Btn
               label={t("discard")}
+              tip={s.capabilities.discard ? undefined : "暂不支持撤销改动"}
+              disabled={!s.capabilities.discard}
               size={12}
               color={c().delInk}
               style={{ height: 26, paddingHorizontal: 9 }}
@@ -285,6 +305,114 @@ export function Diff(p: { s: State; file?: Change; commit?: Commit }) {
               }}
             >
               <Text style={font(12, c().ink3)}>最近提交 · {s.data()?.commits[0]?.subject}</Text>
+            </View>
+          ) : null}
+        </View>
+      )}
+    </View>
+  );
+}
+
+export function OverviewDetail(p: { s: State; file?: FileStatus }) {
+  const s = p.s;
+  const head = () => s.overview()?.head;
+  const headText = () => {
+    const h = head();
+    if (!h) return "";
+    if (h.kind === "unborn") return `当前分支 ${h.branch ?? "main"} · 尚无提交`;
+    if (h.kind === "detached") return `分离 HEAD · ${(h.commit ?? "").slice(0, 7)}`;
+    return `当前分支 ${h.branch ?? ""} · ${(h.commit ?? "").slice(0, 7)}`;
+  };
+  return (
+    <View style={{ ...fill, backgroundColor: c().canvas }}>
+      {p.file ? (
+        <View style={fill}>
+          <PanelHeader>
+            <Text style={{ ...fill, ...monoFont(12.5, c().ink), fontWeight: 600, numberOfLines: 1 }}>
+              {p.file.path}
+            </Text>
+            <Btn
+              label={t("copy")}
+              size={12}
+              framed
+              style={{ height: 26, paddingHorizontal: 9, backgroundColor: c().surface }}
+              onPress={() => void s.copy(p.file!.path)}
+            />
+            <Btn
+              label={t("discard")}
+              tip="暂不支持撤销改动"
+              disabled
+              size={12}
+              color={c().delInk}
+              style={{ height: 26, paddingHorizontal: 9 }}
+            />
+          </PanelHeader>
+          <View style={{ padding: 24, gap: 12, maxWidth: 640 }}>
+            <View style={{ ...row, gap: 8 }}>
+              <Badge label={kindName[p.file.kind]} tone="neutral" bordered />
+              <Badge
+                label={
+                  p.file.state.kind === "untracked"
+                    ? "未跟踪"
+                    : `暂存区：${statusName[p.file.state.index ?? "unchanged"]}`
+                }
+                tone="neutral"
+                bordered
+              />
+              {p.file.state.kind !== "untracked" ? (
+                <Badge
+                  label={`工作区：${statusName[p.file.state.worktree ?? "unchanged"]}`}
+                  tone="neutral"
+                  bordered
+                />
+              ) : null}
+              <Badge
+                label={p.file.eligibility.allowed ? "允许按文件提交" : "暂不可按文件提交"}
+                tone={p.file.eligibility.allowed ? "add" : "del"}
+              />
+            </View>
+            {p.file.originalPath ? (
+              <Text style={monoFont(12, c().ink2)}>原路径：{p.file.originalPath}</Text>
+            ) : null}
+            {p.file.eligibility.reasonMessage ? (
+              <Banner tone="warn" style={{ borderRadius: dim.radius, borderWidth: 1 }}>
+                <Text style={font(12.5, c().warnInk)}>{p.file.eligibility.reasonMessage}</Text>
+              </Banner>
+            ) : null}
+            <Text style={font(12.5, c().ink3)}>
+              暂不支持预览文件差异。
+            </Text>
+          </View>
+        </View>
+      ) : (
+        <View style={{ ...fill, alignItems: "center", justifyContent: "center", gap: 12, padding: 32 }}>
+          <View
+            style={{
+              width: 44,
+              height: 44,
+              alignItems: "center",
+              justifyContent: "center",
+              backgroundColor: c().surface,
+              ...border(22),
+              borderColor: c().line,
+            }}
+          >
+            <Icon name="check" size={16} color={c().accent} />
+          </View>
+          <Text style={{ ...font(15.5, c().ink), fontWeight: 500 }}>{t("empty")}</Text>
+          {headText() ? (
+            <View
+              style={{
+                paddingHorizontal: 12,
+                paddingVertical: 5,
+                borderRadius: 7,
+                borderCurve: "continuous",
+                backgroundColor: c().surface,
+                borderWidth: 1,
+                borderColor: c().lineSoft,
+              }}
+            >
+              <Text style={font(12, c().ink3)}>{headText()}</Text>
             </View>
           ) : null}
         </View>

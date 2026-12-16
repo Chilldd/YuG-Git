@@ -1,5 +1,11 @@
-import type { GitClient, GitError as NativeGitError } from "yug-git-native";
-import type { GitService } from "../../contracts/git";
+import type {
+  GitClient,
+  GitError as NativeGitError,
+  UpstreamTrackingDto,
+  WorkspaceOverviewDto,
+} from "yug-git-native";
+import type { GitCapabilities, GitService } from "../../contracts/git";
+import type { UpstreamTracking, WorkspaceOverview } from "../../contracts/overview";
 import type { RepositoryEntry, WorktreeInfo } from "../../contracts/repository";
 import {
   failed,
@@ -14,12 +20,24 @@ export type NativeGitClient = Pick<
   | "initialize"
   | "gitVersion"
   | "repositories"
+  | "pickFolder"
   | "openFolder"
   | "activateRepository"
   | "setPinned"
   | "removeRepository"
   | "relocateRepository"
+  | "overview"
 >;
+
+const nativeCapabilities: GitCapabilities = {
+  demoControls: false,
+  branchWrite: false,
+  remoteSync: false,
+  discard: false,
+  commit: false,
+  history: false,
+  diff: false,
+};
 
 function communicationError(operation: string, target: string, reason: string): GitError {
   return {
@@ -38,8 +56,8 @@ function unsupported(operation: string, target: string): GitError {
     kind: "unsupported",
     operation,
     target,
-    reason: "本机 Git 工作区读取尚未接入",
-    nextStep: "当前可使用仓库列表；工作区读取功能可用后再打开该仓库",
+    reason: "暂不支持该操作",
+    nextStep: "请使用其他 Git 工具完成该操作",
     diagnostics: null,
     affectedPaths: [],
   };
@@ -59,6 +77,50 @@ function mapError(
     nextStep: error.nextStep,
     diagnostics: error.diagnostics ?? null,
     affectedPaths: [...error.affectedPaths],
+  };
+}
+
+function mapUpstream(upstream: UpstreamTrackingDto | null | undefined): UpstreamTracking | null {
+  if (!upstream) return null;
+  return {
+    name: upstream.name,
+    aheadBehind: upstream.aheadBehind
+      ? { ahead: upstream.aheadBehind.ahead, behind: upstream.aheadBehind.behind }
+      : null,
+  };
+}
+
+function mapOverview(dto: WorkspaceOverviewDto): WorkspaceOverview {
+  return {
+    head: {
+      kind: dto.head.kind,
+      branch: dto.head.branch ?? null,
+      commit: dto.head.commit ?? null,
+      upstream: mapUpstream(dto.head.upstream),
+    },
+    branches: dto.branches.map((branch) => ({
+      name: branch.name,
+      commit: branch.commit,
+      isCurrent: branch.isCurrent,
+      upstream: mapUpstream(branch.upstream),
+    })),
+    operation: dto.operation ?? null,
+    files: dto.files.map((file) => ({
+      path: file.path,
+      originalPath: file.originalPath ?? null,
+      state: {
+        kind: file.state.kind,
+        index: file.state.index ?? null,
+        worktree: file.state.worktree ?? null,
+      },
+      kind: file.kind,
+      eligibility: {
+        allowed: file.eligibility.allowed,
+        blockReason: file.eligibility.blockReason ?? null,
+        reasonMessage: file.eligibility.reasonMessage ?? null,
+      },
+    })),
+    isClean: dto.isClean,
   };
 }
 
@@ -101,6 +163,7 @@ async function call<TResult extends { ok: boolean; error?: NativeGitError | null
 
 export function createNativeService(client: NativeGitClient): GitService {
   return {
+    capabilities: nativeCapabilities,
     initialize() {
       return callVoid("初始化本机设置", "应用数据目录", () => client.initialize());
     },
@@ -120,6 +183,14 @@ export function createNativeService(client: NativeGitClient): GitService {
         (result) => result.repositories.map((repo) => ({ ...repo })),
       );
     },
+    pickFolder() {
+      return call(
+        "选择仓库目录",
+        "系统目录选择框",
+        () => client.pickFolder(),
+        (result) => result.folder ?? null,
+      );
+    },
     openFolder(folder) {
       return callWorktree("打开工作树", folder, () => client.openFolder(folder));
     },
@@ -134,6 +205,14 @@ export function createNativeService(client: NativeGitClient): GitService {
     },
     relocateRepository(id, folder) {
       return callWorktree("重新定位仓库", id, () => client.relocateRepository(id, folder));
+    },
+    overview(id) {
+      return call(
+        "刷新工作树概览",
+        id,
+        () => client.overview(id),
+        (result) => (result.overview ? mapOverview(result.overview) : undefined),
+      );
     },
     async read(id) {
       return failed(unsupported("读取工作区", id));

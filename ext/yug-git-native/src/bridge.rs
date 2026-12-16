@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use yug_git_core::{GitCli, RepositoryId, WorkspaceService, Worktree};
 
-use crate::model::{GitError, GitErrorKind, RepositoryDto, WorktreeDto};
+use crate::model::{GitError, GitErrorKind, RepositoryDto, WorkspaceOverviewDto, WorktreeDto};
 
 pub(crate) const SETTINGS_FILE_NAME: &str = "local-git.json";
 
@@ -192,6 +192,44 @@ impl BridgeState {
         let worktree_dto = WorktreeDto::from_worktree(&worktree, "重新定位仓库")?;
         self.store_worktree(worktree);
         Ok(worktree_dto)
+    }
+
+    /// 读取已激活工作树的当前概览；每次调用都会重新执行只读 Git 读取。
+    pub(crate) fn overview(&self, id: &str) -> Result<WorkspaceOverviewDto, GitError> {
+        const OPERATION: &str = "刷新工作树概览";
+        let guard = self.read_core();
+        let Some(service) = guard.as_ref() else {
+            return Err(GitError::not_initialized(OPERATION, id));
+        };
+        let worktree = {
+            let catalog = self.catalog();
+            let Some(repository_id) = catalog.ids.get(id) else {
+                return Err(GitError::repository_not_registered(OPERATION, id));
+            };
+            let Some(worktree) = catalog.opened.get(id) else {
+                return Err(GitError::new(
+                    GitErrorKind::RepositoryUnavailable,
+                    OPERATION,
+                    id,
+                    "该工作树尚未在本次会话中打开",
+                    "先切换到该仓库，再刷新工作树状态",
+                ));
+            };
+            if worktree.id() != repository_id {
+                return Err(GitError::new(
+                    GitErrorKind::RepositoryUnavailable,
+                    OPERATION,
+                    id,
+                    "工作树登记信息不一致",
+                    "重新打开该仓库后再刷新",
+                ));
+            }
+            worktree.clone()
+        };
+        let overview = service
+            .overview(&worktree)
+            .map_err(|error| GitError::from_core(&error))?;
+        Ok(WorkspaceOverviewDto::from_overview(&overview))
     }
 }
 

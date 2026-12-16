@@ -1,0 +1,396 @@
+import { setLocale } from "nsh/i18n";
+import { mount, Storage } from "nsh";
+import type {
+  GitError,
+  RepositoryDto,
+  WorkspaceOverviewDto,
+} from "yug-git-native";
+import { Shell } from "./src/app/Shell";
+import { installTheme } from "./src/design/theme";
+import { createNativeService, type NativeGitClient } from "./src/services/native/service";
+
+setLocale("zh-CN");
+installTheme();
+
+function makeError(
+  kind: GitError["kind"],
+  operation: string,
+  target: string,
+  reason: string,
+  nextStep: string,
+): GitError {
+  return { kind, operation, target, reason, nextStep, diagnostics: null, affectedPaths: [] };
+}
+
+function delay(ms: number) {
+  return new Promise<void>((resolve) => setTimeout(resolve, ms));
+}
+
+function createScenarioClient(): NativeGitClient {
+  let scenario = "";
+  let scenarioPromise: Promise<void> | undefined;
+  let gitAttempts = 0;
+  let initAttempts = 0;
+  let refreshCount = 0;
+  let pickQueue: (string | null)[] = [];
+  let repos: RepositoryDto[] = [];
+  const overviews = new Map<string, WorkspaceOverviewDto>();
+  const invalidIds = new Set<string>();
+  const delays = new Map<string, number>();
+
+  function ensureScenario() {
+    if (scenarioPromise) return scenarioPromise;
+    scenarioPromise = (async () => {
+      scenario = (await Storage.getItem("__workspace_scenario")) ?? "firstLaunch";
+      if (scenario === "firstLaunch") {
+        pickQueue = ["D:/Repos/demo/src/nested", "D:/Repos/demo/sub/again"];
+        overviews.set("repo-demo", {
+          head: { kind: "unborn", branch: "main", commit: null, upstream: null },
+          branches: [],
+          operation: null,
+          files: [],
+          isClean: true,
+        });
+      } else if (scenario === "gitUnavailable" || scenario === "settingsFailed") {
+        repos = [{ id: "repo-1", path: "D:/Repos/alpha", pinned: false }];
+        overviews.set("repo-1", {
+          head: {
+            kind: "branch",
+            branch: "main",
+            commit: "a".repeat(40),
+            upstream: { name: "origin/main", aheadBehind: { ahead: 0, behind: 0 } },
+          },
+          branches: [
+            {
+              name: "main",
+              commit: "a".repeat(40),
+              isCurrent: true,
+              upstream: { name: "origin/main", aheadBehind: { ahead: 0, behind: 0 } },
+            },
+          ],
+          operation: null,
+          files: [],
+          isClean: true,
+        });
+      } else if (scenario === "detachedAndUpstream") {
+        repos = [
+          { id: "wt-detached", path: "D:/Repos/detached", pinned: true },
+          { id: "wt-unknown", path: "D:/Repos/unknown-ab", pinned: true },
+          { id: "wt-zero", path: "D:/Repos/zero-ab", pinned: true },
+          { id: "wt-tracked", path: "D:/Repos/tracked-ab", pinned: false },
+        ];
+        overviews.set("wt-detached", {
+          head: { kind: "detached", branch: null, commit: "a1b2c3d" + "0".repeat(33), upstream: null },
+          branches: [{ name: "main", commit: "a1b2c3d" + "0".repeat(33), isCurrent: false, upstream: null }],
+          operation: null,
+          files: [
+            {
+              path: "README.md",
+              originalPath: null,
+              state: { kind: "changed", index: "unchanged", worktree: "modified" },
+              kind: "regular",
+              eligibility: {
+                allowed: false,
+                blockReason: "detachedHead",
+                reasonMessage: "当前处于分离 HEAD 状态，暂不允许提交",
+              },
+            },
+          ],
+          isClean: false,
+        });
+        overviews.set("wt-unknown", {
+          head: {
+            kind: "branch",
+            branch: "dev",
+            commit: "b".repeat(40),
+            upstream: { name: "origin/dev", aheadBehind: null },
+          },
+          branches: [
+            {
+              name: "dev",
+              commit: "b".repeat(40),
+              isCurrent: true,
+              upstream: { name: "origin/dev", aheadBehind: null },
+            },
+          ],
+          operation: null,
+          files: [],
+          isClean: true,
+        });
+        overviews.set("wt-zero", {
+          head: {
+            kind: "branch",
+            branch: "main",
+            commit: "c".repeat(40),
+            upstream: { name: "origin/main", aheadBehind: { ahead: 0, behind: 0 } },
+          },
+          branches: [
+            {
+              name: "main",
+              commit: "c".repeat(40),
+              isCurrent: true,
+              upstream: { name: "origin/main", aheadBehind: { ahead: 0, behind: 0 } },
+            },
+          ],
+          operation: null,
+          files: [],
+          isClean: true,
+        });
+        overviews.set("wt-tracked", {
+          head: {
+            kind: "branch",
+            branch: "release",
+            commit: "d".repeat(40),
+            upstream: { name: "origin/release", aheadBehind: { ahead: 2, behind: 1 } },
+          },
+          branches: [
+            {
+              name: "release",
+              commit: "d".repeat(40),
+              isCurrent: true,
+              upstream: { name: "origin/release", aheadBehind: { ahead: 2, behind: 1 } },
+            },
+          ],
+          operation: null,
+          files: [],
+          isClean: true,
+        });
+      } else if (scenario === "invalidAndRelocate") {
+        repos = [
+          { id: "wt-broken", path: "D:/Repos/missing-dir", pinned: true },
+          { id: "wt-keep", path: "D:/Repos/keep-repo", pinned: false },
+        ];
+        invalidIds.add("wt-broken");
+        pickQueue = ["D:/Repos/relocated-dir"];
+        overviews.set("wt-keep", {
+          head: { kind: "branch", branch: "keep-branch", commit: "e".repeat(40), upstream: null },
+          branches: [{ name: "keep-branch", commit: "e".repeat(40), isCurrent: true, upstream: null }],
+          operation: null,
+          files: [],
+          isClean: true,
+        });
+      } else if (scenario === "rapidSwitchAndRelocateRace") {
+        repos = [
+          { id: "wt-a", path: "D:/Repos/worktree-a", pinned: true },
+          { id: "wt-b", path: "D:/Repos/worktree-b", pinned: true },
+        ];
+        delays.set("wt-a", 160);
+        delays.set("wt-b", 15);
+        pickQueue = ["D:/Repos/worktree-a-relocated"];
+        overviews.set("wt-a", {
+          head: { kind: "branch", branch: "stale-branch-a", commit: "1".repeat(40), upstream: null },
+          branches: [{ name: "stale-branch-a", commit: "1".repeat(40), isCurrent: true, upstream: null }],
+          operation: null,
+          files: [
+            {
+              path: "only-in-a.txt",
+              originalPath: null,
+              state: { kind: "untracked", index: null, worktree: null },
+              kind: "regular",
+              eligibility: { allowed: true, blockReason: null, reasonMessage: null },
+            },
+          ],
+          isClean: false,
+        });
+        overviews.set("wt-b", {
+          head: { kind: "branch", branch: "branch-b", commit: "2".repeat(40), upstream: null },
+          branches: [{ name: "branch-b", commit: "2".repeat(40), isCurrent: true, upstream: null }],
+          operation: null,
+          files: [
+            {
+              path: "only-in-b.txt",
+              originalPath: null,
+              state: { kind: "untracked", index: null, worktree: null },
+              kind: "regular",
+              eligibility: { allowed: true, blockReason: null, reasonMessage: null },
+            },
+          ],
+          isClean: false,
+        });
+      }
+    })();
+    return scenarioPromise;
+  }
+
+  return {
+    async initialize() {
+      await ensureScenario();
+      initAttempts++;
+      if (scenario === "settingsFailed" && initAttempts === 1) {
+        return {
+          ok: false,
+          error: makeError(
+            "settingsReadFailed",
+            "初始化本机设置",
+            "local-git.json",
+            "设置文件 JSON 损坏",
+            "修复设置文件后重试初始化",
+          ),
+        };
+      }
+      return { ok: true, error: null };
+    },
+    async gitVersion() {
+      await ensureScenario();
+      gitAttempts++;
+      if (scenario === "gitUnavailable" && gitAttempts === 1) {
+        return {
+          ok: false,
+          version: null,
+          error: makeError(
+            "gitUnavailable",
+            "读取 Git 版本",
+            "git",
+            "未找到本机 Git 可执行文件",
+            "安装 Git 并加入 PATH 后重新检测",
+          ),
+        };
+      }
+      return { ok: true, version: "git version 2.55.0.windows.3", error: null };
+    },
+    async repositories() {
+      await ensureScenario();
+      const sorted = [...repos.filter((r) => r.pinned), ...repos.filter((r) => !r.pinned)];
+      return { ok: true, repositories: sorted.map((r) => ({ ...r })), error: null };
+    },
+    async pickFolder() {
+      await ensureScenario();
+      const next = pickQueue.shift() ?? null;
+      return { ok: true, folder: next, error: null };
+    },
+    async openFolder(folder: string) {
+      await ensureScenario();
+      if (scenario === "rapidSwitchAndRelocateRace") await delay(250);
+      const root = folder.startsWith("D:/Repos/demo") ? "D:/Repos/demo" : folder;
+      const existing = repos.find((r) => r.path === root);
+      if (existing) return { ok: true, worktree: { id: existing.id, root: existing.path }, error: null };
+      const id = root === "D:/Repos/demo" ? "repo-demo" : "repo-" + (repos.length + 1);
+      repos = [{ id, path: root, pinned: false }, ...repos];
+      return { ok: true, worktree: { id, root }, error: null };
+    },
+    async activateRepository(id: string) {
+      await ensureScenario();
+      const entry = repos.find((r) => r.id === id);
+      if (!entry) {
+        return {
+          ok: false,
+          worktree: null,
+          error: makeError("repositoryNotRegistered", "切换仓库", id, "仓库不存在", "刷新列表"),
+        };
+      }
+      if (invalidIds.has(id)) {
+        return {
+          ok: false,
+          worktree: null,
+          error: makeError(
+            "repositoryUnavailable",
+            "切换仓库",
+            entry.path,
+            "目录不存在或不再是 Git 工作树",
+            "请重新定位目录或从列表移除",
+          ),
+        };
+      }
+      return { ok: true, worktree: { id: entry.id, root: entry.path }, error: null };
+    },
+    async setPinned(id: string, pinned: boolean) {
+      await ensureScenario();
+      const entry = repos.find((r) => r.id === id);
+      if (!entry) {
+        return {
+          ok: false,
+          error: makeError("repositoryNotRegistered", "更新仓库置顶", id, "仓库不存在", "刷新列表"),
+        };
+      }
+      entry.pinned = pinned;
+      return { ok: true, error: null };
+    },
+    async removeRepository(id: string) {
+      await ensureScenario();
+      repos = repos.filter((r) => r.id !== id);
+      invalidIds.delete(id);
+      return { ok: true, error: null };
+    },
+    async relocateRepository(id: string, folder: string) {
+      await ensureScenario();
+      const entry = repos.find((r) => r.id === id);
+      if (!entry) {
+        return {
+          ok: false,
+          worktree: null,
+          error: makeError("repositoryNotRegistered", "重新定位仓库", id, "仓库不存在", "刷新列表"),
+        };
+      }
+      entry.path = folder;
+      invalidIds.delete(id);
+      delays.set(id, 10);
+      overviews.set(id, {
+        head: { kind: "branch", branch: "relocated-main", commit: "f".repeat(40), upstream: null },
+        branches: [{ name: "relocated-main", commit: "f".repeat(40), isCurrent: true, upstream: null }],
+        operation: null,
+        files: [
+          {
+            path: "relocated.txt",
+            originalPath: null,
+            state: { kind: "changed", index: "unchanged", worktree: "modified" },
+            kind: "regular",
+            eligibility: { allowed: true, blockReason: null, reasonMessage: null },
+          },
+        ],
+        isClean: false,
+      });
+      return { ok: true, worktree: { id: entry.id, root: entry.path }, error: null };
+    },
+    async overview(id: string) {
+      await ensureScenario();
+      const waitMs = delays.get(id) ?? 0;
+      const snapshot = overviews.get(id);
+      if (waitMs > 0) await delay(waitMs);
+      if (scenario === "firstLaunch" && id === "repo-demo") {
+        refreshCount++;
+        if (refreshCount >= 2) {
+          return {
+            ok: true,
+            overview: {
+              head: { kind: "branch", branch: "main", commit: "9".repeat(40), upstream: null },
+              branches: [{ name: "main", commit: "9".repeat(40), isCurrent: true, upstream: null }],
+              operation: null,
+              files: [
+                {
+                  path: "src/new name.ts",
+                  originalPath: "src/old name.ts",
+                  state: { kind: "changed", index: "renamed", worktree: "unchanged" },
+                  kind: "regular",
+                  eligibility: { allowed: true, blockReason: null, reasonMessage: null },
+                },
+                {
+                  path: "two-layer.txt",
+                  originalPath: null,
+                  state: { kind: "changed", index: "modified", worktree: "modified" },
+                  kind: "regular",
+                  eligibility: {
+                    allowed: false,
+                    blockReason: "twoLayerChanges",
+                    reasonMessage: "暂存区和工作区都有变化，请先在外部整理暂存内容",
+                  },
+                },
+              ],
+              isClean: false,
+            },
+            error: null,
+          };
+        }
+      }
+      if (!snapshot) {
+        return {
+          ok: false,
+          overview: null,
+          error: makeError("repositoryUnavailable", "刷新工作树概览", id, "目录不可用", "重新定位目录"),
+        };
+      }
+      return { ok: true, overview: snapshot, error: null };
+    },
+  };
+}
+
+mount(() => <Shell service={createNativeService(createScenarioClient())} />);

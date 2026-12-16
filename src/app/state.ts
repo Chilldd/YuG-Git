@@ -1,62 +1,141 @@
 import { signal, computed, cleanup, effect, Storage, setColorScheme, windowSize, Clipboard } from "nsh";
 import {
   pathOf,
+  repoName,
   type GitService,
   type Action,
   type Workspace,
+  type WorkspaceOverview,
   type Mode,
   type RepositoryEntry,
+  type GitError,
 } from "../contracts/git";
 import { errorMessage } from "../contracts/result";
 import { dim } from "../design/theme";
+
 type Appearance = "system" | "dark" | "light";
+
+export interface UiPreferences {
+  theme: Appearance;
+  left: number;
+  log: number;
+  wrap: boolean;
+  split: boolean;
+  tree: boolean;
+  historyTree: boolean;
+}
+
+export type ConfirmDialog =
+  | { kind: "action"; message: string; action: Action }
+  | { kind: "removeRepo"; id: string; message: string };
+
+function pickUiPreferences(raw: unknown): Partial<UiPreferences> {
+  if (!raw || typeof raw !== "object") return {};
+  const record = raw as Record<string, unknown>;
+  const next: Partial<UiPreferences> = {};
+  if (record.theme === "system" || record.theme === "dark" || record.theme === "light") {
+    next.theme = record.theme;
+  }
+  if (typeof record.left === "number" && Number.isFinite(record.left)) next.left = record.left;
+  if (typeof record.log === "number" && Number.isFinite(record.log)) next.log = record.log;
+  if (typeof record.wrap === "boolean") next.wrap = record.wrap;
+  if (typeof record.split === "boolean") next.split = record.split;
+  if (typeof record.tree === "boolean") next.tree = record.tree;
+  if (typeof record.historyTree === "boolean") next.historyTree = record.historyTree;
+  return next;
+}
+
+function parentTail(path: string): string {
+  const parts = path.replaceAll("\\", "/").replace(/\/+$/, "").split("/").filter(Boolean);
+  return parts.length >= 2 ? parts.slice(-2).join("/") : parts[0] || path;
+}
+
 export function createState(service: GitService) {
+  const capabilities = service.capabilities;
   const repos = signal<RepositoryEntry[]>([]);
-  const repo = signal(""),
-    data = signal<Workspace>(),
-    history = signal(false);
-  const status = signal("就绪"),
-    busy = signal(""),
-    loading = signal(true);
-  const empty = signal(false),
-    blocked = signal(false),
-    conflict = signal(false),
-    raw = signal(false);
-  const popup = signal(""),
-    confirm = signal<{ message: string; action: Action }>();
+  const repo = signal("");
+  const overview = signal<WorkspaceOverview | undefined>(undefined);
+  const data = signal<Workspace | undefined>(undefined);
+  const history = signal(false);
+  const gitVersion = signal("");
+  const gitError = signal<GitError | undefined>(undefined);
+  const initError = signal<GitError | undefined>(undefined);
+  const workspaceError = signal<GitError | undefined>(undefined);
+  const noticeError = signal<GitError | undefined>(undefined);
+  const status = signal("就绪");
+  const busy = signal("");
+  const loading = signal(true);
+  const refreshing = signal(false);
+  const empty = signal(false);
+  const blocked = signal(false);
+  const conflict = signal(false);
+  const raw = signal(false);
+  const popup = signal("");
+  const confirm = signal<ConfirmDialog | undefined>(undefined);
+  const commitMode = signal<Mode>("commit");
+
   const selections = new Map<string, string[]>();
-  const chosen = signal<string[]>([]),
-    selected = signal(""),
-    draft = signal(""),
-    drafts = new Map<string, string>();
+  const chosen = signal<string[]>([]);
+  const selected = signal("");
+  const draft = signal("");
+  const drafts = new Map<string, string>();
+
   const files = computed(() => (empty() ? [] : (data()?.files ?? [])));
   const file = computed(() => files().find((f) => pathOf(f) === selected()) ?? files()[0]);
-  const pref = signal({
-    theme: "system" as Appearance,
+  const overviewFiles = computed(() => overview()?.files ?? []);
+  const activeOverviewFile = computed(
+    () => overviewFiles().find((f) => f.path === selected()) ?? overviewFiles()[0],
+  );
+  const currentRepo = computed(() => repos().find((entry) => entry.id === repo()));
+  const pinnedRepos = computed(() => repos().filter((entry) => entry.pinned));
+
+  function displayName(entry: RepositoryEntry): string {
+    const base = repoName(entry.path);
+    const duplicated = repos().filter((item) => repoName(item.path) === base).length > 1;
+    return duplicated ? parentTail(entry.path) : base;
+  }
+
+  const pref = signal<UiPreferences>({
+    theme: "system",
     left: dim.left,
     log: dim.log,
     wrap: false,
     split: true,
     tree: false,
     historyTree: true,
-    mode: "commit" as Mode,
-    pins: [] as string[],
   });
-  const dragged = signal<number>(),
-    measured = signal<number>();
+  const dragged = signal<number>();
+  const measured = signal<number>();
   const maxLeft = computed(() => Math.max(230, Math.min(520, windowSize().width * 0.45)));
   const left = computed(() => Math.round(Math.max(230, Math.min(dragged() ?? pref().left, maxLeft()))));
   const maxLog = computed(() => Math.max(140, (windowSize().height - 100) * 0.62));
   const log = computed(() => Math.round(Math.max(140, Math.min(pref().log, maxLog()))));
-  function save(change: Partial<ReturnType<typeof pref>>) {
+
+  function save(change: Partial<UiPreferences>) {
     pref.set({ ...pref(), ...change });
     Storage.setItem("preferences", JSON.stringify(pref())).catch(() => status.set("偏好保存失败"));
   }
+
   const theme = computed(() => pref().theme);
   effect(() => setColorScheme(theme()));
-  let version = 0,
-    disposed = false;
+
+  let version = 0;
+  let navigation = 0;
+  let listRequest = 0;
+  let disposed = false;
+  const bindingEpochs = new Map<string, number>();
   const timers = new Set<ReturnType<typeof setTimeout>>();
+
+  function epochOf(id: string): number {
+    return bindingEpochs.get(id) ?? 0;
+  }
+
+  function bumpEpoch(id: string): number {
+    const next = epochOf(id) + 1;
+    bindingEpochs.set(id, next);
+    return next;
+  }
+
   function later(fn: () => void, ms: number) {
     const t = setTimeout(() => {
       timers.delete(t);
@@ -64,28 +143,23 @@ export function createState(service: GitService) {
     }, ms);
     timers.add(t);
   }
+
   cleanup(() => {
     disposed = true;
     version++;
     for (const timer of timers) clearTimeout(timer);
   });
-  let storedPins = false;
+
+  // 仅恢复界面偏好，忽略旧版 preferences 中的置顶与提交模式字段。
   Storage.getItem("preferences")
     .then((value) => {
       if (value && !disposed) {
-        const saved = JSON.parse(value);
-        if (Array.isArray(saved.pins)) storedPins = true;
-        pref.set({ ...pref(), ...saved });
+        const parsed = JSON.parse(value);
+        pref.set({ ...pref(), ...pickUiPreferences(parsed) });
       }
     })
     .catch(() => status.set("偏好读取失败"));
-  function applyRepositoryDefaults(list: RepositoryEntry[]) {
-    if (storedPins) return;
-    pref.update((value) => ({
-      ...value,
-      pins: list.filter((entry) => entry.pinned).map((entry) => entry.id),
-    }));
-  }
+
   function reset() {
     empty.set(false);
     conflict.set(false);
@@ -94,81 +168,361 @@ export function createState(service: GitService) {
     confirm.set(undefined);
     popup.set("");
   }
-  async function load(id: string) {
+
+  function setHistory(next: boolean) {
+    if (next && !capabilities.history) return;
+    history.set(next);
+  }
+
+  function setCommitMode(mode: Mode) {
+    if (!capabilities.commit) return;
+    commitMode.set(mode);
+  }
+
+  async function refreshRepositories(): Promise<RepositoryEntry[] | undefined> {
+    const ticket = ++listRequest;
+    const listed = await service.repositories();
+    if (disposed || ticket !== listRequest) return undefined;
+    if (!listed.ok) {
+      noticeError.set(listed.error);
+      status.set(errorMessage(listed.error));
+      return undefined;
+    }
+    repos.set(listed.value);
+    return listed.value;
+  }
+
+  async function fetchWorkspaceState(id: string, ticket: number, epoch: number, isRefresh: boolean) {
+    if (capabilities.diff) {
+      const [ovResult, wsResult] = await Promise.all([service.overview(id), service.read(id)]);
+      if (disposed || ticket !== version || epoch !== epochOf(id)) return;
+      if (!wsResult.ok) {
+        data.set(undefined);
+        overview.set(undefined);
+        workspaceError.set(wsResult.error);
+        status.set(errorMessage(wsResult.error));
+        loading.set(false);
+        refreshing.set(false);
+        return;
+      }
+      data.set(wsResult.value);
+      overview.set(ovResult.ok ? ovResult.value : undefined);
+      workspaceError.set(undefined);
+      const previous = selections.get(id);
+      chosen.set(
+        wsResult.value.files
+          .filter((f) => (previous ? previous.includes(pathOf(f)) : f.checked))
+          .map(pathOf),
+      );
+      status.set(isRefresh ? "已刷新" : "就绪");
+      loading.set(false);
+      refreshing.set(false);
+      return;
+    }
+
+    const ovResult = await service.overview(id);
+    if (disposed || ticket !== version || epoch !== epochOf(id)) return;
+    if (!ovResult.ok) {
+      overview.set(undefined);
+      workspaceError.set(ovResult.error);
+      status.set(errorMessage(ovResult.error));
+      loading.set(false);
+      refreshing.set(false);
+      return;
+    }
+    overview.set(ovResult.value);
+    workspaceError.set(undefined);
+    chosen.update((list) =>
+      list.filter((p) => ovResult.value.files.some((f) => f.path === p && f.eligibility.allowed)),
+    );
+    status.set(isRefresh ? "已刷新" : "就绪");
+    loading.set(false);
+    refreshing.set(false);
+  }
+
+  async function load(id: string, options?: { skipActivate?: boolean }) {
     if (!id) return;
+    navigation++;
     const ticket = ++version;
-    if (data()) selections.set(repo(), chosen());
-    drafts.set(repo(), draft());
+    const epoch = epochOf(id);
+    if (repo() && (data() || overview())) {
+      selections.set(repo(), chosen());
+      drafts.set(repo(), draft());
+    }
     draft.set(drafts.get(id) ?? "");
+    chosen.set(selections.get(id) ?? []);
     repo.set(id);
     loading.set(true);
+    refreshing.set(false);
     reset();
     selected.set("");
     data.set(undefined);
-    try {
-      const result = await service.read(id);
-      if (ticket !== version) return;
-      if (!result.ok) {
-        status.set(errorMessage(result.error));
+    overview.set(undefined);
+    workspaceError.set(undefined);
+    noticeError.set(undefined);
+
+    if (!options?.skipActivate) {
+      const activated = await service.activateRepository(id);
+      if (disposed || ticket !== version || epoch !== epochOf(id)) return;
+      if (!activated.ok) {
+        workspaceError.set(activated.error);
+        status.set(errorMessage(activated.error));
         loading.set(false);
         return;
       }
-      const next = result.value;
-      data.set(next);
-      const previous = selections.get(id);
-      chosen.set(
-        next.files.filter((f) => (previous ? previous.includes(pathOf(f)) : f.checked)).map(pathOf),
-      );
-      status.set("就绪");
-      loading.set(false);
-    } catch (e) {
-      if (ticket === version) {
-        status.set(String(e));
-        loading.set(false);
+      void refreshRepositories();
+    }
+    await fetchWorkspaceState(id, ticket, epoch, false);
+  }
+
+  async function refresh() {
+    const id = repo();
+    if (!id || busy() || loading()) return;
+    const ticket = ++version;
+    const epoch = epochOf(id);
+    refreshing.set(true);
+    noticeError.set(undefined);
+    if (!overview() && !data()) {
+      const activated = await service.activateRepository(id);
+      if (disposed || ticket !== version || epoch !== epochOf(id)) return;
+      if (!activated.ok) {
+        workspaceError.set(activated.error);
+        status.set(errorMessage(activated.error));
+        refreshing.set(false);
+        return;
       }
     }
+    await fetchWorkspaceState(id, ticket, epoch, true);
   }
+
   async function bootstrap() {
-    const initialized = await service.initialize();
-    if (disposed) return;
+    const ticket = ++navigation;
+    loading.set(true);
+    initError.set(undefined);
+    gitError.set(undefined);
+    workspaceError.set(undefined);
+    noticeError.set(undefined);
+
+    const [versionResult, initialized] = await Promise.all([
+      service.gitVersion(),
+      service.initialize(),
+    ]);
+    if (disposed || ticket !== navigation) return;
+
+    if (versionResult.ok) {
+      gitVersion.set(versionResult.value);
+    } else {
+      gitError.set(versionResult.error);
+    }
+
     if (!initialized.ok) {
+      initError.set(initialized.error);
       status.set(errorMessage(initialized.error));
       loading.set(false);
       return;
     }
+
     const listed = await service.repositories();
-    if (disposed) return;
+    if (disposed || ticket !== navigation) return;
     if (!listed.ok) {
+      initError.set(listed.error);
       status.set(errorMessage(listed.error));
       loading.set(false);
       return;
     }
+
     repos.set(listed.value);
-    applyRepositoryDefaults(listed.value);
     if (!listed.value.length) {
-      status.set("尚未打开仓库");
+      repo.set("");
+      overview.set(undefined);
+      data.set(undefined);
+      status.set(versionResult.ok ? "尚未打开仓库" : errorMessage(versionResult.error));
       loading.set(false);
       return;
     }
     await load(listed.value[0].id);
   }
+
   function switchRepo(id: string) {
     popup.set("");
     if (busy()) return;
+    navigation++;
     if (id === repo()) {
-      if (loading()) void load(id);
+      if (loading() || workspaceError()) void load(id);
       return;
     }
-    const ticket = ++version;
-    loading.set(true);
-    reset();
-    later(() => {
-      if (ticket === version) void load(id);
-    }, 320);
+    void load(id);
   }
+
+  async function openFolder(folder: string) {
+    if (busy()) return;
+    const ticket = ++navigation;
+    popup.set("");
+    noticeError.set(undefined);
+    const opened = await service.openFolder(folder);
+    if (disposed) return;
+    if (!opened.ok) {
+      if (ticket !== navigation) return;
+      noticeError.set(opened.error);
+      status.set(errorMessage(opened.error));
+      return;
+    }
+    const list = await refreshRepositories();
+    if (disposed || ticket !== navigation || !list?.some((r) => r.id === opened.value.id)) return;
+    await load(opened.value.id, { skipActivate: true });
+  }
+
+  async function pickAndOpenFolder() {
+    if (busy()) return;
+    popup.set("");
+    noticeError.set(undefined);
+    const picked = await service.pickFolder();
+    if (disposed) return;
+    if (!picked.ok) {
+      noticeError.set(picked.error);
+      status.set(errorMessage(picked.error));
+      return;
+    }
+    if (!picked.value) return;
+    await openFolder(picked.value);
+  }
+
+  async function relocateRepository(id: string, folder: string) {
+    if (busy()) return;
+    popup.set("");
+    noticeError.set(undefined);
+    // 重新定位保留原 ID，推进绑定代际以丢弃重定位前发出的旧读取响应。
+    bumpEpoch(id);
+    if (id === repo()) {
+      version++;
+      navigation++;
+      refreshing.set(false);
+      loading.set(true);
+      overview.set(undefined);
+      data.set(undefined);
+      workspaceError.set(undefined);
+    }
+    const relocated = await service.relocateRepository(id, folder);
+    if (disposed) return;
+    if (!relocated.ok) {
+      if (id === repo()) {
+        workspaceError.set(relocated.error);
+        loading.set(false);
+      } else {
+        noticeError.set(relocated.error);
+      }
+      status.set(errorMessage(relocated.error));
+      return;
+    }
+    bumpEpoch(id);
+    await refreshRepositories();
+    if (disposed) return;
+    if (id === repo()) {
+      await load(id, { skipActivate: true });
+    }
+    status.set("已重新定位 · " + repoName(relocated.value.root));
+  }
+
+  async function pickAndRelocate(id: string) {
+    if (busy()) return;
+    popup.set("");
+    noticeError.set(undefined);
+    const picked = await service.pickFolder();
+    if (disposed) return;
+    if (!picked.ok) {
+      noticeError.set(picked.error);
+      status.set(errorMessage(picked.error));
+      return;
+    }
+    if (!picked.value) return;
+    await relocateRepository(id, picked.value);
+  }
+
+  async function togglePin(id: string) {
+    if (busy()) return;
+    const entry = repos().find((item) => item.id === id);
+    if (!entry) return;
+    const nextPinned = !entry.pinned;
+    const result = await service.setPinned(id, nextPinned);
+    if (disposed) return;
+    if (!result.ok) {
+      noticeError.set(result.error);
+      status.set(errorMessage(result.error));
+      return;
+    }
+    await refreshRepositories();
+  }
+
+  function requestRemoveRepository(id: string) {
+    const entry = repos().find((item) => item.id === id);
+    if (!entry || busy()) return;
+    popup.set("");
+    confirm.set({
+      kind: "removeRepo",
+      id,
+      message: `确定从仓库列表移除「${displayName(entry)}」吗？\n${entry.path}\n仅移除记录并清理该工作树的提交草稿，不会删除磁盘文件。`,
+    });
+  }
+
+  async function removeRepository(id: string) {
+    if (busy()) return;
+    confirm.set(undefined);
+    const removed = await service.removeRepository(id);
+    if (disposed) return;
+    if (!removed.ok) {
+      noticeError.set(removed.error);
+      status.set(errorMessage(removed.error));
+      return;
+    }
+    selections.delete(id);
+    drafts.delete(id);
+    bumpEpoch(id);
+    repos.update((list) => list.filter((entry) => entry.id !== id));
+    const nextList = (await refreshRepositories()) ?? repos();
+    if (disposed) return;
+    if (repo() === id) {
+      version++;
+      overview.set(undefined);
+      data.set(undefined);
+      workspaceError.set(undefined);
+      selected.set("");
+      chosen.set([]);
+      draft.set("");
+      if (nextList.length) {
+        await load(nextList[0].id);
+      } else {
+        repo.set("");
+        refreshing.set(false);
+        loading.set(false);
+        status.set("尚未打开仓库");
+      }
+    } else {
+      status.set("已从仓库列表移除");
+    }
+  }
+
+  function canRun(action: Action): boolean {
+    switch (action.kind) {
+      case "pull":
+      case "push":
+        return capabilities.remoteSync;
+      case "create":
+      case "switch":
+      case "delete":
+      case "merge":
+      case "update":
+        return capabilities.branchWrite;
+      case "discard":
+        return capabilities.discard;
+      case "commit":
+        return capabilities.commit;
+    }
+  }
+
   void bootstrap();
+
   function run(action: Action) {
-    if (busy() || loading() || !data()) return;
+    if (!canRun(action) || busy() || loading() || !data()) return;
     popup.set("");
     confirm.set(undefined);
     if ((conflict() || blocked()) && action.kind !== "discard") {
@@ -202,6 +556,8 @@ export function createState(service: GitService) {
           }
           const next = result.value;
           data.set(next);
+          const ov = await service.overview(id);
+          if (!disposed && repo() === id && ov.ok) overview.set(ov.value);
           chosen.update((list) => list.filter((p) => next.files.some((f) => pathOf(f) === p)));
           if (action.kind === "commit") draft.set("");
           if (action.kind === "discard" && action.path === conflictPath) conflict.set(false);
@@ -215,12 +571,25 @@ export function createState(service: GitService) {
       action.kind === "pull" || action.kind === "push" ? 650 : 180,
     );
   }
-  function submit(mode = pref().mode) {
+
+  function submit(mode = commitMode()) {
+    if (!capabilities.commit) return;
     if (busy() || history() || loading() || empty() || confirm() || popup()) return;
     const action: Action = { kind: "commit", mode, paths: chosen(), message: draft().trim() };
-    if (mode === "amend") confirm.set({ message: "追加会改写最近一次提交，确定继续吗？", action });
-    else run(action);
+    if (mode === "amend") {
+      confirm.set({ kind: "action", message: "追加会改写最近一次提交，确定继续吗？", action });
+    } else {
+      run(action);
+    }
   }
+
+  function confirmDialogAction() {
+    const current = confirm();
+    if (!current) return;
+    if (current.kind === "action") run(current.action);
+    else void removeRepository(current.id);
+  }
+
   async function copy(value: string) {
     try {
       const result = await Clipboard.writeText(value);
@@ -229,24 +598,42 @@ export function createState(service: GitService) {
       status.set("剪贴板不可用");
     }
   }
+
   return {
+    capabilities,
     maxLeft,
     maxLog,
     dragged,
     measured,
     repo,
     repos,
+    currentRepo,
+    pinnedRepos,
+    displayName,
+    overview,
+    overviewFiles,
+    activeOverviewFile,
     data,
     history,
+    setHistory,
+    gitVersion,
+    gitError,
+    initError,
+    workspaceError,
+    noticeError,
     status,
     busy,
     loading,
+    refreshing,
     empty,
     blocked,
     conflict,
     raw,
     popup,
     confirm,
+    confirmDialogAction,
+    commitMode,
+    setCommitMode,
     chosen,
     selected,
     draft,
@@ -257,11 +644,21 @@ export function createState(service: GitService) {
     log,
     save,
     reset,
+    bootstrap,
     switchRepo,
     load,
+    refresh,
+    openFolder,
+    pickAndOpenFolder,
+    relocateRepository,
+    pickAndRelocate,
+    togglePin,
+    requestRemoveRepository,
+    removeRepository,
     run,
     submit,
     copy,
   };
 }
+
 export type State = ReturnType<typeof createState>;

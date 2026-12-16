@@ -1,12 +1,63 @@
-import type { GitService } from "../../contracts/git";
-import { pathOf } from "../../contracts/diff";
+import type { GitCapabilities, GitService } from "../../contracts/git";
+import { pathOf, type Change } from "../../contracts/diff";
 import type { Commit } from "../../contracts/history";
+import type { FileStatus, WorkspaceOverview } from "../../contracts/overview";
 import type { RepositoryEntry, WorktreeInfo } from "../../contracts/repository";
 import { failed, succeeded, type GitErrorKind, type ServiceResult } from "../../contracts/result";
 import type { Action, Workspace } from "../../contracts/workspace";
 import { repos, changes, branches, history } from "./fixtures";
 
 const mockGitVersion = "git version 2.55.0.windows.3";
+
+const mockCapabilities: GitCapabilities = {
+  demoControls: true,
+  branchWrite: true,
+  remoteSync: true,
+  discard: true,
+  commit: true,
+  history: true,
+  diff: true,
+};
+
+function toFileStatus(file: Change): FileStatus {
+  const worktree =
+    file.status === "A" ? "added" : file.status === "D" ? "deleted" : "modified";
+  return {
+    path: pathOf(file),
+    originalPath: null,
+    state:
+      file.status === "A"
+        ? { kind: "untracked", index: null, worktree: null }
+        : { kind: "changed", index: "unchanged", worktree },
+    kind: "regular",
+    eligibility: { allowed: true, blockReason: null, reasonMessage: null },
+  };
+}
+
+function toOverview(w: Workspace): WorkspaceOverview {
+  const headCommit = w.commits[0]?.fullSha ?? null;
+  const upstream = {
+    name: "origin/" + w.branch,
+    aheadBehind: { ahead: w.ahead, behind: w.behind },
+  };
+  return {
+    head: {
+      kind: headCommit ? "branch" : "unborn",
+      branch: w.branch,
+      commit: headCommit,
+      upstream: headCommit ? upstream : null,
+    },
+    branches: w.branches.map((name) => ({
+      name,
+      commit: headCommit ?? "0".repeat(40),
+      isCurrent: name === w.branch,
+      upstream: name === w.branch ? upstream : null,
+    })),
+    operation: null,
+    files: w.files.map(toFileStatus),
+    isClean: w.files.length === 0,
+  };
+}
 
 function mockError(
   kind: GitErrorKind,
@@ -87,6 +138,7 @@ export function mockService(): GitService {
   }
 
   return {
+    capabilities: mockCapabilities,
     async initialize() {
       ready = true;
       return succeeded(undefined);
@@ -96,7 +148,14 @@ export function mockService(): GitService {
     },
     async repositories() {
       if (!ready) return notInitialized("读取仓库列表", "Git 服务");
-      return succeeded(repositories.map((repo) => ({ ...repo })));
+      const sorted = [
+        ...repositories.filter((repo) => repo.pinned),
+        ...repositories.filter((repo) => !repo.pinned),
+      ];
+      return succeeded(sorted.map((repo) => ({ ...repo })));
+    },
+    async pickFolder() {
+      return succeeded(null);
     },
     async openFolder(folder) {
       if (!ready) return notInitialized("打开工作树", folder);
@@ -207,6 +266,20 @@ export function mockService(): GitService {
       }
       entry.path = target;
       return succeeded(worktree(entry));
+    },
+    async overview(id) {
+      if (!ready) return notInitialized("刷新工作树概览", id);
+      const entry = repository(id);
+      if (!entry) {
+        return mockError(
+          "repositoryNotRegistered",
+          "刷新工作树概览",
+          id,
+          "仓库列表中不存在该工作树",
+          "刷新仓库列表后重新选择",
+        );
+      }
+      return succeeded(toOverview(workspace(id)));
     },
     async read(id) {
       if (!ready) return notInitialized("读取工作区", id);

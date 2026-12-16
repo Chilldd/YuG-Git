@@ -40,6 +40,7 @@ const paths = {
   trash: "M3 6h18M8 6V3h8v3M5 6l1 15h12l1-15M10 10v7M14 10v7",
   plus: "M5 12h14M12 5v14",
   check: "M20 6 9 17l-5-5",
+  refresh: "M21 12a9 9 0 1 1-2.64-6.36L21 8m0-5v5h-5",
 };
 
 type IconName = keyof typeof paths;
@@ -319,15 +320,24 @@ export function Reveal(p: { style?: ViewStyle; children: JSX.Element }) {
   return <View style={{ ...p.style, opacity }}>{p.children}</View>;
 }
 
-export function Check(p: { on: boolean; partial?: boolean; toggle: () => void; label: string }) {
+export function Check(p: {
+  on: boolean;
+  partial?: boolean;
+  disabled?: boolean;
+  tip?: string;
+  toggle: () => void;
+  label: string;
+}) {
   const checked = () => p.on || p.partial;
   return (
     <Checkbox
       testID={p.label}
       accessibilityLabel={p.label}
+      tooltip={p.tip}
       checked={p.on}
       indeterminate={p.partial}
-      onChange={p.toggle}
+      disabled={p.disabled}
+      onChange={p.disabled ? undefined : p.toggle}
       style={{
         width: 15,
         height: 15,
@@ -338,11 +348,12 @@ export function Check(p: { on: boolean; partial?: boolean; toggle: () => void; l
         borderWidth: 1,
         borderColor: checked() ? c().cbBg : c().cbBorder,
         backgroundColor: checked() ? c().cbBg : "transparent",
-        cursor: "pointer",
+        opacity: p.disabled ? 0.42 : 1,
+        cursor: p.disabled ? "not-allowed" : "pointer",
         ...motion(150, "background-color, border-color, transform"),
       }}
-      hoverStyle={{ borderColor: checked() ? c().cbBg : c().ink3 }}
-      activeStyle={reduceMotion() ? undefined : { transform: "translateY(0.5px)" }}
+      hoverStyle={p.disabled ? undefined : { borderColor: checked() ? c().cbBg : c().ink3 }}
+      activeStyle={p.disabled || reduceMotion() ? undefined : { transform: "translateY(0.5px)" }}
       indicator={
         <View
           style={{

@@ -7,8 +7,8 @@ use yug_git_core::GitCli;
 
 use crate::bridge::{BridgeState, SharedBridge};
 use crate::model::{
-    GitError, GitVersionResult, InitializeResult, OperationResult, RepositoriesResult,
-    WorktreeResult,
+    GitError, GitErrorKind, GitVersionResult, InitializeResult, OperationResult, OverviewResult,
+    PickFolderResult, RepositoriesResult, WorktreeResult, folder_dialog, single_folder,
 };
 
 async fn run_blocking<T: Send + 'static>(
@@ -137,6 +137,34 @@ impl GitClient {
         WorktreeResult::from_result(
             run_blocking("重新定位仓库", target, move || {
                 shared.relocate_repository(&id, &folder)
+            })
+            .await,
+        )
+    }
+
+    /// 打开系统单目录选择对话框，返回选中的目录路径；取消时成功且路径为空。
+    pub async fn pick_folder(this: Instance<Self>) -> PickFolderResult {
+        let _ = this;
+        let result = match pick_paths(folder_dialog()).await {
+            Ok(paths) => single_folder(paths),
+            Err(reason) => Err(GitError::new(
+                GitErrorKind::Unknown,
+                "选择仓库目录",
+                "系统目录选择框",
+                reason,
+                "确认当前桌面环境支持目录选择后重试",
+            )),
+        };
+        PickFolderResult::from_result(result)
+    }
+
+    /// 读取已激活工作树的当前概览，不缓存结果。
+    pub async fn overview(this: Instance<Self>, id: String) -> OverviewResult {
+        let shared = this.with(|client| client.shared.clone());
+        let target = id.clone();
+        OverviewResult::from_result(
+            run_blocking("刷新工作树概览", target, move || {
+                shared.overview(&id)
             })
             .await,
         )

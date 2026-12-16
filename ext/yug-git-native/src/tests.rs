@@ -405,3 +405,6 @@ fn worktree_management_uses_temp_repositories_and_isolated_config() {
     assert_eq!(persisted[0].path, opened.root);
     assert!(persisted[0].pinned);
 }
+
+#[path = "tests_workspace.rs"]
+mod workspace;

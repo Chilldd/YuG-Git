@@ -1,0 +1,154 @@
+import { expect, open, test } from "nsh/test";
+
+function openScenario(scenario: string, extraStorage?: Record<string, string>) {
+  return open("./WorkspaceHarness.tsx", {
+    width: 1280,
+    height: 800,
+    platform: "windows",
+    reducedMotion: true,
+    storage: { __workspace_scenario: scenario, ...extraStorage },
+  });
+}
+
+test("首次启动空列表、打开子目录去重、尚无提交、主动刷新及禁用未支持操作", async () => {
+  const app = await openScenario("firstLaunch");
+  await app.waitFor("尚未打开本地 Git 仓库");
+  expect(app.texts()).not.toContain("模拟受阻");
+  expect(app.texts()).not.toContain("模拟冲突");
+  expect(app.texts()).not.toContain("空工作区");
+
+  await app.press("id:emptyOpenRepo");
+  await app.waitFor("main · 尚无提交");
+  expect(app.texts()).toContain("无上游");
+  expect(app.texts()).toContain("工作区干净，暂无未提交改动");
+
+  // 再次从同一仓库另一个子目录打开时去重
+  await app.press("id:repos");
+  await app.waitFor("id:openRepo");
+  await app.press("id:openRepo");
+  await app.waitFor("全部 1");
+
+  // 主动刷新后展示真实文件原始路径、两列状态与提交资格
+  await app.press("id:refresh");
+  await app.waitFor("id:overviewFile-src/new name.ts");
+  expect(app.texts()).toContain("R·");
+  expect(app.texts()).toContain("MM");
+  await app.press("id:overviewFile-two-layer.txt");
+  await app.waitFor("暂存区和工作区都有变化，请先在外部整理暂存内容");
+  expect(app.texts()).toContain("暂不可按文件提交");
+
+  // 未支持操作与快捷键均禁用
+  await expect(app.press("id:pull")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+  await expect(app.press("id:push")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+  await expect(app.press("id:tabHistory")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+  await expect(app.press("id:submit")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+  await app.keyboard.press("Control+Enter");
+  await app.keyboard.press("Control+Shift+Enter");
+  expect(app.texts()).toContain("two-layer.txt");
+});
+
+test("Git 不可用与配置读取失败可展示原因并重试恢复", async () => {
+  const missingGit = await openScenario("gitUnavailable");
+  await missingGit.waitUntil(() =>
+    missingGit.texts().some((t) => t.includes("未找到本机 Git 可执行文件")),
+  );
+  await missingGit.press("id:retryGit");
+  await missingGit.waitUntil(() => !missingGit.texts().some((t) => t.includes("未找到本机 Git")));
+
+  const badSettings = await openScenario("settingsFailed");
+  await badSettings.waitFor("设置文件 JSON 损坏");
+  expect(badSettings.texts()).not.toContain("工作区干净，暂无未提交改动");
+  await badSettings.press("id:retryAction");
+  await badSettings.waitFor("origin/main · ↑0 ↓0");
+});
+
+test("分离 HEAD 与上游数量未知、已知为零、领先落后分别清晰展示", async () => {
+  const app = await openScenario("detachedAndUpstream");
+  await app.waitFor("分离 HEAD · a1b2c3d");
+  expect(app.texts()).toContain("当前处于分离 HEAD 状态（a1b2c3d），提交功能只读");
+  expect(app.texts()).toContain("当前处于分离 HEAD 状态，暂不允许提交");
+
+  await app.press("id:repoTab-wt-unknown");
+  await app.waitFor("origin/dev · 数量未知");
+
+  await app.press("id:repoTab-wt-zero");
+  await app.waitFor("origin/main · ↑0 ↓0");
+
+  await app.press("id:repos");
+  await app.waitFor("id:repoItem-wt-tracked");
+  await app.press("id:repoItem-wt-tracked");
+  await app.waitFor("origin/release · ↑2 ↓1");
+});
+
+test("失效目录不伪造干净、旧偏好不覆盖置顶、支持重新定位与移除确认", async () => {
+  const app = await openScenario("invalidAndRelocate", {
+    preferences: JSON.stringify({ pins: ["wt-keep"], mode: "amend", theme: "dark" }),
+  });
+  await app.waitFor("目录不存在或不再是 Git 工作树");
+  expect(app.texts()).not.toContain("工作区干净，暂无未提交改动");
+  // 旧 Storage 中的 pins=["wt-keep"] 不得覆盖 Rust 置顶（wt-keep 未置顶）
+  expect(app.shows("id:repoTab-wt-keep")).toBe(false);
+
+  // 重新定位后恢复并保留原置顶状态
+  await app.press("id:relocateCurrent");
+  await app.waitFor("relocated-main");
+  await app.waitFor("id:overviewFile-relocated.txt");
+
+  // 置顶走 Rust 服务而不写入 Storage
+  await app.press("id:repos");
+  await app.waitFor("id:pin-wt-keep");
+  await app.press("id:pin-wt-keep");
+  await app.waitFor("id:unpin-wt-keep");
+  expect(JSON.parse(app.storage().preferences ?? "{}").pins).toEqual(["wt-keep"]);
+
+  // 移除确认：先取消，再确认移除
+  await app.press("id:remove-wt-broken");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("不会删除磁盘文件")));
+  await app.press("取消");
+  expect(app.shows("id:repoTab-wt-broken")).toBe(true);
+
+  await app.press("id:repos");
+  await app.waitFor("id:remove-wt-broken");
+  await app.press("id:remove-wt-broken");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("不会删除磁盘文件")));
+  await app.press("id:confirmAction");
+  await app.waitFor("keep-branch");
+  expect(app.shows("id:repoTab-wt-broken")).toBe(false);
+});
+
+test("打开目录期间切换工作树，迟到的打开结果只更新仓库列表", async () => {
+  const app = await openScenario("rapidSwitchAndRelocateRace");
+  await app.waitFor("stale-branch-a");
+  await app.press("id:repos");
+  await app.press("id:openRepo");
+  await app.press("id:repoTab-wt-b");
+  await app.waitFor("branch-b");
+  await app.waitFor("全部 3");
+  await app.wait(60);
+  expect(app.texts()).toContain("branch-b");
+});
+
+test("两个关联工作树快速切换与重新定位后旧响应被隔离", async () => {
+  const app = await openScenario("rapidSwitchAndRelocateRace");
+  // 启动后 wt-a 正在慢速读取（160ms），立即切换到 wt-b（15ms）
+  await app.waitFor("id:repoTab-wt-b");
+  await app.press("id:repoTab-wt-b");
+  await app.waitFor("branch-b");
+  await app.wait(220);
+  // wt-a 迟到的旧响应不得覆盖 wt-b
+  expect(app.texts()).toContain("branch-b");
+  expect(app.texts()).toContain("only-in-b.txt");
+  expect(app.texts()).not.toContain("only-in-a.txt");
+
+  // 切回 wt-a（再次触发 160ms 慢读取），在旧响应返回前立刻重新定位 wt-a
+  await app.press("id:repoTab-wt-a");
+  await app.press("id:repos");
+  await app.waitFor("id:relocate-wt-a");
+  await app.press("id:relocate-wt-a");
+  await app.waitFor("relocated-main");
+  await app.wait(220);
+  // 重定位前发出的慢响应不得覆盖重定位后的新概览
+  expect(app.texts()).toContain("relocated-main");
+  expect(app.texts()).toContain("relocated.txt");
+  expect(app.texts()).not.toContain("stale-branch-a");
+});
