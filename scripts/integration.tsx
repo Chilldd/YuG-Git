@@ -1,0 +1,60 @@
+import { expect, open, test } from "nsh/test";
+
+const launch = () => open("./App.tsx", { width: 1280, height: 800, platform: "windows", reducedMotion: true });
+
+test("切换关联工作树时隔离勾选与差异，锁占用保留草稿", async () => {
+  const app = await launch();
+  await app.waitFor("id:overviewFile-A.txt");
+  await app.waitFor("预览提交 (1)");
+  await app.press("id:overviewFile-B.txt");
+  await app.waitFor("修改后 · 工作区");
+  await app.waitFor("+1");
+  await app.press("id:勾选 A.txt");
+  await app.press("id:勾选 B.txt");
+  await app.press("id:勾选 中文 [1].txt");
+  await app.type("id:message", "主工作树提交");
+  await app.press("id:repos");
+  await app.press("id:pin-linked");
+  await app.waitFor("id:unpin-linked");
+  await app.press("id:repos");
+  await app.press("id:repoTab-linked");
+  await app.waitFor("id:overviewFile-B.txt");
+  await app.waitFor("预览提交 (0)");
+  await app.waitFor("+2");
+  await app.press("全选");
+  await app.type("id:message", "关联草稿");
+  await app.press("id:repoTab-primary");
+  await app.waitFor("预览提交 (2)");
+  await app.waitFor("id:overviewFile-A.txt");
+  await app.keyboard.press("Control+Enter");
+  await app.waitFor("id:confirmCommit");
+  expect(app.texts()).toContain("主工作树提交");
+  await app.press("id:confirmCommit");
+  await app.waitUntil(() => app.texts().some(t => t.includes("Git 锁文件存在")));
+});
+
+test("重开后读取置顶和两份草稿，只提交主工作树勾选的文件", async () => {
+  const app = await launch();
+  await app.waitFor("id:overviewFile-A.txt");
+  await app.press("id:repoTab-linked");
+  await app.waitFor("预览提交 (1)");
+  await app.press("id:submit");
+  await app.waitFor("id:confirmCommit");
+  expect(app.texts()).toContain("关联草稿");
+  await app.keyboard.press("Escape");
+  await app.waitUntil(() => !app.shows("确认提交"));
+  await app.press("id:repoTab-primary");
+  await app.waitFor("预览提交 (2)");
+  await app.keyboard.press("Control+Enter");
+  await app.waitFor("id:confirmCommit");
+  expect(app.texts()).toContain("主工作树提交");
+  await app.press("id:confirmCommit");
+  await app.waitUntil(() => app.texts().some(t => t.includes("内容一致")));
+  await app.press("查看历史");
+  await app.waitFor("主工作树提交");
+  await app.waitFor("id:file-B.txt");
+  await app.waitFor("修改后 · 当前提交");
+  expect(app.shows("id:file-A.txt")).toBe(false);
+  await app.press("id:file-中文 [1].txt");
+  await app.waitFor("修改后 · 当前提交");
+});

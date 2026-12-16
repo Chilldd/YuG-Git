@@ -7,10 +7,11 @@ import { Banner, Btn } from "../ui/controls";
 export function PreviewDialog(props: { s: State }) {
   const { preview, cancel } = props.s.submission;
   return (
-    <Dialog open={!!preview()} onOpenChange={(e) => { if (!e.open) cancel(); }}
+    <Dialog testID="commitPreview" role="alertdialog" accessibilityLabel="确认提交"
+      backdropStyle={{ backgroundColor: "transparent" }} open={!!preview()} onOpenChange={(e) => { if (!e.open) cancel(); }}
       animation={reduceMotion() ? "none" : "fade"}
       style={{ ...border(14), borderColor: c().lineStrong, backgroundColor: c().overlayBg,
-        boxShadow: c().dialogShadow, padding: 22, gap: 14, width: 520 }}>
+        boxShadow: c().dialogShadow, padding: 22, gap: 14, width: 520, margin: "auto" }}>
       <Text style={{ ...font(16, c().ink), fontWeight: 600 }}>提交到 {preview()?.branch}</Text>
       <Scroll style={{ maxHeight: 286 }}>
         <View style={{ gap: 10 }}>

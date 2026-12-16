@@ -6,6 +6,7 @@ function openScenario(scenario: string, extraStorage?: Record<string, string>) {
     height: 800,
     platform: "windows",
     reducedMotion: true,
+    clock: {},
     storage: { __workspace_scenario: scenario, ...extraStorage },
   });
 }
@@ -210,6 +211,8 @@ async function draftScenario(message: string) {
 test("提交预览取消并切换工作树后仅恢复原工作树的草稿", async () => {
   const app = await draftScenario("草稿");
   await app.waitFor("确认提交");
+  const dialog = app.layout("id:commitPreview")!;
+  expect(dialog.x * 2 + dialog.width).toBe(1280);
   await app.press("取消");
   await app.press("id:repoTab-wt-b");
   await app.waitFor("id:overviewFile-only-in-b.txt");
@@ -340,4 +343,29 @@ test("旧工作树迟到的草稿不覆盖新输入", async () => {
   await app.waitFor("确认提交");
   await app.waitFor("B 的新草稿");
   expect(app.texts().join(" ")).not.toContain("A 的旧草稿");
+});
+
+test("窄窗口下预览居中，中文输入和键盘焦点在取消后恢复", async () => {
+  const app = await openScenario("rapidSwitchAndRelocateRace");
+  await app.waitFor("id:overviewFile-only-in-a.txt");
+  await app.drag("id:titleResize", { x: 55, y: 0 });
+  await app.setViewport(920, 590);
+  expect(app.layout("id:tabs")!.width).toBe(app.layout("id:sidebar")!.width);
+  await app.press("全选");
+  await app.type("id:message", "勾选提交验证 gy");
+  await app.keyboard.press("Control+Enter");
+  await app.waitFor("id:confirmCommit");
+  expect(app.texts()).toContain("勾选提交验证 gy");
+  const dialog = app.layout("id:commitPreview")!;
+  expect(dialog.x * 2 + dialog.width).toBe(920);
+  await app.keyboard.press("Escape");
+  await app.waitUntil(() => !app.shows("确认提交"));
+  await app.keyboard.press("Control+Enter");
+  await app.waitFor("id:confirmCommit");
+  await app.keyboard.press("Tab");
+  await app.keyboard.press("Shift+Tab");
+  await app.keyboard.press("Enter");
+  await app.waitUntil(() => !app.shows("确认提交"));
+  await app.wait(200);
+  expect(app.shows("id:overviewFile-only-in-a.txt")).toBe(true);
 });

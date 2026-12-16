@@ -70,8 +70,8 @@ impl GitError {
         target: impl Into<String>,
         reason: impl Into<String>,
         next_step: impl Into<String>,
-    ) -> Self {
-        Self {
+    ) -> Box<Self> {
+        Box::new(Self {
             kind,
             operation: operation.into(),
             target: target.into(),
@@ -79,7 +79,7 @@ impl GitError {
             next_step: next_step.into(),
             diagnostics: None,
             affected_paths: Vec::new(),
-        }
+        })
     }
 
     pub(crate) fn from_core(error: &CoreError) -> Self {
@@ -113,7 +113,10 @@ impl GitError {
         }
     }
 
-    pub(crate) fn not_initialized(operation: impl Into<String>, target: impl Into<String>) -> Self {
+    pub(crate) fn not_initialized(
+        operation: impl Into<String>,
+        target: impl Into<String>,
+    ) -> Box<Self> {
         Self::new(
             GitErrorKind::NotInitialized,
             operation,
@@ -123,7 +126,7 @@ impl GitError {
         )
     }
 
-    pub(crate) fn settings_directory_unavailable() -> Self {
+    pub(crate) fn settings_directory_unavailable() -> Box<Self> {
         Self::new(
             GitErrorKind::SettingsReadFailed,
             "初始化本机设置",
@@ -136,7 +139,7 @@ impl GitError {
     pub(crate) fn repository_not_registered(
         operation: impl Into<String>,
         id: impl Into<String>,
-    ) -> Self {
+    ) -> Box<Self> {
         Self::new(
             GitErrorKind::RepositoryNotRegistered,
             operation,
@@ -150,7 +153,7 @@ impl GitError {
         operation: impl Into<String>,
         target: impl Into<String>,
         reason: impl Into<String>,
-    ) -> Self {
+    ) -> Box<Self> {
         Self::new(
             GitErrorKind::Unknown,
             operation,
@@ -158,5 +161,11 @@ impl GitError {
             reason,
             "重试当前操作；若仍然失败，请重新初始化 Git 服务",
         )
+    }
+}
+
+impl From<CoreError> for Box<GitError> {
+    fn from(error: CoreError) -> Self {
+        Box::new(GitError::from_core(&error))
     }
 }

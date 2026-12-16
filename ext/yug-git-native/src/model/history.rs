@@ -1,4 +1,5 @@
 use super::GitError;
+use crate::model::BridgeResult;
 use nsh_core::prelude::JsObject;
 use yug_git_core::{CommitDetail, CommitFileStatus, CommitSummary, HistoryPage};
 
@@ -41,8 +42,8 @@ pub struct PageResult {
     pub page: Option<PageDto>,
     pub error: Option<GitError>,
 }
-impl From<Result<HistoryPage, GitError>> for PageResult {
-    fn from(result: Result<HistoryPage, GitError>) -> Self {
+impl From<BridgeResult<HistoryPage>> for PageResult {
+    fn from(result: BridgeResult<HistoryPage>) -> Self {
         match result {
             Ok(page) => Self {
                 ok: true,
@@ -56,7 +57,7 @@ impl From<Result<HistoryPage, GitError>> for PageResult {
             Err(error) => Self {
                 ok: false,
                 page: None,
-                error: Some(error),
+                error: Some(*error),
             },
         }
     }
@@ -80,15 +81,15 @@ pub struct DetailResult {
     pub detail: Option<DetailDto>,
     pub error: Option<GitError>,
 }
-impl From<Result<CommitDetail, GitError>> for DetailResult {
-    fn from(result: Result<CommitDetail, GitError>) -> Self {
+impl From<BridgeResult<CommitDetail>> for DetailResult {
+    fn from(result: BridgeResult<CommitDetail>) -> Self {
         let detail = match result {
             Ok(d) => d,
             Err(error) => {
                 return Self {
                     ok: false,
                     detail: None,
-                    error: Some(error),
+                    error: Some(*error),
                 };
             }
         };

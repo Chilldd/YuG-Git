@@ -162,15 +162,14 @@ impl TempSandbox {
 
 impl Drop for TempSandbox {
     fn drop(&mut self) {
-        if let Ok(canonical) = self.root.canonicalize().map(strip_verbatim_prefix) {
-            if canonical.starts_with(&self.temp_base)
-                && canonical
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| name.starts_with("yug-git-native-test-"))
-            {
-                let _ = fs::remove_dir_all(canonical);
-            }
+        if let Ok(canonical) = self.root.canonicalize().map(strip_verbatim_prefix)
+            && canonical.starts_with(&self.temp_base)
+            && canonical
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("yug-git-native-test-"))
+        {
+            let _ = fs::remove_dir_all(canonical);
         }
     }
 }

@@ -1,5 +1,6 @@
 //! 仓库列表、工作树标识、通用结果与系统单目录选择转换。
 
+use crate::model::BridgeResult;
 use std::path::PathBuf;
 
 use nsh_core::file_dialog::OpenDialog;
@@ -18,7 +19,7 @@ pub struct InitializeResult {
 }
 
 impl InitializeResult {
-    pub(crate) fn from_result(result: Result<(), GitError>) -> Self {
+    pub(crate) fn from_result(result: BridgeResult<()>) -> Self {
         match result {
             Ok(()) => Self {
                 ok: true,
@@ -26,7 +27,7 @@ impl InitializeResult {
             },
             Err(error) => Self {
                 ok: false,
-                error: Some(error),
+                error: Some(*error),
             },
         }
     }
@@ -44,7 +45,7 @@ pub struct GitVersionResult {
 }
 
 impl GitVersionResult {
-    pub(crate) fn from_result(result: Result<String, GitError>) -> Self {
+    pub(crate) fn from_result(result: BridgeResult<String>) -> Self {
         match result {
             Ok(version) => Self {
                 ok: true,
@@ -54,7 +55,7 @@ impl GitVersionResult {
             Err(error) => Self {
                 ok: false,
                 version: None,
-                error: Some(error),
+                error: Some(*error),
             },
         }
     }
@@ -72,7 +73,7 @@ pub struct RepositoryDto {
 }
 
 impl RepositoryDto {
-    pub(crate) fn from_entry(entry: &RepositoryEntry) -> Result<Self, GitError> {
+    pub(crate) fn from_entry(entry: &RepositoryEntry) -> BridgeResult<Self> {
         let path = entry.path.to_str().ok_or_else(|| {
             GitError::new(
                 GitErrorKind::InvalidGitOutput,
@@ -102,7 +103,7 @@ pub struct RepositoriesResult {
 }
 
 impl RepositoriesResult {
-    pub(crate) fn from_result(result: Result<Vec<RepositoryDto>, GitError>) -> Self {
+    pub(crate) fn from_result(result: BridgeResult<Vec<RepositoryDto>>) -> Self {
         match result {
             Ok(repositories) => Self {
                 ok: true,
@@ -112,7 +113,7 @@ impl RepositoriesResult {
             Err(error) => Self {
                 ok: false,
                 repositories: Vec::new(),
-                error: Some(error),
+                error: Some(*error),
             },
         }
     }
@@ -128,7 +129,7 @@ pub struct WorktreeDto {
 }
 
 impl WorktreeDto {
-    pub(crate) fn from_worktree(worktree: &Worktree, operation: &str) -> Result<Self, GitError> {
+    pub(crate) fn from_worktree(worktree: &Worktree, operation: &str) -> BridgeResult<Self> {
         let root = worktree.root().to_str().ok_or_else(|| {
             GitError::new(
                 GitErrorKind::Unknown,
@@ -157,7 +158,7 @@ pub struct WorktreeResult {
 }
 
 impl WorktreeResult {
-    pub(crate) fn from_result(result: Result<WorktreeDto, GitError>) -> Self {
+    pub(crate) fn from_result(result: BridgeResult<WorktreeDto>) -> Self {
         match result {
             Ok(worktree) => Self {
                 ok: true,
@@ -167,7 +168,7 @@ impl WorktreeResult {
             Err(error) => Self {
                 ok: false,
                 worktree: None,
-                error: Some(error),
+                error: Some(*error),
             },
         }
     }
@@ -183,7 +184,7 @@ pub struct OperationResult {
 }
 
 impl OperationResult {
-    pub(crate) fn from_result(result: Result<(), GitError>) -> Self {
+    pub(crate) fn from_result(result: BridgeResult<()>) -> Self {
         match result {
             Ok(()) => Self {
                 ok: true,
@@ -191,7 +192,7 @@ impl OperationResult {
             },
             Err(error) => Self {
                 ok: false,
-                error: Some(error),
+                error: Some(*error),
             },
         }
     }
@@ -209,7 +210,7 @@ pub struct PickFolderResult {
 }
 
 impl PickFolderResult {
-    pub(crate) fn from_result(result: Result<Option<String>, GitError>) -> Self {
+    pub(crate) fn from_result(result: BridgeResult<Option<String>>) -> Self {
         match result {
             Ok(folder) => Self {
                 ok: true,
@@ -219,7 +220,7 @@ impl PickFolderResult {
             Err(error) => Self {
                 ok: false,
                 folder: None,
-                error: Some(error),
+                error: Some(*error),
             },
         }
     }
@@ -233,7 +234,7 @@ pub(crate) fn folder_dialog() -> OpenDialog {
 }
 
 /// 将系统目录选择结果收敛为单个 UTF-8 路径；空列表视为取消。
-pub(crate) fn single_folder(paths: Option<Vec<PathBuf>>) -> Result<Option<String>, GitError> {
+pub(crate) fn single_folder(paths: Option<Vec<PathBuf>>) -> BridgeResult<Option<String>> {
     let Some(paths) = paths else {
         return Ok(None);
     };

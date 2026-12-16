@@ -439,6 +439,7 @@ export function Shell(props: { service: GitService }) {
         <PreviewDialog s={s} />
         <Dialog
           role="alertdialog"
+          backdropStyle={{ backgroundColor: "transparent" }}
           open={!!s.confirm()}
           onOpenChange={(e) => {
             if (!e.open) s.confirm.set(undefined);
@@ -452,6 +453,7 @@ export function Shell(props: { service: GitService }) {
             padding: 22,
             gap: 20,
             width: 388,
+            margin: "auto",
           }}
         >
           <Text style={{ ...font(14, c().ink), lineHeight: 22, fontWeight: 500 }}>{s.confirm()?.message}</Text>

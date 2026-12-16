@@ -1,5 +1,7 @@
 //! 桥接层与 TypeScript 之间的数据类型及结构化错误转换。
 
+pub(crate) type BridgeResult<T> = Result<T, Box<GitError>>;
+
 mod error;
 mod overview;
 mod repository;

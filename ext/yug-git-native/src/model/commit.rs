@@ -1,4 +1,5 @@
 use super::{GitError, GitErrorKind};
+use crate::model::BridgeResult;
 use nsh_core::prelude::JsObject;
 use yug_git_core::{CommitDraft, CommitFileAction, CommitPreview};
 
@@ -13,8 +14,8 @@ pub struct DraftResult {
     pub draft: Option<DraftDto>,
     pub error: Option<GitError>,
 }
-impl From<Result<Option<CommitDraft>, GitError>> for DraftResult {
-    fn from(result: Result<Option<CommitDraft>, GitError>) -> Self {
+impl From<BridgeResult<Option<CommitDraft>>> for DraftResult {
+    fn from(result: BridgeResult<Option<CommitDraft>>) -> Self {
         match result {
             Ok(draft) => Self {
                 ok: true,
@@ -27,7 +28,7 @@ impl From<Result<Option<CommitDraft>, GitError>> for DraftResult {
             Err(error) => Self {
                 ok: false,
                 draft: None,
-                error: Some(error),
+                error: Some(*error),
             },
         }
     }
@@ -67,7 +68,7 @@ impl PreviewSlot {
         self.snapshot = None;
         self.generation
     }
-    pub fn take(&mut self, id: &str, token: &str) -> Result<yug_git_core::CommitRequest, GitError> {
+    pub fn take(&mut self, id: &str, token: &str) -> BridgeResult<yug_git_core::CommitRequest> {
         if token != self.generation.to_string()
             || self
                 .snapshot
@@ -81,7 +82,7 @@ impl PreviewSlot {
             .map(yug_git_core::CommitRequest::new)
             .ok_or_else(Self::expired)
     }
-    fn expired() -> GitError {
+    fn expired() -> Box<GitError> {
         GitError::new(
             GitErrorKind::InvalidRequest,
             "确认提交",
@@ -93,7 +94,7 @@ impl PreviewSlot {
     pub fn finish(
         &mut self,
         generation: u64,
-        result: Result<CommitPreview, GitError>,
+        result: BridgeResult<CommitPreview>,
     ) -> PreviewResult {
         let result = result.and_then(|preview| {
             if self.generation != generation {
@@ -133,7 +134,7 @@ impl PreviewSlot {
             Err(error) => PreviewResult {
                 ok: false,
                 preview: None,
-                error: Some(error),
+                error: Some(*error),
             },
         }
     }

@@ -1,5 +1,6 @@
 //! TypeScript 可见的本机 Git 客户端：异步方法只做参数转换和后台调度。
 
+use crate::model::BridgeResult;
 use crate::model::commit::{DraftResult, PreviewResult, PreviewSlot};
 use crate::model::receipt::CommitOutcome;
 use crate::model::{Comparison, DetailResult, DiffResult, PageResult};
@@ -19,8 +20,8 @@ use crate::model::{
 async fn run_blocking<T: Send + 'static>(
     operation: &'static str,
     target: String,
-    work: impl FnOnce() -> Result<T, GitError> + Send + 'static,
-) -> Result<T, GitError> {
+    work: impl FnOnce() -> BridgeResult<T> + Send + 'static,
+) -> BridgeResult<T> {
     match blocking(work).await {
         Ok(result) => result,
         Err(error) => Err(GitError::internal(

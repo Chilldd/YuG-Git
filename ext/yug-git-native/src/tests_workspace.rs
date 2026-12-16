@@ -607,3 +607,60 @@ fn confirmation_consumes_only_the_bound_preview_and_preserves_other_staged_bytes
     assert_eq!(fs::read(repo.join("A")).unwrap(), b"base");
     assert_eq!(git(&["show", "HEAD:B"]), b"B only");
 }
+
+#[test]
+fn history_matches_selected_rename_deletion_and_binary_without_matching_globs() {
+    use yug_git_core::{CommitSelection, DiffContent};
+    let sandbox = TempSandbox::new();
+    let repo = sandbox.init_repo("history-paths");
+    configure_repo(&sandbox, &repo);
+    commit_file(&sandbox, &repo, "old.txt", "rename me\n", "初始");
+    commit_file(&sandbox, &repo, "remove.txt", "deleted line\n", "待删除");
+    sandbox.assert_git_root(&repo);
+    sandbox.git_ok(&repo, &["mv", "old.txt", "中文 [1].txt"]);
+    fs::remove_file(repo.join("remove.txt")).unwrap();
+    fs::write(repo.join("中文 1.txt"), "unselected").unwrap();
+    fs::write(repo.join("binary.bin"), [0, 1, 2, 255]).unwrap();
+    let state = BridgeState::new(sandbox.git_cli());
+    state
+        .initialize(Some(sandbox.path("settings")), sandbox.git_cli())
+        .unwrap();
+    let id = state.open_folder(repo.to_str().unwrap()).unwrap().id;
+    let selection = CommitSelection {
+        message: "核对历史".into(),
+        paths: vec![
+            "中文 [1].txt".into(),
+            "remove.txt".into(),
+            "binary.bin".into(),
+        ],
+    };
+    let preview = state
+        .with_tree(&id, "预览", |s, t| s.preview_commit(t, selection))
+        .unwrap();
+    sandbox.assert_git_root(&repo);
+    let result = state
+        .with_tree(&id, "提交", |s, t| s.commit(t, preview.into()))
+        .unwrap();
+    assert!(result.committed.verification.is_matched());
+    let head = rev_parse_head(&sandbox, &repo);
+    let detail = state
+        .with_tree(&id, "详情", |s, t| s.commit_detail(t, &head))
+        .unwrap();
+    assert_eq!(detail.files.len(), 3);
+    let diff = |path: &str| {
+        state
+            .with_tree(&id, "历史差异", |s, t| {
+                s.commit_file_diff(t, &head, None, path)
+            })
+            .unwrap()
+            .content
+    };
+    assert!(matches!(diff("binary.bin"), DiffContent::Binary { .. }));
+    assert!(
+        matches!(diff("remove.txt"),DiffContent::Text{patch,..} if patch.contains("-deleted line"))
+    );
+    assert!(
+        matches!(diff("中文 [1].txt"),DiffContent::Text{patch,..} if patch.contains("rename from old.txt") && patch.contains("rename to 中文 [1].txt"))
+    );
+    assert_eq!(fs::read(repo.join("中文 1.txt")).unwrap(), b"unselected");
+}

@@ -1,5 +1,6 @@
 //! 工作树概览、分支上游与文件两列状态的桥接 DTO 及转换。
 
+use crate::model::BridgeResult;
 use nsh_core::prelude::{JsObject, PropEnum};
 use yug_git_core::{
     AheadBehind, CommitBlockReason, FileCommitEligibility, FileKind, FileState, FileStatus, Head,
@@ -210,7 +211,7 @@ pub struct OverviewResult {
 }
 
 impl OverviewResult {
-    pub(crate) fn from_result(result: Result<WorkspaceOverviewDto, GitError>) -> Self {
+    pub(crate) fn from_result(result: BridgeResult<WorkspaceOverviewDto>) -> Self {
         match result {
             Ok(overview) => Self {
                 ok: true,
@@ -220,7 +221,7 @@ impl OverviewResult {
             Err(error) => Self {
                 ok: false,
                 overview: None,
-                error: Some(error),
+                error: Some(*error),
             },
         }
     }

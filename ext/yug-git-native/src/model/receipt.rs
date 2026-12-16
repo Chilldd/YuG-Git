@@ -1,4 +1,5 @@
 use super::{GitError, WorkspaceOverviewDto};
+use crate::model::BridgeResult;
 use nsh_core::prelude::{JsObject, PropEnum};
 use yug_git_core::{CommitRefresh, CommitResult, CommitVerification, FileEntrySnapshot};
 
@@ -90,8 +91,8 @@ impl From<CommitResult> for ReceiptDto {
     }
 }
 
-impl From<Result<CommitResult, GitError>> for CommitOutcome {
-    fn from(result: Result<CommitResult, GitError>) -> Self {
+impl From<BridgeResult<CommitResult>> for CommitOutcome {
+    fn from(result: BridgeResult<CommitResult>) -> Self {
         match result {
             Ok(c) => Self {
                 ok: true,
@@ -101,7 +102,7 @@ impl From<Result<CommitResult, GitError>> for CommitOutcome {
             Err(e) => Self {
                 ok: false,
                 committed: None,
-                error: Some(e),
+                error: Some(*e),
             },
         }
     }

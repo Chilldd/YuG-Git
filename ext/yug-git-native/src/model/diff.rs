@@ -1,4 +1,5 @@
 use super::GitError;
+use crate::model::BridgeResult;
 use nsh_core::prelude::{JsObject, PropEnum};
 use yug_git_core::{DiffComparison, DiffContent};
 /// 比较的两个版本。
@@ -37,12 +38,12 @@ pub struct DiffResult {
     pub error: Option<GitError>,
 }
 impl DiffResult {
-    pub(crate) fn from_result(result: Result<DiffContent, GitError>) -> Self {
+    pub(crate) fn from_result(result: BridgeResult<DiffContent>) -> Self {
         match result {
             Err(error) => Self {
                 ok: false,
                 content: None,
-                error: Some(error),
+                error: Some(*error),
             },
             Ok(content) => {
                 let (kind, text, truncated) = match content {
