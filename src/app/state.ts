@@ -180,7 +180,7 @@ export function createState(service: GitService) {
   }
 
   function setCommitMode(mode: Mode) {
-    if (!capabilities.commit) return;
+    if (!capabilities.demoControls || !capabilities.commit) return;
     commitMode.set(mode);
   }
 
@@ -241,6 +241,7 @@ export function createState(service: GitService) {
     if (saved && !saved.ok) {
       overview.set(undefined);
       workspaceError.set(saved.error);
+      status.set(errorMessage(saved.error));
       loading.set(false);
       refreshing.set(false);
       return;
@@ -254,7 +255,8 @@ export function createState(service: GitService) {
         state.kind === "changed" && state.index !== "unchanged" && state.worktree === "unchanged"),
     ).map((file) => file.path);
     chosen.set(paths);
-    selections.set(id, paths);
+    submission.refreshed(id);
+    selections.set(id, chosen());
     status.set(isRefresh ? "已刷新" : "就绪");
     loading.set(false);
     refreshing.set(false);
@@ -319,6 +321,7 @@ export function createState(service: GitService) {
   }
 
   async function bootstrap() {
+    if (busy()) return;
     const ticket = ++navigation;
     loading.set(true);
     initError.set(undefined);
@@ -494,9 +497,11 @@ export function createState(service: GitService) {
     if (busy()) return;
     confirm.set(undefined);
     submission.cancel();
+    busy.set("remove");
     await submission.flush();
     const removed = await service.removeRepository(id);
     if (disposed) return;
+    busy.set("");
     if (!removed.ok) {
       noticeError.set(removed.error);
       status.set(errorMessage(removed.error));
@@ -544,7 +549,7 @@ export function createState(service: GitService) {
       case "discard":
         return capabilities.discard;
       case "commit":
-        return capabilities.commit;
+        return capabilities.demoControls && capabilities.commit;
     }
   }
 
@@ -601,10 +606,41 @@ export function createState(service: GitService) {
     );
   }
 
+  async function confirmCommit() {
+    const target = submission.preview();
+    if (!target || target.id !== repo() || busy() || refreshing() || loading()) return;
+    navigation++;
+    busy.set("commit");
+    status.set("正在提交");
+    const result = await submission.execute();
+    if (disposed) return;
+    busy.set("");
+    status.set(submission.report()!.title);
+    if (!result.ok) {
+      if (result.error.kind === "versionChanged") await refresh();
+      return;
+    }
+    const receipt = result.value;
+    if (receipt.overview) {
+      overview.set(receipt.overview);
+      if (receipt.verification === "matched") submission.clearSubmitted(target.id);
+      else {
+        const allowed = receipt.overview.files.filter(f => f.eligibility.allowed).map(f => f.path);
+        chosen.set(chosen().filter(path => allowed.includes(path)));
+      }
+      selections.set(target.id, chosen());
+      drafts.set(target.id, draft());
+    }
+  }
+
   function submit(mode = commitMode()) {
     if (refreshing() || busy() || history() || loading() || empty() || confirm() || popup()) return;
     if (!capabilities.demoControls) {
-      if (mode === "commit" && overview() && !workspaceError()) void submission.prepare();
+      if (capabilities.commit && mode === "commit" && overview() && !workspaceError()) {
+        void submission.prepare().then(error => {
+          if (error?.kind === "versionChanged") void refresh();
+        });
+      }
       return;
     }
     const action: Action = { kind: "commit", mode, paths: chosen(), message: draft().trim() };
@@ -692,6 +728,7 @@ export function createState(service: GitService) {
     removeRepository,
     run,
     submit,
+    confirmCommit,
     copy,
   };
 }

@@ -60,7 +60,7 @@ function fakeClient(samples: ContractSamples): NativeGitClient {
     commitDetail: unexpected,
     commitFileDiff: unexpected,
     loadDraft: unexpected, saveDraft: unexpected, clearDraft: unexpected,
-    previewCommit: unexpected, cancelPreview() {},
+    commit: unexpected, previewCommit: unexpected, cancelPreview() {},
     fileDiff: unexpected,
     async overview() {
       return {
@@ -122,7 +122,7 @@ test("真实服务适配器与 Mock 共用仓库列表、概览和结构化错�
 
   const native = createNativeService(fakeClient(samples));
   expect(native.capabilities.demoControls).toBe(false);
-  expect(native.capabilities.commit).toBe(false);
+  expect(native.capabilities.commit).toBe(true);
   expect(await native.repositories()).toEqual(samples.repositoriesBeforeInitialize);
   expect((await native.initialize()).ok).toBe(true);
   expect(await native.repositories()).toEqual({ ok: true, value: samples.repositories });
@@ -153,7 +153,7 @@ test("桥接调用异常转换为通信错误", async () => {
     commitDetail: unexpected,
     commitFileDiff: unexpected,
     loadDraft: unexpected, saveDraft: unexpected, clearDraft: unexpected,
-    previewCommit: unexpected, cancelPreview() {},
+    commit: unexpected, previewCommit: unexpected, cancelPreview() {},
     fileDiff: unexpected,
     overview: () => Promise.reject(new Error("桥接断开")),
   } as NativeGitClient;

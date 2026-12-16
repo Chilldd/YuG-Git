@@ -249,3 +249,95 @@ test("草稿写入失败保留输入，重新定位丢弃旧预览", async () =>
   await app.wait(250);
   expect(app.shows("确认提交")).toBe(false);
 });
+
+async function confirmScenario(message: string) {
+  const app = await draftScenario(message);
+  await app.waitFor("id:confirmCommit");
+  await app.keyboard.press("Control+Enter");
+  await app.press("id:confirmCommit");
+  return app;
+}
+
+test("执行期间禁止切换、重复快捷键，完成后显示实际提交并刷新列表", async () => {
+  const app = await confirmScenario("普通提交");
+  await app.keyboard.press("Control+Enter");
+  await app.press("id:repoTab-wt-b");
+  await app.waitFor("已提交 abcdef0 · 内容一致");
+  await app.waitFor("工作区干净，暂无未提交改动");
+  expect(app.shows("确认提交")).toBe(false);
+  await app.press("查看历史");
+  await app.waitFor("合并主题");
+});
+
+test("已创建提交但刷新失败时只能重新读取，保留提交编号", async () => {
+  const app = await confirmScenario("刷新失败");
+  await app.waitFor("已提交 abcdef0 · 内容一致 · 刷新失败");
+  await app.keyboard.press("Control+Enter");
+  expect(app.shows("确认提交")).toBe(false);
+  await app.press("重新读取");
+  await app.waitFor("已提交 abcdef0 · 内容一致 · 已刷新");
+  await app.waitFor("工作区干净，暂无未提交改动");
+});
+
+test("已创建但实际内容不同或无法核对时展示详情并等待人工核对", async () => {
+  const mismatch = await confirmScenario("不一致");
+  await mismatch.waitFor("已提交 abcdef0 · 与预览不一致");
+  await mismatch.waitFor("已人工核对");
+  expect(mismatch.texts().join(" ")).toContain("extra.txt");
+  const unavailable = await confirmScenario("核对失败");
+  await unavailable.waitFor("已提交 abcdef0 · 无法核对内容");
+  expect(unavailable.texts().join(" ")).toContain("检查输出");
+});
+
+test("结果未知时跨工作树保留原目标与说明，核对前不允许再次提交", async () => {
+  const app = await confirmScenario("通信中断");
+  await app.waitFor("提交结果未知，请核对历史、暂存区和工作区");
+  expect(app.texts().join(" ")).not.toContain("桥接可用后重试");
+  await app.press("id:repoTab-wt-b");
+  await app.waitFor("branch-b");
+  expect(app.shows("已人工核对")).toBe(false);
+  await app.press("id:repoTab-wt-a");
+  await app.waitFor("id:overviewFile-only-in-a.txt");
+  await app.keyboard.press("Control+Enter");
+  expect(app.shows("确认提交")).toBe(false);
+  expect(app.texts().join(" ")).toContain("D:/Repos/worktree-a");
+  await app.press("已人工核对");
+  await app.keyboard.press("Control+Enter");
+  await app.waitFor("确认提交");
+  await app.waitFor("通信中断");
+});
+
+test("版本变化后刷新、锁占用时提示下一步，两者都保留原草稿", async () => {
+  for (const message of ["版本变化", "锁定"]) {
+    const app = await confirmScenario(message);
+    await app.waitFor(message === "版本变化" ? "版本已变化，请重新预览" : "提交失败");
+    expect(app.texts().join(" ")).toContain("检查仓库");
+    await app.wait(230);
+    expect(app.shows("确认提交")).toBe(false);
+    await app.press("id:submit");
+    await app.waitFor("确认提交");
+    await app.waitFor(message);
+  }
+});
+
+test("清除草稿失败时仍显示已创建的提交", async () => {
+  const app = await confirmScenario("清除失败");
+  await app.waitFor("清除草稿失败 · 写入受限");
+  expect(app.texts()).toContain("已提交 abcdef0 · 内容一致");
+  expect(app.shows("确认提交")).toBe(false);
+});
+
+test("旧工作树迟到的草稿不覆盖新输入", async () => {
+  const app = await openScenario("lateDraft");
+  await app.waitFor("id:repoTab-wt-b");
+  await app.wait(45);
+  await app.press("id:repoTab-wt-b");
+  await app.waitFor("id:overviewFile-only-in-b.txt");
+  await app.press("全选");
+  await app.type("id:message", "B 的新草稿");
+  await app.wait(410);
+  await app.keyboard.press("Control+Enter");
+  await app.waitFor("确认提交");
+  await app.waitFor("B 的新草稿");
+  expect(app.texts().join(" ")).not.toContain("A 的旧草稿");
+});

@@ -17,7 +17,7 @@ import type { Action, Workspace } from "../../contracts/workspace";
 
 export type NativeGitClient = Pick<
   GitClient,
-  | "loadDraft" | "saveDraft" | "clearDraft" | "previewCommit" | "cancelPreview"
+  | "commit" | "loadDraft" | "saveDraft" | "clearDraft" | "previewCommit" | "cancelPreview"
   | "initialize"
   | "gitVersion"
   | "repositories"
@@ -39,7 +39,7 @@ const nativeCapabilities: GitCapabilities = {
   branchWrite: false,
   remoteSync: false,
   discard: false,
-  commit: false,
+  commit: true,
   history: true,
 };
 
@@ -242,6 +242,14 @@ export function createNativeService(client: NativeGitClient): GitService {
     },
     clearDraft(id) {
       return callVoid("清除提交草稿", id, () => client.clearDraft(id));
+    },
+    commit(id, token) {
+      return call("提交", id, () => client.commit(id, token), ({ committed: c }) => c ? {
+        ...c,
+        overview: c.overview ? mapOverview(c.overview) : null,
+        refreshError: c.refreshError ? mapError(c.refreshError, "刷新工作树", id) : null,
+        verificationError: c.verificationError ? mapError(c.verificationError, "核对提交", id) : null,
+      } : undefined);
     },
     previewCommit(id, draft) {
       return call("预览提交", id, () => client.previewCommit(id, draft.message, draft.selectedPaths),

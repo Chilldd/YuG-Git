@@ -26,7 +26,7 @@ export function CommitPanel(props: { s: State }) {
     ),
   );
   const canSubmit = () => demo ? !!s.chosen().length || mode() === "amend" :
-    !!s.chosen().length && !!s.draft().trim() && !s.submission.preparing() && !s.refreshing();
+    !!s.chosen().length && !!s.draft().trim() && !s.submission.blocked() && !s.submission.preparing() && !s.refreshing();
   return (
     <View style={{ padding: 10, borderTopWidth: 1, borderColor: c().line }}>
       <View
@@ -49,7 +49,7 @@ export function CommitPanel(props: { s: State }) {
           onChange={(e) => s.submission.setMessage(e.value)}
           onCompositionChange={(e) => composing.set(e.composing)}
           multiline
-          readonly={!!s.busy()}
+          readonly={!!s.busy() || !!s.submission.report()?.refresh}
           placeholder={t("message")}
           style={{
             ...font(13, c().ink),

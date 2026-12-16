@@ -2,7 +2,7 @@ import { reduceMotion, Scroll, Text, View } from "nsh";
 import { Dialog } from "nsh/base";
 import type { State } from "../app/state";
 import { palette as c, border, row, font, monoFont } from "../design/theme";
-import { Btn } from "../ui/controls";
+import { Banner, Btn } from "../ui/controls";
 
 export function PreviewDialog(props: { s: State }) {
   const { preview, cancel } = props.s.submission;
@@ -27,8 +27,29 @@ export function PreviewDialog(props: { s: State }) {
       </Scroll>
       <View style={{ ...row, justifyContent: "flex-end", gap: 10 }}>
         <Btn label="取消" framed onPress={cancel} />
-        <Btn label="确认提交" main disabled />
+        <Btn id="confirmCommit" label="确认提交" main onPress={() => void props.s.confirmCommit()} />
       </View>
     </Dialog>
+  );
+}
+
+export function CommitReport(props: { s: State }) {
+  const s = props.s;
+  const result = s.submission.report;
+  return (
+    <Banner style={{ ...row, gap: 12 }}>
+      <View style={{ flex: 1, gap: 4 }}>
+        <Text style={{ ...font(13, c().ink), fontWeight: 600 }}>{result()?.title}{result()?.refresh ? " · 刷新失败" : ""}</Text>
+        <Scroll style={{ maxHeight: 76 }}>
+          <Text style={monoFont(12, c().ink2)}>{[result()?.details, result()?.refreshDetails].filter(Boolean).join("\n")}</Text>
+        </Scroll>
+      </View>
+      <Btn label="查看历史" framed onPress={() => s.setHistory(true)} />
+      {result()?.refresh ? (
+        <Btn label="重新读取" framed disabled={s.refreshing()} onPress={() => void s.refresh()} />
+      ) : (
+        <Btn label={result()?.review ? "已人工核对" : "关闭提示"} framed onPress={s.submission.dismiss} />
+      )}
+    </Banner>
   );
 }

@@ -315,6 +315,9 @@ export function mockService(): GitService {
     async saveDraft(id, draft) { drafts.set(id, draft); return succeeded(undefined); },
     async clearDraft(id) { drafts.delete(id); return succeeded(undefined); },
     cancelPreview() {},
+    async commit(id) {
+      return mockError("unsupported", "提交", id, "演示仓库不执行真实提交", "使用本地仓库");
+    },
     async previewCommit(id) {
       return mockError("unsupported", "预览提交", id, "演示仓库不生成原生预览", "使用本地仓库");
     },

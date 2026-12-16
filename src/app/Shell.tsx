@@ -7,7 +7,7 @@ import { Banner, Btn, Flyout, Icon, Skeleton } from "../ui/controls";
 import { Files, OverviewFiles } from "../features/Files";
 import { Diff, OverviewDetail, HistoryDetail } from "../features/Diff";
 import { TopBar } from "../features/Navigation";
-import { PreviewDialog } from "../features/PreviewDialog";
+import { CommitReport, PreviewDialog } from "../features/PreviewDialog";
 import { CommitPanel } from "../features/CommitPanel";
 import { History } from "../features/History";
 import { t } from "nsh/i18n";
@@ -404,6 +404,7 @@ export function Shell(props: { service: GitService }) {
             />
           </Banner>
         ) : null}
+        {s.submission.report() ? <CommitReport s={s} /> : null}
         {s.noticeError() ? (
           <Banner reveal tone="warn" style={{ ...row, gap: 10 }}>
             <Text style={{ ...fill, ...font(12.5, c().warnInk), fontWeight: 500 }}>

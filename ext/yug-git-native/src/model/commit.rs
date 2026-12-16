@@ -67,6 +67,20 @@ impl PreviewSlot {
         self.snapshot = None;
         self.generation
     }
+    pub fn take(&mut self, id: &str, token: &str) -> Result<yug_git_core::CommitRequest, GitError> {
+        if token != self.generation.to_string()
+            || self
+                .snapshot
+                .as_ref()
+                .is_none_or(|p| p.worktree_id.as_str() != id)
+        {
+            return Err(Self::expired());
+        }
+        self.snapshot
+            .take()
+            .map(yug_git_core::CommitRequest::new)
+            .ok_or_else(Self::expired)
+    }
     fn expired() -> GitError {
         GitError::new(
             GitErrorKind::InvalidRequest,

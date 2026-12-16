@@ -1,4 +1,4 @@
-import type { Draft, Preview } from "./commit";
+import type { Draft, Preview, Receipt } from "./commit";
 import type { HistoryPage, Detail } from "./history";
 import type { Comparison, DiffContent } from "./diff";
 import type { WorkspaceOverview } from "./overview";
@@ -59,6 +59,7 @@ export interface GitService {
   loadDraft(id: string): Promise<ServiceResult<Draft | null>>;
   saveDraft(id: string, draft: Draft): Promise<ServiceResult<void>>;
   clearDraft(id: string): Promise<ServiceResult<void>>;
+  commit(id: string, token: string): Promise<ServiceResult<Receipt>>;
   previewCommit(id: string, draft: Draft): Promise<ServiceResult<Preview>>;
   cancelPreview(): void;
   read(id: string): Promise<ServiceResult<Workspace>>;

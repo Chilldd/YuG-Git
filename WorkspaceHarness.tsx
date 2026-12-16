@@ -35,6 +35,7 @@ function createScenarioClient(): NativeGitClient {
     message, authorName: "张三", authorEmail: "test@example.com", authorTime: 1700000000,
     branches: i === 0 ? ["main"] : [], tags: i === 2 ? ["v1"] : [],
   }));
+  let pendingMessage = "";
   let pageAttempts = 0;
   let gitAttempts = 0;
   let initAttempts = 0;
@@ -177,7 +178,7 @@ function createScenarioClient(): NativeGitClient {
           files: [],
           isClean: true,
         });
-      } else if (scenario === "rapidSwitchAndRelocateRace") {
+      } else if (scenario === "rapidSwitchAndRelocateRace" || scenario === "lateDraft") {
         repos = [
           { id: "wt-a", path: "D:/Repos/worktree-a", pinned: true },
           { id: "wt-b", path: "D:/Repos/worktree-b", pinned: true },
@@ -350,6 +351,10 @@ function createScenarioClient(): NativeGitClient {
       return { ok: true, worktree: { id: entry.id, root: entry.path }, error: null };
     },
     async loadDraft(id) {
+      if (scenario === "lateDraft" && id === "wt-a") {
+        await delay(380);
+        return { ok: true, draft: { message: "A 的旧草稿", selectedPaths: ["only-in-a.txt"] } };
+      }
       return { ok: true, draft: drafts.get(id) ?? null };
     },
     async saveDraft(id, message, selectedPaths) {
@@ -358,14 +363,42 @@ function createScenarioClient(): NativeGitClient {
       drafts.set(id, { message, selectedPaths });
       return { ok: true };
     },
-    async clearDraft(id) { drafts.delete(id); return { ok: true }; },
+    async clearDraft(id) {
+      if (drafts.get(id)?.message === "清除失败") {
+        return { ok: false, error: makeError("settingsWriteFailed", "清除草稿", id, "写入受限", "检查权限") };
+      }
+      drafts.delete(id);
+      return { ok: true };
+    },
     cancelPreview() {},
     async previewCommit(id, message, paths) {
+      pendingMessage = message;
       if (message === "慢预览") await delay(200);
       const root = repos.find((r) => r.id === id)!.path;
       return { ok: true, preview: {
         token: "1", root, branch: "main", head: null, message,
         files: paths.map((path) => ({ path, action: "新增" })),
+      } };
+    },
+    async commit(id, token) {
+      const message = pendingMessage;
+      pendingMessage = "";
+      if (!message || id !== "wt-a" || token !== "1") throw new Error("重复确认或目标错误");
+      await delay(140);
+      if (message === "通信中断") throw new Error("断开连接");
+      const failure = { ...makeError("gitCommandFailed", "提交", id, "执行失败", "检查仓库"),
+        diagnostics: "检查输出", affectedPaths: ["only-in-a.txt"] };
+      if (message === "版本变化") return { ok: false, error: { ...failure, kind: "versionChanged" } };
+      if (message === "锁定") return { ok: false, error: { ...failure, kind: "gitLocked" } };
+      const overview = { ...overviews.get(id)!, files: [], isClean: true };
+      overviews.set(id, overview);
+      return { ok: true, committed: {
+        commitId: "abcdef0".padEnd(40, "1"), branch: "main", parentIds: [],
+        verification: message === "不一致" ? "mismatched" : message === "核对失败" ? "unavailable" : "matched",
+        verificationError: message === "核对失败" ? failure : null,
+        differences: message === "不一致" ? [{ path: "extra.txt", actual: "100644 abc" }] : [],
+        overview: message === "刷新失败" ? null : overview,
+        refreshError: message === "刷新失败" ? failure : null,
       } };
     },
     async history(_id, start, offset) {

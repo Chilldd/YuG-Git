@@ -1,6 +1,7 @@
 //! TypeScript 可见的本机 Git 客户端：异步方法只做参数转换和后台调度。
 
 use crate::model::commit::{DraftResult, PreviewResult, PreviewSlot};
+use crate::model::receipt::CommitOutcome;
 use crate::model::{Comparison, DetailResult, DiffResult, PageResult};
 use std::sync::Arc;
 use yug_git_core::HistoryRequest;
@@ -311,5 +312,19 @@ impl GitClient {
         })
         .await;
         this.with_mut(|c| c.preview.finish(generation, result))
+    }
+
+    /// 先消费当前窗口的预览，再进入后台执行，重复确认不会再次写入。
+    pub async fn commit(this: Instance<Self>, id: String, token: String) -> CommitOutcome {
+        let (shared, request) = this.with_mut(|c| (c.shared.clone(), c.preview.take(&id, &token)));
+        let request = match request {
+            Ok(r) => r,
+            Err(e) => return Err(e).into(),
+        };
+        run_blocking("提交", id.clone(), move || {
+            shared.with_tree(&id, "提交", |s, t| s.commit(t, request))
+        })
+        .await
+        .into()
     }
 }

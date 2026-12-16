@@ -504,3 +504,106 @@ fn drafts_survive_restart_and_preview_is_read_only() {
     state.update_draft(&id, None).unwrap();
     assert_eq!(load(), None);
 }
+
+#[test]
+fn confirmation_consumes_only_the_bound_preview_and_preserves_other_staged_bytes() {
+    use crate::model::{
+        commit::PreviewSlot,
+        receipt::{CommitOutcome, Verification},
+    };
+    let sandbox = TempSandbox::new();
+    let repo = sandbox.init_repo("confirm");
+    configure_repo(&sandbox, &repo);
+    commit_file(&sandbox, &repo, "A", "base", "初始");
+    commit_file(&sandbox, &repo, "B", "old", "加入 B");
+    sandbox.assert_git_root(&repo);
+    fs::write(repo.join("A"), "staged").unwrap();
+    sandbox.git_ok(&repo, &["add", "--", "A"]);
+    fs::write(repo.join("B"), "edited").unwrap();
+    fs::write(repo.join("C"), [0, 2, 4]).unwrap();
+    let git = |args: &[&str]| {
+        let out = sandbox
+            .git_command()
+            .current_dir(&repo)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        out.stdout
+    };
+    let parent = rev_parse_head(&sandbox, &repo);
+    let index = git(&["ls-files", "--stage", "--", "A"]);
+    let state = BridgeState::new(sandbox.git_cli());
+    state
+        .initialize(Some(sandbox.path("settings")), sandbox.git_cli())
+        .unwrap();
+    let id = state.open_folder(repo.to_str().unwrap()).unwrap().id;
+    let mut slot = PreviewSlot::default();
+    let preview = |slot: &mut PreviewSlot| {
+        let generation = slot.invalidate();
+        let result = state.with_tree(&id, "预览", |s, t| {
+            s.preview_commit(
+                t,
+                yug_git_core::CommitSelection {
+                    message: "只提交 B 和 C".into(),
+                    paths: vec!["B".into(), "C".into()],
+                },
+            )
+        });
+        slot.finish(generation, result).preview.unwrap().token
+    };
+    let token = preview(&mut slot);
+    assert!(slot.take("other", &token).is_err());
+    let stale = slot.take(&id, &token).unwrap();
+    fs::write(repo.join("B"), "changed again").unwrap();
+    sandbox.assert_git_root(&repo);
+    let error = state
+        .with_tree(&id, "提交", |s, t| s.commit(t, stale))
+        .unwrap_err();
+    assert_eq!(error.kind, GitErrorKind::VersionChanged);
+    assert_eq!(rev_parse_head(&sandbox, &repo), parent);
+    let current = preview(&mut slot);
+    assert!(slot.take(&id, &token).is_err());
+    let request = slot.take(&id, &current).unwrap();
+    assert!(slot.take(&id, &current).is_err());
+    sandbox.assert_git_root(&repo);
+    let result: CommitOutcome = state
+        .with_tree(&id, "提交", |s, t| s.commit(t, request))
+        .into();
+    let receipt = result.committed.unwrap();
+    assert_eq!(receipt.verification, Verification::Matched);
+    assert_eq!(receipt.commit_id, rev_parse_head(&sandbox, &repo));
+    assert_eq!(receipt.parent_ids, vec![parent]);
+    assert_eq!(receipt.overview.unwrap().files.len(), 1);
+    assert_eq!(git(&["ls-files", "--stage", "--", "A"]), index);
+    assert_eq!(git(&["show", ":A"]), b"staged");
+    assert_eq!(git(&["show", "HEAD:A"]), b"base");
+    assert_eq!(git(&["show", "HEAD:B"]), b"changed again");
+    assert_eq!(git(&["show", "HEAD:C"]), [0, 2, 4]);
+    assert_eq!(fs::read(repo.join("A")).unwrap(), b"staged");
+
+    // A 的工作区改回 HEAD，暂存区仍与两边不同。只提交 B 后两层都要保留。
+    fs::write(repo.join("A"), "base").unwrap();
+    fs::write(repo.join("B"), "B only").unwrap();
+    let request = state
+        .with_tree(&id, "预览", |s, t| {
+            s.preview_commit(
+                t,
+                yug_git_core::CommitSelection {
+                    message: "只提交 B".into(),
+                    paths: vec!["B".into()],
+                },
+            )
+        })
+        .unwrap();
+    sandbox.assert_git_root(&repo);
+    let result = state
+        .with_tree(&id, "提交", |s, t| s.commit(t, request.into()))
+        .unwrap();
+    assert!(result.committed.verification.is_matched());
+    assert_eq!(git(&["ls-files", "--stage", "--", "A"]), index);
+    assert_eq!(git(&["show", ":A"]), b"staged");
+    assert_eq!(git(&["show", "HEAD:A"]), b"base");
+    assert_eq!(fs::read(repo.join("A")).unwrap(), b"base");
+    assert_eq!(git(&["show", "HEAD:B"]), b"B only");
+}
