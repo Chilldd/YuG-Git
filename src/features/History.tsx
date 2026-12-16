@@ -1,45 +1,25 @@
-import { Canvas, computed, Scroll, signal, Text, View } from "nsh";
+import { Canvas, Scroll, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import type { Commit } from "../contracts/git";
 import { dim, fill, font, monoFont, motion, palette as c, row, tabular } from "../design/theme";
-import { ActiveBar, Badge, PanelHeader, Segmented, contentOpacity, Search } from "../ui/controls";
-
-export function historyState(s: State) {
-  const all = signal(false),
-    query = signal(""),
-    sha = signal(""),
-    path = signal("");
-  const commits = computed(
-    () =>
-      s
-        .data()
-        ?.commits.filter(
-          (item) =>
-            (all() || item.current) &&
-            [item.subject, item.sha, item.author].some((x) =>
-              x.toLowerCase().includes(query().trim().toLowerCase()),
-            ),
-        ) ?? [],
-  );
-  const current = computed(() => commits().find((item) => item.sha === sha()) ?? commits()[0]);
-  return { all, query, sha, path, commits, current };
-}
+import { ActiveBar, Badge, Btn, PanelHeader, Segmented, contentOpacity, Search } from "../ui/controls";
 
 function Graph(p: { items: Commit[]; activeSha?: string }) {
   return (
     <Canvas
-      style={{ width: 66, height: p.items.length * dim.row }}
+      style={{ width: Math.max(66, ...p.items.map((item) => 24 + item.lane * 16)), height: p.items.length * dim.row }}
       draw={(ctx) => {
         const colors = [c().accent, "#5b9a92", "#7ca173", "#a88cbe"];
         const x = (item: Commit) => 12 + item.lane * 16,
           y = (i: number) => (i + 0.5) * dim.row;
         ctx.lineCap = "round";
         ctx.lineWidth = 1.75;
+        const positions = new Map(p.items.map((item, i) => [item.fullSha, i]));
         p.items.forEach((item, i) =>
           item.parents.forEach((sha) => {
-            const j = p.items.findIndex((v) => v.sha === sha);
-            if (j < 0) return;
+            const j = positions.get(sha);
+            if (j === undefined) return;
             const target = p.items[j];
             ctx.strokeStyle = colors[Math.max(item.lane, target.lane) % colors.length];
             ctx.beginPath();
@@ -53,7 +33,7 @@ function Graph(p: { items: Commit[]; activeSha?: string }) {
           const cx = x(item),
             cy = y(i);
           const color = colors[item.lane % colors.length];
-          const isActive = item.sha === p.activeSha;
+          const isActive = item.fullSha === p.activeSha;
           if (isActive) {
             ctx.beginPath();
             ctx.fillStyle = c().accentSoft;
@@ -75,7 +55,7 @@ function Graph(p: { items: Commit[]; activeSha?: string }) {
   );
 }
 
-export function History(props: { s: State; h: ReturnType<typeof historyState> }) {
+export function History(props: { s: State; h: State["logState"] }) {
   const s = props.s,
     h = props.h;
   const opacity = contentOpacity();
@@ -83,28 +63,30 @@ export function History(props: { s: State; h: ReturnType<typeof historyState> })
     <View style={{ ...fill, opacity, backgroundColor: c().chrome }}>
       <PanelHeader style={{ paddingHorizontal: 14, gap: 12 }}>
         <View style={{ ...fill, maxWidth: 340 }}>
-          <Search value={h.query} id="historySearch" hint={t("historySearch")} />
+          <Search value={h.query} id="historySearch" hint={s.capabilities.demoControls ? t("historySearch") : "搜索已加载的提交"} />
         </View>
         <View style={{ flex: 1 }} />
-        <Segmented
+        {s.capabilities.demoControls ? <Segmented
           options={["当前分支", "全部"]}
           active={h.all() ? 1 : 0}
           onSelect={(i) => h.all.set(i === 1)}
-        />
+        /> : <Badge label="当前 HEAD" tone="neutral" />}
       </PanelHeader>
-      <Scroll style={{ ...fill, paddingVertical: 4 }}>
+      <Scroll style={{ ...fill, paddingVertical: 4 }} onScroll={(e) => {
+        if (h.next() != null && !h.pageError() && e.offset.y + e.size.height >= e.contentSize.height - 80) h.more();
+      }}>
         <View style={{ flexDirection: "row", paddingHorizontal: 12 }}>
-          <Graph items={h.commits()} activeSha={h.current()?.sha} />
+          <Graph items={h.commits()} activeSha={h.current()?.fullSha} />
           <View style={fill}>
             {h.commits().map((item) => {
               const active = () => h.current() === item;
-              const isHead = () => item === s.data()?.commits[0];
+              const isHead = () => s.capabilities.demoControls ? item === s.data()?.commits[0] : item.fullSha === h.start();
               return (
                 <View
                   role="button"
                   focusable
                   onPress={() => {
-                    h.sha.set(item.sha);
+                    h.sha.set(item.fullSha);
                     h.path.set("");
                   }}
                   style={{
@@ -133,7 +115,7 @@ export function History(props: { s: State; h: ReturnType<typeof historyState> })
                   </Text>
                   {isHead() || item.refs.length ? (
                     <Badge
-                      label={isHead() ? "HEAD → " + s.data()?.branch : item.refs.join("  ")}
+                      label={isHead() ? (s.capabilities.demoControls ? "HEAD → " + s.data()?.branch : ["HEAD", ...item.refs].join(" · ")) : item.refs.join("  ")}
                       tone={isHead() ? "accent" : "neutral"}
                       mono
                       bordered
@@ -149,11 +131,16 @@ export function History(props: { s: State; h: ReturnType<typeof historyState> })
                 </View>
               );
             })}
-            {!h.commits().length ? (
-              <Text style={{ ...font(12.5, c().ink3), padding: 24, textAlign: "center" }}>没有匹配的提交</Text>
+            {!h.commits().length && !h.pending() && !h.pageError() ? (
+              <Text style={{ ...font(12.5, c().ink3), padding: 24, textAlign: "center" }}>{h.query() ? "没有匹配的提交" : "暂无提交"}</Text>
             ) : null}
           </View>
         </View>
+        {h.pending() ? <Text style={{ ...font(12, c().ink3), padding: 12 }}>正在读取历史…</Text> : null}
+        {h.pageError() ? <Text style={{ ...font(12, c().warnInk), padding: 8 }}>{h.pageError()}</Text> : null}
+        {!h.pending() && (h.pageError() || h.next() != null) ? (
+          <Btn label={h.pageError() ? "重试加载历史" : "加载更多提交"} onPress={h.more} />
+        ) : null}
       </Scroll>
     </View>
   );

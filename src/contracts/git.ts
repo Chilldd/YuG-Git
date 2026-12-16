@@ -1,3 +1,4 @@
+import type { HistoryPage, Detail } from "./history";
 import type { Comparison, DiffContent } from "./diff";
 import type { WorkspaceOverview } from "./overview";
 import type { RepositoryEntry, WorktreeInfo } from "./repository";
@@ -51,6 +52,9 @@ export interface GitService {
   relocateRepository(id: string, folder: string): Promise<ServiceResult<WorktreeInfo>>;
   overview(id: string): Promise<ServiceResult<WorkspaceOverview>>;
   fileDiff(id: string, path: string, comparison: Comparison): Promise<ServiceResult<DiffContent>>;
+  history(id: string, start: string | null, offset: number, limit: number): Promise<ServiceResult<HistoryPage>>;
+  commitDetail(id: string, commit: string): Promise<ServiceResult<Detail>>;
+  commitFileDiff(id: string, commit: string, parent: string | null, path: string): Promise<ServiceResult<DiffContent>>;
   read(id: string): Promise<ServiceResult<Workspace>>;
   execute(id: string, action: Action): Promise<ServiceResult<Workspace>>;
 }

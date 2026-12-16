@@ -375,3 +375,76 @@ fn file_comparisons_preserve_index_and_raw_paths() {
     ));
     assert_eq!(before, fs::read(index).unwrap());
 }
+
+#[test]
+fn paged_history_stays_on_merge_after_new_commit() {
+    use crate::model::{DetailResult, DiffResult, PageResult};
+    use yug_git_core::HistoryRequest;
+    let sandbox = TempSandbox::new();
+    let repo = sandbox.init_repo("history");
+    configure_repo(&sandbox, &repo);
+    let state = BridgeState::new(sandbox.git_cli());
+    state
+        .initialize(Some(sandbox.path("appdata")), sandbox.git_cli())
+        .unwrap();
+    let id = state.open_folder(repo.to_str().unwrap()).unwrap().id;
+    let page = |start_commit, offset| {
+        let result: PageResult = state
+            .with_tree(&id, "历史", |svc, tree| {
+                svc.history(
+                    tree,
+                    HistoryRequest {
+                        start_commit,
+                        offset,
+                        limit: 2,
+                    },
+                )
+            })
+            .into();
+        result.page.unwrap()
+    };
+    assert!(page(None, 0).commits.is_empty());
+    commit_file(&sandbox, &repo, "初始.txt", "base\n", "初始化");
+    let root = rev_parse_head(&sandbox, &repo);
+    sandbox.assert_git_root(&repo);
+    sandbox.git_ok(&repo, &["checkout", "-b", "topic"]);
+    commit_file(&sandbox, &repo, "主题 [1].txt", "topic\n", "主题");
+    let topic = rev_parse_head(&sandbox, &repo);
+    sandbox.git_ok(&repo, &["checkout", "main"]);
+    commit_file(&sandbox, &repo, "main.txt", "main\n", "主线");
+    let main = rev_parse_head(&sandbox, &repo);
+    sandbox.assert_git_root(&repo);
+    sandbox.git_ok(&repo, &["merge", "--no-ff", "topic", "-m", "合并"]);
+    let merge = rev_parse_head(&sandbox, &repo);
+    let first = page(None, 0);
+    assert_eq!(first.commits[0].parent_ids, [main.clone(), topic.clone()]);
+    commit_file(&sandbox, &repo, "later", "later\n", "新增");
+    let second = page(first.start_commit, first.next_offset.unwrap());
+    assert_eq!(second.next_offset, None);
+    let ids: std::collections::HashSet<_> = first
+        .commits
+        .into_iter()
+        .chain(second.commits)
+        .map(|c| c.id)
+        .collect();
+    assert_eq!(
+        ids,
+        std::collections::HashSet::from([merge.clone(), main.clone(), topic, root.clone()])
+    );
+    for (commit, parent, path, line) in [
+        (&merge, Some(main.as_str()), "主题 [1].txt", "+topic"),
+        (&root, None, "初始.txt", "+base"),
+    ] {
+        let result: DetailResult = state
+            .with_tree(&id, "详情", |svc, tree| svc.commit_detail(tree, commit))
+            .into();
+        let detail = result.detail.unwrap();
+        assert_eq!(detail.parent_id.as_deref(), parent);
+        assert_eq!(detail.files[0].path, path);
+        let diff = DiffResult::from_result(state.with_tree(&id, "历史差异", |svc, tree| {
+            svc.commit_file_diff(tree, commit, parent, path)
+                .map(|d| d.content)
+        }));
+        assert!(diff.content.unwrap().text.contains(line));
+    }
+}

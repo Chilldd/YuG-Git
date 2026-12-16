@@ -1,8 +1,9 @@
 export interface Change {
   path?: string;
+  originalPath?: string | null;
   dir: string;
   name: string;
-  status: "M" | "A" | "D";
+  status: "M" | "A" | "D" | "R" | "C" | "T";
   checked: boolean;
   patch: string;
   expandedPatch?: string;

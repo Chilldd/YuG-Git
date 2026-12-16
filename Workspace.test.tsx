@@ -53,7 +53,6 @@ test("首次启动空列表、打开子目录去重、尚无提交、主动刷�
   // 未支持操作与快捷键均禁用
   await expect(app.press("id:pull")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
   await expect(app.press("id:push")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
-  await expect(app.press("id:tabHistory")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
   await expect(app.press("id:submit")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
   await app.keyboard.press("Control+Enter");
   await app.keyboard.press("Control+Shift+Enter");
@@ -164,4 +163,37 @@ test("两个关联工作树快速切换与重新定位后旧响应被隔离", as
   expect(app.texts()).toContain("relocated-main");
   expect(app.texts()).toContain("relocated.txt");
   expect(app.texts()).not.toContain("stale-branch-a");
+});
+
+test("历史翻页失败保留已有记录，切换提交丢弃迟到的详情和补丁", async () => {
+  const app = await openScenario("detachedAndUpstream");
+  await app.waitFor("分离 HEAD · a1b2c3d");
+  await app.press("id:tabHistory");
+  await app.waitFor("id:file-合并主题.txt");
+  await app.press("加载更多提交");
+  await app.waitFor("分页读取失败");
+  expect(app.texts()).toContain("合并主题");
+  await app.press("重试加载历史");
+  await app.waitFor("首次提交");
+  await app.press("修改说明");
+  await app.press("首次提交");
+  await app.waitFor("空目录 → 首次提交.txt");
+  await app.wait(350);
+  expect(app.texts()).toContain("空目录 → 首次提交.txt");
+  expect(app.shows("id:file-修改说明.txt")).toBe(false);
+  await app.press("合并主题");
+  await app.waitFor("2222222 → 合并主题.txt");
+  await app.type("id:historySearch", "v1");
+  await app.waitFor("空目录 → 首次提交.txt");
+  expect(app.shows("id:submit")).toBe(false);
+  expect(app.texts()).not.toContain("合并主题");
+});
+
+test("尚无提交时历史为空", async () => {
+  const app = await openScenario("firstLaunch");
+  await app.waitFor("id:emptyOpenRepo");
+  await app.press("id:emptyOpenRepo");
+  await app.waitFor("main · 尚无提交");
+  await app.press("id:tabHistory");
+  await app.waitFor("暂无提交");
 });

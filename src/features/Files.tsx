@@ -92,7 +92,7 @@ export function Files(p: {
           role="button"
           focusable
           onPress={() => p.select(f)}
-          tooltip={path}
+          tooltip={f.originalPath ? f.originalPath + " → " + path : path}
           style={{ ...row, ...fill, height: "100%", gap: 8, cursor: "pointer" }}
           focusVisibleStyle={{ outlineColor: c().accentBorder, outlineWidth: 1.5, outlineOffset: 1 }}
         >
@@ -106,7 +106,7 @@ export function Files(p: {
             >
               {f.name}
             </Text>
-            {!tree() ? <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 1 }}>{f.dir}</Text> : null}
+            {!tree() ? <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 1 }}>{f.originalPath ? f.originalPath + " → " + path : f.dir}</Text> : null}
           </View>
           <Badge
             label={conflict() ? "!" : f.status}
@@ -192,7 +192,7 @@ export function Files(p: {
                 >
                   <Icon name="down" size={12} color={c().ink3} rotate={collapsed().includes(dir)} />
                   <Icon name="folder" size={13} color={c().ink3} />
-                  <Text style={{ ...monoFont(11.5, c().ink2), numberOfLines: 1, flex: 1 }}>{dir}</Text>
+                  <Text style={{ ...monoFont(11.5, c().ink2), numberOfLines: 1, flex: 1 }}>{dir || "根目录"}</Text>
                 </View>
                 {!collapsed().includes(dir)
                   ? filtered()

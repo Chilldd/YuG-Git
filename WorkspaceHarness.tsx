@@ -29,6 +29,13 @@ function delay(ms: number) {
 function createScenarioClient(): NativeGitClient {
   let scenario = "";
   let scenarioPromise: Promise<void> | undefined;
+  const commits = ["合并主题", "修改说明", "首次提交"].map((message, i) => ({
+    id: String(i + 1).repeat(40),
+    parentIds: i === 0 ? ["2".repeat(40), "3".repeat(40)] : i === 1 ? ["3".repeat(40)] : [],
+    message, authorName: "张三", authorEmail: "test@example.com", authorTime: 1700000000,
+    branches: i === 0 ? ["main"] : [], tags: i === 2 ? ["v1"] : [],
+  }));
+  let pageAttempts = 0;
   let gitAttempts = 0;
   let initAttempts = 0;
   let refreshCount = 0;
@@ -340,6 +347,25 @@ function createScenarioClient(): NativeGitClient {
         isClean: false,
       });
       return { ok: true, worktree: { id: entry.id, root: entry.path }, error: null };
+    },
+    async history(_id, start, offset) {
+      if (scenario === "firstLaunch") return { ok: true, page: { commits: [] }, error: null };
+      if (offset && (!pageAttempts++ || start !== commits[0].id || offset !== 2)) {
+        return { ok: false, error: makeError("gitCommandFailed", "历史", "", "分页读取失败", "重试") };
+      }
+      return { ok: true, page: { startCommit: commits[0].id, nextOffset: offset ? null : 2,
+        commits: offset ? commits.slice(2) : commits.slice(0, 2) }, error: null };
+    },
+    async commitDetail(_id, id) {
+      const commit = commits.find((c) => c.id === id)!;
+      if (id === commits[1].id) await delay(200);
+      return { ok: true, detail: { commit, parentId: commit.parentIds[0],
+        files: [{ path: commit.message + ".txt", status: "A" }] }, error: null };
+    },
+    async commitFileDiff(_id, id, parent, path) {
+      if (id === commits[0].id) await delay(300);
+      const text = (parent?.slice(0, 7) ?? "空目录") + " → " + path;
+      return { ok: true, content: { kind: "binary", text, truncated: false }, error: null };
     },
     async fileDiff(_id, path, comparison) {
       if (path === "src/new name.ts") {

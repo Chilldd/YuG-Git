@@ -1,6 +1,6 @@
 import type { DiffContent } from "../contracts/diff";
 import { splitGitPath, type ServiceResult } from "../contracts/git";
-import { computed, Text, View, signal, effect } from "nsh";
+import { computed, Scroll, Text, View, signal, effect } from "nsh";
 import { DiffView } from "nsh/base";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
@@ -8,7 +8,7 @@ import { pathOf, type Change, type Commit, type FileStatus } from "../contracts/
 import { palette as c, font, monoFont, mono, dim, row, fill, border } from "../design/theme";
 import { Badge, Banner, Btn, Icon, PanelHeader, Segmented, contentOpacity } from "../ui/controls";
 
-export function Diff(p: { s: State; file?: Change; commit?: Commit; labels?: string[] }) {
+export function Diff(p: { s: State; file?: Change; commit?: Commit; labels?: string[]; readOnly?: boolean }) {
   const s = p.s,
     ask = signal(false);
   const splitMode = computed(() => s.pref().split);
@@ -78,7 +78,7 @@ export function Diff(p: { s: State; file?: Change; commit?: Commit; labels?: str
             }}
             onPress={() => s.save({ wrap: !s.pref().wrap })}
           />
-          {!p.commit ? (
+          {!p.commit && !p.readOnly ? (
             <Btn
               label={t("discard")}
               tip={s.capabilities.discard ? undefined : "暂不支持撤销改动"}
@@ -304,7 +304,6 @@ export function Patch(p: {
   result?: ServiceResult<DiffContent>;
   retry: () => void;
   labels: string[];
-  commit?: Commit;
 }) {
   const content = computed(() => p.result?.ok ? p.result.value : undefined);
   const patch = computed(() => {
@@ -318,7 +317,7 @@ export function Patch(p: {
         <Banner><Text style={font(12, c().warnInk)}>差异过长，仅显示前 128 KiB，统计仅包含预览部分</Text></Banner>
       ) : null}
       {patch() ? (
-        <Diff s={p.s} file={patch()} labels={p.labels} commit={p.commit} />
+        <Diff s={p.s} file={patch()} labels={p.labels} readOnly={p.s.history()} />
       ) : (
         <View style={{ ...fill, alignItems: "center", justifyContent: "center", padding: 20, gap: 10 }}>
           <Text style={monoFont(12, c().ink)}>{p.path}</Text>
@@ -359,7 +358,7 @@ export function OverviewDetail(p: { s: State; file?: FileStatus }) {
             </PanelHeader>
           ) : null}
           {!p.file.eligibility.allowed ? (
-            <Banner>
+            <Banner style={{ ...row, gap: 8 }}>
               <Badge label="暂不可按文件提交" tone="del" />
               <Text style={{ ...fill, ...font(12, c().warnInk) }}>{p.file.eligibility.reasonMessage}</Text>
             </Banner>
@@ -367,6 +366,42 @@ export function OverviewDetail(p: { s: State; file?: FileStatus }) {
           <Patch s={s} path={p.file.path} labels={labels()} result={reader.result()} retry={reader.retry} />
         </View>
       ) : <Diff s={s} />}
+    </View>
+  );
+}
+
+export function HistoryDetail(p: { s: State }) {
+  const h = p.s.logState;
+  const failure = computed(() => {
+    const result = h.detail();
+    return result && !result.ok ? result.error.reason : "";
+  });
+  const base = computed(() => h.info()?.parentId ? "父提交 " + h.info()!.parentId!.slice(0, 7) : "空目录");
+  return (
+    <View style={{ ...fill, backgroundColor: c().canvas }}>
+      {!h.current() ? null : failure() ? (
+        <Banner style={{ ...row, gap: 8 }}>
+          <Text style={{ ...fill, ...font(12, c().warnInk) }}>{failure()}</Text>
+          <Btn label="重试读取详情" onPress={h.retryDetail} />
+        </Banner>
+      ) : !h.info() ? <Text style={font(12, c().ink3)}>正在读取提交详情…</Text> : (
+        <View style={fill}>
+          <PanelHeader>
+            <Btn label={h.current()!.sha} framed tip="复制完整提交 ID" onPress={() => void p.s.copy(h.current()!.fullSha)} />
+            <Text style={{ ...fill, ...font(12, c().ink2), numberOfLines: 1 }}>
+              {h.current()!.author} · {h.current()!.date} · 对比{base()}
+            </Text>
+            <Btn label="复制说明" onPress={() => void p.s.copy(h.info()!.commit.message)} />
+          </PanelHeader>
+          <Scroll style={{ maxHeight: 74, paddingHorizontal: 16, paddingVertical: 6 }}>
+            <Text style={font(13, c().ink)}>{h.info()!.commit.message}</Text>
+          </Scroll>
+          {h.file() ? (
+            <Patch s={p.s} path={pathOf(h.file()!)} result={h.patch()} retry={h.retryPatch}
+              labels={["修改前 · " + base(), "修改后 · 当前提交"]} />
+          ) : <Text style={font(12, c().ink3)}>此提交没有文件改动</Text>}
+        </View>
+      )}
     </View>
   );
 }

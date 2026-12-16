@@ -26,6 +26,9 @@ export type NativeGitClient = Pick<
   | "setPinned"
   | "removeRepository"
   | "relocateRepository"
+  | "history"
+  | "commitDetail"
+  | "commitFileDiff"
   | "fileDiff"
   | "overview"
 >;
@@ -36,7 +39,7 @@ const nativeCapabilities: GitCapabilities = {
   remoteSync: false,
   discard: false,
   commit: false,
-  history: false,
+  history: true,
 };
 
 function communicationError(operation: string, target: string, reason: string): GitError {
@@ -216,6 +219,18 @@ export function createNativeService(client: NativeGitClient): GitService {
     },
     fileDiff(id, path, comparison) {
       return call("读取文件差异", path, () => client.fileDiff(id, path, comparison),
+        (result) => result.content ?? undefined);
+    },
+    history(id, start, offset, limit) {
+      return call("读取历史", id, () => client.history(id, start, offset, limit),
+        (result) => result.page ?? undefined);
+    },
+    commitDetail(id, commit) {
+      return call("读取提交详情", commit, () => client.commitDetail(id, commit),
+        (result) => result.detail ?? undefined);
+    },
+    commitFileDiff(id, commit, parent, path) {
+      return call("读取历史差异", path, () => client.commitFileDiff(id, commit, parent, path),
         (result) => result.content ?? undefined);
     },
     async read(id) {

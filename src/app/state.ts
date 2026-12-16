@@ -1,3 +1,4 @@
+import { createHistory } from "./history";
 import { createPatchReader } from "./changes";
 import { signal, computed, cleanup, effect, Storage, setColorScheme, windowSize, Clipboard } from "nsh";
 import {
@@ -624,6 +625,7 @@ export function createState(service: GitService) {
     data,
     history,
     setHistory,
+    logState: createHistory(service, repo, overview, history, () => data()?.commits ?? []),
     gitVersion,
     gitError,
     initError,

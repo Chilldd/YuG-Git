@@ -1,14 +1,14 @@
-import { reduceMotion, computed, Text, View, signal, cleanup } from "nsh";
+import { reduceMotion, computed, Text, View } from "nsh";
 import { Dialog, ResizablePanelGroup, ResizablePanel } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { pathOf, type GitError, type GitService, type OngoingOperation } from "../contracts/git";
 import { dim, fill, font, monoFont, motion, palette as c, pulse, row, border } from "../design/theme";
 import { Banner, Btn, Flyout, Icon, Skeleton } from "../ui/controls";
 import { Files, OverviewFiles } from "../features/Files";
-import { Diff, OverviewDetail } from "../features/Diff";
+import { Diff, OverviewDetail, HistoryDetail } from "../features/Diff";
 import { TopBar } from "../features/Navigation";
 import { CommitPanel } from "../features/CommitPanel";
-import { History, historyState } from "../features/History";
+import { History } from "../features/History";
 import { t } from "nsh/i18n";
 import { createState, type State } from "./state";
 
@@ -235,27 +235,15 @@ function EmptyRepoPanel(props: { s: State }) {
 
 function Workspace(props: { s: State }) {
   const s = props.s;
-  const h = historyState(s);
-  const items = computed(() => (s.history() ? (h.current()?.files ?? []) : s.files()));
+  const h = s.logState;
+  const items = computed(() => (s.history() ? h.files() : s.files()));
   const active = computed(() =>
-    s.history() ? (items().find((f) => pathOf(f) === h.path()) ?? items()[0]) : s.file(),
+    s.history() ? h.file() : s.file(),
   );
   const ready = computed(() => (s.capabilities.demoControls ? !!s.data() : !!s.overview()));
   const hasFiles = computed(() =>
     s.capabilities.demoControls ? s.files().length > 0 : s.overviewFiles().length > 0,
   );
-  const loadingHistory = signal(false);
-  let first = true;
-  let timer: ReturnType<typeof setTimeout>;
-  cleanup(() => clearTimeout(timer));
-  function log() {
-    if (first) {
-      first = false;
-      loadingHistory.set(true);
-      timer = setTimeout(() => loadingHistory.set(false), 240);
-    }
-    return <View style={fill}>{loadingHistory() ? <Skeleton log /> : <History s={s} h={h} />}</View>;
-  }
   const handle = () => ({ backgroundColor: c().line });
   let lastAxis = "";
   let lastTime = 0;
@@ -307,7 +295,7 @@ function Workspace(props: { s: State }) {
                     : "工作树读取失败"}
               </Text>
             </View>
-          ) : s.capabilities.demoControls ? (
+          ) : s.history() || s.capabilities.demoControls ? (
             s.history() ? (
               <Files s={s} items={items()} active={active()} readOnly select={(f) => h.path.set(pathOf(f))} />
             ) : (
@@ -353,7 +341,7 @@ function Workspace(props: { s: State }) {
                   : undefined
               }
             />
-          ) : s.capabilities.demoControls ? (
+          ) : s.history() || s.capabilities.demoControls ? (
             s.history() ? (
               <ResizablePanelGroup
                 axis="vertical"
@@ -368,10 +356,10 @@ function Workspace(props: { s: State }) {
                   maxSize={s.maxLog()}
                   onResize={(e) => s.save({ log: e.size })}
                 >
-                  {log()}
+                  <History s={s} h={h} />
                 </ResizablePanel>
                 <ResizablePanel minSize={160}>
-                  <Diff s={s} file={active()} commit={h.current()} />
+                  {s.capabilities.demoControls ? <Diff s={s} file={active()} commit={h.current()} /> : <HistoryDetail s={s} />}
                 </ResizablePanel>
               </ResizablePanelGroup>
             ) : (

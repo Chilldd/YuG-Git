@@ -1,7 +1,8 @@
-use crate::model::{Comparison, DiffResult};
-// TypeScript 可见的本机 Git 客户端：异步方法只做参数转换和后台调度。
+//! TypeScript 可见的本机 Git 客户端：异步方法只做参数转换和后台调度。
 
+use crate::model::{Comparison, DetailResult, DiffResult, PageResult};
 use std::sync::Arc;
+use yug_git_core::HistoryRequest;
 
 use nsh_core::prelude::*;
 use yug_git_core::GitCli;
@@ -184,6 +185,62 @@ impl GitClient {
                 shared.with_tree(&id, "读取文件差异", |service, tree| {
                     service
                         .file_diff(tree, &path, comparison.into())
+                        .map(|d| d.content)
+                })
+            })
+            .await,
+        )
+    }
+
+    /// 从固定起点分页读取提交。
+    pub async fn history(
+        this: Instance<Self>,
+        id: String,
+        start_commit: Option<String>,
+        offset: usize,
+        limit: usize,
+    ) -> PageResult {
+        let shared = this.with(|client| client.shared.clone());
+        run_blocking("读取历史", id.clone(), move || {
+            shared.with_tree(&id, "读取历史", |service, tree| {
+                service.history(
+                    tree,
+                    HistoryRequest {
+                        start_commit,
+                        offset,
+                        limit,
+                    },
+                )
+            })
+        })
+        .await
+        .into()
+    }
+    /// 读取提交和默认基准下的改动清单。
+    pub async fn commit_detail(this: Instance<Self>, id: String, commit: String) -> DetailResult {
+        let shared = this.with(|client| client.shared.clone());
+        run_blocking("读取提交详情", commit.clone(), move || {
+            shared.with_tree(&id, "读取提交详情", |service, tree| {
+                service.commit_detail(tree, &commit)
+            })
+        })
+        .await
+        .into()
+    }
+    /// 读取详情所选基准下的文件补丁。
+    pub async fn commit_file_diff(
+        this: Instance<Self>,
+        id: String,
+        commit: String,
+        parent: Option<String>,
+        path: String,
+    ) -> DiffResult {
+        let shared = this.with(|client| client.shared.clone());
+        DiffResult::from_result(
+            run_blocking("读取历史差异", path.clone(), move || {
+                shared.with_tree(&id, "读取历史差异", |service, tree| {
+                    service
+                        .commit_file_diff(tree, &commit, parent.as_deref(), &path)
                         .map(|d| d.content)
                 })
             })

@@ -1,0 +1,124 @@
+use super::GitError;
+use nsh_core::prelude::JsObject;
+use yug_git_core::{CommitDetail, CommitFileStatus, CommitSummary, HistoryPage};
+
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct SummaryDto {
+    pub id: String,
+    pub parent_ids: Vec<String>,
+    pub branches: Vec<String>,
+    pub tags: Vec<String>,
+    pub author_name: String,
+    pub author_email: String,
+    pub author_time: i64,
+    pub message: String,
+}
+
+impl From<CommitSummary> for SummaryDto {
+    fn from(c: CommitSummary) -> Self {
+        Self {
+            id: c.id,
+            parent_ids: c.parent_ids,
+            branches: c.branches,
+            tags: c.tags,
+            author_name: c.author_name,
+            author_email: c.author_email,
+            author_time: c.author_time,
+            message: c.message,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct PageDto {
+    pub start_commit: Option<String>,
+    pub commits: Vec<SummaryDto>,
+    pub next_offset: Option<usize>,
+}
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct PageResult {
+    pub ok: bool,
+    pub page: Option<PageDto>,
+    pub error: Option<GitError>,
+}
+impl From<Result<HistoryPage, GitError>> for PageResult {
+    fn from(result: Result<HistoryPage, GitError>) -> Self {
+        match result {
+            Ok(page) => Self {
+                ok: true,
+                page: Some(PageDto {
+                    start_commit: page.start_commit,
+                    commits: page.commits.into_iter().map(Into::into).collect(),
+                    next_offset: page.next_offset,
+                }),
+                error: None,
+            },
+            Err(error) => Self {
+                ok: false,
+                page: None,
+                error: Some(error),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct HistoryFileDto {
+    pub path: String,
+    pub original_path: Option<String>,
+    pub status: String,
+}
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct DetailDto {
+    pub commit: SummaryDto,
+    pub parent_id: Option<String>,
+    pub files: Vec<HistoryFileDto>,
+}
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct DetailResult {
+    pub ok: bool,
+    pub detail: Option<DetailDto>,
+    pub error: Option<GitError>,
+}
+impl From<Result<CommitDetail, GitError>> for DetailResult {
+    fn from(result: Result<CommitDetail, GitError>) -> Self {
+        let detail = match result {
+            Ok(d) => d,
+            Err(error) => {
+                return Self {
+                    ok: false,
+                    detail: None,
+                    error: Some(error),
+                };
+            }
+        };
+        let files = detail
+            .files
+            .into_iter()
+            .map(|file| {
+                let status = match file.status {
+                    CommitFileStatus::Added => "A",
+                    CommitFileStatus::Modified => "M",
+                    CommitFileStatus::Deleted => "D",
+                    CommitFileStatus::Renamed => "R",
+                    CommitFileStatus::Copied => "C",
+                    CommitFileStatus::TypeChanged => "T",
+                };
+                HistoryFileDto {
+                    path: file.path,
+                    original_path: file.original_path,
+                    status: status.to_owned(),
+                }
+            })
+            .collect();
+        Self {
+            ok: true,
+            detail: Some(DetailDto {
+                commit: detail.commit.into(),
+                parent_id: detail.base.parent_id().map(str::to_owned),
+                files,
+            }),
+            error: None,
+        }
+    }
+}

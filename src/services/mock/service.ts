@@ -7,6 +7,11 @@ import { failed, succeeded, type GitErrorKind, type ServiceResult } from "../../
 import type { Action, Workspace } from "../../contracts/workspace";
 import { repos, changes, branches, history } from "./fixtures";
 
+function summary(c: Commit) {
+  return { id: c.fullSha, parentIds: c.parents, branches: c.refs, tags: [],
+    authorName: c.author, authorEmail: "", authorTime: 0, message: c.subject };
+}
+
 const mockGitVersion = "git version 2.55.0.windows.3";
 
 const mockCapabilities: GitCapabilities = {
@@ -283,6 +288,25 @@ export function mockService(): GitService {
     async fileDiff(id, path) {
       const file = workspace(id).files.find((f) => pathOf(f) === path);
       if (!file) return mockError("invalidRequest", "读取差异", path, "文件不存在", "刷新列表");
+      return succeeded({ kind: "text" as const, text: file.patch, truncated: false });
+    },
+    async history(id, start, offset, limit) {
+      const commits = workspace(id).commits;
+      const from = start ? commits.findIndex((c) => c.fullSha === start) : 0;
+      if (from < 0) return mockError("invalidRequest", "读取历史", id, "起始提交不存在", "刷新历史");
+      const page = commits.slice(from + offset, from + offset + limit);
+      return succeeded({ startCommit: commits[from]?.fullSha ?? null, commits: page.map(summary),
+        nextOffset: from + offset + limit < commits.length ? offset + limit : null });
+    },
+    async commitDetail(id, commit) {
+      const item = workspace(id).commits.find((c) => c.fullSha === commit);
+      if (!item) return mockError("invalidRequest", "读取详情", commit, "提交不存在", "刷新历史");
+      return succeeded({ commit: summary(item), parentId: item.parents[0] ?? null,
+        files: item.files.map((f) => ({ path: pathOf(f), status: f.status })) });
+    },
+    async commitFileDiff(id, commit, _parent, path) {
+      const file = workspace(id).commits.find((c) => c.fullSha === commit)?.files.find((f) => pathOf(f) === path);
+      if (!file) return mockError("invalidRequest", "读取差异", path, "文件不存在", "刷新详情");
       return succeeded({ kind: "text" as const, text: file.patch, truncated: false });
     },
     async read(id) {
