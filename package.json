@@ -1,0 +1,11 @@
+{
+  "name": "yug-git",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/nsh.mjs run",
+    "check": "node scripts/boundaries.mjs && node scripts/nsh.mjs check",
+    "test": "node scripts/nsh.mjs test",
+    "test:windows": "node scripts/nsh.mjs test --target windows"
+  }
+}
