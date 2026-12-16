@@ -17,6 +17,7 @@ import type { Action, Workspace } from "../../contracts/workspace";
 
 export type NativeGitClient = Pick<
   GitClient,
+  | "loadDraft" | "saveDraft" | "clearDraft" | "previewCommit" | "cancelPreview"
   | "initialize"
   | "gitVersion"
   | "repositories"
@@ -233,6 +234,20 @@ export function createNativeService(client: NativeGitClient): GitService {
       return call("读取历史差异", path, () => client.commitFileDiff(id, commit, parent, path),
         (result) => result.content ?? undefined);
     },
+    loadDraft(id) {
+      return call("读取提交草稿", id, () => client.loadDraft(id), (r) => r.draft ?? null);
+    },
+    saveDraft(id, draft) {
+      return callVoid("保存提交草稿", id, () => client.saveDraft(id, draft.message, draft.selectedPaths));
+    },
+    clearDraft(id) {
+      return callVoid("清除提交草稿", id, () => client.clearDraft(id));
+    },
+    previewCommit(id, draft) {
+      return call("预览提交", id, () => client.previewCommit(id, draft.message, draft.selectedPaths),
+        (r) => r.preview ?? undefined);
+    },
+    cancelPreview: () => client.cancelPreview(),
     async read(id) {
       return failed(unsupported("读取工作区", id));
     },

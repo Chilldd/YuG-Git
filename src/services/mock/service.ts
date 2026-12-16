@@ -1,3 +1,4 @@
+import type { Draft } from "../../contracts/commit";
 import type { GitCapabilities, GitService } from "../../contracts/git";
 import { pathOf, type Change } from "../../contracts/diff";
 import type { Commit } from "../../contracts/history";
@@ -97,6 +98,7 @@ function normalizePath(value: string) {
 
 export function mockService(): GitService {
   const repositories: RepositoryEntry[] = repos.map((repo) => ({ ...repo }));
+  const drafts = new Map<string, Draft>();
   const workspaces = new Map<string, Workspace>();
   let sequence = 0;
   let ready = false;
@@ -308,6 +310,13 @@ export function mockService(): GitService {
       const file = workspace(id).commits.find((c) => c.fullSha === commit)?.files.find((f) => pathOf(f) === path);
       if (!file) return mockError("invalidRequest", "读取差异", path, "文件不存在", "刷新详情");
       return succeeded({ kind: "text" as const, text: file.patch, truncated: false });
+    },
+    async loadDraft(id) { return succeeded(drafts.get(id) ?? null); },
+    async saveDraft(id, draft) { drafts.set(id, draft); return succeeded(undefined); },
+    async clearDraft(id) { drafts.delete(id); return succeeded(undefined); },
+    cancelPreview() {},
+    async previewCommit(id) {
+      return mockError("unsupported", "预览提交", id, "演示仓库不生成原生预览", "使用本地仓库");
     },
     async read(id) {
       if (!ready) return notInitialized("读取工作区", id);

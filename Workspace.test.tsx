@@ -45,10 +45,10 @@ test("首次启动空列表、打开子目录去重、尚无提交、主动刷�
   await app.wait(210);
   expect(app.texts()).not.toContain("暂存版本");
   await app.press("全选");
-  await app.waitFor("提交 (1)");
+  await app.waitFor("预览提交 (1)");
   await app.press("全选");
   await app.press("id:refresh");
-  await app.waitFor("提交 (0)");
+  await app.waitFor("预览提交 (0)");
 
   // 未支持操作与快捷键均禁用
   await expect(app.press("id:pull")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
@@ -196,4 +196,56 @@ test("尚无提交时历史为空", async () => {
   await app.waitFor("main · 尚无提交");
   await app.press("id:tabHistory");
   await app.waitFor("暂无提交");
+});
+
+async function draftScenario(message: string) {
+  const app = await openScenario("rapidSwitchAndRelocateRace");
+  await app.waitFor("id:overviewFile-only-in-a.txt");
+  await app.press("全选");
+  await app.type("id:message", message);
+  await app.press("id:submit");
+  return app;
+}
+
+test("提交预览取消并切换工作树后仅恢复原工作树的草稿", async () => {
+  const app = await draftScenario("草稿");
+  await app.waitFor("确认提交");
+  await app.press("取消");
+  await app.press("id:repoTab-wt-b");
+  await app.waitFor("id:overviewFile-only-in-b.txt");
+  await app.waitFor("预览提交 (0)");
+  await app.press("id:repoTab-wt-a");
+  await app.waitFor("预览提交 (1)");
+  await app.press("id:submit");
+  await app.waitFor("确认提交");
+  await app.waitFor("草稿");
+});
+
+test("编辑与切换工作树均丢弃迟到的预览", async () => {
+  const app = await draftScenario("慢预览");
+  await app.press("全选");
+  await app.wait(260);
+  expect(app.shows("确认提交")).toBe(false);
+  await app.press("全选");
+  await app.press("id:submit");
+  await app.press("id:repoTab-wt-b");
+  await app.waitFor("id:overviewFile-only-in-b.txt");
+  await app.wait(260);
+  expect(app.shows("确认提交")).toBe(false);
+});
+
+test("草稿写入失败保留输入，重新定位丢弃旧预览", async () => {
+  const failed = await draftScenario("无法保存");
+  await failed.waitFor("确认提交");
+  await failed.press("取消");
+  await failed.waitFor("保存草稿失败 · 目录只读");
+  await failed.press("id:submit");
+  await failed.waitFor("无法保存");
+
+  const app = await draftScenario("慢预览");
+  await app.press("id:repos");
+  await app.press("id:relocate-wt-a");
+  await app.waitFor("relocated-main");
+  await app.wait(250);
+  expect(app.shows("确认提交")).toBe(false);
 });

@@ -11,21 +11,22 @@ export function CommitPanel(props: { s: State }) {
   const s = props.s;
   const mode = () => s.commitMode(),
     composing = signal(false);
-  const commitEnabled = () => s.capabilities.commit;
+  const demo = s.capabilities.demoControls;
   cleanup(
     keymap.bind(
       {
         "ctrl+enter": () => {
-          if (!composing() && commitEnabled()) s.submit();
+          if (!composing()) s.submit();
         },
         "ctrl+shift+enter": () => {
-          if (!composing() && commitEnabled()) s.submit("push");
+          if (!composing() && demo) s.submit("push");
         },
       },
       { when: "always" },
     ),
   );
-  const canSubmit = () => commitEnabled() && (!!s.chosen().length || mode() === "amend");
+  const canSubmit = () => demo ? !!s.chosen().length || mode() === "amend" :
+    !!s.chosen().length && !!s.draft().trim() && !s.submission.preparing() && !s.refreshing();
   return (
     <View style={{ padding: 10, borderTopWidth: 1, borderColor: c().line }}>
       <View
@@ -45,11 +46,11 @@ export function CommitPanel(props: { s: State }) {
         <Input
           testID="message"
           value={s.draft()}
-          onChange={(e) => s.draft.set(e.value)}
+          onChange={(e) => s.submission.setMessage(e.value)}
           onCompositionChange={(e) => composing.set(e.composing)}
           multiline
-          readonly={!!s.busy() || !commitEnabled()}
-          placeholder={commitEnabled() ? t("message") : "暂不支持提交"}
+          readonly={!!s.busy()}
+          placeholder={t("message")}
           style={{
             ...font(13, c().ink),
             lineHeight: 20,
@@ -89,7 +90,7 @@ export function CommitPanel(props: { s: State }) {
             <Btn
               main
               id="submit"
-              tip={commitEnabled() ? undefined : "暂不支持提交"}
+              tip={demo ? undefined : "先预览选中的文件"}
               style={{
                 borderWidth: 0,
                 borderRadius: 0,
@@ -99,12 +100,12 @@ export function CommitPanel(props: { s: State }) {
                 opacity: 1,
               }}
               label={
-                { commit: "提交", push: "提交并推送", amend: "追加提交" }[mode()] +
+                (demo ? { commit: "提交", push: "提交并推送", amend: "追加提交" }[mode()] : s.submission.preparing() ? "正在预览" : "预览提交") +
                 " (" +
                 s.chosen().length +
                 ")"
               }
-              disabled={!commitEnabled() || !!s.busy() || !canSubmit()}
+              disabled={!!s.busy() || !canSubmit()}
               onPress={() => s.submit()}
             />
             <Flyout
@@ -117,8 +118,8 @@ export function CommitPanel(props: { s: State }) {
                 <Btn
                   main
                   icon="down"
-                  tip={commitEnabled() ? "更多提交方式" : "暂不支持其他提交方式"}
-                  disabled={!commitEnabled()}
+                  tip={demo ? "更多提交方式" : "暂不支持其他提交方式"}
+                  disabled={!demo}
                   style={{
                     height: 27,
                     width: 26,
@@ -137,7 +138,7 @@ export function CommitPanel(props: { s: State }) {
                 <Btn
                   label={t(m)}
                   selected={mode() === m}
-                  disabled={!commitEnabled()}
+                  disabled={!demo}
                   style={{ justifyContent: "flex-start", height: 32, paddingHorizontal: 10 }}
                   onPress={() => {
                     s.setCommitMode(m);

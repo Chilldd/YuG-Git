@@ -59,6 +59,8 @@ function fakeClient(samples: ContractSamples): NativeGitClient {
     history: unexpected,
     commitDetail: unexpected,
     commitFileDiff: unexpected,
+    loadDraft: unexpected, saveDraft: unexpected, clearDraft: unexpected,
+    previewCommit: unexpected, cancelPreview() {},
     fileDiff: unexpected,
     async overview() {
       return {
@@ -150,6 +152,8 @@ test("桥接调用异常转换为通信错误", async () => {
     history: unexpected,
     commitDetail: unexpected,
     commitFileDiff: unexpected,
+    loadDraft: unexpected, saveDraft: unexpected, clearDraft: unexpected,
+    previewCommit: unexpected, cancelPreview() {},
     fileDiff: unexpected,
     overview: () => Promise.reject(new Error("桥接断开")),
   } as NativeGitClient;

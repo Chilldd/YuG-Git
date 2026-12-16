@@ -262,10 +262,10 @@ export function OverviewFiles(p: {
         <Check
           label={"勾选 " + f.path}
           on={on()}
-          disabled={!f.eligibility.allowed}
+          disabled={!f.eligibility.allowed || !!s.busy()}
           tip={f.eligibility.reasonMessage ?? undefined}
           toggle={() =>
-            s.chosen.update((list) => (on() ? list.filter((v) => v !== f.path) : [...list, f.path]))
+            s.submission.setSelection(on() ? s.chosen().filter((v) => v !== f.path) : [...s.chosen(), f.path])
           }
         />
         <View
@@ -307,11 +307,11 @@ export function OverviewFiles(p: {
       <PanelHeader style={{ paddingHorizontal: 14, gap: 9 }}>
         <Check
           label="全选"
-          disabled={!committable().length}
+          disabled={!committable().length || !!s.busy()}
           on={!!committable().length && s.chosen().length === committable().length}
           partial={s.chosen().length > 0 && s.chosen().length < committable().length}
           toggle={() =>
-            s.chosen.set(
+            s.submission.setSelection(
               s.chosen().length === committable().length ? [] : committable().map((f) => f.path),
             )
           }

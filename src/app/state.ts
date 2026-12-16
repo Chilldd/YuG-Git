@@ -1,3 +1,4 @@
+import { createCommit } from "./commit";
 import { createHistory } from "./history";
 import { createPatchReader } from "./changes";
 import { signal, computed, cleanup, effect, Storage, setColorScheme, windowSize, Clipboard } from "nsh";
@@ -77,9 +78,10 @@ export function createState(service: GitService) {
   const commitMode = signal<Mode>("commit");
 
   const selections = new Map<string, string[]>();
-  const chosen = signal<string[]>([]);
+  const submission = createCommit(service, repo, (error) => noticeError.set(error));
+  const chosen = submission.chosen;
   const selected = signal("");
-  const draft = signal("");
+  const draft = submission.message;
   const drafts = new Map<string, string>();
 
   const files = computed(() => (empty() ? [] : (data()?.files ?? [])));
@@ -173,6 +175,7 @@ export function createState(service: GitService) {
 
   function setHistory(next: boolean) {
     if (next && !capabilities.history) return;
+    submission.cancel();
     history.set(next);
   }
 
@@ -222,8 +225,10 @@ export function createState(service: GitService) {
       return;
     }
 
-    if (overview()) selections.set(id, chosen());
-    const ovResult = await service.overview(id);
+    const restoring = !selections.has(id);
+    const [ovResult, saved] = await Promise.all([
+      service.overview(id), restoring ? submission.restore(id) : undefined,
+    ]);
     if (disposed || ticket !== version || epoch !== epochOf(id)) return;
     if (!ovResult.ok) {
       overview.set(undefined);
@@ -233,9 +238,17 @@ export function createState(service: GitService) {
       refreshing.set(false);
       return;
     }
+    if (saved && !saved.ok) {
+      overview.set(undefined);
+      workspaceError.set(saved.error);
+      loading.set(false);
+      refreshing.set(false);
+      return;
+    }
     overview.set(ovResult.value);
     workspaceError.set(undefined);
-    const previous = selections.has(id) ? chosen() : undefined;
+    if (saved?.value) draft.set(saved.value.message);
+    const previous = restoring ? saved?.value?.selectedPaths : chosen();
     const paths = ovResult.value.files.filter(({ path, state, eligibility }) =>
       eligibility.allowed && (previous ? previous.includes(path) :
         state.kind === "changed" && state.index !== "unchanged" && state.worktree === "unchanged"),
@@ -248,11 +261,13 @@ export function createState(service: GitService) {
   }
 
   async function load(id: string, options?: { skipActivate?: boolean }) {
-    if (!id) return;
+    if (!id || busy()) return;
+    submission.cancel();
+    void submission.flush();
     navigation++;
     const ticket = ++version;
     const epoch = epochOf(id);
-    if (repo() && (data() || overview())) {
+    if (repo() && (data() || selections.has(repo()))) {
       selections.set(repo(), chosen());
       drafts.set(repo(), draft());
     }
@@ -287,6 +302,7 @@ export function createState(service: GitService) {
     if (!id || busy() || loading()) return;
     const ticket = ++version;
     const epoch = epochOf(id);
+    submission.cancel();
     refreshing.set(true);
     noticeError.set(undefined);
     if (!overview() && !data()) {
@@ -398,6 +414,8 @@ export function createState(service: GitService) {
     if (busy()) return;
     popup.set("");
     noticeError.set(undefined);
+    submission.cancel();
+    void submission.flush();
     // 重新定位保留原 ID，推进绑定代际以丢弃重定位前发出的旧读取响应。
     bumpEpoch(id);
     if (id === repo()) {
@@ -475,6 +493,8 @@ export function createState(service: GitService) {
   async function removeRepository(id: string) {
     if (busy()) return;
     confirm.set(undefined);
+    submission.cancel();
+    await submission.flush();
     const removed = await service.removeRepository(id);
     if (disposed) return;
     if (!removed.ok) {
@@ -484,6 +504,7 @@ export function createState(service: GitService) {
     }
     selections.delete(id);
     drafts.delete(id);
+    submission.forget(id);
     bumpEpoch(id);
     repos.update((list) => list.filter((entry) => entry.id !== id));
     const nextList = (await refreshRepositories()) ?? repos();
@@ -581,8 +602,11 @@ export function createState(service: GitService) {
   }
 
   function submit(mode = commitMode()) {
-    if (!capabilities.commit) return;
-    if (busy() || history() || loading() || empty() || confirm() || popup()) return;
+    if (refreshing() || busy() || history() || loading() || empty() || confirm() || popup()) return;
+    if (!capabilities.demoControls) {
+      if (mode === "commit" && overview() && !workspaceError()) void submission.prepare();
+      return;
+    }
     const action: Action = { kind: "commit", mode, paths: chosen(), message: draft().trim() };
     if (mode === "amend") {
       confirm.set({ kind: "action", message: "追加会改写最近一次提交，确定继续吗？", action });
@@ -642,6 +666,7 @@ export function createState(service: GitService) {
     popup,
     confirm,
     confirmDialogAction,
+    submission,
     commitMode,
     setCommitMode,
     chosen,

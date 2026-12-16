@@ -38,6 +38,7 @@ function createScenarioClient(): NativeGitClient {
   let pageAttempts = 0;
   let gitAttempts = 0;
   let initAttempts = 0;
+  const drafts = new Map<string, { message: string; selectedPaths: string[] }>();
   let refreshCount = 0;
   let pickQueue: (string | null)[] = [];
   let repos: RepositoryDto[] = [];
@@ -347,6 +348,25 @@ function createScenarioClient(): NativeGitClient {
         isClean: false,
       });
       return { ok: true, worktree: { id: entry.id, root: entry.path }, error: null };
+    },
+    async loadDraft(id) {
+      return { ok: true, draft: drafts.get(id) ?? null };
+    },
+    async saveDraft(id, message, selectedPaths) {
+      await delay(25);
+      if (message === "无法保存") return { ok: false, error: makeError("settingsWriteFailed", "保存草稿", id, "目录只读", "检查权限") };
+      drafts.set(id, { message, selectedPaths });
+      return { ok: true };
+    },
+    async clearDraft(id) { drafts.delete(id); return { ok: true }; },
+    cancelPreview() {},
+    async previewCommit(id, message, paths) {
+      if (message === "慢预览") await delay(200);
+      const root = repos.find((r) => r.id === id)!.path;
+      return { ok: true, preview: {
+        token: "1", root, branch: "main", head: null, message,
+        files: paths.map((path) => ({ path, action: "新增" })),
+      } };
     },
     async history(_id, start, offset) {
       if (scenario === "firstLaunch") return { ok: true, page: { commits: [] }, error: null };

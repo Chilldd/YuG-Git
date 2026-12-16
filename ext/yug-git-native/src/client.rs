@@ -1,8 +1,10 @@
 //! TypeScript 可见的本机 Git 客户端：异步方法只做参数转换和后台调度。
 
+use crate::model::commit::{DraftResult, PreviewResult, PreviewSlot};
 use crate::model::{Comparison, DetailResult, DiffResult, PageResult};
 use std::sync::Arc;
 use yug_git_core::HistoryRequest;
+use yug_git_core::{CommitDraft, CommitSelection};
 
 use nsh_core::prelude::*;
 use yug_git_core::GitCli;
@@ -32,6 +34,7 @@ async fn run_blocking<T: Send + 'static>(
 #[class]
 pub struct GitClient {
     shared: SharedBridge,
+    preview: PreviewSlot,
 }
 
 #[class]
@@ -39,6 +42,7 @@ impl GitClient {
     /// 创建尚未初始化的本机 Git 客户端。
     pub fn new() -> Self {
         Self {
+            preview: PreviewSlot::default(),
             shared: Arc::new(BridgeState::new(GitCli::new())),
         }
     }
@@ -246,5 +250,66 @@ impl GitClient {
             })
             .await,
         )
+    }
+
+    /// 恢复工作树上次保存的提交说明和选择。
+    pub async fn load_draft(this: Instance<Self>, id: String) -> DraftResult {
+        let shared = this.with(|c| c.shared.clone());
+        run_blocking("恢复提交草稿", id.clone(), move || {
+            shared.with_tree(&id, "恢复提交草稿", |s, t| Ok(s.load_draft(t)))
+        })
+        .await
+        .into()
+    }
+    /// 保存当前工作树的草稿，空选择也会保留。
+    pub async fn save_draft(
+        this: Instance<Self>,
+        id: String,
+        message: String,
+        paths: Vec<String>,
+    ) -> OperationResult {
+        let shared = this.with(|c| c.shared.clone());
+        OperationResult::from_result(
+            run_blocking("保存提交草稿", id.clone(), move || {
+                shared.update_draft(
+                    &id,
+                    Some(CommitDraft {
+                        message,
+                        selected_paths: paths,
+                    }),
+                )
+            })
+            .await,
+        )
+    }
+    /// 清除指定工作树的草稿。
+    pub async fn clear_draft(this: Instance<Self>, id: String) -> OperationResult {
+        let shared = this.with(|c| c.shared.clone());
+        OperationResult::from_result(
+            run_blocking("清除提交草稿", id.clone(), move || {
+                shared.update_draft(&id, None)
+            })
+            .await,
+        )
+    }
+    /// 使已生成和读取中的提交预览失效。
+    pub fn cancel_preview(&mut self) {
+        self.preview.invalidate();
+    }
+    /// 保留不可变快照，仅返回预览清单和本次确认标识。
+    pub async fn preview_commit(
+        this: Instance<Self>,
+        id: String,
+        message: String,
+        paths: Vec<String>,
+    ) -> PreviewResult {
+        let (shared, generation) = this.with_mut(|c| (c.shared.clone(), c.preview.invalidate()));
+        let result = run_blocking("预览提交", id.clone(), move || {
+            shared.with_tree(&id, "预览提交", |s, t| {
+                s.preview_commit(t, CommitSelection { message, paths })
+            })
+        })
+        .await;
+        this.with_mut(|c| c.preview.finish(generation, result))
     }
 }

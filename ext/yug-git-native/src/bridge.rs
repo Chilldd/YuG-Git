@@ -203,6 +203,28 @@ impl BridgeState {
         })
     }
 
+    pub(crate) fn update_draft(
+        &self,
+        id: &str,
+        draft: Option<yug_git_core::CommitDraft>,
+    ) -> Result<(), GitError> {
+        let mut guard = self.write_core();
+        let service = guard
+            .as_mut()
+            .ok_or_else(|| GitError::not_initialized("保存提交草稿", id))?;
+        let tree = self
+            .catalog()
+            .opened
+            .get(id)
+            .cloned()
+            .ok_or_else(|| GitError::repository_not_registered("保存提交草稿", id))?;
+        match draft {
+            Some(value) => service.save_draft(&tree, value),
+            None => service.clear_draft(&tree),
+        }
+        .map_err(|e| GitError::from_core(&e))
+    }
+
     pub(crate) fn with_tree<T>(
         &self,
         id: &str,

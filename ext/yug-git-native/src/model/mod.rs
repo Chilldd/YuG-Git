@@ -22,3 +22,5 @@ pub use diff::{Comparison, DiffResult};
 
 mod history;
 pub use history::{DetailResult, PageResult};
+
+pub(crate) mod commit;

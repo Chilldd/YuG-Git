@@ -448,3 +448,59 @@ fn paged_history_stays_on_merge_after_new_commit() {
         assert!(diff.content.unwrap().text.contains(line));
     }
 }
+
+#[test]
+fn drafts_survive_restart_and_preview_is_read_only() {
+    let sandbox = TempSandbox::new();
+    let repo = sandbox.init_repo("preview");
+    configure_repo(&sandbox, &repo);
+    commit_file(&sandbox, &repo, "a.txt", "v1", "首次");
+    fs::write(repo.join("a.txt"), "changed").unwrap();
+    let index = fs::read(repo.join(".git/index")).unwrap();
+    let start = || {
+        let state = BridgeState::new(sandbox.git_cli());
+        state
+            .initialize(Some(sandbox.path("appdata")), sandbox.git_cli())
+            .unwrap();
+        state
+    };
+    let state = start();
+    let id = state.open_folder(repo.to_str().unwrap()).unwrap().id;
+    let draft = CommitDraft {
+        message: "说明".into(),
+        selected_paths: vec!["a.txt".into()],
+    };
+    state.update_draft(&id, Some(draft.clone())).unwrap();
+    drop(state);
+    let state = start();
+    state.activate_repository(&id).unwrap();
+    let load = || {
+        state
+            .with_tree(&id, "读取", |s, t| Ok(s.load_draft(t)))
+            .unwrap()
+    };
+    assert_eq!(load(), Some(draft.clone()));
+    let preview = state
+        .with_tree(&id, "预览", |s, t| {
+            s.preview_commit(
+                t,
+                yug_git_core::CommitSelection {
+                    message: draft.message,
+                    paths: draft.selected_paths,
+                },
+            )
+        })
+        .unwrap();
+    let mut slot = crate::model::commit::PreviewSlot::default();
+    let old = slot.invalidate();
+    let new = slot.invalidate();
+    assert!(!slot.finish(old, Ok(preview.clone())).ok);
+    assert_eq!(
+        slot.finish(new, Ok(preview)).preview.unwrap().files[0].action,
+        "修改"
+    );
+    assert_eq!(index, fs::read(repo.join(".git/index")).unwrap());
+    assert_eq!(fs::read(repo.join("a.txt")).unwrap(), b"changed");
+    state.update_draft(&id, None).unwrap();
+    assert_eq!(load(), None);
+}
