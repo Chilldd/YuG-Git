@@ -1,40 +1,11 @@
 import { computed, signal, Scroll, Text, View } from "nsh";
-import { Checkbox } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { pathOf, type Change } from "../contracts/git";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
-import { palette as c, font, mono, row, fill, motion } from "../design/theme";
-import { Icon, Btn, Search, contentOpacity, Reveal } from "../ui/controls";
-function Check(p: { on: boolean; partial?: boolean; toggle: () => void; label: string }) {
-  return (
-    <Checkbox
-      testID={p.label}
-      accessibilityLabel={p.label}
-      checked={p.on}
-      indeterminate={p.partial}
-      onChange={p.toggle}
-      style={{
-        width: 14,
-        height: 14,
-        alignItems: "center",
-        justifyContent: "center",
-        borderRadius: 4,
-        borderWidth: 1,
-        borderColor: p.on || p.partial ? c().lineStrong : c().cbBorder,
-        backgroundColor: p.on || p.partial ? c().cbBg : "transparent",
-        ...motion(),
-      }}
-      indicator={
-        p.partial ? (
-          <View style={{ width: 7, height: 1.5, borderRadius: 1, backgroundColor: c().cbInk }} />
-        ) : (
-          <Icon name="check" color={c().cbInk} />
-        )
-      }
-    />
-  );
-}
+import { palette as c, font, monoFont, row, fill, motion, dim } from "../design/theme";
+import { ActiveBar, Badge, Check, Icon, Btn, PanelHeader, Search, contentOpacity, Reveal } from "../ui/controls";
+
 export function Files(p: {
   s: State;
   items: Change[];
@@ -47,23 +18,31 @@ export function Files(p: {
     q = signal(""),
     collapsed = signal<string[]>([]);
   const tree = computed(() => (p.readOnly ? s.pref().historyTree : s.pref().tree));
-  const opacity = contentOpacity(() => p.items, tree);
+  const listKey = computed(() => p.items.map(pathOf).join("\n"));
+  const opacity = contentOpacity(listKey, tree);
   const filtered = computed(() => p.items.filter((f) => pathOf(f).toLowerCase().includes(q().toLowerCase())));
   const groups = computed(() => [...new Set(filtered().map((f) => f.dir))]);
+
   function entry(f: Change) {
     const path = pathOf(f),
       on = () => s.chosen().includes(path),
       active = () => p.active === f;
     const conflict = () => !p.readOnly && s.conflict() && f === p.items[0];
+    const badgeTone = () => (conflict() || f.status === "D" ? "del" : f.status === "A" ? "add" : "accent");
+
     return (
       <View
         style={{
           ...row,
-          opacity: s.busy() === "commit" && on() && !p.readOnly ? 0.48 : 1,
-          height: tree() ? 32 : 58,
-          paddingLeft: tree() ? 32 : 16,
-          paddingRight: 16,
-          gap: 10,
+          opacity: s.busy() === "commit" && on() && !p.readOnly ? 0.45 : 1,
+          height: tree() ? 32 : 52,
+          marginHorizontal: 8,
+          marginBottom: 2,
+          paddingLeft: tree() ? 22 : 10,
+          paddingRight: 10,
+          borderRadius: dim.radius,
+          borderCurve: "continuous",
+          gap: 9,
           backgroundColor: active() ? c().selected : "transparent",
           ...motion(120),
         }}
@@ -72,18 +51,7 @@ export function Files(p: {
           void Menu.popup([{ label: t("copy"), onSelect: () => void s.copy(path) }], e.pagePosition)
         }
       >
-        {active() ? (
-          <View
-            style={{
-              position: "absolute",
-              left: 0,
-              width: 2,
-              top: 9,
-              bottom: 9,
-              backgroundColor: c().accent,
-            }}
-          />
-        ) : null}
+        {active() ? <ActiveBar inset={tree() ? 7 : 11} /> : null}
         {!p.readOnly ? (
           <Check
             label={"勾选 " + f.name}
@@ -99,48 +67,37 @@ export function Files(p: {
           focusable
           onPress={() => p.select(f)}
           tooltip={path}
-          style={{ ...row, ...fill, height: "100%", gap: 6 }}
-          focusVisibleStyle={{ outlineColor: c().accent, outlineWidth: 1 }}
+          style={{ ...row, ...fill, height: "100%", gap: 8, cursor: "pointer" }}
+          focusVisibleStyle={{ outlineColor: c().accentBorder, outlineWidth: 1.5, outlineOffset: 1 }}
         >
-          <View style={{ ...fill, gap: 2 }}>
+          <View style={{ ...fill, gap: 2, justifyContent: "center" }}>
             <Text
               style={{
-                ...font(13.5, active() ? c().ink : c().ink2),
+                ...font(13, active() ? c().ink : c().ink2),
                 fontWeight: active() ? 500 : 400,
                 numberOfLines: 1,
               }}
             >
               {f.name}
             </Text>
-            {!tree() ? <Text style={{ ...font(11.5, c().ink3), numberOfLines: 1 }}>{f.dir}</Text> : null}
+            {!tree() ? <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 1 }}>{f.dir}</Text> : null}
           </View>
-          <Text
-            style={{
-              ...font(
-                11.5,
-                conflict() || f.status === "D" ? c().delInk : f.status === "A" ? c().addInk : c().modInk,
-              ),
-              fontWeight: 600,
-            }}
-          >
-            {conflict() ? "!" : f.status}
-          </Text>
+          <Badge
+            label={conflict() ? "!" : f.status}
+            tone={badgeTone()}
+            mono
+            size={10.5}
+            weight={600}
+            style={{ width: 18, height: 18, paddingHorizontal: 0, paddingVertical: 0 }}
+          />
         </View>
       </View>
     );
   }
+
   return (
     <View style={fill}>
-      <View
-        style={{
-          ...row,
-          height: 46,
-          paddingHorizontal: 16,
-          gap: 10,
-          borderBottomWidth: 1,
-          borderColor: c().line,
-        }}
-      >
+      <PanelHeader style={{ paddingHorizontal: 14, gap: 9 }}>
         {!p.readOnly ? (
           <Check
             label="全选"
@@ -149,39 +106,43 @@ export function Files(p: {
             toggle={() => s.chosen.set(s.chosen().length === p.items.length ? [] : p.items.map(pathOf))}
           />
         ) : null}
-        <Text style={{ ...fill, ...font(12.5, c().ink2), fontWeight: 400 }}>
+        <Text style={{ ...fill, ...font(12, c().ink2), fontWeight: 500 }}>
           {t("files", { count: String(p.items.length) })}
         </Text>
-        <Btn
-          tip="切换目录树 / 扁平列表"
-          icon="tree"
-          selected={tree()}
-          onPress={() => s.save(p.readOnly ? { historyTree: !tree() } : { tree: !tree() })}
-        />
-        <Btn
-          tip="按文件名过滤"
-          icon="search"
-          selected={search()}
-          onPress={() => {
-            search.set(!search());
-            q.set("");
-          }}
-        />
-      </View>
+        <View style={{ ...row, gap: 2 }}>
+          <Btn
+            tip="切换目录树 / 扁平列表"
+            icon="tree"
+            selected={tree()}
+            style={{ width: 26, height: 26, paddingHorizontal: 0 }}
+            onPress={() => s.save(p.readOnly ? { historyTree: !tree() } : { tree: !tree() })}
+          />
+          <Btn
+            tip="按文件名过滤"
+            icon="search"
+            selected={search()}
+            style={{ width: 26, height: 26, paddingHorizontal: 0 }}
+            onPress={() => {
+              search.set(!search());
+              q.set("");
+            }}
+          />
+        </View>
+      </PanelHeader>
       {search() ? (
-        <Reveal style={{ padding: 10 }}>
+        <Reveal style={{ paddingHorizontal: 10, paddingTop: 10, paddingBottom: 4 }}>
           <Search focus id="filter" value={q} hint={t("fileSearch")} />
         </Reveal>
       ) : null}
-      <Scroll style={{ ...fill, opacity, paddingTop: 6 }}>
+      <Scroll style={{ ...fill, opacity, paddingTop: 6, paddingBottom: 8 }}>
         {!filtered().length ? (
-          <Text style={{ ...font(13, c().ink3), padding: 25, textAlign: "center" }}>
+          <Text style={{ ...font(12.5, c().ink3), padding: 28, textAlign: "center" }}>
             {p.items.length ? "未匹配到相关文件" : p.readOnly ? "暂无文件" : "工作区干净"}
           </Text>
         ) : null}
         {tree()
           ? groups().map((dir) => (
-              <View>
+              <View style={{ marginBottom: 4 }}>
                 <View
                   role="button"
                   focusable
@@ -190,14 +151,22 @@ export function Files(p: {
                       list.includes(dir) ? list.filter((d) => d !== dir) : [...list, dir],
                     );
                   }}
-                  style={{ ...row, height: 32, paddingHorizontal: 12, gap: 6 }}
+                  style={{
+                    ...row,
+                    height: 30,
+                    marginHorizontal: 8,
+                    paddingHorizontal: 8,
+                    borderRadius: 6,
+                    borderCurve: "continuous",
+                    gap: 6,
+                    cursor: "pointer",
+                    ...motion(120),
+                  }}
                   hoverStyle={{ backgroundColor: c().hover }}
                 >
-                  <Icon name="down" rotate={collapsed().includes(dir)} />
-                  <Icon name="folder" />
-                  <Text style={{ ...font(11.5, c().ink2), fontFamily: mono, numberOfLines: 1, flex: 1 }}>
-                    {dir}
-                  </Text>
+                  <Icon name="down" size={12} color={c().ink3} rotate={collapsed().includes(dir)} />
+                  <Icon name="folder" size={13} color={c().ink3} />
+                  <Text style={{ ...monoFont(11.5, c().ink2), numberOfLines: 1, flex: 1 }}>{dir}</Text>
                 </View>
                 {!collapsed().includes(dir)
                   ? filtered()

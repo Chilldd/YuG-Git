@@ -2,8 +2,8 @@ import { reduceMotion, computed, Text, View, signal, cleanup } from "nsh";
 import { Dialog, ResizablePanelGroup, ResizablePanel } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { pathOf, type GitService } from "../contracts/git";
-import { dim, fill, font, palette as c, row, mono, border } from "../design/theme";
-import { Btn, Flyout, Skeleton, contentOpacity } from "../ui/controls";
+import { dim, fill, font, monoFont, motion, palette as c, pulse, row, border } from "../design/theme";
+import { Banner, Btn, Flyout, Skeleton } from "../ui/controls";
 import { Files } from "../features/Files";
 import { Diff } from "../features/Diff";
 import { TopBar } from "../features/Navigation";
@@ -11,6 +11,7 @@ import { CommitPanel } from "../features/CommitPanel";
 import { History, historyState } from "../features/History";
 import { t } from "nsh/i18n";
 import { createState, type State } from "./state";
+
 function Footer(props: { s: State }) {
   const s = props.s;
   function scenario(key: "empty" | "blocked" | "conflict") {
@@ -26,39 +27,55 @@ function Footer(props: { s: State }) {
       style={{
         ...row,
         height: dim.foot,
-        paddingHorizontal: 16,
+        paddingHorizontal: 14,
         gap: 8,
         backgroundColor: c().chrome,
         borderTopWidth: 1,
         borderColor: c().line,
       }}
     >
-      <Text style={font(11.5, c().ink3)}>
+      <View
+        style={{
+          width: 6,
+          height: 6,
+          borderRadius: 3,
+          backgroundColor: s.busy() ? c().accent : c().dotAccent,
+          ...motion(260, "background-color, opacity"),
+          ...(s.busy() ? pulse(900) : {}),
+        }}
+      />
+      <Text style={{ ...font(11.5, c().ink3), fontWeight: 500 }}>
         {s.repo()} · {s.data()?.branch} · 模拟工作区
       </Text>
+      <View style={{ width: 1, height: 12, backgroundColor: c().line }} />
       <Text accessibilityLiveRegion="polite" style={{ ...fill, ...font(11.5, c().ink2), numberOfLines: 1 }}>
         {s.status()}
       </Text>
-      {(["empty", "blocked", "conflict"] as const).map((k, i) => (
-        <Btn
-          label={["空工作区", "模拟受阻", "模拟冲突"][i]}
-          selected={s[k]()}
-          size={11.5}
-          onPress={() => scenario(k)}
-        />
-      ))}
+      <View style={{ ...row, gap: 4 }}>
+        {(["empty", "blocked", "conflict"] as const).map((k, i) => (
+          <Btn
+            label={["空工作区", "模拟受阻", "模拟冲突"][i]}
+            selected={s[k]()}
+            size={11}
+            style={{ height: 22, paddingHorizontal: 8, borderRadius: 5 }}
+            onPress={() => scenario(k)}
+          />
+        ))}
+      </View>
+      <View style={{ width: 1, height: 12, backgroundColor: c().line }} />
       <Flyout
         open={s.popup}
         id="theme"
-        width={144}
+        width={148}
         end
         above
-        trigger={<Btn label={t("theme")} size={11.5} />}
+        trigger={<Btn label={t("theme")} size={11} style={{ height: 22, paddingHorizontal: 8, borderRadius: 5 }} />}
       >
         {(["system", "light", "dark"] as const).map((theme, i) => (
           <Btn
             label={[t("system"), t("light"), t("dark")][i]}
             selected={s.pref().theme === theme}
+            style={{ justifyContent: "flex-start", height: 30, paddingHorizontal: 10 }}
             onPress={() => {
               s.save({ theme });
               s.popup.set("");
@@ -69,31 +86,48 @@ function Footer(props: { s: State }) {
     </View>
   );
 }
+
 function Blocker(props: { s: State }) {
-  const opacity = contentOpacity();
   const s = props.s;
   const paths = () => s.files().slice(0, 2).map(pathOf).join("    ");
   return (
-    <View style={{ paddingHorizontal: 16, paddingVertical: 8, opacity, gap: 5, backgroundColor: c().warnBg }}>
+    <Banner reveal tone={s.conflict() ? "danger" : "warn"} style={{ gap: 6 }}>
       <View style={{ ...row, gap: 8 }}>
-        <Text style={{ ...fill, ...font(13, c().warnInk) }}>
+        <Text style={{ ...fill, ...font(12.5, c().warnInk), fontWeight: 500 }}>
           操作受阻 · {s.conflict() ? "请先解决文件冲突" : "本地修改可能被覆盖，请先提交或撤销相关改动"}
         </Text>
-        <Btn label={s.raw() ? "收起原始输出" : "查看 Git 原始输出"} onPress={() => s.raw.set(!s.raw())} />
-        <Btn label="知道了" onPress={() => s.blocked.set(false)} />
+        <Btn
+          label={s.raw() ? "收起原始输出" : "查看 Git 原始输出"}
+          size={12}
+          framed
+          style={{ height: 26, backgroundColor: c().surface }}
+          onPress={() => s.raw.set(!s.raw())}
+        />
+        <Btn label="知道了" size={12} framed style={{ height: 26 }} onPress={() => s.blocked.set(false)} />
       </View>
-      <Text style={{ ...font(12, c().warnInk), fontFamily: mono }}>{paths()}</Text>
+      <Text style={monoFont(11.5, c().warnInk)}>{paths()}</Text>
       {s.raw() ? (
-        <Text style={{ ...font(12), fontFamily: mono, userSelect: "text" }}>
-          error: {s.conflict() ? "unmerged files" : "Your local changes would be overwritten by checkout"}
-          {"\n"}
-          {paths()}
-          {"\n"}Aborting
-        </Text>
+        <View
+          style={{
+            ...border(7),
+            borderColor: c().line,
+            backgroundColor: c().canvas,
+            padding: 10,
+            marginTop: 2,
+          }}
+        >
+          <Text style={{ ...monoFont(11.5, c().ink2), lineHeight: 18, userSelect: "text" }}>
+            error: {s.conflict() ? "unmerged files" : "Your local changes would be overwritten by checkout"}
+            {"\n"}
+            {paths()}
+            {"\n"}Aborting
+          </Text>
+        </View>
       ) : null}
-    </View>
+    </Banner>
   );
 }
+
 function Workspace(props: { s: State }) {
   const s = props.s;
   const h = historyState(s);
@@ -101,6 +135,8 @@ function Workspace(props: { s: State }) {
   const active = computed(() =>
     s.history() ? (items().find((f) => pathOf(f) === h.path()) ?? items()[0]) : s.file(),
   );
+  const ready = computed(() => !!s.data());
+  const hasFiles = computed(() => s.files().length > 0);
   const loadingHistory = signal(false);
   let first = true,
     timer: ReturnType<typeof setTimeout>;
@@ -158,7 +194,7 @@ function Workspace(props: { s: State }) {
           ) : (
             <Files s={s} items={items()} active={active()} select={(f) => s.selected.set(pathOf(f))} />
           )}
-          {!s.history() && !s.loading() && s.files().length ? <CommitPanel s={s} /> : null}
+          {!s.history() && !s.loading() && hasFiles() ? <CommitPanel s={s} /> : null}
         </ResizablePanel>
         <ResizablePanel minSize={340}>
           {s.loading() ? (
@@ -166,8 +202,10 @@ function Workspace(props: { s: State }) {
               <Skeleton code />
               {s.pref().split ? <Skeleton code /> : null}
             </View>
-          ) : !s.data() ? (
-            <Btn label="重新加载" onPress={() => void s.load(s.repo())} />
+          ) : !ready() ? (
+            <View style={{ ...fill, alignItems: "center", justifyContent: "center" }}>
+              <Btn label="重新加载" framed onPress={() => void s.load(s.repo())} />
+            </View>
           ) : s.history() ? (
             <ResizablePanelGroup
               axis="vertical"
@@ -196,6 +234,7 @@ function Workspace(props: { s: State }) {
     </View>
   );
 }
+
 export function Shell(props: { service: GitService }) {
   const service = props.service;
   const s = createState(service);
@@ -220,14 +259,23 @@ export function Shell(props: { service: GitService }) {
             if (!e.open) s.confirm.set(undefined);
           }}
           animation={reduceMotion() ? "none" : "fade"}
-          style={{ ...border(), backgroundColor: c().canvas, padding: 20, gap: 18, width: 360 }}
+          style={{
+            ...border(14),
+            borderColor: c().lineStrong,
+            backgroundColor: c().overlayBg,
+            boxShadow: c().dialogShadow,
+            padding: 22,
+            gap: 20,
+            width: 372,
+          }}
         >
-          <Text style={font(14)}>{s.confirm()?.message}</Text>
+          <Text style={{ ...font(14, c().ink), lineHeight: 22, fontWeight: 500 }}>{s.confirm()?.message}</Text>
           <View style={{ ...row, justifyContent: "flex-end", gap: 8 }}>
-            <Btn label={t("cancel")} onPress={() => s.confirm.set(undefined)} />
+            <Btn label={t("cancel")} framed style={{ height: 30, paddingHorizontal: 14 }} onPress={() => s.confirm.set(undefined)} />
             <Btn
               main
               label={t("confirm")}
+              style={{ height: 30, paddingHorizontal: 16 }}
               onPress={() => {
                 const v = s.confirm();
                 if (v) s.run(v.action);

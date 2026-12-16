@@ -1,4 +1,28 @@
 import { open, test, expect } from "nsh/test";
+
+test("置顶仓库名为下伸笔画留出行高，超过 480 像素时可横向滚动", async () => {
+  const pins = [
+    "yug-tender",
+    "yug-admin",
+    "yug-git",
+    "expert-extract",
+    "bid-report-svc",
+    "auth-gateway",
+    "doc-parser",
+  ];
+  const app = await open("./App.tsx", {
+    platform: "windows",
+    storage: { preferences: JSON.stringify({ pins }) },
+  });
+  await app.setViewport(1920, 1080);
+  await app.waitFor("id:file-TenderSubmissionService.cs");
+  expect(app.layout("text:yug-tender")!.height).toBeGreaterThanOrEqual(16);
+  expect(app.layout("id:pinnedRepos")!.width).toBe(480);
+  expect(app.layout("label:doc-parser")!.clipped).toBe(true);
+  await app.scroll("id:pinnedRepos", 480);
+  await app.waitUntil(() => app.layout("label:doc-parser")?.clipped === false);
+});
+
 test("浅深色和窗口缩放下保留分栏对齐及主要操作", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 800, platform: "windows" });
   await app.waitFor("id:file-TenderSubmissionService.cs");

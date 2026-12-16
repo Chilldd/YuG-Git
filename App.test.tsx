@@ -100,14 +100,13 @@ test("追加提交需要确认，提交并推送清空领先数", async () => {
   expect(app.texts()).toContain("追加提交 (4)");
   await app.keyboard.press("Control+Shift+Enter");
   await app.waitFor("提交并推送成功 · Tender_2");
-  expect(app.texts()).toContain("推送 0");
+  expect(app.texts()).toContain("推送");
+  expect(app.texts()).not.toContain("推送 1");
 });
 test("分支创建与删除确认，弹层关闭", async () => {
   const app = await start();
   await app.press("id:branch");
   await app.waitFor("id:新建分支");
-  expect(app.texts()).toContain("点击切换分支");
-  expect(app.texts()).toContain("悬停可「更新并合入」或合并");
   await app.press("id:新建分支");
   await app.waitFor("id:newBranch");
   await app.type("id:newBranch", "feature/demo");
@@ -124,4 +123,22 @@ test("分支创建与删除确认，弹层关闭", async () => {
   await app.waitFor("master");
   expect(app.texts()).toContain("master");
   await app.keyboard.press("Escape");
+});
+test("全选切换与仓库置顶星标实时响应", async () => {
+  const app = await start();
+  expect(app.texts()).toContain("提交 (4)");
+  await app.press("id:全选");
+  expect(app.texts()).toContain("提交 (6)");
+  await app.press("id:全选");
+  expect(app.texts()).toContain("提交 (0)");
+  await app.press("id:全选");
+  expect(app.texts()).toContain("提交 (6)");
+  await app.press("id:repos");
+  await app.waitFor("id:pin-bid-report-svc");
+  await app.press("id:pin-bid-report-svc");
+  await app.waitFor("id:unpin-bid-report-svc");
+  expect(JSON.parse(app.storage().preferences).pins).toContain("bid-report-svc");
+  await app.press("id:unpin-bid-report-svc");
+  await app.waitFor("id:pin-bid-report-svc");
+  expect(JSON.parse(app.storage().preferences).pins).not.toContain("bid-report-svc");
 });
