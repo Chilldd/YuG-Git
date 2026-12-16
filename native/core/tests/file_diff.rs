@@ -1,0 +1,457 @@
+mod common;
+
+use std::fs;
+
+use common::TestSandbox;
+use yug_git_core::{
+    CommitBlockReason, DiffComparison, DiffContent, ErrorKind, FileCommitEligibility, FileState,
+    Head, StatusCode, WorkspaceService, DIFF_PREVIEW_LIMIT_BYTES,
+};
+
+fn service_and_settings(sandbox: &TestSandbox) -> WorkspaceService {
+    let dir = sandbox.path("appdata");
+    fs::create_dir_all(&dir).expect("create appdata directory");
+    WorkspaceService::with_git(dir.join("settings.json"), sandbox.git_cli()).expect("load service")
+}
+
+fn text(content: &DiffContent) -> &str {
+    match content {
+        DiffContent::Text { patch, .. } => patch,
+        other => panic!("expected text diff, got {other:?}"),
+    }
+}
+
+fn text_state(content: &DiffContent) -> (String, bool) {
+    match content {
+        DiffContent::Text { patch, truncated } => (patch.clone(), *truncated),
+        other => panic!("expected text diff, got {other:?}"),
+    }
+}
+
+#[test]
+fn reads_on_demand_diffs_with_literal_paths_and_keeps_index_unchanged() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("差异仓库");
+    sandbox.init_repo(&repo);
+    let long_relative = format!("长目录/{}/{}/目标 文件.txt", "a".repeat(50), "b".repeat(50));
+    let fixtures = [
+        ("普通.txt", "base line\n"),
+        ("待删除.txt", "original content\n"),
+        ("旧[名] 空格.txt", "rename unique content\n"),
+        ("a[1].txt", "bracket base\n"),
+        ("a1.txt", "plain base\n"),
+        ("-选项.txt", "option base\n"),
+        (long_relative.as_str(), "long base\n"),
+    ];
+    for (path, content) in fixtures {
+        sandbox.commit_file(&repo, path, content, &format!("提交 {path}"));
+    }
+
+    fs::write(repo.join("普通.txt"), "changed line\n").expect("modify ordinary");
+    fs::remove_file(repo.join("待删除.txt")).expect("delete tracked file");
+    sandbox.git_ok(&repo, &["mv", "--", "旧[名] 空格.txt", "新[名] 空格.txt"]);
+    fs::write(repo.join("a[1].txt"), "bracket changed\n").expect("modify bracket file");
+    fs::write(repo.join("a1.txt"), "plain changed\n").expect("modify plain file");
+    fs::write(repo.join("-选项.txt"), "option changed\n").expect("modify option-like name");
+    let long_full = repo.join(&long_relative);
+    fs::write(&long_full, "long changed\n").expect("modify long path");
+    fs::write(repo.join("未跟踪 新.txt"), "new content line1\nline2\n").expect("write untracked");
+
+    let mut service = service_and_settings(&sandbox);
+    let worktree = service.open_folder(&repo).expect("open repo");
+    let index_before = fs::read(repo.join(".git/index")).expect("read index");
+    let overview = service.overview(&worktree).expect("overview");
+    assert!(overview.files.iter().any(|file| file.path == "普通.txt"));
+    assert!(overview.files.iter().any(|file| file.path == long_relative));
+    assert!(overview.files.iter().any(|file| file.path == "-选项.txt"));
+    assert!(overview
+        .files
+        .iter()
+        .any(|file| file.path == "新[名] 空格.txt"));
+
+    let ordinary = service
+        .file_diff(&worktree, "普通.txt", DiffComparison::HeadToWorktree)
+        .expect("ordinary diff");
+    assert_eq!(ordinary.path, "普通.txt");
+    assert_eq!(ordinary.original_path, None);
+    assert!(text(&ordinary.content).contains("-base line"));
+    assert!(text(&ordinary.content).contains("+changed line"));
+    assert!(!text_state(&ordinary.content).1);
+    let ordinary_staged = service
+        .file_diff(&worktree, "普通.txt", DiffComparison::HeadToIndex)
+        .expect("ordinary staged diff");
+    assert_eq!(text(&ordinary_staged.content), "");
+    let ordinary_worktree = service
+        .file_diff(&worktree, "普通.txt", DiffComparison::IndexToWorktree)
+        .expect("ordinary index diff");
+    assert!(text(&ordinary_worktree.content).contains("+changed line"));
+
+    let deleted = service
+        .file_diff(&worktree, "待删除.txt", DiffComparison::HeadToWorktree)
+        .expect("deleted diff");
+    assert!(text(&deleted.content).contains("-original content"));
+    assert!(!text(&deleted.content).contains("+original content"));
+    let deleted_staged = service
+        .file_diff(&worktree, "待删除.txt", DiffComparison::HeadToIndex)
+        .expect("deleted staged diff");
+    assert_eq!(text(&deleted_staged.content), "");
+    let deleted_worktree = service
+        .file_diff(&worktree, "待删除.txt", DiffComparison::IndexToWorktree)
+        .expect("deleted index diff");
+    assert!(text(&deleted_worktree.content).contains("-original content"));
+
+    let untracked = service
+        .file_diff(&worktree, "未跟踪 新.txt", DiffComparison::HeadToWorktree)
+        .expect("untracked diff");
+    assert!(text(&untracked.content).contains("+new content line1"));
+    assert!(text(&untracked.content).contains("+line2"));
+    let untracked_staged = service
+        .file_diff(&worktree, "未跟踪 新.txt", DiffComparison::HeadToIndex)
+        .expect("untracked staged diff");
+    assert_eq!(text(&untracked_staged.content), "");
+    let untracked_worktree = service
+        .file_diff(&worktree, "未跟踪 新.txt", DiffComparison::IndexToWorktree)
+        .expect("untracked index diff");
+    assert!(text(&untracked_worktree.content).contains("+new content line1"));
+
+    let renamed = service
+        .file_diff(&worktree, "新[名] 空格.txt", DiffComparison::HeadToIndex)
+        .expect("rename diff");
+    assert_eq!(renamed.original_path.as_deref(), Some("旧[名] 空格.txt"));
+    let renamed_patch = text(&renamed.content);
+    assert!(renamed_patch.contains("rename from"));
+    assert!(renamed_patch.contains("rename to"));
+    assert!(renamed_patch.contains("旧[名] 空格.txt"));
+    assert!(renamed_patch.contains("新[名] 空格.txt"));
+    let old_path_error = service
+        .file_diff(&worktree, "旧[名] 空格.txt", DiffComparison::HeadToIndex)
+        .expect_err("stale rename path rejected");
+    assert_eq!(old_path_error.kind(), ErrorKind::InvalidRequest);
+
+    let bracket = service
+        .file_diff(&worktree, "a[1].txt", DiffComparison::HeadToWorktree)
+        .expect("bracket diff");
+    let bracket_patch = text(&bracket.content);
+    assert!(bracket_patch.contains("a[1].txt"));
+    assert!(bracket_patch.contains("+bracket changed"));
+    assert!(!bracket_patch.contains("a1.txt"));
+    assert!(!bracket_patch.contains("plain changed"));
+
+    let option_like = service
+        .file_diff(&worktree, "-选项.txt", DiffComparison::HeadToWorktree)
+        .expect("option-like path diff");
+    assert!(text(&option_like.content).contains("+option changed"));
+
+    let long_diff = service
+        .file_diff(&worktree, &long_relative, DiffComparison::HeadToWorktree)
+        .expect("long path diff");
+    assert!(text(&long_diff.content).contains("+long changed"));
+
+    assert_eq!(
+        fs::read(repo.join(".git/index")).expect("read index after"),
+        index_before
+    );
+    assert!(!repo.join(".git/index.lock").exists());
+}
+
+#[test]
+fn keeps_both_layers_visible_even_when_worktree_reverts_to_head() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("两层差异");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "两层.txt", "base\n", "初始");
+    fs::write(repo.join("两层.txt"), "staged\n").expect("write staged");
+    sandbox.git_ok(&repo, &["add", "--", "两层.txt"]);
+    fs::write(repo.join("两层.txt"), "worktree\n").expect("write worktree");
+
+    let mut service = service_and_settings(&sandbox);
+    let worktree = service.open_folder(&repo).expect("open repo");
+    let index_before = fs::read(repo.join(".git/index")).expect("read index");
+    let overview = service.overview(&worktree).expect("overview");
+    let item = overview
+        .files
+        .iter()
+        .find(|file| file.path == "两层.txt")
+        .expect("two layer item");
+    assert_eq!(
+        item.state,
+        FileState::Changed {
+            index: StatusCode::Modified,
+            worktree: StatusCode::Modified,
+        }
+    );
+    assert_eq!(
+        item.eligibility,
+        FileCommitEligibility::Blocked(CommitBlockReason::TwoLayerChanges)
+    );
+
+    let head_to_index = service
+        .file_diff(&worktree, "两层.txt", DiffComparison::HeadToIndex)
+        .expect("head to index");
+    let head_to_index_patch = text(&head_to_index.content);
+    assert!(head_to_index_patch.contains("-base"));
+    assert!(head_to_index_patch.contains("+staged"));
+    assert!(!head_to_index_patch.contains("+worktree"));
+    let index_to_worktree = service
+        .file_diff(&worktree, "两层.txt", DiffComparison::IndexToWorktree)
+        .expect("index to worktree");
+    let index_patch = text(&index_to_worktree.content);
+    assert!(index_patch.contains("-staged"));
+    assert!(index_patch.contains("+worktree"));
+    let head_to_worktree = service
+        .file_diff(&worktree, "两层.txt", DiffComparison::HeadToWorktree)
+        .expect("head to worktree");
+    let combined_patch = text(&head_to_worktree.content);
+    assert!(combined_patch.contains("-base"));
+    assert!(combined_patch.contains("+worktree"));
+
+    fs::write(repo.join("两层.txt"), "base\n").expect("revert worktree to HEAD");
+    let reverted_overview = service.overview(&worktree).expect("reverted overview");
+    let reverted = reverted_overview
+        .files
+        .iter()
+        .find(|file| file.path == "两层.txt")
+        .expect("two layer item after revert");
+    assert_eq!(
+        reverted.state,
+        FileState::Changed {
+            index: StatusCode::Modified,
+            worktree: StatusCode::Modified,
+        }
+    );
+    assert_eq!(
+        reverted.eligibility,
+        FileCommitEligibility::Blocked(CommitBlockReason::TwoLayerChanges)
+    );
+    let staged_after_revert = service
+        .file_diff(&worktree, "两层.txt", DiffComparison::HeadToIndex)
+        .expect("staged diff after revert");
+    assert!(text(&staged_after_revert.content).contains("+staged"));
+    let reverse_diff = service
+        .file_diff(&worktree, "两层.txt", DiffComparison::IndexToWorktree)
+        .expect("reverse diff after revert");
+    assert!(text(&reverse_diff.content).contains("-staged"));
+    assert!(text(&reverse_diff.content).contains("+base"));
+    let combined_after_revert = service
+        .file_diff(&worktree, "两层.txt", DiffComparison::HeadToWorktree)
+        .expect("head to worktree after revert");
+    assert_eq!(text(&combined_after_revert.content), "");
+
+    sandbox.commit_file(&repo, "删除同名.txt", "old deleted\n", "旧文件");
+    sandbox.git_ok(&repo, &["rm", "-q", "--", "删除同名.txt"]);
+    fs::write(repo.join("删除同名.txt"), "new replacement\n").expect("write replacement");
+    let overview_after = service.overview(&worktree).expect("overview after delete");
+    let merged = overview_after
+        .files
+        .iter()
+        .find(|file| file.path == "删除同名.txt")
+        .expect("merged delete item");
+    assert_eq!(
+        merged.state,
+        FileState::Changed {
+            index: StatusCode::Deleted,
+            worktree: StatusCode::Untracked,
+        }
+    );
+    assert_eq!(
+        merged.eligibility,
+        FileCommitEligibility::Blocked(CommitBlockReason::TwoLayerChanges)
+    );
+    let staged_delete = service
+        .file_diff(&worktree, "删除同名.txt", DiffComparison::HeadToIndex)
+        .expect("staged delete diff");
+    assert!(text(&staged_delete.content).contains("-old deleted"));
+    let added_worktree = service
+        .file_diff(&worktree, "删除同名.txt", DiffComparison::IndexToWorktree)
+        .expect("replacement addition diff");
+    assert!(text(&added_worktree.content).contains("+new replacement"));
+    let combined_limited = service
+        .file_diff(&worktree, "删除同名.txt", DiffComparison::HeadToWorktree)
+        .expect("combined limited");
+    match combined_limited.content {
+        DiffContent::Limited { reason } => {
+            assert!(reason.contains("暂存区已删除"));
+            assert!(reason.contains("同名未跟踪"));
+        }
+        other => panic!("expected limited diff, got {other:?}"),
+    }
+    assert_eq!(
+        fs::read(repo.join(".git/index")).expect("read index after"),
+        index_before
+    );
+}
+
+#[test]
+fn previews_initial_commit_from_empty_directory_without_touching_index() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("首次提交");
+    sandbox.init_repo(&repo);
+    fs::write(repo.join("首次.txt"), "first line\nsecond line\n").expect("write untracked");
+
+    let mut service = service_and_settings(&sandbox);
+    let worktree = service.open_folder(&repo).expect("open repo");
+    let overview = service.overview(&worktree).expect("unborn overview");
+    assert!(matches!(overview.head, Head::Unborn { .. }));
+    let item = overview
+        .files
+        .iter()
+        .find(|file| file.path == "首次.txt")
+        .expect("untracked item");
+    assert_eq!(item.state, FileState::Untracked);
+    assert_eq!(item.eligibility, FileCommitEligibility::Allowed);
+
+    let initial_diff = service
+        .file_diff(&worktree, "首次.txt", DiffComparison::HeadToWorktree)
+        .expect("initial head to worktree diff");
+    assert!(text(&initial_diff.content).contains("+first line"));
+    assert!(text(&initial_diff.content).contains("+second line"));
+    let staged_empty = service
+        .file_diff(&worktree, "首次.txt", DiffComparison::HeadToIndex)
+        .expect("untracked head to index");
+    assert_eq!(text(&staged_empty.content), "");
+    let worktree_from_index = service
+        .file_diff(&worktree, "首次.txt", DiffComparison::IndexToWorktree)
+        .expect("untracked index to worktree");
+    assert!(text(&worktree_from_index.content).contains("+first line"));
+
+    sandbox.git_ok(&repo, &["add", "--", "首次.txt"]);
+    let index_before = fs::read(repo.join(".git/index")).expect("read index");
+    let staged_overview = service.overview(&worktree).expect("staged overview");
+    let staged_item = staged_overview
+        .files
+        .iter()
+        .find(|file| file.path == "首次.txt")
+        .expect("staged item");
+    assert_eq!(
+        staged_item.state,
+        FileState::Changed {
+            index: StatusCode::Added,
+            worktree: StatusCode::Unchanged,
+        }
+    );
+    assert_eq!(staged_item.eligibility, FileCommitEligibility::Allowed);
+    let initial_staged = service
+        .file_diff(&worktree, "首次.txt", DiffComparison::HeadToIndex)
+        .expect("initial head to index diff");
+    assert!(text(&initial_staged.content).contains("+first line"));
+    assert!(text(&initial_staged.content).contains("+second line"));
+    let initial_worktree = service
+        .file_diff(&worktree, "首次.txt", DiffComparison::HeadToWorktree)
+        .expect("initial head to worktree staged diff");
+    assert!(text(&initial_worktree.content).contains("+first line"));
+    assert!(text(&initial_worktree.content).contains("+second line"));
+    let index_clean = service
+        .file_diff(&worktree, "首次.txt", DiffComparison::IndexToWorktree)
+        .expect("index to worktree clean");
+    assert_eq!(text(&index_clean.content), "");
+
+    fs::write(
+        repo.join("首次.txt"),
+        "first line\nsecond line\nthird line\n",
+    )
+    .expect("modify staged file");
+    let changed_overview = service.overview(&worktree).expect("changed overview");
+    let changed = changed_overview
+        .files
+        .iter()
+        .find(|file| file.path == "首次.txt")
+        .expect("changed item");
+    assert_eq!(
+        changed.state,
+        FileState::Changed {
+            index: StatusCode::Added,
+            worktree: StatusCode::Modified,
+        }
+    );
+    assert_eq!(
+        changed.eligibility,
+        FileCommitEligibility::Blocked(CommitBlockReason::TwoLayerChanges)
+    );
+    let staged_layer = service
+        .file_diff(&worktree, "首次.txt", DiffComparison::HeadToIndex)
+        .expect("staged layer");
+    assert!(text(&staged_layer.content).contains("+second line"));
+    assert!(!text(&staged_layer.content).contains("+third line"));
+    let worktree_layer = service
+        .file_diff(&worktree, "首次.txt", DiffComparison::IndexToWorktree)
+        .expect("worktree layer");
+    assert!(text(&worktree_layer.content).contains("+third line"));
+    let combined = service
+        .file_diff(&worktree, "首次.txt", DiffComparison::HeadToWorktree)
+        .expect("combined initial diff");
+    assert!(text(&combined.content).contains("+first line"));
+    assert!(text(&combined.content).contains("+third line"));
+    assert_eq!(
+        fs::read(repo.join(".git/index")).expect("read index after"),
+        index_before
+    );
+    assert!(!repo.join(".git/index.lock").exists());
+}
+
+#[test]
+fn reports_binary_and_truncated_large_file_previews() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("二进制与大文件");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "占位.txt", "placeholder\n", "初始");
+    let binary = repo.join("二进制.bin");
+    fs::write(&binary, [0u8, 1, 2, 3, 0, 255, 254, 65]).expect("write binary");
+    sandbox.git_ok(&repo, &["add", "--", "二进制.bin"]);
+    sandbox.git_ok(&repo, &["commit", "-qm", "提交二进制"]);
+    fs::write(&binary, [0u8, 9, 8, 7, 0, 66, 67, 68]).expect("modify binary");
+    fs::write(repo.join("新增二进制.bin"), [0u8, 1, 0, 2, 3]).expect("write untracked binary");
+    let mut large = String::from("HEAD_SENTINEL\n");
+    large.push_str(&"x".repeat(DIFF_PREVIEW_LIMIT_BYTES + 4096));
+    large.push_str("\nTAIL_SENTINEL\n");
+    fs::write(repo.join("大文件.txt"), large).expect("write large file");
+
+    let mut service = service_and_settings(&sandbox);
+    let worktree = service.open_folder(&repo).expect("open repo");
+    let overview = service.overview(&worktree).expect("overview");
+    let binary_item = overview
+        .files
+        .iter()
+        .find(|file| file.path == "二进制.bin")
+        .expect("binary item");
+    assert_eq!(binary_item.eligibility, FileCommitEligibility::Allowed);
+
+    let binary_diff = service
+        .file_diff(&worktree, "二进制.bin", DiffComparison::HeadToWorktree)
+        .expect("binary diff");
+    match binary_diff.content {
+        DiffContent::Binary { summary } => assert!(summary.contains("二进制")),
+        other => panic!("expected binary diff, got {other:?}"),
+    }
+    let binary_untracked = service
+        .file_diff(&worktree, "新增二进制.bin", DiffComparison::HeadToWorktree)
+        .expect("untracked binary diff");
+    assert!(matches!(
+        binary_untracked.content,
+        DiffContent::Binary { .. }
+    ));
+
+    let large_diff = service
+        .file_diff(&worktree, "大文件.txt", DiffComparison::HeadToWorktree)
+        .expect("large diff");
+    match large_diff.content {
+        DiffContent::Text { patch, truncated } => {
+            assert!(truncated);
+            assert!(patch.len() <= DIFF_PREVIEW_LIMIT_BYTES);
+            assert!(patch.contains("HEAD_SENTINEL"));
+            assert!(!patch.contains("TAIL_SENTINEL"));
+        }
+        other => panic!("expected truncated text diff, got {other:?}"),
+    }
+
+    sandbox.git_ok(&repo, &["add", "--", "二进制.bin"]);
+    let index_before = fs::read(repo.join(".git/index")).expect("read index");
+    let staged_binary = service
+        .file_diff(&worktree, "二进制.bin", DiffComparison::HeadToIndex)
+        .expect("staged binary diff");
+    assert!(matches!(staged_binary.content, DiffContent::Binary { .. }));
+    assert_eq!(
+        fs::read(repo.join(".git/index")).expect("read index after"),
+        index_before
+    );
+    assert!(!repo.join(".git/index.lock").exists());
+}
