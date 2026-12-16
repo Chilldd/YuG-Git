@@ -20,7 +20,6 @@ test("首次启动空列表、打开子目录去重、尚无提交、主动刷�
 
   await app.press("id:emptyOpenRepo");
   await app.waitFor("main · 尚无提交");
-  expect(app.texts()).toContain("无上游");
   expect(app.texts()).toContain("工作区干净，暂无未提交改动");
 
   // 再次从同一仓库另一个子目录打开时去重
@@ -34,7 +33,7 @@ test("首次启动空列表、打开子目录去重、尚无提交、主动刷�
   await app.waitFor("id:overviewFile-src/new name.ts");
   await app.waitFor("差异过长，仅显示前 128 KiB，统计仅包含预览部分");
   await app.waitFor("修改前 · HEAD");
-  expect(app.texts()).toContain("R·");
+  expect(app.texts()).toContain("R");
   expect(app.texts()).toContain("MM");
   await app.press("id:overviewFile-two-layer.txt");
   await app.waitFor("暂存区和工作区都有变化，请先在外部整理暂存内容");
@@ -72,7 +71,7 @@ test("Git 不可用与配置读取失败可展示原因并重试恢复", async (
   await badSettings.waitFor("设置文件 JSON 损坏");
   expect(badSettings.texts()).not.toContain("工作区干净，暂无未提交改动");
   await badSettings.press("id:retryAction");
-  await badSettings.waitFor("origin/main · ↑0 ↓0");
+  await badSettings.waitFor("工作区干净，暂无未提交改动");
 });
 
 test("分离 HEAD 与上游数量未知、已知为零、领先落后分别清晰展示", async () => {
@@ -82,15 +81,23 @@ test("分离 HEAD 与上游数量未知、已知为零、领先落后分别清�
   expect(app.texts()).toContain("当前处于分离 HEAD 状态，暂不允许提交");
 
   await app.press("id:repoTab-wt-unknown");
-  await app.waitFor("origin/dev · 数量未知");
+  await app.waitFor("dev");
+  await app.press("id:branch");
+  await app.waitFor("origin/dev · ?");
+  await app.press("id:branch");
 
   await app.press("id:repoTab-wt-zero");
-  await app.waitFor("origin/main · ↑0 ↓0");
+  await app.waitFor("main");
+  await app.press("id:branch");
+  await app.waitFor("origin/main ↑0 ↓0");
+  await app.press("id:branch");
 
   await app.press("id:repos");
   await app.waitFor("id:repoItem-wt-tracked");
   await app.press("id:repoItem-wt-tracked");
-  await app.waitFor("origin/release · ↑2 ↓1");
+  await app.waitFor("release");
+  await app.press("id:branch");
+  await app.waitFor("origin/release ↑2 ↓1");
 });
 
 test("失效目录不伪造干净、旧偏好不覆盖置顶、支持重新定位与移除确认", async () => {
@@ -368,4 +375,26 @@ test("窄窗口下预览居中，中文输入和键盘焦点在取消后恢复",
   await app.waitUntil(() => !app.shows("确认提交"));
   await app.wait(200);
   expect(app.shows("id:overviewFile-only-in-a.txt")).toBe(true);
+});
+
+test("目录树支持单子目录折叠、多级嵌套与整棵子树收起", async () => {
+  const app = await openScenario("nestedTree", {
+    preferences: JSON.stringify({ tree: true }),
+  });
+  await app.waitFor("id:treeDir-ext/yug-git-native/src");
+  expect(app.texts()).not.toContain("根目录");
+  expect(app.shows("id:overviewFile-package.json")).toBe(true);
+  expect(app.shows("id:treeDir-ext/yug-git-native/src/model")).toBe(true);
+  expect(app.shows("id:treeDir-src")).toBe(true);
+  expect(app.shows("id:treeDir-src/app")).toBe(true);
+  expect(app.shows("id:treeDir-src/features")).toBe(true);
+
+  await app.press("id:treeDir-ext/yug-git-native/src");
+  await app.waitUntil(() => !app.shows("id:treeDir-ext/yug-git-native/src/model"));
+  expect(app.shows("id:overviewFile-ext/yug-git-native/src/bridge.rs")).toBe(false);
+  expect(app.shows("id:overviewFile-ext/yug-git-native/src/model/commit.rs")).toBe(false);
+
+  await app.press("id:treeDir-ext/yug-git-native/src");
+  await app.waitFor("id:treeDir-ext/yug-git-native/src/model");
+  expect(app.shows("id:overviewFile-ext/yug-git-native/src/model/commit.rs")).toBe(true);
 });

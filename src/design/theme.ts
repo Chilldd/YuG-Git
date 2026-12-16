@@ -79,7 +79,7 @@ const obsidian: typeof paper = {
   lineSoft: "rgba(246, 244, 236, 0.045)",
   ink: "#f2f0e8",
   ink2: "#b8b4aa",
-  ink3: "#89857b",
+  ink3: "#9c978d",
   accent: "#d2b480",
   accentSoft: "rgba(210, 180, 128, 0.13)",
   accentBorder: "rgba(210, 180, 128, 0.3)",
@@ -175,6 +175,18 @@ export const mono = '"JetBrains Mono", "Cascadia Code", "Consolas", monospace';
 export const ease = "cubic-bezier(0.22, 1, 0.36, 1)" as const;
 export const springEase = "spring(380, 32)" as const;
 export const springSnappy = "spring(520, 38)" as const;
+
+export const motionTokens = {
+  instant: 120,
+  fast: 160,
+  base: 240,
+  slow: 280,
+  shiftPane: 8,
+  shiftLabel: 4,
+  ease,
+  spring: springEase,
+  springSnappy,
+} as const;
 
 export function motion(ms = 160, property = "background-color, color, border-color, opacity, transform") {
   return {

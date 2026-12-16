@@ -3,9 +3,18 @@ import { Dialog, ResizablePanelGroup, ResizablePanel } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { pathOf, type GitError, type GitService, type OngoingOperation } from "../contracts/git";
 import { dim, fill, font, monoFont, motion, palette as c, pulse, row, border } from "../design/theme";
-import { Banner, Btn, Flyout, Icon, Skeleton } from "../ui/controls";
+import {
+  Banner,
+  BrandLogo,
+  Btn,
+  ContentTransition,
+  Flyout,
+  Icon,
+  LabelTransition,
+  Skeleton,
+} from "../ui/controls";
 import { Files, OverviewFiles } from "../features/Files";
-import { Diff, OverviewDetail, HistoryDetail } from "../features/Diff";
+import { Diff, OverviewDetail, HistoryDetail, HistoryCommitCard } from "../features/Diff";
 import { TopBar } from "../features/Navigation";
 import { CommitReport, PreviewDialog } from "../features/PreviewDialog";
 import { CommitPanel } from "../features/CommitPanel";
@@ -21,7 +30,7 @@ const operationLabel: Record<OngoingOperation, string> = {
 };
 
 function footerHeadLabel(s: State): string {
-  const entry = s.currentRepo();
+  const entry = s.settledRepoEntry();
   if (!entry) return "尚未打开仓库";
   const name = s.displayName(entry);
   if (s.capabilities.demoControls) return `${name} · ${s.data()?.branch ?? "…"}`;
@@ -58,16 +67,24 @@ function Footer(props: { s: State }) {
           width: 6,
           height: 6,
           borderRadius: 3,
-          backgroundColor: s.busy() || s.refreshing() ? c().accent : c().dotAccent,
+          backgroundColor: s.busy() || s.refreshing() || s.loading() ? c().accent : c().dotAccent,
           ...motion(260, "background-color, opacity"),
-          ...(s.busy() || s.refreshing() ? pulse(900) : {}),
+          ...(s.busy() || s.refreshing() || s.loading() ? pulse(900) : {}),
         }}
       />
-      <Text style={{ ...font(11.5, c().ink3), fontWeight: 500 }}>{footerHeadLabel(s)}</Text>
-      <View style={{ width: 1, height: 12, backgroundColor: c().line }} />
-      <Text accessibilityLiveRegion="polite" style={{ ...fill, ...font(11.5, c().ink2), numberOfLines: 1 }}>
-        {s.status()}
-      </Text>
+      <LabelTransition
+        value={footerHeadLabel(s)}
+        direction={s.transitionDirection()}
+        style={{ ...row, ...fill, gap: 8 }}
+      >
+        <View style={{ ...row, ...fill, gap: 8 }}>
+          <Text style={{ ...font(11.5, c().ink3), fontWeight: 500 }}>{footerHeadLabel(s)}</Text>
+          <View style={{ width: 1, height: 12, backgroundColor: c().line }} />
+          <Text accessibilityLiveRegion="polite" style={{ ...fill, ...font(11.5, c().ink2), numberOfLines: 1 }}>
+            {s.status()}
+          </Text>
+        </View>
+      </LabelTransition>
       {s.capabilities.demoControls ? (
         <View style={{ ...row, gap: 4 }}>
           {(["empty", "blocked", "conflict"] as const).map((k, i) => (
@@ -210,16 +227,16 @@ function EmptyRepoPanel(props: { s: State }) {
     <View style={{ ...fill, alignItems: "center", justifyContent: "center", gap: 14, padding: 32 }}>
       <View
         style={{
-          width: 48,
-          height: 48,
+          width: 52,
+          height: 52,
           alignItems: "center",
           justifyContent: "center",
           backgroundColor: c().surface,
-          ...border(24),
+          ...border(14),
           borderColor: c().line,
         }}
       >
-        <Icon name="folder" size={18} color={c().accent} />
+        <BrandLogo size={26} />
       </View>
       <Text style={{ ...font(15.5, c().ink), fontWeight: 500 }}>尚未打开本地 Git 仓库</Text>
       <Text style={{ ...font(12.5, c().ink3) }}>选择任意本地工作树目录或其子目录以开始查看状态</Text>
@@ -241,10 +258,56 @@ function Workspace(props: { s: State }) {
   const active = computed(() =>
     s.history() ? h.file() : s.file(),
   );
+  const hasRepo = computed(() => !!s.repo());
+  const hasInitError = computed(() => !!s.initError());
+  const hasWorkspaceError = computed(() => !!s.workspaceError());
   const ready = computed(() => (s.capabilities.demoControls ? !!s.data() : !!s.overview()));
   const hasFiles = computed(() =>
     s.capabilities.demoControls ? s.files().length > 0 : s.overviewFiles().length > 0,
   );
+  const leftModeKey = computed(() => {
+    const view = s.history() ? "h" : "c";
+    const status = s.skeleton()
+      ? "s"
+      : hasInitError() || !hasRepo() || hasWorkspaceError()
+        ? "e"
+        : "r";
+    return `${view}:${status}`;
+  });
+  const leftScopeKey = computed(
+    () => `${s.settledRepo()}:${s.history() ? "h" : "c"}:${hasFiles() ? "1" : "0"}`,
+  );
+  const historyCommitKey = computed(() =>
+    s.history()
+      ? s.capabilities.demoControls
+        ? (h.current()?.fullSha ?? "")
+        : (h.info()?.commit.id ?? "")
+      : "",
+  );
+  const leftBodyKey = computed(() => `${leftScopeKey()}:${historyCommitKey()}`);
+  let prevLeftScope = leftScopeKey();
+  const leftBodyDirection = computed(() => {
+    void historyCommitKey();
+    const scope = leftScopeKey();
+    const changed = scope !== prevLeftScope;
+    prevLeftScope = scope;
+    return changed ? s.transitionDirection() : 0;
+  });
+  const rightPaneKey = computed(() => {
+    const view = s.history() ? "h" : "c";
+    const status = s.skeleton()
+      ? "s"
+      : hasInitError()
+        ? "init"
+        : !hasRepo()
+          ? "emptyRepo"
+          : hasWorkspaceError()
+            ? "err"
+            : hasFiles()
+              ? "files"
+              : "clean";
+    return `${s.settledRepo()}:${view}:${status}`;
+  });
   const handle = () => ({ backgroundColor: c().line });
   let lastAxis = "";
   let lastTime = 0;
@@ -284,91 +347,114 @@ function Workspace(props: { s: State }) {
           onResize={(e) => s.save({ left: e.size })}
           style={{ backgroundColor: c().chrome }}
         >
-          {s.loading() ? (
-            <Skeleton />
-          ) : s.initError() || !s.repo() || s.workspaceError() ? (
-            <View style={{ ...fill, alignItems: "center", justifyContent: "center", padding: 24 }}>
-              <Text style={{ ...font(12.5, c().ink3), textAlign: "center" }}>
-                {s.initError()
-                  ? "设置初始化未完成"
-                  : !s.repo()
-                    ? "尚未打开仓库"
-                    : "工作树读取失败"}
-              </Text>
-            </View>
-          ) : s.history() || s.capabilities.demoControls ? (
-            s.history() ? (
-              <Files s={s} items={items()} active={active()} readOnly select={(f) => h.path.set(pathOf(f))} />
+          <ContentTransition value={leftModeKey()} direction={s.transitionDirection()} style={fill}>
+            {s.skeleton() ? (
+              <Skeleton />
+            ) : hasInitError() || !hasRepo() || hasWorkspaceError() ? (
+              <View style={{ ...fill, alignItems: "center", justifyContent: "center", padding: 24 }}>
+                <Text style={{ ...font(12.5, c().ink3), textAlign: "center" }}>
+                  {hasInitError()
+                    ? "设置初始化未完成"
+                    : !hasRepo()
+                      ? "尚未打开仓库"
+                      : "工作树读取失败"}
+                </Text>
+              </View>
+            ) : s.history() || s.capabilities.demoControls ? (
+              s.history() ? (
+                <Files
+                  s={s}
+                  items={items()}
+                  active={active()}
+                  readOnly
+                  select={(f) => h.path.set(pathOf(f))}
+                  bodyKey={leftBodyKey()}
+                  bodyDirection={leftBodyDirection()}
+                  footer={ready() && !s.capabilities.demoControls ? <HistoryCommitCard s={s} /> : null}
+                />
+              ) : (
+                <Files
+                  s={s}
+                  items={items()}
+                  active={active()}
+                  select={(f) => s.selected.set(pathOf(f))}
+                  bodyKey={leftBodyKey()}
+                  bodyDirection={leftBodyDirection()}
+                  footer={ready() && hasFiles() ? <CommitPanel s={s} /> : null}
+                />
+              )
             ) : (
-              <Files s={s} items={items()} active={active()} select={(f) => s.selected.set(pathOf(f))} />
-            )
-          ) : (
-            <OverviewFiles
-              s={s}
-              items={s.overviewFiles()}
-              active={s.activeOverviewFile()}
-              select={(f) => s.selected.set(f.path)}
-            />
-          )}
-          {!s.history() && !s.loading() && ready() && hasFiles() ? <CommitPanel s={s} /> : null}
+              <OverviewFiles
+                s={s}
+                items={s.overviewFiles()}
+                active={s.activeOverviewFile()}
+                select={(f) => s.selected.set(f.path)}
+                bodyKey={leftBodyKey()}
+                bodyDirection={leftBodyDirection()}
+                footer={ready() && hasFiles() ? <CommitPanel s={s} /> : null}
+              />
+            )}
+          </ContentTransition>
         </ResizablePanel>
         <ResizablePanel minSize={340}>
-          {s.loading() ? (
-            <View style={{ ...fill, flexDirection: "row" }}>
-              <Skeleton code />
-              {s.pref().split ? <Skeleton code /> : null}
-            </View>
-          ) : s.initError() ? (
-            <ErrorPanel
-              error={s.initError()!}
-              retryLabel="重试初始化"
-              onRetry={() => void s.bootstrap()}
-            />
-          ) : !s.repo() ? (
-            <EmptyRepoPanel s={s} />
-          ) : s.workspaceError() ? (
-            <ErrorPanel
-              error={s.workspaceError()!}
-              retryLabel="重新读取"
-              onRetry={() => void s.load(s.repo())}
-              onRelocate={
-                s.workspaceError()!.kind === "repositoryUnavailable"
-                  ? () => void s.pickAndRelocate(s.repo())
-                  : undefined
-              }
-              onRemove={
-                s.workspaceError()!.kind === "repositoryUnavailable"
-                  ? () => s.requestRemoveRepository(s.repo())
-                  : undefined
-              }
-            />
-          ) : s.history() || s.capabilities.demoControls ? (
-            s.history() ? (
-              <ResizablePanelGroup
-                axis="vertical"
-                style={fill}
-                handleStyle={handle()}
-                handleThumbStyle={{ opacity: 0 }}
-              >
-                <ResizablePanel
-                  testID="log"
-                  size={s.log()}
-                  minSize={140}
-                  maxSize={s.maxLog()}
-                  onResize={(e) => s.save({ log: e.size })}
+          <ContentTransition value={rightPaneKey()} direction={s.transitionDirection()} style={fill}>
+            {s.skeleton() ? (
+              <View style={{ ...fill, flexDirection: "row" }}>
+                <Skeleton code />
+                {s.pref().split ? <Skeleton code /> : null}
+              </View>
+            ) : hasInitError() ? (
+              <ErrorPanel
+                error={s.initError()!}
+                retryLabel="重试初始化"
+                onRetry={() => void s.bootstrap()}
+              />
+            ) : !hasRepo() ? (
+              <EmptyRepoPanel s={s} />
+            ) : hasWorkspaceError() ? (
+              <ErrorPanel
+                error={s.workspaceError()!}
+                retryLabel="重新读取"
+                onRetry={() => void s.load(s.repo())}
+                onRelocate={
+                  s.workspaceError()!.kind === "repositoryUnavailable"
+                    ? () => void s.pickAndRelocate(s.repo())
+                    : undefined
+                }
+                onRemove={
+                  s.workspaceError()!.kind === "repositoryUnavailable"
+                    ? () => s.requestRemoveRepository(s.repo())
+                    : undefined
+                }
+              />
+            ) : s.history() || s.capabilities.demoControls ? (
+              s.history() ? (
+                <ResizablePanelGroup
+                  axis="vertical"
+                  style={fill}
+                  handleStyle={handle()}
+                  handleThumbStyle={{ opacity: 0 }}
                 >
-                  <History s={s} h={h} />
-                </ResizablePanel>
-                <ResizablePanel minSize={160}>
-                  {s.capabilities.demoControls ? <Diff s={s} file={active()} commit={h.current()} /> : <HistoryDetail s={s} />}
-                </ResizablePanel>
-              </ResizablePanelGroup>
+                  <ResizablePanel
+                    testID="log"
+                    size={s.log()}
+                    minSize={140}
+                    maxSize={s.maxLog()}
+                    onResize={(e) => s.save({ log: e.size })}
+                  >
+                    <History s={s} h={h} />
+                  </ResizablePanel>
+                  <ResizablePanel minSize={160}>
+                    {s.capabilities.demoControls ? <Diff s={s} file={active()} commit={h.current()} /> : <HistoryDetail s={s} />}
+                  </ResizablePanel>
+                </ResizablePanelGroup>
+              ) : (
+                <Diff s={s} file={active()} />
+              )
             ) : (
-              <Diff s={s} file={active()} />
-            )
-          ) : (
-            <OverviewDetail s={s} file={s.activeOverviewFile()} />
-          )}
+              <OverviewDetail s={s} file={s.activeOverviewFile()} />
+            )}
+          </ContentTransition>
         </ResizablePanel>
       </ResizablePanelGroup>
     </View>

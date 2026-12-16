@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, signal } from "nsh";
+import { batch, cleanup, computed, effect, signal, untracked } from "nsh";
 import { pathOf, splitGitPath, type Change, type GitService, type ServiceResult, type WorkspaceOverview } from "../contracts/git";
 import type { Commit, Detail, Summary } from "../contracts/history";
 import type { DiffContent } from "../contracts/diff";
@@ -44,34 +44,76 @@ export function createHistory(service: GitService, repo: () => string, overview:
   const start = signal<string | null>(null);
   let generation = 0;
 
-  async function fetchPage(id: string, base: string | null, offset: number, ticket: number) {
+  async function fetchPage(
+    id: string,
+    base: string | null,
+    offset: number,
+    ticket: number,
+    replace = false,
+    clearTimer?: ReturnType<typeof setTimeout>,
+  ) {
     pending.set(true);
     pageError.set("");
     const response = await service.history(id, base, offset, 50);
+    if (clearTimer !== undefined) clearTimeout(clearTimer);
     if (ticket !== generation) return;
-    pending.set(false);
     if (!response.ok) {
-      pageError.set(response.error.reason);
+      batch(() => {
+        pending.set(false);
+        pageError.set(response.error.reason);
+      });
       return;
     }
     const page = response.value;
-    start.set(page.startCommit ?? null);
-    next.set(page.nextOffset ?? null);
-    summaries.update((items) => items.concat(page.commits));
+    batch(() => {
+      pending.set(false);
+      start.set(page.startCommit ?? null);
+      next.set(page.nextOffset ?? null);
+      if (replace) {
+        sha.set("");
+        path.set("");
+        query.set("");
+        summaries.set(page.commits);
+      } else {
+        summaries.update((items) => items.concat(page.commits));
+      }
+    });
   }
 
   effect(() => {
     if (demo || !visible() || !overview()) return;
     const id = repo();
+    if (!id) return;
     const ticket = ++generation;
-    cleanup(() => { generation++; });
-    summaries.set([]);
-    start.set(null);
-    next.set(null);
-    sha.set("");
-    path.set("");
-    query.set("");
-    void fetchPage(id, null, 0, ticket);
+    const hadItems = untracked(() => summaries().length > 0);
+    const clearTimer = hadItems
+      ? setTimeout(() => {
+          if (ticket !== generation) return;
+          batch(() => {
+            summaries.set([]);
+            start.set(null);
+            next.set(null);
+            sha.set("");
+            path.set("");
+            query.set("");
+          });
+        }, 480)
+      : undefined;
+    cleanup(() => {
+      generation++;
+      if (clearTimer !== undefined) clearTimeout(clearTimer);
+    });
+    if (!hadItems) {
+      batch(() => {
+        summaries.set([]);
+        start.set(null);
+        next.set(null);
+        sha.set("");
+        path.set("");
+        query.set("");
+      });
+    }
+    void fetchPage(id, null, 0, ticket, true, clearTimer);
   });
 
   function more() {
@@ -115,16 +157,35 @@ export function createHistory(service: GitService, repo: () => string, overview:
   const files = computed(() => demo ? current()?.files ?? [] : info()?.files.map(fileRow) ?? []);
   const file = computed(() => files().find((f) => pathOf(f) === path()) ?? files()[0]);
   const patch = signal<ServiceResult<DiffContent>>();
+  let hasPatch = false;
   effect(() => {
     if (demo) return;
     const target = info(), entry = file(), id = repo();
     retryPatch();
-    patch.set(undefined);
-    if (!target || !entry || !visible()) return;
+    if (!target || !entry || !visible()) {
+      hasPatch = false;
+      patch.set(undefined);
+      return;
+    }
     let active = true;
-    cleanup(() => { active = false; });
+    const timer = hasPatch
+      ? setTimeout(() => {
+          if (active) {
+            hasPatch = false;
+            patch.set(undefined);
+          }
+        }, 120)
+      : undefined;
+    cleanup(() => {
+      active = false;
+      if (timer !== undefined) clearTimeout(timer);
+    });
     void service.commitFileDiff(id, target.commit.id, target.parentId ?? null, pathOf(entry)).then((result) => {
-      if (active) patch.set(result);
+      if (timer !== undefined) clearTimeout(timer);
+      if (active) {
+        hasPatch = true;
+        patch.set(result);
+      }
     });
   });
   return { query, all, sha, path, commits, current, files, file, info, detail, patch,

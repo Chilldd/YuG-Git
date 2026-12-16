@@ -60,6 +60,28 @@ function createScenarioClient(): NativeGitClient {
           files: [],
           isClean: true,
         });
+      } else if (scenario === "nestedTree") {
+        repos = [{ id: "wt-tree", path: "D:/Repos/nested-tree", pinned: true }];
+        const file = (path: string) => ({
+          path,
+          originalPath: null,
+          state: { kind: "changed" as const, index: "unchanged" as const, worktree: "modified" as const },
+          kind: "regular" as const,
+          eligibility: { allowed: true, blockReason: null, reasonMessage: null },
+        });
+        overviews.set("wt-tree", {
+          head: { kind: "branch", branch: "main", commit: "e".repeat(40), upstream: null },
+          branches: [{ name: "main", commit: "e".repeat(40), isCurrent: true, upstream: null }],
+          operation: null,
+          files: [
+            file("package.json"),
+            file("ext/yug-git-native/src/bridge.rs"),
+            file("ext/yug-git-native/src/model/commit.rs"),
+            file("src/app/Shell.tsx"),
+            file("src/features/Files.tsx"),
+          ],
+          isClean: false,
+        });
       } else if (scenario === "gitUnavailable" || scenario === "settingsFailed") {
         repos = [{ id: "repo-1", path: "D:/Repos/alpha", pinned: false }];
         overviews.set("repo-1", {

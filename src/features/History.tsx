@@ -3,7 +3,7 @@ import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import type { Commit } from "../contracts/git";
 import { dim, fill, font, monoFont, motion, palette as c, row, tabular } from "../design/theme";
-import { ActiveBar, Badge, Btn, PanelHeader, Segmented, contentOpacity, Search } from "../ui/controls";
+import { ActiveBar, Badge, Btn, PanelHeader, Segmented, Search } from "../ui/controls";
 
 function Graph(p: { items: Commit[]; activeSha?: string }) {
   return (
@@ -58,9 +58,8 @@ function Graph(p: { items: Commit[]; activeSha?: string }) {
 export function History(props: { s: State; h: State["logState"] }) {
   const s = props.s,
     h = props.h;
-  const opacity = contentOpacity();
   return (
-    <View style={{ ...fill, opacity, backgroundColor: c().chrome }}>
+    <View style={{ ...fill, backgroundColor: c().chrome }}>
       <PanelHeader style={{ paddingHorizontal: 14, gap: 12 }}>
         <View style={{ ...fill, maxWidth: 340 }}>
           <Search value={h.query} id="historySearch" hint={s.capabilities.demoControls ? t("historySearch") : "搜索已加载的提交"} />

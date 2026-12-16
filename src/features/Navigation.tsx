@@ -2,7 +2,7 @@ import { computed, effect, reduceMotion, signal, Scroll, View, Text, windowSize,
 import { TitleBar } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import type { HeadInfo, LocalBranch, UpstreamTracking } from "../contracts/git";
-import { ActiveBar, Badge, Btn, Flyout, Icon, Search } from "../ui/controls";
+import { ActiveBar, Badge, BrandLogo, Btn, Flyout, Icon, LabelTransition, Search } from "../ui/controls";
 import {
   palette as c,
   row,
@@ -31,17 +31,6 @@ function headSummary(head: HeadInfo | undefined, hasRepo: boolean, loading: bool
   return head.branch ?? "…";
 }
 
-function upstreamSummary(head: HeadInfo): { label: string; tone: "neutral" | "accent" } {
-  if (head.kind === "detached") return { label: "分离 HEAD", tone: "neutral" };
-  if (!head.upstream) return { label: "无上游", tone: "neutral" };
-  if (!head.upstream.aheadBehind) return { label: `${head.upstream.name} · 数量未知`, tone: "neutral" };
-  const { ahead, behind } = head.upstream.aheadBehind;
-  return {
-    label: `${head.upstream.name} · ↑${ahead} ↓${behind}`,
-    tone: ahead > 0 || behind > 0 ? "accent" : "neutral",
-  };
-}
-
 function branchUpstreamBadge(upstream: UpstreamTracking | null): string {
   if (!upstream) return "无上游";
   if (!upstream.aheadBehind) return `${upstream.name} · ?`;
@@ -58,7 +47,7 @@ function Branches(props: { s: State }) {
   const branchLabel = () =>
     s.capabilities.demoControls
       ? (s.data()?.branch ?? "…")
-      : headSummary(head(), !!s.repo(), s.loading(), !!s.workspaceError());
+      : headSummary(head(), !!s.repo(), s.skeleton(), !!s.workspaceError());
   const localBranches = computed<LocalBranch[]>(() => {
     const query = q().trim().toLowerCase();
     const items = s.overview()?.branches ?? [];
@@ -80,19 +69,31 @@ function Branches(props: { s: State }) {
       trigger={
         <Btn
           id="branch"
-          icon="branch"
-          label={branchLabel()}
-          weight={500}
-          color={c().ink}
+          tip={branchLabel()}
           framed
           disabled={!s.repo()}
           style={{
             backgroundColor: c().surface,
             borderColor: c().line,
             paddingHorizontal: 10,
-            maxWidth: Math.max(92, Math.min(200, windowSize().width - s.left() - 500)),
+            justifyContent: "flex-start",
+            width: Math.max(92, Math.min(148, windowSize().width - s.left() - 500)),
           }}
         >
+          <Icon name="branch" color={c().ink} />
+          <LabelTransition value={branchLabel()} direction={s.transitionDirection()} style={fill}>
+            <Text
+              style={{
+                ...fill,
+                ...font(12.5, c().ink),
+                lineHeight: 15,
+                fontWeight: 500,
+                numberOfLines: 1,
+              }}
+            >
+              {branchLabel()}
+            </Text>
+          </LabelTransition>
           <Icon name="down" size={12} color={c().ink3} />
         </Btn>
       }
@@ -284,7 +285,7 @@ function Repositories(props: { s: State }) {
     const pinned = s.pinnedRepos();
     const active = s.currentRepo();
     if (!active) return pinned;
-    return pinned.some((item) => item.id === active.id) ? pinned : [active, ...pinned];
+    return pinned.some((item) => item.id === active.id) ? pinned : [...pinned, active];
   });
   const totalWidth = computed(() =>
     visible().reduce((max, item) => {
@@ -565,15 +566,12 @@ export function TopBar(props: { s: State }) {
   const s = props.s;
   const tabWidths = [74, 54];
   const tabGap = 6;
+  const brandWidth = 33;
+  const tabsOffset = 14 + brandWidth + tabGap;
   const changesCount = () => {
     if (s.workspaceError() || !s.repo()) return "0";
     return String(s.capabilities.demoControls ? s.files().length : s.overviewFiles().length);
   };
-  const upstreamInfo = computed(() => {
-    const head = s.overview()?.head;
-    if (!head || s.capabilities.remoteSync) return undefined;
-    return upstreamSummary(head);
-  });
   return (
     <TitleBar
       style={{
@@ -596,6 +594,10 @@ export function TopBar(props: { s: State }) {
           borderColor: c().line,
         }}
       >
+        <View style={{ ...row, width: brandWidth, gap: 10 }}>
+          <BrandLogo id="brandLogo" size={18} />
+          <View style={{ width: 1, height: 14, backgroundColor: c().line }} />
+        </View>
         {[t("changes"), t("history")].map((label, i) => {
           const active = () => s.history() === (i === 1);
           const disabled = () => i === 1 && !s.capabilities.history;
@@ -618,13 +620,15 @@ export function TopBar(props: { s: State }) {
               onPress={() => s.setHistory(i === 1)}
             >
               {i === 0 ? (
-                <Badge
-                  label={changesCount()}
-                  tone={active() ? "accent" : "neutral"}
-                  size={10.5}
-                  weight={600}
-                  style={{ paddingHorizontal: 5.5, paddingVertical: 1 }}
-                />
+                <LabelTransition value={changesCount()} direction={s.transitionDirection()}>
+                  <Badge
+                    label={changesCount()}
+                    tone={active() ? "accent" : "neutral"}
+                    size={10.5}
+                    weight={600}
+                    style={{ minWidth: 20, paddingHorizontal: 5.5, paddingVertical: 1 }}
+                  />
+                </LabelTransition>
               ) : null}
             </Btn>
           );
@@ -633,7 +637,7 @@ export function TopBar(props: { s: State }) {
           style={{
             position: "absolute",
             bottom: 0,
-            left: 14,
+            left: tabsOffset,
             height: 2,
             borderRadius: 2,
             width: tabWidths[s.history() ? 1 : 0],
@@ -764,16 +768,6 @@ export function TopBar(props: { s: State }) {
             );
           })}
         </View>
-        {upstreamInfo() ? (
-          <Badge
-            label={upstreamInfo()!.label}
-            tone={upstreamInfo()!.tone}
-            mono
-            bordered
-            size={11}
-            style={{ maxWidth: 180, paddingHorizontal: 7, paddingVertical: 3 }}
-          />
-        ) : null}
         <View style={{ height: 16, width: 1, backgroundColor: c().line }} />
         <Repositories s={s} />
       </View>

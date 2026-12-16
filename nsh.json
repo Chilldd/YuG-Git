@@ -3,6 +3,7 @@
   "id": "dev.yug.git",
   "version": "0.1.0",
   "build": 1,
+  "icon": "assets/png/app-dark/1024.png",
   "dependencies": {
     "yug-git-native": {
       "path": "ext/yug-git-native"

@@ -52,7 +52,7 @@ function prepare() {
 }
 
 function copyApp() {
-  for (const name of ["App.tsx", "src", "locales", "nsh.lock", "tsconfig.json", "rust-toolchain.toml",
+  for (const name of ["App.tsx", "src", "assets", "locales", "nsh.lock", "tsconfig.json", "rust-toolchain.toml",
     "ext/yug-git-native", "native/core"]) {
     cpSync(join(project, name), join(app, name), { recursive: true, filter: p => !p.endsWith("target") });
   }

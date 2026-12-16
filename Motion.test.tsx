@@ -36,3 +36,52 @@ test("过渡期间连续切换布局和提交，只展示最后选择的内容",
     expect(app.texts()).toContain("src/Infrastructure/Export/PdfTemplateBuilder.cs");
   }
 });
+
+test("快速连续切换仓库、空工作区与改动历史页签无残影并保持最终状态一致", async () => {
+  for (const reducedMotion of [false, true]) {
+    const app = await open("./MockApp.tsx", {
+      clock: {},
+      platform: "windows",
+      width: 1280,
+      height: 800,
+      reducedMotion,
+    });
+    const clock = app.clock!;
+    clock.pause();
+    await clock.runFor(400);
+    expect(app.texts()).toContain("yug-tender · Tender_2");
+
+    // 连续切换仓库期间，旧工作区内容保持完整不提前闪空
+    await app.press("id:repoTab-yug-admin");
+    await clock.runFor(40);
+    await app.press("id:repoTab-yug-git");
+    await clock.runFor(40);
+    await app.press("id:repoTab-yug-admin");
+    await clock.runFor(500);
+    expect(app.texts()).toContain("yug-admin · Tender_2");
+    expect(app.texts()).not.toContain("yug-git · Tender_2");
+
+    // 有改动与空工作区之间切换，提交面板与空态同步收敛
+    await app.press("空工作区");
+    await clock.runFor(300);
+    expect(app.texts()).toContain("工作区干净，暂无未提交改动");
+    expect(app.shows("id:submit")).toBe(false);
+    await app.press("空工作区");
+    await clock.runFor(300);
+    expect(app.shows("id:submit")).toBe(true);
+
+    // 改动与历史页签快速往返切换后最终停留页签正确
+    await app.press("id:tabHistory");
+    await clock.runFor(60);
+    await app.press("id:tabChanges");
+    await clock.runFor(60);
+    await app.press("id:tabHistory");
+    await clock.runFor(350);
+    expect(app.shows("id:log")).toBe(true);
+    expect(app.shows("id:submit")).toBe(false);
+    await app.press("id:tabChanges");
+    await clock.runFor(350);
+    expect(app.shows("id:log")).toBe(false);
+    expect(app.shows("id:submit")).toBe(true);
+  }
+});

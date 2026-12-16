@@ -1,7 +1,8 @@
 import { createCommit } from "./commit";
 import { createHistory } from "./history";
-import { createPatchReader } from "./changes";
-import { signal, computed, cleanup, effect, Storage, setColorScheme, windowSize, Clipboard } from "nsh";
+import { createPatchReader, type PrefetchedDiff } from "./changes";
+import { batch, signal, computed, cleanup, effect, Storage, setColorScheme, windowSize, Clipboard } from "nsh";
+import type { Comparison, DiffContent } from "../contracts/diff";
 import {
   pathOf,
   repoName,
@@ -12,6 +13,7 @@ import {
   type Mode,
   type RepositoryEntry,
   type GitError,
+  type ServiceResult,
 } from "../contracts/git";
 import { errorMessage } from "../contracts/result";
 import { dim } from "../design/theme";
@@ -56,8 +58,13 @@ function parentTail(path: string): string {
 export function createState(service: GitService) {
   const capabilities = service.capabilities;
   const repos = signal<RepositoryEntry[]>([]);
+  const pinOrder = signal<string[]>([]);
   const repo = signal("");
+  const settledRepo = signal("");
+  const repoDirection = signal(1);
+  const transitionDirection = signal(1);
   const overview = signal<WorkspaceOverview | undefined>(undefined);
+  let prefetchedDiff: { repoId: string; path: string; comparison: Comparison; entry: PrefetchedDiff } | undefined;
   const data = signal<Workspace | undefined>(undefined);
   const history = signal(false);
   const gitVersion = signal("");
@@ -68,7 +75,16 @@ export function createState(service: GitService) {
   const status = signal("就绪");
   const busy = signal("");
   const loading = signal(true);
+  const skeleton = signal(true);
   const refreshing = signal(false);
+  let skeletonTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function clearSkeletonTimer() {
+    if (skeletonTimer !== undefined) {
+      clearTimeout(skeletonTimer);
+      skeletonTimer = undefined;
+    }
+  }
   const empty = signal(false);
   const blocked = signal(false);
   const conflict = signal(false);
@@ -91,7 +107,13 @@ export function createState(service: GitService) {
     () => overviewFiles().find((f) => f.path === selected()) ?? overviewFiles()[0],
   );
   const currentRepo = computed(() => repos().find((entry) => entry.id === repo()));
-  const pinnedRepos = computed(() => repos().filter((entry) => entry.pinned));
+  const settledRepoEntry = computed(() => repos().find((entry) => entry.id === settledRepo()) ?? currentRepo());
+  const pinnedRepos = computed(() => {
+    const map = new Map(repos().filter((entry) => entry.pinned).map((entry) => [entry.id, entry]));
+    return pinOrder()
+      .map((id) => map.get(id))
+      .filter((entry): entry is RepositoryEntry => !!entry);
+  });
 
   function displayName(entry: RepositoryEntry): string {
     const base = repoName(entry.path);
@@ -150,6 +172,7 @@ export function createState(service: GitService) {
 
   cleanup(() => {
     disposed = true;
+    clearSkeletonTimer();
     version++;
     for (const timer of timers) clearTimeout(timer);
   });
@@ -176,12 +199,27 @@ export function createState(service: GitService) {
   function setHistory(next: boolean) {
     if (next && !capabilities.history) return;
     submission.cancel();
+    if (next !== history()) {
+      transitionDirection.set(next ? 1 : -1);
+    }
     history.set(next);
   }
 
   function setCommitMode(mode: Mode) {
     if (!capabilities.demoControls || !capabilities.commit) return;
     commitMode.set(mode);
+  }
+
+  function setRepos(list: RepositoryEntry[]) {
+    const pinnedIds = new Set(list.filter((entry) => entry.pinned).map((entry) => entry.id));
+    pinOrder.update((prev) => {
+      const kept = prev.filter((id) => pinnedIds.has(id));
+      for (const entry of list) {
+        if (entry.pinned && !kept.includes(entry.id)) kept.push(entry.id);
+      }
+      return kept;
+    });
+    repos.set(list);
   }
 
   async function refreshRepositories(): Promise<RepositoryEntry[] | undefined> {
@@ -193,8 +231,37 @@ export function createState(service: GitService) {
       status.set(errorMessage(listed.error));
       return undefined;
     }
-    repos.set(listed.value);
+    setRepos(listed.value);
     return listed.value;
+  }
+
+  async function prefetchFirstDiff(id: string, path: string): Promise<PrefetchedDiff> {
+    const promise = service.fileDiff(id, path, "headToWorktree");
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const raced = await Promise.race([
+        promise.then((result): PrefetchedDiff => ({ ready: true, result })),
+        new Promise<PrefetchedDiff>((resolve) => {
+          timer = setTimeout(() => resolve({ ready: false, promise }), 260);
+        }),
+      ]);
+      return raced;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  }
+
+  function takePrefetchedDiff(
+    repoId: string,
+    path: string,
+    comparison: Comparison,
+  ): PrefetchedDiff | undefined {
+    const cached = prefetchedDiff;
+    if (!cached || cached.repoId !== repoId || cached.path !== path || cached.comparison !== comparison) {
+      return undefined;
+    }
+    prefetchedDiff = undefined;
+    return cached.entry;
   }
 
   async function fetchWorkspaceState(id: string, ticket: number, epoch: number, isRefresh: boolean) {
@@ -202,26 +269,38 @@ export function createState(service: GitService) {
       const [ovResult, wsResult] = await Promise.all([service.overview(id), service.read(id)]);
       if (disposed || ticket !== version || epoch !== epochOf(id)) return;
       if (!wsResult.ok) {
-        data.set(undefined);
-        overview.set(undefined);
-        workspaceError.set(wsResult.error);
-        status.set(errorMessage(wsResult.error));
-        loading.set(false);
-        refreshing.set(false);
+        clearSkeletonTimer();
+        batch(() => {
+          data.set(undefined);
+          overview.set(undefined);
+          selected.set("");
+          workspaceError.set(wsResult.error);
+          status.set(errorMessage(wsResult.error));
+          settledRepo.set(id);
+          loading.set(false);
+          skeleton.set(false);
+          refreshing.set(false);
+        });
         return;
       }
-      data.set(wsResult.value);
-      overview.set(ovResult.ok ? ovResult.value : undefined);
-      workspaceError.set(undefined);
       const previous = selections.get(id);
-      chosen.set(
-        wsResult.value.files
-          .filter((f) => (previous ? previous.includes(pathOf(f)) : f.checked))
-          .map(pathOf),
-      );
-      status.set(isRefresh ? "已刷新" : "就绪");
-      loading.set(false);
-      refreshing.set(false);
+      const nextChosen = wsResult.value.files
+        .filter((f) => (previous ? previous.includes(pathOf(f)) : f.checked))
+        .map(pathOf);
+      clearSkeletonTimer();
+      batch(() => {
+        if (!isRefresh) selected.set("");
+        data.set(wsResult.value);
+        overview.set(ovResult.ok ? ovResult.value : undefined);
+        workspaceError.set(undefined);
+        draft.set(drafts.get(id) ?? "");
+        chosen.set(nextChosen);
+        status.set(isRefresh ? "已刷新" : "就绪");
+        settledRepo.set(id);
+        loading.set(false);
+        skeleton.set(false);
+        refreshing.set(false);
+      });
       return;
     }
 
@@ -231,41 +310,72 @@ export function createState(service: GitService) {
     ]);
     if (disposed || ticket !== version || epoch !== epochOf(id)) return;
     if (!ovResult.ok) {
-      overview.set(undefined);
-      workspaceError.set(ovResult.error);
-      status.set(errorMessage(ovResult.error));
-      loading.set(false);
-      refreshing.set(false);
+      clearSkeletonTimer();
+      batch(() => {
+        prefetchedDiff = undefined;
+        overview.set(undefined);
+        selected.set("");
+        workspaceError.set(ovResult.error);
+        status.set(errorMessage(ovResult.error));
+        settledRepo.set(id);
+        loading.set(false);
+        skeleton.set(false);
+        refreshing.set(false);
+      });
       return;
     }
     if (saved && !saved.ok) {
-      overview.set(undefined);
-      workspaceError.set(saved.error);
-      status.set(errorMessage(saved.error));
-      loading.set(false);
-      refreshing.set(false);
+      clearSkeletonTimer();
+      batch(() => {
+        prefetchedDiff = undefined;
+        overview.set(undefined);
+        selected.set("");
+        workspaceError.set(saved.error);
+        status.set(errorMessage(saved.error));
+        settledRepo.set(id);
+        loading.set(false);
+        skeleton.set(false);
+        refreshing.set(false);
+      });
       return;
     }
-    overview.set(ovResult.value);
-    workspaceError.set(undefined);
-    if (saved?.value) draft.set(saved.value.message);
-    const previous = restoring ? saved?.value?.selectedPaths : chosen();
+    const firstFile = !isRefresh && !history() ? ovResult.value.files[0] : undefined;
+    let firstDiff: PrefetchedDiff | undefined;
+    if (firstFile) {
+      firstDiff = await prefetchFirstDiff(id, firstFile.path);
+      if (disposed || ticket !== version || epoch !== epochOf(id)) return;
+    }
+    const previous = restoring ? saved?.value?.selectedPaths : (isRefresh ? chosen() : selections.get(id));
     const paths = ovResult.value.files.filter(({ path, state, eligibility }) =>
       eligibility.allowed && (previous ? previous.includes(path) :
         state.kind === "changed" && state.index !== "unchanged" && state.worktree === "unchanged"),
     ).map((file) => file.path);
-    chosen.set(paths);
-    submission.refreshed(id);
-    selections.set(id, chosen());
-    status.set(isRefresh ? "已刷新" : "就绪");
-    loading.set(false);
-    refreshing.set(false);
+    clearSkeletonTimer();
+    prefetchedDiff = firstFile && firstDiff
+      ? { repoId: id, path: firstFile.path, comparison: "headToWorktree", entry: firstDiff }
+      : undefined;
+    batch(() => {
+      if (!isRefresh) selected.set("");
+      overview.set(ovResult.value);
+      workspaceError.set(undefined);
+      if (saved?.value) draft.set(saved.value.message);
+      else if (!isRefresh) draft.set(drafts.get(id) ?? "");
+      chosen.set(paths);
+      submission.refreshed(id);
+      selections.set(id, chosen());
+      status.set(isRefresh ? "已刷新" : "就绪");
+      settledRepo.set(id);
+      loading.set(false);
+      skeleton.set(false);
+      refreshing.set(false);
+    });
   }
 
   async function load(id: string, options?: { skipActivate?: boolean }) {
     if (!id || busy()) return;
     submission.cancel();
     void submission.flush();
+    clearSkeletonTimer();
     navigation++;
     const ticket = ++version;
     const epoch = epochOf(id);
@@ -273,25 +383,64 @@ export function createState(service: GitService) {
       selections.set(repo(), chosen());
       drafts.set(repo(), draft());
     }
-    draft.set(drafts.get(id) ?? "");
-    chosen.set(selections.get(id) ?? []);
+    const order = pinOrder().length ? pinOrder() : repos().map((r) => r.id);
+    const prevIdx = order.indexOf(repo());
+    const nextIdx = order.indexOf(id);
+    if (prevIdx >= 0 && nextIdx >= 0 && prevIdx !== nextIdx) {
+      const dir = nextIdx > prevIdx ? 1 : -1;
+      repoDirection.set(dir);
+      transitionDirection.set(dir);
+    }
     repo.set(id);
     loading.set(true);
     refreshing.set(false);
     reset();
-    selected.set("");
-    data.set(undefined);
-    overview.set(undefined);
-    workspaceError.set(undefined);
     noticeError.set(undefined);
+
+    const hasContent = !workspaceError() && (!!overview() || !!data());
+    if (hasContent) {
+      skeleton.set(false);
+      skeletonTimer = setTimeout(() => {
+        if (disposed || ticket !== version || !loading()) return;
+        batch(() => {
+          prefetchedDiff = undefined;
+          selected.set("");
+          draft.set(drafts.get(id) ?? "");
+          chosen.set(selections.get(id) ?? []);
+          data.set(undefined);
+          overview.set(undefined);
+          skeleton.set(true);
+        });
+      }, 480);
+    } else {
+      batch(() => {
+        prefetchedDiff = undefined;
+        selected.set("");
+        draft.set(drafts.get(id) ?? "");
+        chosen.set(selections.get(id) ?? []);
+        data.set(undefined);
+        overview.set(undefined);
+        workspaceError.set(undefined);
+        skeleton.set(true);
+      });
+    }
 
     if (!options?.skipActivate) {
       const activated = await service.activateRepository(id);
       if (disposed || ticket !== version || epoch !== epochOf(id)) return;
       if (!activated.ok) {
-        workspaceError.set(activated.error);
-        status.set(errorMessage(activated.error));
-        loading.set(false);
+        clearSkeletonTimer();
+        batch(() => {
+          prefetchedDiff = undefined;
+          selected.set("");
+          data.set(undefined);
+          overview.set(undefined);
+          workspaceError.set(activated.error);
+          status.set(errorMessage(activated.error));
+          settledRepo.set(id);
+          loading.set(false);
+          skeleton.set(false);
+        });
         return;
       }
       void refreshRepositories();
@@ -324,6 +473,7 @@ export function createState(service: GitService) {
     if (busy()) return;
     const ticket = ++navigation;
     loading.set(true);
+    skeleton.set(true);
     initError.set(undefined);
     gitError.set(undefined);
     workspaceError.set(undefined);
@@ -342,28 +492,37 @@ export function createState(service: GitService) {
     }
 
     if (!initialized.ok) {
+      clearSkeletonTimer();
       initError.set(initialized.error);
       status.set(errorMessage(initialized.error));
       loading.set(false);
+      skeleton.set(false);
       return;
     }
 
     const listed = await service.repositories();
     if (disposed || ticket !== navigation) return;
     if (!listed.ok) {
+      clearSkeletonTimer();
       initError.set(listed.error);
       status.set(errorMessage(listed.error));
       loading.set(false);
+      skeleton.set(false);
       return;
     }
 
-    repos.set(listed.value);
+    setRepos(listed.value);
     if (!listed.value.length) {
-      repo.set("");
-      overview.set(undefined);
-      data.set(undefined);
-      status.set(versionResult.ok ? "尚未打开仓库" : errorMessage(versionResult.error));
-      loading.set(false);
+      clearSkeletonTimer();
+      batch(() => {
+        repo.set("");
+        settledRepo.set("");
+        overview.set(undefined);
+        data.set(undefined);
+        status.set(versionResult.ok ? "尚未打开仓库" : errorMessage(versionResult.error));
+        loading.set(false);
+        skeleton.set(false);
+      });
       return;
     }
     await load(listed.value[0].id);
@@ -422,20 +581,29 @@ export function createState(service: GitService) {
     // 重新定位保留原 ID，推进绑定代际以丢弃重定位前发出的旧读取响应。
     bumpEpoch(id);
     if (id === repo()) {
+      clearSkeletonTimer();
       version++;
       navigation++;
-      refreshing.set(false);
-      loading.set(true);
-      overview.set(undefined);
-      data.set(undefined);
-      workspaceError.set(undefined);
+      batch(() => {
+        prefetchedDiff = undefined;
+        refreshing.set(false);
+        loading.set(true);
+        skeleton.set(true);
+        overview.set(undefined);
+        data.set(undefined);
+        workspaceError.set(undefined);
+      });
     }
     const relocated = await service.relocateRepository(id, folder);
     if (disposed) return;
     if (!relocated.ok) {
       if (id === repo()) {
-        workspaceError.set(relocated.error);
-        loading.set(false);
+        batch(() => {
+          workspaceError.set(relocated.error);
+          settledRepo.set(id);
+          loading.set(false);
+          skeleton.set(false);
+        });
       } else {
         noticeError.set(relocated.error);
       }
@@ -525,10 +693,14 @@ export function createState(service: GitService) {
       if (nextList.length) {
         await load(nextList[0].id);
       } else {
-        repo.set("");
-        refreshing.set(false);
-        loading.set(false);
-        status.set("尚未打开仓库");
+        batch(() => {
+          repo.set("");
+          settledRepo.set("");
+          refreshing.set(false);
+          loading.set(false);
+          skeleton.set(false);
+          status.set("尚未打开仓库");
+        });
       }
     } else {
       status.set("已从仓库列表移除");
@@ -674,18 +846,22 @@ export function createState(service: GitService) {
     dragged,
     measured,
     repo,
+    settledRepo,
+    repoDirection,
+    transitionDirection,
     repos,
     currentRepo,
+    settledRepoEntry,
     pinnedRepos,
     displayName,
     overview,
     overviewFiles,
     activeOverviewFile,
-    createPatchReader: () => createPatchReader(service, repo, activeOverviewFile),
+    createPatchReader: () => createPatchReader(service, settledRepo, activeOverviewFile, takePrefetchedDiff),
     data,
     history,
     setHistory,
-    logState: createHistory(service, repo, overview, history, () => data()?.commits ?? []),
+    logState: createHistory(service, settledRepo, overview, history, () => data()?.commits ?? []),
     gitVersion,
     gitError,
     initError,
@@ -694,6 +870,7 @@ export function createState(service: GitService) {
     status,
     busy,
     loading,
+    skeleton,
     refreshing,
     empty,
     blocked,
