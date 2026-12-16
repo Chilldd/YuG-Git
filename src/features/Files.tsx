@@ -236,13 +236,6 @@ export function OverviewFiles(p: {
     const display = splitGitPath(f.path);
     const on = () => s.chosen().includes(f.path);
     const active = () => p.active?.path === f.path;
-    const canCheck = () => s.capabilities.commit && f.eligibility.allowed;
-    const checkTip = () =>
-      !f.eligibility.allowed
-        ? (f.eligibility.reasonMessage ?? "当前文件暂不允许按文件提交")
-        : !s.capabilities.commit
-          ? "暂不支持提交"
-          : undefined;
     const subtitle = f.originalPath ? `${f.originalPath} → ${f.path}` : display.dir || "根目录";
 
     return (
@@ -269,8 +262,8 @@ export function OverviewFiles(p: {
         <Check
           label={"勾选 " + f.path}
           on={on()}
-          disabled={!canCheck()}
-          tip={checkTip()}
+          disabled={!f.eligibility.allowed}
+          tip={f.eligibility.reasonMessage ?? undefined}
           toggle={() =>
             s.chosen.update((list) => (on() ? list.filter((v) => v !== f.path) : [...list, f.path]))
           }
@@ -314,8 +307,7 @@ export function OverviewFiles(p: {
       <PanelHeader style={{ paddingHorizontal: 14, gap: 9 }}>
         <Check
           label="全选"
-          disabled={!s.capabilities.commit || !committable().length}
-          tip={!s.capabilities.commit ? "暂不支持提交" : undefined}
+          disabled={!committable().length}
           on={!!committable().length && s.chosen().length === committable().length}
           partial={s.chosen().length > 0 && s.chosen().length < committable().length}
           toggle={() =>

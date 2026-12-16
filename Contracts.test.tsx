@@ -56,6 +56,7 @@ function fakeClient(samples: ContractSamples): NativeGitClient {
     setPinned: unexpected,
     removeRepository: unexpected,
     relocateRepository: unexpected,
+    fileDiff: unexpected,
     async overview() {
       return {
         ok: true,
@@ -143,6 +144,7 @@ test("桥接调用异常转换为通信错误", async () => {
     setPinned: () => Promise.reject(new Error("桥接断开")),
     removeRepository: () => Promise.reject(new Error("桥接断开")),
     relocateRepository: () => Promise.reject(new Error("桥接断开")),
+    fileDiff: unexpected,
     overview: () => Promise.reject(new Error("桥接断开")),
   } as NativeGitClient;
   const service = createNativeService(broken);

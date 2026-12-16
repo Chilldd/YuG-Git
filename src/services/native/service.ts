@@ -26,6 +26,7 @@ export type NativeGitClient = Pick<
   | "setPinned"
   | "removeRepository"
   | "relocateRepository"
+  | "fileDiff"
   | "overview"
 >;
 
@@ -36,7 +37,6 @@ const nativeCapabilities: GitCapabilities = {
   discard: false,
   commit: false,
   history: false,
-  diff: false,
 };
 
 function communicationError(operation: string, target: string, reason: string): GitError {
@@ -213,6 +213,10 @@ export function createNativeService(client: NativeGitClient): GitService {
         () => client.overview(id),
         (result) => (result.overview ? mapOverview(result.overview) : undefined),
       );
+    },
+    fileDiff(id, path, comparison) {
+      return call("读取文件差异", path, () => client.fileDiff(id, path, comparison),
+        (result) => result.content ?? undefined);
     },
     async read(id) {
       return failed(unsupported("读取工作区", id));

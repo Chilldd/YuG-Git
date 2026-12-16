@@ -1,3 +1,4 @@
+import { createPatchReader } from "./changes";
 import { signal, computed, cleanup, effect, Storage, setColorScheme, windowSize, Clipboard } from "nsh";
 import {
   pathOf,
@@ -193,7 +194,7 @@ export function createState(service: GitService) {
   }
 
   async function fetchWorkspaceState(id: string, ticket: number, epoch: number, isRefresh: boolean) {
-    if (capabilities.diff) {
+    if (capabilities.demoControls) {
       const [ovResult, wsResult] = await Promise.all([service.overview(id), service.read(id)]);
       if (disposed || ticket !== version || epoch !== epochOf(id)) return;
       if (!wsResult.ok) {
@@ -220,6 +221,7 @@ export function createState(service: GitService) {
       return;
     }
 
+    if (overview()) selections.set(id, chosen());
     const ovResult = await service.overview(id);
     if (disposed || ticket !== version || epoch !== epochOf(id)) return;
     if (!ovResult.ok) {
@@ -232,9 +234,13 @@ export function createState(service: GitService) {
     }
     overview.set(ovResult.value);
     workspaceError.set(undefined);
-    chosen.update((list) =>
-      list.filter((p) => ovResult.value.files.some((f) => f.path === p && f.eligibility.allowed)),
-    );
+    const previous = selections.has(id) ? chosen() : undefined;
+    const paths = ovResult.value.files.filter(({ path, state, eligibility }) =>
+      eligibility.allowed && (previous ? previous.includes(path) :
+        state.kind === "changed" && state.index !== "unchanged" && state.worktree === "unchanged"),
+    ).map((file) => file.path);
+    chosen.set(paths);
+    selections.set(id, paths);
     status.set(isRefresh ? "已刷新" : "就绪");
     loading.set(false);
     refreshing.set(false);
@@ -415,6 +421,7 @@ export function createState(service: GitService) {
       return;
     }
     bumpEpoch(id);
+    selections.delete(id);
     await refreshRepositories();
     if (disposed) return;
     if (id === repo()) {
@@ -613,6 +620,7 @@ export function createState(service: GitService) {
     overview,
     overviewFiles,
     activeOverviewFile,
+    createPatchReader: () => createPatchReader(service, repo, activeOverviewFile),
     data,
     history,
     setHistory,

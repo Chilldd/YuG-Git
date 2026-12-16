@@ -16,7 +16,6 @@ const mockCapabilities: GitCapabilities = {
   discard: true,
   commit: true,
   history: true,
-  diff: true,
 };
 
 function toFileStatus(file: Change): FileStatus {
@@ -280,6 +279,11 @@ export function mockService(): GitService {
         );
       }
       return succeeded(toOverview(workspace(id)));
+    },
+    async fileDiff(id, path) {
+      const file = workspace(id).files.find((f) => pathOf(f) === path);
+      if (!file) return mockError("invalidRequest", "读取差异", path, "文件不存在", "刷新列表");
+      return succeeded({ kind: "text" as const, text: file.patch, truncated: false });
     },
     async read(id) {
       if (!ready) return notInitialized("读取工作区", id);

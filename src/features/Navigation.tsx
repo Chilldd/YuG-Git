@@ -56,7 +56,7 @@ function Branches(props: { s: State }) {
   const hover = signal("");
   const head = () => s.overview()?.head;
   const branchLabel = () =>
-    s.capabilities.diff
+    s.capabilities.demoControls
       ? (s.data()?.branch ?? "…")
       : headSummary(head(), !!s.repo(), s.loading(), !!s.workspaceError());
   const localBranches = computed<LocalBranch[]>(() => {
@@ -567,7 +567,7 @@ export function TopBar(props: { s: State }) {
   const tabGap = 6;
   const changesCount = () => {
     if (s.workspaceError() || !s.repo()) return "0";
-    return String(s.capabilities.diff ? s.files().length : s.overviewFiles().length);
+    return String(s.capabilities.demoControls ? s.files().length : s.overviewFiles().length);
   };
   const upstreamInfo = computed(() => {
     const head = s.overview()?.head;

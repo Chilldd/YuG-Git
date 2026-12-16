@@ -23,7 +23,7 @@ function footerHeadLabel(s: State): string {
   const entry = s.currentRepo();
   if (!entry) return "尚未打开仓库";
   const name = s.displayName(entry);
-  if (s.capabilities.diff) return `${name} · ${s.data()?.branch ?? "…"}`;
+  if (s.capabilities.demoControls) return `${name} · ${s.data()?.branch ?? "…"}`;
   const head = s.overview()?.head;
   if (!head) return `${name} · ${s.workspaceError() ? "读取失败" : "…"}`;
   if (head.kind === "unborn") return `${name} · ${head.branch ?? "main"} (尚无提交)`;
@@ -240,9 +240,9 @@ function Workspace(props: { s: State }) {
   const active = computed(() =>
     s.history() ? (items().find((f) => pathOf(f) === h.path()) ?? items()[0]) : s.file(),
   );
-  const ready = computed(() => (s.capabilities.diff ? !!s.data() : !!s.overview()));
+  const ready = computed(() => (s.capabilities.demoControls ? !!s.data() : !!s.overview()));
   const hasFiles = computed(() =>
-    s.capabilities.diff ? s.files().length > 0 : s.overviewFiles().length > 0,
+    s.capabilities.demoControls ? s.files().length > 0 : s.overviewFiles().length > 0,
   );
   const loadingHistory = signal(false);
   let first = true;
@@ -307,7 +307,7 @@ function Workspace(props: { s: State }) {
                     : "工作树读取失败"}
               </Text>
             </View>
-          ) : s.capabilities.diff ? (
+          ) : s.capabilities.demoControls ? (
             s.history() ? (
               <Files s={s} items={items()} active={active()} readOnly select={(f) => h.path.set(pathOf(f))} />
             ) : (
@@ -353,7 +353,7 @@ function Workspace(props: { s: State }) {
                   : undefined
               }
             />
-          ) : s.capabilities.diff ? (
+          ) : s.capabilities.demoControls ? (
             s.history() ? (
               <ResizablePanelGroup
                 axis="vertical"
@@ -429,14 +429,14 @@ export function Shell(props: { service: GitService }) {
             />
           </Banner>
         ) : null}
-        {!s.capabilities.diff && s.overview()?.operation ? (
+        {!s.capabilities.demoControls && s.overview()?.operation ? (
           <Banner tone="warn" style={{ ...row, gap: 10 }}>
             <Text style={{ ...fill, ...font(12.5, c().warnInk), fontWeight: 500 }}>
               正在进行 {operationLabel[s.overview()!.operation!]}，当前工作树只读
             </Text>
           </Banner>
         ) : null}
-        {!s.capabilities.diff && s.overview()?.head.kind === "detached" ? (
+        {!s.capabilities.demoControls && s.overview()?.head.kind === "detached" ? (
           <Banner tone="warn" style={{ ...row, gap: 10 }}>
             <Text style={{ ...fill, ...font(12.5, c().warnInk), fontWeight: 500 }}>
               当前处于分离 HEAD 状态（{(s.overview()!.head.commit ?? "").slice(0, 7)}），提交功能只读

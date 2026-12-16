@@ -1,30 +1,14 @@
+import type { DiffContent } from "../contracts/diff";
+import { splitGitPath, type ServiceResult } from "../contracts/git";
 import { computed, Text, View, signal, effect } from "nsh";
 import { DiffView } from "nsh/base";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
-import { pathOf, type Change, type Commit, type FileStatus, type StatusCode } from "../contracts/git";
+import { pathOf, type Change, type Commit, type FileStatus } from "../contracts/git";
 import { palette as c, font, monoFont, mono, dim, row, fill, border } from "../design/theme";
 import { Badge, Banner, Btn, Icon, PanelHeader, Segmented, contentOpacity } from "../ui/controls";
 
-const statusName: Record<StatusCode, string> = {
-  unchanged: "无变化",
-  modified: "修改",
-  added: "新增",
-  deleted: "删除",
-  renamed: "重命名",
-  copied: "复制",
-  typeChanged: "类型变化",
-  unmerged: "未合并冲突",
-  untracked: "未跟踪",
-};
-
-const kindName = {
-  regular: "普通文件",
-  submodule: "子模块",
-  directory: "未跟踪目录",
-} as const;
-
-export function Diff(p: { s: State; file?: Change; commit?: Commit }) {
+export function Diff(p: { s: State; file?: Change; commit?: Commit; labels?: string[] }) {
   const s = p.s,
     ask = signal(false);
   const splitMode = computed(() => s.pref().split);
@@ -67,7 +51,7 @@ export function Diff(p: { s: State; file?: Change; commit?: Commit }) {
               textOverflow: "ellipsis-middle",
             }}
           >
-            {p.commit ? p.commit.subject : f.dir + "/"}
+            {p.commit ? p.commit.subject : f.dir ? f.dir + "/" : ""}
             <Text style={{ color: c().ink, fontWeight: 600 }}>{p.commit ? "" : f.name}</Text>
           </Text>
           <View style={{ ...row, gap: 4 }}>
@@ -160,7 +144,7 @@ export function Diff(p: { s: State; file?: Change; commit?: Commit }) {
               borderColor: c().line,
             }}
           >
-            {(p.commit ? ["修改前 · 父提交", "修改后 · 当前提交"] : ["修改前 · HEAD", "修改后 · 工作区"]).map(
+            {(p.labels ?? (p.commit ? ["修改前 · 父提交", "修改后 · 当前提交"] : ["修改前 · HEAD", "修改后 · 工作区"])).map(
               (label, idx) => (
                 <View
                   style={{
@@ -313,110 +297,76 @@ export function Diff(p: { s: State; file?: Change; commit?: Commit }) {
   );
 }
 
+
+export function Patch(p: {
+  s: State;
+  path: string;
+  result?: ServiceResult<DiffContent>;
+  retry: () => void;
+  labels: string[];
+  commit?: Commit;
+}) {
+  const content = computed(() => p.result?.ok ? p.result.value : undefined);
+  const patch = computed(() => {
+    const value = content();
+    if (value?.kind !== "text" || !/^@@ /m.test(value.text)) return undefined;
+    return { ...splitGitPath(p.path), path: p.path, checked: false, status: "M" as const, patch: value.text };
+  });
+  return (
+    <View style={fill}>
+      {content()?.truncated ? (
+        <Banner><Text style={font(12, c().warnInk)}>差异过长，仅显示前 128 KiB，统计仅包含预览部分</Text></Banner>
+      ) : null}
+      {patch() ? (
+        <Diff s={p.s} file={patch()} labels={p.labels} commit={p.commit} />
+      ) : (
+        <View style={{ ...fill, alignItems: "center", justifyContent: "center", padding: 20, gap: 10 }}>
+          <Text style={monoFont(12, c().ink)}>{p.path}</Text>
+          <Text style={font(13, c().ink2)}>
+            {!p.result ? "正在读取差异…" : !p.result.ok ? p.result.error.reason :
+              content()?.kind === "text" ? "没有文本行变化" : content()?.text}
+          </Text>
+          {p.result && !p.result.ok ? <Btn label="重新读取差异" framed onPress={p.retry} /> : null}
+        </View>
+      )}
+    </View>
+  );
+}
+
+const comparisons = ["headToWorktree", "headToIndex", "indexToWorktree"] as const;
+
 export function OverviewDetail(p: { s: State; file?: FileStatus }) {
   const s = p.s;
-  const head = () => s.overview()?.head;
-  const headText = () => {
-    const h = head();
-    if (!h) return "";
-    if (h.kind === "unborn") return `当前分支 ${h.branch ?? "main"} · 尚无提交`;
-    if (h.kind === "detached") return `分离 HEAD · ${(h.commit ?? "").slice(0, 7)}`;
-    return `当前分支 ${h.branch ?? ""} · ${(h.commit ?? "").slice(0, 7)}`;
-  };
+  const reader = s.createPatchReader();
+  const layered = computed(() => {
+    const state = p.file?.state;
+    return state?.kind === "changed" && state.index !== "unchanged" && state.worktree !== "unchanged";
+  });
+  const labels = computed(() => [
+    "修改前 · " + (reader.comparison() === "indexToWorktree" ? "暂存区" :
+      s.overview()?.head.kind === "unborn" ? "空目录" : "HEAD"),
+    "修改后 · " + (reader.comparison() === "headToIndex" ? "暂存区" : "工作区"),
+  ]);
   return (
     <View style={{ ...fill, backgroundColor: c().canvas }}>
       {p.file ? (
         <View style={fill}>
-          <PanelHeader>
-            <Text style={{ ...fill, ...monoFont(12.5, c().ink), fontWeight: 600, numberOfLines: 1 }}>
-              {p.file.path}
-            </Text>
-            <Btn
-              label={t("copy")}
-              size={12}
-              framed
-              style={{ height: 26, paddingHorizontal: 9, backgroundColor: c().surface }}
-              onPress={() => void s.copy(p.file!.path)}
-            />
-            <Btn
-              label={t("discard")}
-              tip="暂不支持撤销改动"
-              disabled
-              size={12}
-              color={c().delInk}
-              style={{ height: 26, paddingHorizontal: 9 }}
-            />
-          </PanelHeader>
-          <View style={{ padding: 24, gap: 12, maxWidth: 640 }}>
-            <View style={{ ...row, gap: 8 }}>
-              <Badge label={kindName[p.file.kind]} tone="neutral" bordered />
-              <Badge
-                label={
-                  p.file.state.kind === "untracked"
-                    ? "未跟踪"
-                    : `暂存区：${statusName[p.file.state.index ?? "unchanged"]}`
-                }
-                tone="neutral"
-                bordered
-              />
-              {p.file.state.kind !== "untracked" ? (
-                <Badge
-                  label={`工作区：${statusName[p.file.state.worktree ?? "unchanged"]}`}
-                  tone="neutral"
-                  bordered
-                />
-              ) : null}
-              <Badge
-                label={p.file.eligibility.allowed ? "允许按文件提交" : "暂不可按文件提交"}
-                tone={p.file.eligibility.allowed ? "add" : "del"}
-              />
-            </View>
-            {p.file.originalPath ? (
-              <Text style={monoFont(12, c().ink2)}>原路径：{p.file.originalPath}</Text>
-            ) : null}
-            {p.file.eligibility.reasonMessage ? (
-              <Banner tone="warn" style={{ borderRadius: dim.radius, borderWidth: 1 }}>
-                <Text style={font(12.5, c().warnInk)}>{p.file.eligibility.reasonMessage}</Text>
-              </Banner>
-            ) : null}
-            <Text style={font(12.5, c().ink3)}>
-              暂不支持预览文件差异。
-            </Text>
-          </View>
-        </View>
-      ) : (
-        <View style={{ ...fill, alignItems: "center", justifyContent: "center", gap: 12, padding: 32 }}>
-          <View
-            style={{
-              width: 44,
-              height: 44,
-              alignItems: "center",
-              justifyContent: "center",
-              backgroundColor: c().surface,
-              ...border(22),
-              borderColor: c().line,
-            }}
-          >
-            <Icon name="check" size={16} color={c().accent} />
-          </View>
-          <Text style={{ ...font(15.5, c().ink), fontWeight: 500 }}>{t("empty")}</Text>
-          {headText() ? (
-            <View
-              style={{
-                paddingHorizontal: 12,
-                paddingVertical: 5,
-                borderRadius: 7,
-                borderCurve: "continuous",
-                backgroundColor: c().surface,
-                borderWidth: 1,
-                borderColor: c().lineSoft,
-              }}
-            >
-              <Text style={font(12, c().ink3)}>{headText()}</Text>
-            </View>
+          {layered() ? (
+            <PanelHeader>
+              <Segmented options={["整体改动", "已暂存", "未暂存"]}
+                active={comparisons.indexOf(reader.comparison())}
+                onSelect={(i) => reader.select(comparisons[i])} />
+            </PanelHeader>
           ) : null}
+          {!p.file.eligibility.allowed ? (
+            <Banner>
+              <Badge label="暂不可按文件提交" tone="del" />
+              <Text style={{ ...fill, ...font(12, c().warnInk) }}>{p.file.eligibility.reasonMessage}</Text>
+            </Banner>
+          ) : null}
+          <Patch s={s} path={p.file.path} labels={labels()} result={reader.result()} retry={reader.retry} />
         </View>
-      )}
+      ) : <Diff s={s} />}
     </View>
   );
 }

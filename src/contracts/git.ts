@@ -1,3 +1,4 @@
+import type { Comparison, DiffContent } from "./diff";
 import type { WorkspaceOverview } from "./overview";
 import type { RepositoryEntry, WorktreeInfo } from "./repository";
 import type { ServiceResult } from "./result";
@@ -35,7 +36,6 @@ export interface GitCapabilities {
   discard: boolean;
   commit: boolean;
   history: boolean;
-  diff: boolean;
 }
 
 export interface GitService {
@@ -50,6 +50,7 @@ export interface GitService {
   removeRepository(id: string): Promise<ServiceResult<void>>;
   relocateRepository(id: string, folder: string): Promise<ServiceResult<WorktreeInfo>>;
   overview(id: string): Promise<ServiceResult<WorkspaceOverview>>;
+  fileDiff(id: string, path: string, comparison: Comparison): Promise<ServiceResult<DiffContent>>;
   read(id: string): Promise<ServiceResult<Workspace>>;
   execute(id: string, action: Action): Promise<ServiceResult<Workspace>>;
 }

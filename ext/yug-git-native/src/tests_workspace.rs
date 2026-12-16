@@ -321,3 +321,57 @@ fn linked_worktrees_relocate_invalid_dir_and_remove_clears_draft() {
         Some("relocated-branch")
     );
 }
+
+#[test]
+fn file_comparisons_preserve_index_and_raw_paths() {
+    use crate::model::DiffResult;
+    use yug_git_core::{DiffComparison::*, DiffContent};
+    let sandbox = TempSandbox::new();
+    let repo = sandbox.init_repo("changes");
+    configure_repo(&sandbox, &repo);
+    let state = BridgeState::new(sandbox.git_cli());
+    state
+        .initialize(Some(sandbox.path("appdata")), sandbox.git_cli())
+        .unwrap();
+    let opened = state.open_folder(repo.to_str().unwrap()).unwrap();
+    let path = "中文 [1].txt";
+    commit_file(&sandbox, &repo, path, "base\n", "原文");
+    fs::write(repo.join(path), "staged\n").unwrap();
+    sandbox.assert_git_root(&repo);
+    sandbox.git_ok(&repo, &["--literal-pathspecs", "add", "--", path]);
+    fs::write(repo.join(path), "base\n").unwrap();
+    let long = format!("目录/{}/内容.txt", "x".repeat(110));
+    fs::create_dir_all(repo.join("目录").join("x".repeat(110))).unwrap();
+    fs::write(repo.join(&long), "new\n".repeat(40000)).unwrap();
+    fs::write(repo.join("binary"), [0, 1, 2]).unwrap();
+    let index = repo.join(".git/index");
+    let before = fs::read(&index).unwrap();
+    let read = |path: &str, comparison| {
+        state
+            .with_tree(&opened.id, "读取差异", |service, tree| {
+                service.file_diff(tree, path, comparison).map(|d| d.content)
+            })
+            .unwrap()
+    };
+    let text = |mode| {
+        DiffResult::from_result(Ok(read(path, mode)))
+            .content
+            .unwrap()
+            .text
+    };
+    assert!(text(HeadToWorktree).is_empty());
+    assert!(text(HeadToIndex).contains("+staged"));
+    assert!(text(IndexToWorktree).contains("-staged"));
+    assert!(matches!(
+        read(&long, HeadToWorktree),
+        DiffContent::Text {
+            truncated: true,
+            ..
+        }
+    ));
+    assert!(matches!(
+        read("binary", HeadToWorktree),
+        DiffContent::Binary { .. }
+    ));
+    assert_eq!(before, fs::read(index).unwrap());
+}

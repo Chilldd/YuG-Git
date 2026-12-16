@@ -1,4 +1,5 @@
-//! TypeScript 可见的本机 Git 客户端：异步方法只做参数转换和后台调度。
+use crate::model::{Comparison, DiffResult};
+// TypeScript 可见的本机 Git 客户端：异步方法只做参数转换和后台调度。
 
 use std::sync::Arc;
 
@@ -165,6 +166,26 @@ impl GitClient {
         OverviewResult::from_result(
             run_blocking("刷新工作树概览", target, move || {
                 shared.overview(&id)
+            })
+            .await,
+        )
+    }
+
+    /// 按工作树、原始文件路径和比较方式读取差异。
+    pub async fn file_diff(
+        this: Instance<Self>,
+        id: String,
+        path: String,
+        comparison: Comparison,
+    ) -> DiffResult {
+        let shared = this.with(|client| client.shared.clone());
+        DiffResult::from_result(
+            run_blocking("读取文件差异", path.clone(), move || {
+                shared.with_tree(&id, "读取文件差异", |service, tree| {
+                    service
+                        .file_diff(tree, &path, comparison.into())
+                        .map(|d| d.content)
+                })
             })
             .await,
         )

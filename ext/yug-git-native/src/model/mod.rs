@@ -16,3 +16,6 @@ pub use repository::{
 };
 
 pub(crate) use repository::{folder_dialog, single_folder};
+
+mod diff;
+pub use diff::{Comparison, DiffResult};

@@ -341,6 +341,15 @@ function createScenarioClient(): NativeGitClient {
       });
       return { ok: true, worktree: { id: entry.id, root: entry.path }, error: null };
     },
+    async fileDiff(_id, path, comparison) {
+      if (path === "src/new name.ts") {
+        return { ok: true, content: { kind: "text", text: "@@ -1 +1 @@\n-old\n+new\n", truncated: true }, error: null };
+      }
+      if (comparison === "headToIndex") await delay(180);
+      const text = comparison === "headToIndex" ? "暂存版本" :
+        comparison === "indexToWorktree" ? "工作区版本" : path;
+      return { ok: true, content: { kind: "binary", text, truncated: false }, error: null };
+    },
     async overview(id: string) {
       await ensureScenario();
       const waitMs = delays.get(id) ?? 0;

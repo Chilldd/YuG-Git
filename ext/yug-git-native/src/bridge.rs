@@ -196,20 +196,32 @@ impl BridgeState {
 
     /// 读取已激活工作树的当前概览；每次调用都会重新执行只读 Git 读取。
     pub(crate) fn overview(&self, id: &str) -> Result<WorkspaceOverviewDto, GitError> {
-        const OPERATION: &str = "刷新工作树概览";
+        self.with_tree(id, "刷新工作树概览", |service, tree| {
+            service
+                .overview(tree)
+                .map(|o| WorkspaceOverviewDto::from_overview(&o))
+        })
+    }
+
+    pub(crate) fn with_tree<T>(
+        &self,
+        id: &str,
+        operation: &str,
+        read: impl FnOnce(&WorkspaceService, &Worktree) -> Result<T, yug_git_core::CoreError>,
+    ) -> Result<T, GitError> {
         let guard = self.read_core();
         let Some(service) = guard.as_ref() else {
-            return Err(GitError::not_initialized(OPERATION, id));
+            return Err(GitError::not_initialized(operation, id));
         };
         let worktree = {
             let catalog = self.catalog();
             let Some(repository_id) = catalog.ids.get(id) else {
-                return Err(GitError::repository_not_registered(OPERATION, id));
+                return Err(GitError::repository_not_registered(operation, id));
             };
             let Some(worktree) = catalog.opened.get(id) else {
                 return Err(GitError::new(
                     GitErrorKind::RepositoryUnavailable,
-                    OPERATION,
+                    operation,
                     id,
                     "该工作树尚未在本次会话中打开",
                     "先切换到该仓库，再刷新工作树状态",
@@ -218,7 +230,7 @@ impl BridgeState {
             if worktree.id() != repository_id {
                 return Err(GitError::new(
                     GitErrorKind::RepositoryUnavailable,
-                    OPERATION,
+                    operation,
                     id,
                     "工作树登记信息不一致",
                     "重新打开该仓库后再刷新",
@@ -226,10 +238,7 @@ impl BridgeState {
             }
             worktree.clone()
         };
-        let overview = service
-            .overview(&worktree)
-            .map_err(|error| GitError::from_core(&error))?;
-        Ok(WorkspaceOverviewDto::from_overview(&overview))
+        read(service, &worktree).map_err(|error| GitError::from_core(&error))
     }
 }
 
