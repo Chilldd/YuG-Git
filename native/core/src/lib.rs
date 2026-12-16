@@ -1,0 +1,31 @@
+//! 本机 Git 核心库。
+//!
+//! 通过本机 Git CLI 读取已有仓库，提供工作树概览、按需差异、本地历史、
+//! 按文件提交预览与普通提交，以及仓库列表和提交草稿的本机持久化。
+
+mod changes;
+mod commit;
+mod error;
+mod git;
+mod history;
+mod paths;
+pub mod settings;
+pub mod workspace;
+
+pub use changes::{DiffComparison, DiffContent, FileDiff, DIFF_PREVIEW_LIMIT_BYTES};
+pub use commit::{
+    CommitBlockReason, CommitFileAction, CommitFilePreview, CommitPathAction, CommitPathPreview,
+    CommitPreview, CommitRequest, CommitSelection, CommitTreeDifference, CommitVerification,
+    CommitVerificationMismatch, CommittedCommit, FileCommitEligibility, FileEntrySnapshot,
+};
+pub use error::{CoreError, ErrorKind};
+pub use git::GitCli;
+pub use history::{
+    CommitBase, CommitDetail, CommitFileChange, CommitFileDiff, CommitFileStatus, CommitSummary,
+    HistoryPage, HistoryRequest,
+};
+pub use settings::{CommitDraft, RepositoryEntry, RepositoryId, SettingsStore};
+pub use workspace::{
+    AheadBehind, CommitRefresh, CommitResult, FileKind, FileState, FileStatus, Head, LocalBranch,
+    OngoingOperation, StatusCode, UpstreamTracking, WorkspaceOverview, WorkspaceService, Worktree,
+};

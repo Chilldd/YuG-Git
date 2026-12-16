@@ -2,6 +2,8 @@
 
 [产品设计](agent-git-client-design.md)说明产品目标，[桌面原型](prototype-v0.1.html)定义界面与操作位置。原型已有的历史视图属于前端范围。产品设计中 ELY 的候选方案已取消，界面使用 NSH、TSX、Signal 和 nsh/base。原型只作参照，不在应用内运行 HTML。
 
+本地 Git 接入范围与验收见[功能清单](local-git.md)，服务拆分和提交规则见[后端架构](backend-architecture.md)。
+
 ## 数据归属与替换服务
 
 - 应用入口选择服务实现。界面只知道业务契约，契约使用普通数据，不能包含 Signal、控件、颜色、HTML 或原生句柄。将来由适配层负责 Rust 通信，Rust 核心可脱离桌面窗口使用。

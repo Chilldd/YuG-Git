@@ -1,0 +1,228 @@
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::{Mutex, OnceLock};
+
+use crate::changes::{self, DiffComparison, FileDiff};
+use crate::commit::{self, CommitPreview, CommitRequest, CommitSelection, FileCommitEligibility};
+use crate::error::{CoreError, ErrorKind};
+use crate::git::worktree;
+use crate::git::GitCli;
+use crate::history::{self, CommitDetail, CommitFileDiff, HistoryPage, HistoryRequest};
+use crate::paths::path_key;
+use crate::settings::{CommitDraft, RepositoryEntry, RepositoryId, SettingsStore};
+
+use super::model::{CommitRefresh, CommitResult, WorkspaceOverview, Worktree};
+use super::overview;
+
+/// 本机 Git 读取操作入口，显式绑定设置文件和 Git 执行器。
+#[derive(Debug)]
+pub struct WorkspaceService {
+    git: GitCli,
+    settings: SettingsStore,
+}
+
+impl WorkspaceService {
+    /// 使用默认的本机 `git` 可执行文件与指定设置文件。
+    pub fn open(settings_path: impl Into<std::path::PathBuf>) -> Result<Self, CoreError> {
+        Self::with_git(settings_path, GitCli::new())
+    }
+
+    /// 注入 Git 执行器，便于应用入口定位 Git 或隔离测试环境。
+    pub fn with_git(
+        settings_path: impl Into<std::path::PathBuf>,
+        git: GitCli,
+    ) -> Result<Self, CoreError> {
+        let settings = SettingsStore::load(settings_path)?;
+        Ok(Self { git, settings })
+    }
+
+    pub fn git_version(&self) -> Result<String, CoreError> {
+        self.git.version()
+    }
+
+    /// 打开仓库目录或其任意子目录；按工作树根目录去重并更新最近打开顺序。
+    pub fn open_folder(&mut self, folder: &Path) -> Result<Worktree, CoreError> {
+        let root = worktree::discover_worktree(&self.git, folder)?;
+        let (id, root) = self.settings.register_opened(root)?;
+        Ok(Worktree::new(id, root))
+    }
+
+    /// 切换到仓库列表中的工作树，确认目录仍指向原工作树根目录后更新最近打开顺序。
+    pub fn activate_repository(&mut self, id: &RepositoryId) -> Result<Worktree, CoreError> {
+        let stored = self.settings.stored_repository_path(id, "切换仓库")?;
+        worktree::validate_worktree_root(&self.git, &stored, "切换仓库")?;
+        let path = self.settings.touch_opened(id)?;
+        Ok(Worktree::new(id.clone(), path))
+    }
+
+    pub fn repositories(&self) -> Vec<RepositoryEntry> {
+        self.settings.repositories()
+    }
+
+    pub fn set_pinned(&mut self, id: &RepositoryId, pinned: bool) -> Result<(), CoreError> {
+        self.settings.set_pinned(id, pinned)
+    }
+
+    /// 从仓库列表移除并清理该工作树草稿，不删除磁盘上的任何文件。
+    pub fn remove_repository(&mut self, id: &RepositoryId) -> Result<(), CoreError> {
+        self.settings.remove_repository(id)
+    }
+
+    /// 将失效条目重新绑定到新的仓库目录，保留标识、置顶偏好和草稿。
+    pub fn relocate_repository(
+        &mut self,
+        id: &RepositoryId,
+        new_folder: &Path,
+    ) -> Result<Worktree, CoreError> {
+        self.settings.stored_repository_path(id, "重新定位仓库")?;
+        let root = worktree::discover_worktree(&self.git, new_folder)?;
+        self.settings.relocate_repository(id, root.clone())?;
+        Ok(Worktree::new(id.clone(), root))
+    }
+
+    /// 按工作树重新读取状态；每次调用都会执行只读 Git 读取，不缓存结果。
+    pub fn overview(&self, worktree: &Worktree) -> Result<WorkspaceOverview, CoreError> {
+        overview::read_overview(&self.git, worktree.root())
+    }
+
+    /// 按需读取单个状态项的差异；路径必须来自最近一次概览的文件清单。
+    pub fn file_diff(
+        &self,
+        worktree: &Worktree,
+        path: &str,
+        comparison: DiffComparison,
+    ) -> Result<FileDiff, CoreError> {
+        changes::read_file_diff(&self.git, worktree.root(), path, comparison)
+    }
+
+    /// 重新核对当前状态并返回指定文件的提交资格与阻止原因。
+    pub fn file_eligibility(
+        &self,
+        worktree: &Worktree,
+        path: &str,
+    ) -> Result<FileCommitEligibility, CoreError> {
+        const OPERATION: &str = "读取文件提交资格";
+        if path.is_empty() {
+            return Err(invalid_path(path, OPERATION, "未指定文件路径"));
+        }
+        let overview = self.overview(worktree)?;
+        overview
+            .files
+            .iter()
+            .find(|file| file.path == path)
+            .map(|file| file.eligibility)
+            .ok_or_else(|| invalid_path(path, OPERATION, "当前工作树状态中没有该文件"))
+    }
+
+    /// 按固定起始提交分页读取本地历史；不修改仓库。
+    pub fn history(
+        &self,
+        worktree: &Worktree,
+        request: HistoryRequest,
+    ) -> Result<HistoryPage, CoreError> {
+        history::read_history(&self.git, worktree.root(), request)
+    }
+
+    /// 读取单个提交的元数据、默认比较基准和改动文件列表。
+    pub fn commit_detail(
+        &self,
+        worktree: &Worktree,
+        commit_id: &str,
+    ) -> Result<CommitDetail, CoreError> {
+        history::read_commit_detail(&self.git, worktree.root(), commit_id)
+    }
+
+    /// 按提交、可选比较父提交和路径读取历史文件差异。
+    ///
+    /// `parent_id` 为 `None` 时，合并提交使用第一父提交、首次提交使用空目录。
+    pub fn commit_file_diff(
+        &self,
+        worktree: &Worktree,
+        commit_id: &str,
+        parent_id: Option<&str>,
+        path: &str,
+    ) -> Result<CommitFileDiff, CoreError> {
+        history::read_commit_file_diff(&self.git, worktree.root(), commit_id, parent_id, path)
+    }
+
+    /// 根据选择生成提交预览，记录分支、HEAD、暂存条目和工作区内容摘要，不修改仓库。
+    pub fn preview_commit(
+        &self,
+        worktree: &Worktree,
+        selection: CommitSelection,
+    ) -> Result<CommitPreview, CoreError> {
+        commit::build_preview(&self.git, worktree.id(), worktree.root(), selection)
+    }
+
+    /// 执行提交请求；同一工作树同一时间只接受一个提交写入。
+    pub fn commit(
+        &self,
+        worktree: &Worktree,
+        request: CommitRequest,
+    ) -> Result<CommitResult, CoreError> {
+        let _guard = self.acquire_write(worktree.root())?;
+        let committed = commit::execute_commit(&self.git, worktree.id(), worktree.root(), request)?;
+        let refresh = match overview::read_overview(&self.git, worktree.root()) {
+            Ok(overview) => CommitRefresh::Refreshed(overview),
+            Err(error) => CommitRefresh::Failed(error),
+        };
+        Ok(CommitResult { committed, refresh })
+    }
+
+    pub fn save_draft(&mut self, worktree: &Worktree, draft: CommitDraft) -> Result<(), CoreError> {
+        self.settings.save_draft(worktree.id(), draft)
+    }
+
+    pub fn load_draft(&self, worktree: &Worktree) -> Option<CommitDraft> {
+        self.settings.load_draft(worktree.id())
+    }
+
+    pub fn clear_draft(&mut self, worktree: &Worktree) -> Result<(), CoreError> {
+        self.settings.clear_draft(worktree.id())
+    }
+
+    fn acquire_write(&self, root: &Path) -> Result<ActiveWriteGuard, CoreError> {
+        let key = path_key(root);
+        let mut active = active_writes()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !active.insert(key.clone()) {
+            return Err(CoreError::new(
+                ErrorKind::CommitInProgress,
+                "提交所选文件",
+                root.display().to_string(),
+                "该工作树已有另一个提交请求正在执行",
+                "等待当前提交完成并刷新状态后再确认提交；不会并发执行",
+            ));
+        }
+        Ok(ActiveWriteGuard { key })
+    }
+}
+
+fn active_writes() -> &'static Mutex<HashSet<String>> {
+    static ACTIVE_WRITES: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    ACTIVE_WRITES.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+struct ActiveWriteGuard {
+    key: String,
+}
+
+impl Drop for ActiveWriteGuard {
+    fn drop(&mut self) {
+        let mut active = active_writes()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        active.remove(&self.key);
+    }
+}
+
+fn invalid_path(path: &str, operation: &'static str, reason: &str) -> CoreError {
+    CoreError::new(
+        ErrorKind::InvalidRequest,
+        operation,
+        path,
+        reason,
+        "刷新文件列表后重新选择文件",
+    )
+}

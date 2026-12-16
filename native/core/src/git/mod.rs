@@ -1,0 +1,156 @@
+pub(crate) mod branches;
+pub(crate) mod commit;
+pub(crate) mod diff;
+pub(crate) mod entries;
+mod executor;
+pub(crate) mod history;
+mod history_parse;
+pub(crate) mod operations;
+pub(crate) mod status;
+mod status_parse;
+pub(crate) mod worktree;
+
+pub(crate) use executor::CommandOutput;
+pub use executor::GitCli;
+
+use std::path::Path;
+
+use crate::error::{CoreError, ErrorKind};
+use executor::ExecutorError;
+
+/// 执行固定参数的 Git 命令，只把启动或进程交互失败转换为核心错误。
+pub(crate) fn execute(
+    git: &GitCli,
+    cwd: &Path,
+    args: &[&str],
+    operation: &'static str,
+    target: &str,
+) -> Result<CommandOutput, CoreError> {
+    git.run(cwd, args, None)
+        .map_err(|error| executor_error(error, operation, target))
+}
+
+pub(crate) fn execute_with_input(
+    git: &GitCli,
+    cwd: &Path,
+    args: &[&str],
+    input: &[u8],
+    operation: &'static str,
+    target: &str,
+) -> Result<CommandOutput, CoreError> {
+    git.run(cwd, args, Some(input))
+        .map_err(|error| executor_error(error, operation, target))
+}
+
+fn executor_error(error: ExecutorError, operation: &'static str, target: &str) -> CoreError {
+    match error {
+        ExecutorError::WorkingDirectoryUnavailable { path } => CoreError::new(
+            ErrorKind::RepositoryUnavailable,
+            operation,
+            target,
+            format!("工作目录不存在或无法访问：{}", path.display()),
+            "确认目录存在且有访问权限，或在仓库列表中重新定位",
+        ),
+        ExecutorError::Spawn { program, source } => CoreError::new(
+            ErrorKind::GitUnavailable,
+            operation,
+            target,
+            format!(
+                "无法启动本机 Git（{}）：{source}",
+                program.to_string_lossy()
+            ),
+            "确认已安装 Git，且 git 可执行文件位于 PATH 中或已正确配置",
+        ),
+        other => CoreError::new(
+            ErrorKind::GitCommandFailed,
+            operation,
+            target,
+            format!("Git 进程执行失败：{other}"),
+            "检查本机 Git 是否可正常运行后重试",
+        ),
+    }
+}
+
+/// 在已绑定的工作树中执行 Git 命令；失败时重新核验目录，区分仓库失效与命令失败。
+pub(crate) fn run_in_worktree(
+    git: &GitCli,
+    root: &Path,
+    args: &[&str],
+    operation: &'static str,
+) -> Result<CommandOutput, CoreError> {
+    let target = root.display().to_string();
+    let output = execute(git, root, args, operation, &target)?;
+    if output.success {
+        return Ok(output);
+    }
+
+    match worktree::probe_repository(git, root, operation)? {
+        worktree::RepoKind::Worktree => Err(CoreError::new(
+            ErrorKind::GitCommandFailed,
+            operation,
+            target,
+            format!("Git 命令失败（{}）", output.exit_description()),
+            "查看诊断信息并确认仓库状态后重试",
+        )
+        .with_stderr(&output.stderr)),
+        worktree::RepoKind::Bare => Err(worktree::bare_unsupported(operation, root)),
+        worktree::RepoKind::NotWorktree => Err(worktree::repository_unavailable(
+            operation,
+            root,
+            "目录已不存在或不再是 Git 工作树",
+        )),
+    }
+}
+
+impl GitCli {
+    /// 读取本机 Git 版本文本，例如 `git version 2.55.0.windows.3`。
+    pub fn version(&self) -> Result<String, CoreError> {
+        let cwd = std::env::temp_dir();
+        let target = self.program_display();
+        let output = execute(self, &cwd, &["--version"], "读取 Git 版本", &target)?;
+        if !output.success {
+            return Err(CoreError::new(
+                ErrorKind::GitCommandFailed,
+                "读取 Git 版本",
+                &target,
+                format!("Git 版本命令失败（{}）", output.exit_description()),
+                "确认本机 Git 安装完整后重试",
+            )
+            .with_stderr(&output.stderr));
+        }
+        let text = std::str::from_utf8(&output.stdout).map_err(|_| {
+            CoreError::new(
+                ErrorKind::InvalidGitOutput,
+                "读取 Git 版本",
+                &target,
+                "Git 版本输出不是有效的 UTF-8",
+                "确认本机 Git 可正常运行后重试",
+            )
+        })?;
+        let version = text.trim();
+        if version.is_empty() {
+            return Err(CoreError::new(
+                ErrorKind::InvalidGitOutput,
+                "读取 Git 版本",
+                &target,
+                "Git 版本输出为空",
+                "确认本机 Git 可正常运行后重试",
+            ));
+        }
+        Ok(version.to_owned())
+    }
+}
+
+pub(crate) fn invalid_output(
+    operation: &'static str,
+    target: &str,
+    reason: impl Into<String>,
+) -> CoreError {
+    CoreError::new(
+        ErrorKind::InvalidGitOutput,
+        operation,
+        target,
+        reason,
+        "确认本机 Git 版本与仓库状态后重试；该输出不会被当作空仓库或干净工作区",
+    )
+}

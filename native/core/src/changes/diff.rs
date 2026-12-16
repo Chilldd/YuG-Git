@@ -1,0 +1,186 @@
+use std::path::Path;
+
+use crate::error::{CoreError, ErrorKind};
+use crate::git::diff::{self, DiffMode, RawDiff};
+use crate::git::status::{self, ParsedCode, ParsedFile, ParsedFileState, ParsedHead, ParsedStatus};
+use crate::git::{worktree, GitCli};
+
+use super::model::{DiffComparison, DiffContent, FileDiff, DIFF_PREVIEW_LIMIT_BYTES};
+
+const OPERATION: &str = "读取文件差异";
+
+pub(crate) fn read_file_diff(
+    git: &GitCli,
+    root: &Path,
+    path: &str,
+    comparison: DiffComparison,
+) -> Result<FileDiff, CoreError> {
+    worktree::validate_worktree_root(git, root, OPERATION)?;
+    if path.is_empty() {
+        return Err(invalid_request(path, "未指定文件路径"));
+    }
+    let status = status::read_status(git, root)?;
+    let file = status
+        .files
+        .iter()
+        .find(|file| file.path == path)
+        .ok_or_else(|| invalid_request(path, "当前工作树状态中没有该文件"))?;
+    let content = build_content(git, root, &status, file, comparison)?;
+    Ok(FileDiff {
+        path: file.path.clone(),
+        original_path: file.original_path.clone(),
+        comparison,
+        content,
+    })
+}
+
+fn build_content(
+    git: &GitCli,
+    root: &Path,
+    status: &ParsedStatus,
+    file: &ParsedFile,
+    comparison: DiffComparison,
+) -> Result<DiffContent, CoreError> {
+    if file.submodule {
+        return Ok(DiffContent::Limited {
+            reason: "子模块本期只读，不提供文本差异预览".to_owned(),
+        });
+    }
+    if file.path.ends_with('/') {
+        return Ok(DiffContent::Limited {
+            reason: "未跟踪目录（如嵌套 Git 仓库）不提供文件差异预览".to_owned(),
+        });
+    }
+    match &file.state {
+        ParsedFileState::Unmerged { .. } => Ok(DiffContent::Limited {
+            reason: "该文件存在未解决冲突，本期不提供差异预览".to_owned(),
+        }),
+        ParsedFileState::Untracked => match comparison {
+            DiffComparison::HeadToIndex => Ok(empty_text()),
+            DiffComparison::HeadToWorktree | DiffComparison::IndexToWorktree => {
+                added_file_content(git, root, file)
+            }
+        },
+        ParsedFileState::Changed {
+            worktree: ParsedCode::Untracked,
+            ..
+        } => {
+            match comparison {
+                DiffComparison::HeadToIndex => tracked_diff_content(
+                    git,
+                    root,
+                    file,
+                    &DiffMode::HeadToIndex,
+                ),
+                DiffComparison::IndexToWorktree => added_file_content(git, root, file),
+                DiffComparison::HeadToWorktree => Ok(DiffContent::Limited {
+                    reason: "该路径在暂存区已删除、工作区又出现同名未跟踪文件，请分别查看 HEAD 到暂存区和暂存区到工作区的差异".to_owned(),
+                }),
+            }
+        }
+        ParsedFileState::Changed { .. } => match comparison {
+            DiffComparison::HeadToIndex => {
+                tracked_diff_content(git, root, file, &DiffMode::HeadToIndex)
+            }
+            DiffComparison::IndexToWorktree => {
+                tracked_diff_content(git, root, file, &DiffMode::IndexToWorktree)
+            }
+            DiffComparison::HeadToWorktree => {
+                let mode = match &status.head {
+                    ParsedHead::Unborn { .. } => DiffMode::HeadToWorktree {
+                        base: diff::empty_tree_oid(git, root, OPERATION)?,
+                    },
+                    ParsedHead::Branch { commit, .. } | ParsedHead::Detached { commit } => {
+                        DiffMode::HeadToWorktree {
+                            base: commit.clone(),
+                        }
+                    }
+                };
+                tracked_diff_content(git, root, file, &mode)
+            }
+        },
+    }
+}
+
+fn tracked_diff_content(
+    git: &GitCli,
+    root: &Path,
+    file: &ParsedFile,
+    mode: &DiffMode,
+) -> Result<DiffContent, CoreError> {
+    let paths = diff_paths(file);
+    let raw = diff::diff_tracked(git, root, mode, &paths, OPERATION)?;
+    Ok(raw_to_content(raw, file.original_path.is_some()))
+}
+
+fn added_file_content(
+    git: &GitCli,
+    root: &Path,
+    file: &ParsedFile,
+) -> Result<DiffContent, CoreError> {
+    let raw = diff::diff_added_file(git, root, &file.path, OPERATION)?;
+    Ok(raw_to_content(raw, false))
+}
+
+fn diff_paths(file: &ParsedFile) -> Vec<String> {
+    let mut paths = vec![file.path.clone()];
+    if let Some(original_path) = &file.original_path {
+        if original_path != &file.path {
+            paths.push(original_path.clone());
+        }
+    }
+    paths
+}
+
+pub(crate) fn raw_to_content(raw: RawDiff, renamed: bool) -> DiffContent {
+    if raw.is_binary {
+        let summary = if renamed {
+            "二进制文件已重命名或修改，无法显示文本差异".to_owned()
+        } else {
+            "二进制文件内容发生变化，无法显示文本差异".to_owned()
+        };
+        return DiffContent::Binary { summary };
+    }
+    text_content(&raw.bytes)
+}
+
+fn text_content(bytes: &[u8]) -> DiffContent {
+    let truncated = bytes.len() > DIFF_PREVIEW_LIMIT_BYTES;
+    let slice = &bytes[..bytes.len().min(DIFF_PREVIEW_LIMIT_BYTES)];
+    match std::str::from_utf8(slice) {
+        Ok(text) => DiffContent::Text {
+            patch: text.to_owned(),
+            truncated,
+        },
+        Err(error) if truncated && error.error_len().is_none() => {
+            let valid = &slice[..error.valid_up_to()];
+            let patch = std::str::from_utf8(valid)
+                .expect("valid_up_to prefix of UTF-8 slice must be valid")
+                .to_owned();
+            DiffContent::Text {
+                patch,
+                truncated: true,
+            }
+        }
+        Err(_) => DiffContent::Limited {
+            reason: "差异内容包含无法按 UTF-8 展示的字节，无法显示文本预览".to_owned(),
+        },
+    }
+}
+
+fn empty_text() -> DiffContent {
+    DiffContent::Text {
+        patch: String::new(),
+        truncated: false,
+    }
+}
+
+fn invalid_request(path: &str, reason: &str) -> CoreError {
+    CoreError::new(
+        ErrorKind::InvalidRequest,
+        OPERATION,
+        path,
+        reason,
+        "刷新文件列表后重新选择文件",
+    )
+}
