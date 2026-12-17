@@ -1,16 +1,15 @@
-import { reduceMotion, computed, Text, View } from "nsh";
+import { Motion, feedback, pulse, dialogAnimation } from "../ui/motion";
+import { computed, Text, View } from "nsh";
 import { Dialog, ResizablePanelGroup, ResizablePanel } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { pathOf, type GitError, type GitService, type OngoingOperation } from "../contracts/git";
-import { dim, fill, font, monoFont, motion, palette as c, pulse, row, border } from "../design/theme";
+import { dim, fill, font, monoFont, palette as c, row, border } from "../design/theme";
 import {
   Banner,
   BrandLogo,
   Btn,
-  ContentTransition,
   Flyout,
   Icon,
-  LabelTransition,
   Skeleton,
 } from "../ui/controls";
 import { Files, OverviewFiles } from "../features/Files";
@@ -68,13 +67,14 @@ function Footer(props: { s: State }) {
           height: 6,
           borderRadius: 3,
           backgroundColor: s.busy() || s.refreshing() || s.loading() ? c().accent : c().dotAccent,
-          ...motion(260, "background-color, opacity"),
-          ...(s.busy() || s.refreshing() || s.loading() ? pulse(900) : {}),
+          ...feedback("status", "background-color, opacity"),
+          ...(s.busy() || s.refreshing() || s.loading() ? pulse("status") : {}),
         }}
       />
-      <LabelTransition
+      <Motion
+        scene="label"
         value={footerHeadLabel(s)}
-        direction={s.transitionDirection()}
+        direction={s.repoDirection()}
         style={{ ...row, ...fill, gap: 8 }}
       >
         <View style={{ ...row, ...fill, gap: 8 }}>
@@ -84,7 +84,7 @@ function Footer(props: { s: State }) {
             {s.status()}
           </Text>
         </View>
-      </LabelTransition>
+      </Motion>
       {s.capabilities.demoControls ? (
         <View style={{ ...row, gap: 4 }}>
           {(["empty", "blocked", "conflict"] as const).map((k, i) => (
@@ -224,29 +224,25 @@ function ErrorPanel(props: {
 function EmptyRepoPanel(props: { s: State }) {
   const s = props.s;
   return (
-    <View style={{ ...fill, alignItems: "center", justifyContent: "center", gap: 14, padding: 32 }}>
-      <View
-        style={{
-          width: 52,
-          height: 52,
-          alignItems: "center",
-          justifyContent: "center",
-          backgroundColor: c().surface,
-          ...border(14),
-          borderColor: c().line,
-        }}
-      >
-        <BrandLogo size={26} />
+    <View style={{ ...fill, alignItems: "center", justifyContent: "center", gap: 12, padding: 36 }}>
+      <BrandLogo size={28} color={c().ink} />
+      <View style={{ width: 28, height: 1, backgroundColor: c().lineStrong, marginVertical: 2 }} />
+      <Text style={{ ...font(17, c().ink), fontWeight: 500, letterSpacing: -0.25 }}>
+        尚未打开本地 Git 仓库
+      </Text>
+      <Text style={{ ...font(12.5, c().ink3), lineHeight: 19, maxWidth: 320, textAlign: "center" }}>
+        选择任意本地工作树目录或其子目录以开始查看状态
+      </Text>
+      <View style={{ paddingTop: 6 }}>
+        <Btn
+          id="emptyOpenRepo"
+          main
+          icon="plus"
+          label="打开仓库…"
+          style={{ height: 32, paddingHorizontal: 14 }}
+          onPress={() => void s.pickAndOpenFolder()}
+        />
       </View>
-      <Text style={{ ...font(15.5, c().ink), fontWeight: 500 }}>尚未打开本地 Git 仓库</Text>
-      <Text style={{ ...font(12.5, c().ink3) }}>选择任意本地工作树目录或其子目录以开始查看状态</Text>
-      <Btn
-        id="emptyOpenRepo"
-        main
-        icon="plus"
-        label="打开仓库…"
-        onPress={() => void s.pickAndOpenFolder()}
-      />
     </View>
   );
 }
@@ -347,7 +343,7 @@ function Workspace(props: { s: State }) {
           onResize={(e) => s.save({ left: e.size })}
           style={{ backgroundColor: c().chrome }}
         >
-          <ContentTransition value={leftModeKey()} direction={s.transitionDirection()} style={fill}>
+          <Motion scene="pane" value={leftModeKey()} direction={s.transitionDirection()} style={fill}>
             {s.skeleton() ? (
               <Skeleton />
             ) : hasInitError() || !hasRepo() || hasWorkspaceError() ? (
@@ -394,10 +390,10 @@ function Workspace(props: { s: State }) {
                 footer={ready() && hasFiles() ? <CommitPanel s={s} /> : null}
               />
             )}
-          </ContentTransition>
+          </Motion>
         </ResizablePanel>
         <ResizablePanel minSize={340}>
-          <ContentTransition value={rightPaneKey()} direction={s.transitionDirection()} style={fill}>
+          <Motion scene="pane" value={rightPaneKey()} direction={s.transitionDirection()} style={fill}>
             {s.skeleton() ? (
               <View style={{ ...fill, flexDirection: "row" }}>
                 <Skeleton code />
@@ -454,7 +450,7 @@ function Workspace(props: { s: State }) {
             ) : (
               <OverviewDetail s={s} file={s.activeOverviewFile()} />
             )}
-          </ContentTransition>
+          </Motion>
         </ResizablePanel>
       </ResizablePanelGroup>
     </View>
@@ -530,7 +526,7 @@ export function Shell(props: { service: GitService }) {
           onOpenChange={(e) => {
             if (!e.open) s.confirm.set(undefined);
           }}
-          animation={reduceMotion() ? "none" : "fade"}
+          animation={dialogAnimation()}
           style={{
             ...border(14),
             borderColor: c().lineStrong,

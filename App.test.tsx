@@ -14,6 +14,19 @@ test("拖动左栏时顶栏与内容保持对齐", async () => {
   expect(app.layout("id:sidebar")!.width).toBe(280);
   await app.waitUntil(() => JSON.parse(app.storage().preferences ?? "{}").left === 280);
 });
+test("连续切换同语言文件后字符串仍保留语法高亮", async () => {
+  const app = await start();
+  const color = (text: string) => app.spanStyle("text:" + text).color;
+  await app.waitUntil(() => app.texts().some((line) => line.includes("标段不存在")));
+  await app.waitUntil(() => color("标段不存在") !== color("InvalidOperationException"));
+  const stringColor = color("标段不存在");
+  await app.press("id:file-BidPdfExporter.cs");
+  await app.waitUntil(() => app.texts().some((line) => line.includes("投标摘要")));
+  await app.waitUntil(() => color("投标摘要") === stringColor);
+  await app.press("id:file-TenderSubmissionService.cs");
+  await app.waitUntil(() => app.texts().some((line) => line.includes("标段不存在")));
+  await app.waitUntil(() => color("标段不存在") === stringColor);
+});
 test("改动、并排与统一、撤销二次确认", async () => {
   const app = await start();
   await app.press("统一");
@@ -142,4 +155,31 @@ test("全选切换与仓库置顶星标实时响应", async () => {
   await app.press("id:unpin-bid-report-svc");
   await app.waitFor("id:pin-bid-report-svc");
   expect(app.shows("id:repoTab-bid-report-svc")).toBe(false);
+});
+test("文件列表序号与提交区已选计数区分当前与勾选，过滤与空状态口径准确，历史可复制 SHA", async () => {
+  const app = await start();
+  expect(app.texts()).toContain("1/6");
+  expect(app.texts()).toContain("已选 4/6");
+  await app.press("id:file-BidController.cs");
+  expect(app.texts()).toContain("2/6");
+  expect(app.texts()).toContain("已选 4/6");
+  await app.press("id:勾选 BidController.cs");
+  expect(app.texts()).toContain("2/6");
+  expect(app.texts()).toContain("已选 3/6");
+  await app.press("id:按文件名过滤");
+  await app.type("id:filter", "Legacy");
+  expect(app.texts()).toContain("–/1 · 共 6");
+  expect(app.texts()).toContain("已选 3/6");
+  await app.press("id:file-LegacyBidHelper.cs");
+  expect(app.texts()).toContain("1/1 · 共 6");
+  await app.type("id:filter", "NoSuchFile");
+  expect(app.texts()).toContain("0/0 · 共 6");
+  await app.press("id:按文件名过滤");
+  await app.press("空工作区");
+  expect(app.texts()).toContain("0/0");
+  await app.press("空工作区");
+  await app.press("历史");
+  await app.waitFor("id:copyCommitSha");
+  await app.press("id:copyCommitSha");
+  await app.waitUntil(() => app.texts().some((line) => line.startsWith("已复制 · ")));
 });

@@ -1,3 +1,4 @@
+import { Motion } from "../ui/motion";
 import type { DiffContent } from "../contracts/diff";
 import { splitGitPath, type ServiceResult } from "../contracts/git";
 import { computed, Scroll, Text, View, signal, effect } from "nsh";
@@ -5,8 +6,8 @@ import { DiffView } from "nsh/base";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import { pathOf, type Change, type Commit, type FileStatus } from "../contracts/git";
-import { palette as c, font, monoFont, mono, dim, row, fill, border, motionTokens } from "../design/theme";
-import { Badge, Banner, Btn, ContentTransition, Icon, PanelHeader, Segmented } from "../ui/controls";
+import { palette as c, font, monoFont, mono, dim, row, fill } from "../design/theme";
+import { Badge, Banner, Btn, DiffStat, Icon, PanelHeader, Segmented } from "../ui/controls";
 
 function splitCommitMessage(message: string): { subject: string; body: string } {
   const lines = message.trim().split(/\r?\n/);
@@ -43,41 +44,112 @@ export function Diff(p: {
   function content() {
     const f = () => p.file!;
     const currentPatch = () => (expanded() && f().expandedPatch ? f().expandedPatch! : f().patch);
+    // 切换文件时重建原生差异视图，避免沿用上一份补丁的高亮状态。
+    function renderPatch(path: string) {
+      if (!path) return null;
+      return (
+        <DiffView
+          onStatsChange={(e) => stats.set(e.stats)}
+          style={fill}
+          patch={currentPatch()}
+          renderSeparator={(sep) => (
+            <View
+              style={{
+                ...row,
+                height: dim.line + 4,
+                paddingHorizontal: 16,
+                backgroundColor: c().chrome,
+                borderTopWidth: 1,
+                borderBottomWidth: 1,
+                borderColor: c().lineSoft,
+                gap: 10,
+              }}
+            >
+              <Text style={{ ...fill, ...monoFont(11.5, c().ink3), numberOfLines: 1 }}>
+                {currentPatch().match(/^@@.*$/gm)?.[sep.gap] ?? sep.header}
+              </Text>
+              {f().expandedPatch && !expanded() && sep.gap > 0 ? (
+                <Btn
+                  label="展开省略的上下文"
+                  size={11.5}
+                  style={{ height: 21, paddingHorizontal: 8, borderRadius: 5 }}
+                  onPress={() => expanded.set(true)}
+                />
+              ) : null}
+            </View>
+          )}
+          language={path}
+          layout={split() ? "split" : "unified"}
+          softWrap={s.pref().wrap}
+          indicators="bars"
+          fontFamily={mono}
+          fontSize={dim.code}
+          lineHeight={dim.line}
+          styles={{
+            side: { color: c().ink, backgroundColor: c().canvas },
+            gutter: { backgroundColor: c().chrome, borderRightWidth: 1, borderColor: c().lineSoft },
+            lineNumber: { color: c().ink3, fontSize: 11.5 },
+            lineNumberAdded: { color: c().addInk },
+            lineNumberDeleted: { color: c().delInk },
+            content: { paddingHorizontal: 10 },
+            lineAdded: { backgroundColor: c().addBg },
+            lineDeleted: { backgroundColor: c().delBg },
+            wordAdded: { backgroundColor: c().addHi, borderRadius: 3 },
+            wordDeleted: { backgroundColor: c().delHi, borderRadius: 3 },
+            indicatorAdded: { backgroundColor: c().addBar },
+            indicatorDeleted: { backgroundColor: c().delBar },
+            separator: { color: c().ink3, backgroundColor: c().surface },
+            filler: { backgroundColor: c().chrome },
+          }}
+        />
+      );
+    }
+
     return (
       <View style={{ ...fill, backgroundColor: c().canvas }}>
         <PanelHeader>
           {p.commit ? (
-            <Btn
-              label={p.commit.sha}
-              framed
-              size={11.5}
-              tip="复制完整 Commit SHA"
+            <View style={{ ...row, flexShrink: 1, minWidth: 0, gap: 8 }}>
+              <Text
+                style={{
+                  flexShrink: 1,
+                  ...font(13.5, c().ink),
+                  fontWeight: 600,
+                  numberOfLines: 1,
+                }}
+              >
+                {p.commit.subject}
+              </Text>
+              <Btn
+                id="copyCommitSha"
+                tip="复制完整 Commit SHA"
+                style={{
+                  height: 22,
+                  paddingHorizontal: 6,
+                  borderRadius: dim.radiusSm,
+                  flexShrink: 0,
+                }}
+                onPress={() => void s.copy(p.commit!.fullSha)}
+              >
+                <Text style={{ ...monoFont(11.5, c().ink3), fontWeight: 400, numberOfLines: 1 }}>
+                  {p.commit.sha}
+                </Text>
+              </Btn>
+            </View>
+          ) : (
+            <Text
               style={{
-                height: 24,
-                paddingHorizontal: 8,
-                backgroundColor: c().surface,
-                borderRadius: 6,
+                flexShrink: 1,
+                ...monoFont(12, c().ink3),
+                numberOfLines: 1,
+                textOverflow: "ellipsis-middle",
               }}
-              onPress={() => void s.copy(p.commit!.fullSha)}
-            />
-          ) : null}
-          <Text
-            style={{
-              flexShrink: 1,
-              ...font(12.5, c().ink3),
-              fontFamily: p.commit ? undefined : mono,
-              letterSpacing: p.commit ? 0 : -0.1,
-              numberOfLines: 1,
-              textOverflow: "ellipsis-middle",
-            }}
-          >
-            {p.commit ? p.commit.subject : f().dir ? f().dir + "/" : ""}
-            <Text style={{ color: c().ink, fontWeight: 600 }}>{p.commit ? "" : f().name}</Text>
-          </Text>
-          <View style={{ ...row, gap: 4 }}>
-            <Badge label={"+" + stats().added} tone="add" mono size={11.5} weight={600} />
-            <Badge label={"−" + stats().deleted} tone="del" mono size={11.5} weight={600} />
-          </View>
+            >
+              {f().dir ? f().dir + "/" : ""}
+              <Text style={{ fontSize: 13, color: c().ink, fontWeight: 600 }}>{f().name}</Text>
+            </Text>
+          )}
+          <DiffStat added={stats().added} deleted={stats().deleted} />
           <View style={fill} />
           {f().status === "M" ? (
             <Segmented
@@ -89,12 +161,10 @@ export function Diff(p: {
           <Btn
             label={t("wrap")}
             size={12}
-            framed
             selected={s.pref().wrap}
             style={{
               height: 26,
               paddingHorizontal: 9,
-              backgroundColor: s.pref().wrap ? c().selected : c().surface,
             }}
             onPress={() => s.save({ wrap: !s.pref().wrap })}
           />
@@ -136,7 +206,7 @@ export function Diff(p: {
             <Btn label={t("copy")} size={12} framed style={{ height: 26 }} onPress={() => void s.copy(pathOf(f()))} />
           </Banner>
         ) : null}
-        <ContentTransition value={diffBodyKey()} direction={0} duration={motionTokens.fast} style={fill}>
+        <Motion scene="diff" value={diffBodyKey()} style={fill}>
           <View style={fill}>
             {p.commit ? (
               <View
@@ -144,16 +214,23 @@ export function Diff(p: {
                   ...row,
                   paddingHorizontal: 16,
                   height: 32,
-                  gap: 12,
+                  gap: 10,
                   backgroundColor: c().chrome,
                   borderBottomWidth: 1,
                   borderColor: c().lineSoft,
                 }}
               >
-                <Text style={{ ...font(12, c().ink2), fontWeight: 500 }}>
-                  {p.commit.author} · {p.commit.date}
+                <Text style={{ ...font(12, c().ink2), fontWeight: 500, flexShrink: 0 }}>
+                  {p.commit.author}
                 </Text>
-                <Text style={{ ...fill, ...monoFont(11.5, c().ink3), numberOfLines: 1 }}>{pathOf(f())}</Text>
+                <Text style={{ ...font(11.5, c().ink3), flexShrink: 0 }}>·</Text>
+                <Text style={{ ...monoFont(11.5, c().ink3), flexShrink: 0 }}>
+                  {p.commit.date}
+                </Text>
+                <View style={{ width: 1, height: 11, backgroundColor: c().line, flexShrink: 0 }} />
+                <Text style={{ ...fill, ...monoFont(11.5, c().ink2), numberOfLines: 1, textOverflow: "ellipsis-middle" }}>
+                  {pathOf(f())}
+                </Text>
               </View>
             ) : null}
             {split() ? (
@@ -217,63 +294,9 @@ export function Diff(p: {
                 </Text>
               </View>
             ) : null}
-            <DiffView
-              onStatsChange={(e) => stats.set(e.stats)}
-              style={fill}
-              patch={currentPatch()}
-              renderSeparator={(sep) => (
-                <View
-                  style={{
-                    ...row,
-                    height: dim.line + 4,
-                    paddingHorizontal: 16,
-                    backgroundColor: c().chrome,
-                    borderTopWidth: 1,
-                    borderBottomWidth: 1,
-                    borderColor: c().lineSoft,
-                    gap: 10,
-                  }}
-                >
-                  <Text style={{ ...fill, ...monoFont(11.5, c().ink3), numberOfLines: 1 }}>
-                    {currentPatch().match(/^@@.*$/gm)?.[sep.gap] ?? sep.header}
-                  </Text>
-                  {f().expandedPatch && !expanded() && sep.gap > 0 ? (
-                    <Btn
-                      label="展开省略的上下文"
-                      size={11.5}
-                      framed
-                      style={{ height: 21, paddingHorizontal: 8, borderRadius: 5, backgroundColor: c().surface }}
-                      onPress={() => expanded.set(true)}
-                    />
-                  ) : null}
-                </View>
-              )}
-              language={f().name}
-              layout={split() ? "split" : "unified"}
-              softWrap={s.pref().wrap}
-              indicators="bars"
-              fontFamily={mono}
-              fontSize={dim.code}
-              lineHeight={dim.line}
-              styles={{
-                side: { color: c().ink, backgroundColor: c().canvas },
-                gutter: { backgroundColor: c().chrome, borderRightWidth: 1, borderColor: c().lineSoft },
-                lineNumber: { color: c().ink3, fontSize: 11.5 },
-                lineNumberAdded: { color: c().addInk },
-                lineNumberDeleted: { color: c().delInk },
-                content: { paddingHorizontal: 10 },
-                lineAdded: { backgroundColor: c().addBg },
-                lineDeleted: { backgroundColor: c().delBg },
-                wordAdded: { backgroundColor: c().addHi, borderRadius: 3 },
-                wordDeleted: { backgroundColor: c().delHi, borderRadius: 3 },
-                indicatorAdded: { backgroundColor: c().addBar },
-                indicatorDeleted: { backgroundColor: c().delBar },
-                separator: { color: c().ink3, backgroundColor: c().surface },
-                filler: { backgroundColor: c().chrome },
-              }}
-            />
+            {renderPatch(fileKey())}
           </View>
-        </ContentTransition>
+        </Motion>
       </View>
     );
   }
@@ -283,37 +306,24 @@ export function Diff(p: {
       {hasFile() ? (
         content()
       ) : (
-        <View style={{ ...fill, alignItems: "center", justifyContent: "center", gap: 12, padding: 32 }}>
-          <View
-            style={{
-              width: 44,
-              height: 44,
-              alignItems: "center",
-              justifyContent: "center",
-              backgroundColor: c().surface,
-              ...border(22),
-              borderColor: c().line,
-            }}
-          >
-            <Icon name="check" size={16} color={c().accent} />
-          </View>
-          <Text style={{ ...font(15.5, c().ink), fontWeight: 500 }}>
+        <View style={{ ...fill, alignItems: "center", justifyContent: "center", gap: 12, padding: 36 }}>
+          <Icon name="check" size={16} color={c().accent} />
+          <View style={{ width: 24, height: 1, backgroundColor: c().lineStrong, marginVertical: 2 }} />
+          <Text style={{ ...font(16.5, c().ink), fontWeight: 500, letterSpacing: -0.2 }}>
             {s.history() ? "暂无可预览的改动" : t("empty")}
           </Text>
           {!s.history() && s.data()?.commits[0]?.subject ? (
-            <View
-              style={{
-                paddingHorizontal: 12,
-                paddingVertical: 5,
-                borderRadius: 7,
-                borderCurve: "continuous",
-                backgroundColor: c().surface,
-                borderWidth: 1,
-                borderColor: c().lineSoft,
-              }}
-            >
-              <Text style={font(12, c().ink3)}>最近提交 · {s.data()?.commits[0]?.subject}</Text>
-            </View>
+            <Text style={{ ...font(12, c().ink3), maxWidth: 420, textAlign: "center", numberOfLines: 2 }}>
+              最近提交 · {s.data()?.commits[0]?.subject}
+            </Text>
+          ) : !s.history() && s.overview()?.head ? (
+            <Text style={{ ...font(12, c().ink3), textAlign: "center" }}>
+              {s.overview()!.head.kind === "unborn"
+                ? `当前分支 ${s.overview()!.head.branch ?? "main"} 尚无提交`
+                : s.overview()!.head.kind === "detached"
+                  ? `当前处于分离 HEAD · ${(s.overview()!.head.commit ?? "").slice(0, 7)}`
+                  : `当前分支 · ${s.overview()!.head.branch ?? "…"}`}
+            </Text>
           ) : null}
         </View>
       )}
@@ -381,10 +391,13 @@ export function Patch(p: {
       {hasPatch() ? (
         <Diff s={p.s} file={patch()} labels={p.labels} readOnly={p.s.history()} />
       ) : (
-        <View style={{ ...fill, alignItems: "center", justifyContent: "center", padding: 20, gap: 6 }}>
-          <Text style={monoFont(12, c().ink3)}>{p.path}</Text>
-          <Text style={{ ...font(13.5, c().ink), fontWeight: 500 }}>{emptyTitle()}</Text>
-          {emptyDetail() ? <Text style={font(12, c().ink3)}>{emptyDetail()}</Text> : null}
+        <View style={{ ...fill, alignItems: "center", justifyContent: "center", padding: 28, gap: 8 }}>
+          <Text style={{ ...monoFont(11.5, c().ink3), numberOfLines: 1, maxWidth: "85%", textOverflow: "ellipsis-middle" }}>
+            {p.path}
+          </Text>
+          <View style={{ width: 22, height: 1, backgroundColor: c().lineStrong, marginVertical: 1 }} />
+          <Text style={{ ...font(15, c().ink), fontWeight: 500, letterSpacing: -0.15 }}>{emptyTitle()}</Text>
+          {emptyDetail() ? <Text style={{ ...font(12, c().ink3), textAlign: "center" }}>{emptyDetail()}</Text> : null}
           {p.result && !p.result.ok ? <Btn label="重新读取差异" framed onPress={p.retry} /> : null}
         </View>
       )}
@@ -397,15 +410,17 @@ const comparisons = ["headToWorktree", "headToIndex", "indexToWorktree"] as cons
 export function OverviewDetail(p: { s: State; file?: FileStatus }) {
   const s = p.s;
   const reader = s.createPatchReader();
+  const displayedFile = computed(() => reader.result()?.file ?? p.file);
+  const displayedMode = computed(() => reader.result()?.comparison ?? reader.comparison());
   const hasFile = computed(() => !!p.file);
   const layered = computed(() => {
-    const state = p.file?.state;
+    const state = displayedFile()?.state;
     return state?.kind === "changed" && state.index !== "unchanged" && state.worktree !== "unchanged";
   });
   const labels = computed(() => [
-    "修改前 · " + (reader.comparison() === "indexToWorktree" ? "暂存区" :
+    "修改前 · " + (displayedMode() === "indexToWorktree" ? "暂存区" :
       s.overview()?.head.kind === "unborn" ? "空目录" : "HEAD"),
-    "修改后 · " + (reader.comparison() === "headToIndex" ? "暂存区" : "工作区"),
+    "修改后 · " + (displayedMode() === "headToIndex" ? "暂存区" : "工作区"),
   ]);
   return (
     <View style={{ ...fill, backgroundColor: c().canvas }}>
@@ -415,22 +430,24 @@ export function OverviewDetail(p: { s: State; file?: FileStatus }) {
             <PanelHeader>
               <Segmented options={["整体改动", "已暂存", "未暂存"]}
                 active={comparisons.indexOf(reader.comparison())}
-                onSelect={(i) => reader.select(comparisons[i])} />
+                onSelect={(i) => {
+                  if (displayedFile() === p.file) reader.select(comparisons[i]);
+                }} />
             </PanelHeader>
           ) : null}
-          {p.file && !p.file.eligibility.allowed ? (
+          {displayedFile() && !displayedFile()!.eligibility.allowed ? (
             <Banner style={{ ...row, gap: 8 }}>
               <Badge label="暂不可按文件提交" tone="del" />
-              <Text style={{ ...fill, ...font(12, c().warnInk) }}>{p.file.eligibility.reasonMessage}</Text>
+              <Text style={{ ...fill, ...font(12, c().warnInk) }}>{displayedFile()!.eligibility.reasonMessage}</Text>
             </Banner>
           ) : null}
           <Patch
             s={s}
-            path={p.file?.path ?? ""}
+            path={displayedFile()?.path ?? ""}
             labels={labels()}
-            result={reader.result()}
+            result={reader.result()?.response}
             retry={reader.retry}
-            emptyHint={p.file ? overviewEmptyHint(p.file) : undefined}
+            emptyHint={displayedFile() ? overviewEmptyHint(displayedFile()!) : undefined}
           />
         </View>
       ) : <Diff s={s} />}
@@ -447,32 +464,14 @@ export function HistoryCommitCard(p: { s: State }) {
         <View
           style={{
             paddingHorizontal: 14,
-            paddingTop: 10,
-            paddingBottom: 12,
+            paddingTop: 11,
+            paddingBottom: 11,
             gap: 8,
             backgroundColor: c().chrome,
             borderTopWidth: 1,
             borderColor: c().line,
           }}
         >
-          <View style={{ ...row, gap: 8 }}>
-            <Btn
-              label={h.current()!.sha}
-              framed
-              size={11}
-              tip="点击复制完整提交 ID"
-              style={{
-                height: 20,
-                paddingHorizontal: 6,
-                borderRadius: 5,
-                backgroundColor: c().surface,
-              }}
-              onPress={() => void p.s.copy(h.current()!.fullSha)}
-            />
-            <Text style={{ ...fill, ...font(11.5, c().ink3), numberOfLines: 1 }}>
-              {h.current()!.author} · {h.current()!.date}
-            </Text>
-          </View>
           <Scroll style={{ maxHeight: 140 }}>
             <View
               role="button"
@@ -481,7 +480,7 @@ export function HistoryCommitCard(p: { s: State }) {
               onPress={() => void p.s.copy(h.info()!.commit.message)}
               style={{
                 gap: 5,
-                paddingVertical: 3,
+                paddingVertical: 2,
                 borderRadius: 5,
                 borderCurve: "continuous",
                 cursor: "pointer",
@@ -489,12 +488,38 @@ export function HistoryCommitCard(p: { s: State }) {
               hoverStyle={{ backgroundColor: c().hover }}
               focusVisibleStyle={{ outlineColor: c().accentBorder, outlineWidth: 1.5, outlineOffset: 1 }}
             >
-              <Text style={font(12.5, c().ink)}>
+              <Text style={{ ...font(13.5, c().ink), fontWeight: 600, lineHeight: 19 }}>
                 {message().subject || "(无提交说明)"}
               </Text>
-              {message().body ? <Text style={font(12, c().ink2)}>{message().body}</Text> : null}
+              {message().body ? <Text style={{ ...font(12, c().ink2), lineHeight: 18 }}>{message().body}</Text> : null}
             </View>
           </Scroll>
+          <View style={{ ...row, gap: 6, justifyContent: "space-between" }}>
+            <View style={{ ...row, ...fill, gap: 5 }}>
+              <Text style={{ ...font(11.5, c().ink2), fontWeight: 500, numberOfLines: 1, flexShrink: 1 }}>
+                {h.current()!.author}
+              </Text>
+              <Text style={font(11, c().ink3)}>·</Text>
+              <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 1 }}>
+                {h.current()!.date}
+              </Text>
+            </View>
+            <Btn
+              id="copyCommitSha"
+              tip="点击复制完整提交 ID"
+              style={{
+                height: 20,
+                paddingHorizontal: 5,
+                borderRadius: dim.radiusSm,
+                flexShrink: 0,
+              }}
+              onPress={() => void p.s.copy(h.current()!.fullSha)}
+            >
+              <Text style={{ ...monoFont(11, c().ink3), fontWeight: 400, numberOfLines: 1 }}>
+                {h.current()!.sha}
+              </Text>
+            </Btn>
+          </View>
         </View>
       ) : null}
     </View>
@@ -510,6 +535,7 @@ export function HistoryDetail(p: { s: State }) {
   const hasCurrent = computed(() => !!h.current());
   const hasInfo = computed(() => !!h.info());
   const hasFile = computed(() => !!h.file());
+  const displayedFile = computed(() => h.patch()?.file ?? h.file());
   const base = computed(() => h.info()?.parentId ? "父提交 " + h.info()!.parentId!.slice(0, 7) : "空目录");
   return (
     <View style={{ ...fill, backgroundColor: c().canvas }}>
@@ -523,11 +549,11 @@ export function HistoryDetail(p: { s: State }) {
           {hasFile() ? (
             <Patch
               s={p.s}
-              path={h.file() ? pathOf(h.file()!) : ""}
-              result={h.patch()}
+              path={displayedFile() ? pathOf(displayedFile()!) : ""}
+              result={h.patch()?.response}
               retry={h.retryPatch}
               labels={["修改前 · " + base(), "修改后 · 当前提交"]}
-              emptyHint={h.file() ? historyEmptyHint(h.file()!) : undefined}
+              emptyHint={displayedFile() ? historyEmptyHint(displayedFile()!) : undefined}
             />
           ) : (
             <Text style={{ ...font(12.5, c().ink3), padding: 20 }}>此提交没有文件改动</Text>

@@ -1,6 +1,7 @@
-import { cleanup, keymap, signal, View } from "nsh";
+import { feedback } from "../ui/motion";
+import { cleanup, keymap, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import { palette as c, border, row, fill, font, dim, motion } from "../design/theme";
+import { palette as c, border, row, fill, font, monoFont, dim } from "../design/theme";
 import { Badge, Btn, Flyout, Kbd } from "../ui/controls";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
@@ -25,6 +26,16 @@ export function CommitPanel(props: { s: State }) {
       { when: "always" },
     ),
   );
+  const totalCount = () => (demo ? s.files().length : s.overviewFiles().length);
+  const committableCount = () =>
+    demo ? s.files().length : s.overviewFiles().filter((f) => f.eligibility.allowed).length;
+  const chosenCount = () => s.chosen().length;
+  const selectionSummary = () => {
+    const chosen = chosenCount();
+    const committable = committableCount();
+    const total = totalCount();
+    return committable < total ? `已选 ${chosen}/${committable} · 共 ${total}` : `已选 ${chosen}/${total}`;
+  };
   const canSubmit = () => demo ? !!s.chosen().length || mode() === "amend" :
     !!s.chosen().length && !!s.draft().trim() && !s.submission.blocked() && !s.submission.preparing() && !s.refreshing();
   return (
@@ -34,15 +45,36 @@ export function CommitPanel(props: { s: State }) {
           ...border(dim.radiusLg),
           borderColor: c().line,
           padding: 10,
-          gap: 8,
+          gap: 7,
           backgroundColor: c().canvas,
           boxShadow: c().cardShadow,
-          ...motion(150, "border-color"),
+          ...feedback("field", "border-color"),
         }}
         focusWithinStyle={{
           borderColor: c().accent,
         }}
       >
+        <View
+          style={{
+            ...row,
+            justifyContent: "space-between",
+            paddingBottom: 5,
+            borderBottomWidth: 1,
+            borderColor: c().lineSoft,
+          }}
+        >
+          <Text
+            testID="commitSelectionCount"
+            style={{
+              ...monoFont(11, chosenCount() > 0 ? c().ink2 : c().ink3),
+              fontWeight: 500,
+              numberOfLines: 1,
+            }}
+          >
+            {selectionSummary()}
+          </Text>
+          {mode() === "amend" ? <Badge label="Amend 模式" tone="accent" size={10.5} /> : null}
+        </View>
         <Input
           testID="message"
           value={s.draft()}
@@ -67,11 +99,7 @@ export function CommitPanel(props: { s: State }) {
         />
         <View style={{ ...row, justifyContent: "space-between", gap: 8 }}>
           <View style={{ ...row, ...fill }}>
-            {mode() === "amend" ? (
-              <Badge label="Amend 模式" tone="accent" />
-            ) : (
-              <Kbd label={mode() === "push" ? "Ctrl + Shift + Enter" : "Ctrl + Enter"} />
-            )}
+            <Kbd label={mode() === "push" ? "Ctrl + Shift + Enter" : "Ctrl + Enter"} />
           </View>
           <View
             style={{
@@ -84,7 +112,7 @@ export function CommitPanel(props: { s: State }) {
               boxShadow: c().ctaShadow,
               overflow: "hidden",
               opacity: canSubmit() ? 1 : 0.48,
-              ...motion(140),
+              ...feedback("button"),
             }}
           >
             <Btn

@@ -23,7 +23,8 @@ export function createPatchReader(
     const selected = selection();
     return selected && selected.file === file() ? selected.comparison : "headToWorktree";
   });
-  const result = signal<ServiceResult<DiffContent>>();
+  // 等待下一份差异时，文件、比较方式和正文必须来自同一次读取。
+  const result = signal<{ file: FileStatus; comparison: Comparison; response: ServiceResult<DiffContent> }>();
   const retry = signal(0);
   let hasResult = false;
   effect(() => {
@@ -39,7 +40,7 @@ export function createPatchReader(
     const prefetched = retryCount === 0 && takePrefetched ? takePrefetched(id, target.path, mode) : undefined;
     if (prefetched?.ready) {
       hasResult = true;
-      result.set(prefetched.result);
+      result.set({ file: target, comparison: mode, response: prefetched.result });
       return;
     }
     let current = true;
@@ -60,7 +61,7 @@ export function createPatchReader(
       if (timer !== undefined) clearTimeout(timer);
       if (current) {
         hasResult = true;
-        result.set(response);
+        result.set({ file: target, comparison: mode, response });
       }
     });
   });

@@ -1,4 +1,5 @@
-import { reduceMotion, Scroll, Text, View } from "nsh";
+import { dialogAnimation } from "../ui/motion";
+import { Scroll, Text, View } from "nsh";
 import { Dialog } from "nsh/base";
 import type { State } from "../app/state";
 import { palette as c, border, row, font, monoFont } from "../design/theme";
@@ -9,7 +10,7 @@ export function PreviewDialog(props: { s: State }) {
   return (
     <Dialog testID="commitPreview" role="alertdialog" accessibilityLabel="确认提交"
       backdropStyle={{ backgroundColor: "transparent" }} open={!!preview()} onOpenChange={(e) => { if (!e.open) cancel(); }}
-      animation={reduceMotion() ? "none" : "fade"}
+      animation={dialogAnimation()}
       style={{ ...border(14), borderColor: c().lineStrong, backgroundColor: c().overlayBg,
         boxShadow: c().dialogShadow, padding: 22, gap: 14, width: 520, margin: "auto" }}>
       <Text style={{ ...font(16, c().ink), fontWeight: 600 }}>提交到 {preview()?.branch}</Text>

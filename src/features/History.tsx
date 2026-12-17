@@ -1,8 +1,9 @@
+import { feedback } from "../ui/motion";
 import { Canvas, Scroll, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import type { Commit } from "../contracts/git";
-import { dim, fill, font, monoFont, motion, palette as c, row, tabular } from "../design/theme";
+import { dim, fill, font, monoFont, palette as c, row, tabular } from "../design/theme";
 import { ActiveBar, Badge, Btn, PanelHeader, Segmented, Search } from "../ui/controls";
 
 function Graph(p: { items: Commit[]; activeSha?: string }) {
@@ -69,7 +70,7 @@ export function History(props: { s: State; h: State["logState"] }) {
           options={["当前分支", "全部"]}
           active={h.all() ? 1 : 0}
           onSelect={(i) => h.all.set(i === 1)}
-        /> : <Badge label="当前 HEAD" tone="neutral" />}
+        /> : <Text style={{ ...monoFont(11.5, c().ink3), fontWeight: 500 }}>当前 HEAD</Text>}
       </PanelHeader>
       <Scroll style={{ ...fill, paddingVertical: 4 }} onScroll={(e) => {
         if (h.next() != null && !h.pageError() && e.offset.y + e.size.height >= e.contentSize.height - 80) h.more();
@@ -97,7 +98,7 @@ export function History(props: { s: State; h: State["logState"] }) {
                     borderCurve: "continuous",
                     backgroundColor: active() ? c().selected : "transparent",
                     cursor: "pointer",
-                    ...motion(120),
+                    ...feedback("row"),
                   }}
                   hoverStyle={{ backgroundColor: active() ? c().selected : c().hover }}
                 >
@@ -119,7 +120,12 @@ export function History(props: { s: State; h: State["logState"] }) {
                       mono
                       bordered
                       size={10.5}
-                      style={{ maxWidth: 156, paddingHorizontal: 7, paddingVertical: 2 }}
+                      style={{
+                        maxWidth: 156,
+                        paddingHorizontal: 7,
+                        paddingVertical: 2,
+                        ...(isHead() ? {} : { backgroundColor: "transparent", borderColor: c().line }),
+                      }}
                     />
                   ) : null}
                   <Text style={{ ...font(12, c().ink3), width: 58, numberOfLines: 1 }}>{item.author}</Text>
@@ -131,7 +137,12 @@ export function History(props: { s: State; h: State["logState"] }) {
               );
             })}
             {!h.commits().length && !h.pending() && !h.pageError() ? (
-              <Text style={{ ...font(12.5, c().ink3), padding: 24, textAlign: "center" }}>{h.query() ? "没有匹配的提交" : "暂无提交"}</Text>
+              <View style={{ alignItems: "center", justifyContent: "center", padding: 28, gap: 10 }}>
+                <View style={{ width: 22, height: 1, backgroundColor: c().lineStrong }} />
+                <Text style={{ ...font(13, c().ink3), textAlign: "center" }}>
+                  {h.query() ? "没有匹配的提交" : "暂无提交"}
+                </Text>
+              </View>
             ) : null}
           </View>
         </View>

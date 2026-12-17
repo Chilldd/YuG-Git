@@ -1,16 +1,15 @@
+import { Motion, feedback, springMotion } from "../ui/motion";
 import { computed, effect, reduceMotion, signal, Scroll, View, Text, windowSize, type ScrollRef } from "nsh";
 import { TitleBar } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import type { HeadInfo, LocalBranch, UpstreamTracking } from "../contracts/git";
-import { ActiveBar, Badge, BrandLogo, Btn, Flyout, Icon, LabelTransition, Search } from "../ui/controls";
+import { ActiveBar, Badge, BrandLogo, Btn, Flyout, Icon, Search } from "../ui/controls";
 import {
   palette as c,
   row,
   fill,
   font,
   monoFont,
-  motion,
-  springMotion,
   border,
   dim,
   tabular,
@@ -73,15 +72,15 @@ function Branches(props: { s: State }) {
           framed
           disabled={!s.repo()}
           style={{
-            backgroundColor: c().surface,
-            borderColor: c().line,
+            backgroundColor: "transparent",
+            borderColor: c().lineSoft,
             paddingHorizontal: 10,
             justifyContent: "flex-start",
             width: Math.max(92, Math.min(148, windowSize().width - s.left() - 500)),
           }}
         >
           <Icon name="branch" color={c().ink} />
-          <LabelTransition value={branchLabel()} direction={s.transitionDirection()} style={fill}>
+          <Motion scene="label" value={branchLabel()} direction={s.repoDirection()} style={fill}>
             <Text
               style={{
                 ...fill,
@@ -93,7 +92,7 @@ function Branches(props: { s: State }) {
             >
               {branchLabel()}
             </Text>
-          </LabelTransition>
+          </Motion>
           <Icon name="down" size={12} color={c().ink3} />
         </Btn>
       }
@@ -176,7 +175,7 @@ function Branches(props: { s: State }) {
                 backgroundColor: isCurrent() ? c().selectedSoft : "transparent",
                 paddingHorizontal: 10,
                 gap: 8,
-                ...motion(120),
+                ...feedback("row"),
               }}
               onMouseEnter={() => hover.set(b.name)}
               onMouseLeave={() => hover.set("")}
@@ -406,7 +405,7 @@ function Repositories(props: { s: State }) {
                 transform: `translateX(${(activeRect()?.x ?? 0) + 9}px)`,
                 opacity: activeRect() ? 1 : 0,
                 pointerEvents: "none",
-                ...springMotion("all"),
+                ...springMotion("indicator"),
               }}
             />
           </View>
@@ -495,7 +494,7 @@ function Repositories(props: { s: State }) {
                         marginBottom: 2,
                         gap: 4,
                         backgroundColor: active() ? c().selectedSoft : "transparent",
-                        ...motion(120),
+                        ...feedback("row"),
                       }}
                       hoverStyle={{ backgroundColor: active() ? c().selectedSoft : c().hover }}
                     >
@@ -620,15 +619,17 @@ export function TopBar(props: { s: State }) {
               onPress={() => s.setHistory(i === 1)}
             >
               {i === 0 ? (
-                <LabelTransition value={changesCount()} direction={s.transitionDirection()}>
-                  <Badge
-                    label={changesCount()}
-                    tone={active() ? "accent" : "neutral"}
-                    size={10.5}
-                    weight={600}
-                    style={{ minWidth: 20, paddingHorizontal: 5.5, paddingVertical: 1 }}
-                  />
-                </LabelTransition>
+                <Motion scene="label" value={changesCount()}>
+                  <Text
+                    style={{
+                      ...monoFont(11, active() ? c().accent : c().ink3),
+                      fontWeight: active() ? 600 : 500,
+                      numberOfLines: 1,
+                    }}
+                  >
+                    {changesCount()}
+                  </Text>
+                </Motion>
               ) : null}
             </Btn>
           );
@@ -643,7 +644,7 @@ export function TopBar(props: { s: State }) {
             width: tabWidths[s.history() ? 1 : 0],
             transform: s.history() ? `translateX(${tabWidths[0] + tabGap}px)` : "translateX(0px)",
             backgroundColor: c().accent,
-            ...springMotion("all"),
+            ...springMotion("indicator"),
           }}
         />
         <View
@@ -675,14 +676,11 @@ export function TopBar(props: { s: State }) {
           id="refresh"
           icon="refresh"
           tip="刷新当前工作树"
-          framed
           busy={s.refreshing()}
           disabled={!s.repo() || !!s.busy() || s.loading() || s.refreshing()}
           style={{
             width: dim.control,
             paddingHorizontal: 0,
-            backgroundColor: c().surface,
-            borderColor: c().line,
           }}
           onPress={() => void s.refresh()}
         />
@@ -692,9 +690,8 @@ export function TopBar(props: { s: State }) {
             ...border(dim.radius),
             height: dim.control,
             overflow: "hidden",
-            backgroundColor: c().surface,
-            borderColor: c().line,
-            boxShadow: c().controlShadow,
+            backgroundColor: "transparent",
+            borderColor: c().lineSoft,
           }}
         >
           {(["pull", "push"] as const).map((kind) => {
@@ -718,7 +715,7 @@ export function TopBar(props: { s: State }) {
                   borderWidth: 0,
                   boxShadow: undefined,
                   borderLeftWidth: kind === "push" ? 1 : 0,
-                  borderColor: c().line,
+                  borderColor: c().lineSoft,
                 }}
                 disabled={!!s.busy() || !s.capabilities.remoteSync}
                 onPress={() => s.run({ kind })}
@@ -738,7 +735,7 @@ export function TopBar(props: { s: State }) {
                           backgroundColor: c().dotAccent,
                           opacity: highlight() ? 1 : 0,
                           transform: highlight() ? "scale(1)" : "scale(0.25)",
-                          ...motion(260, "opacity, transform"),
+                          ...feedback("status", "opacity, transform"),
                         }}
                       />
                     ) : null}

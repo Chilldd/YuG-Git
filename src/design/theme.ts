@@ -1,4 +1,4 @@
-import { setTheme, colorScheme, reduceMotion } from "nsh";
+import { setTheme, colorScheme } from "nsh";
 
 const paper = {
   chrome: "#f3f1ec",
@@ -9,9 +9,9 @@ const paper = {
   hover: "rgba(28, 26, 23, 0.048)",
   selected: "rgba(28, 26, 23, 0.068)",
   selectedSoft: "rgba(154, 107, 47, 0.065)",
-  line: "rgba(28, 26, 23, 0.088)",
-  lineStrong: "rgba(28, 26, 23, 0.16)",
-  lineSoft: "rgba(28, 26, 23, 0.048)",
+  line: "rgba(28, 26, 23, 0.072)",
+  lineStrong: "rgba(28, 26, 23, 0.145)",
+  lineSoft: "rgba(28, 26, 23, 0.04)",
   ink: "#181715",
   ink2: "#4b4943",
   ink3: "#736f66",
@@ -26,10 +26,10 @@ const paper = {
   ctaInk: "#f9f8f4",
   ctaShadow: "0 1px 2px rgba(24, 23, 21, 0.18), 0 2px 6px -1px rgba(24, 23, 21, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.14)",
   ctaActiveShadow: "inset 0 1.5px 3px rgba(0, 0, 0, 0.34), 0 0.5px 1px rgba(24, 23, 21, 0.12)",
-  controlShadow: "0 1px 2px rgba(24, 23, 21, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.65)",
-  controlActiveShadow: "inset 0 1.5px 3px rgba(24, 23, 21, 0.14)",
-  segmentShadow: "0 1px 2px rgba(24, 23, 21, 0.09), 0 0 0 0.5px rgba(24, 23, 21, 0.06)",
-  cardShadow: "0 1px 3px rgba(24, 23, 21, 0.05), 0 1px 1px rgba(24, 23, 21, 0.03)",
+  controlShadow: "0 1px 1px rgba(24, 23, 21, 0.03)",
+  controlActiveShadow: "inset 0 1px 2px rgba(24, 23, 21, 0.12)",
+  segmentShadow: "0 1px 2px rgba(24, 23, 21, 0.075), 0 0 0 0.5px rgba(24, 23, 21, 0.05)",
+  cardShadow: "0 1px 2px rgba(24, 23, 21, 0.035)",
   softActBg: "rgba(28, 26, 23, 0.055)",
   softActHover: "rgba(28, 26, 23, 0.1)",
   softActBorder: "rgba(28, 26, 23, 0.12)",
@@ -74,9 +74,9 @@ const obsidian: typeof paper = {
   hover: "rgba(246, 244, 236, 0.05)",
   selected: "rgba(246, 244, 236, 0.072)",
   selectedSoft: "rgba(210, 180, 128, 0.08)",
-  line: "rgba(246, 244, 236, 0.082)",
-  lineStrong: "rgba(246, 244, 236, 0.15)",
-  lineSoft: "rgba(246, 244, 236, 0.045)",
+  line: "rgba(246, 244, 236, 0.068)",
+  lineStrong: "rgba(246, 244, 236, 0.14)",
+  lineSoft: "rgba(246, 244, 236, 0.038)",
   ink: "#f2f0e8",
   ink2: "#b8b4aa",
   ink3: "#9c978d",
@@ -91,10 +91,10 @@ const obsidian: typeof paper = {
   ctaInk: "#f4f2ea",
   ctaShadow: "0 1px 2px rgba(0, 0, 0, 0.5), 0 2px 8px -2px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(246, 244, 236, 0.11)",
   ctaActiveShadow: "inset 0 1.5px 3.5px rgba(0, 0, 0, 0.6), 0 0.5px 1px rgba(0, 0, 0, 0.35)",
-  controlShadow: "0 1px 2px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(246, 244, 236, 0.06)",
-  controlActiveShadow: "inset 0 1.5px 3px rgba(0, 0, 0, 0.48)",
-  segmentShadow: "0 1px 3px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(246, 244, 236, 0.08)",
-  cardShadow: "0 2px 6px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(246, 244, 236, 0.05)",
+  controlShadow: "0 1px 1px rgba(0, 0, 0, 0.22)",
+  controlActiveShadow: "inset 0 1px 2.5px rgba(0, 0, 0, 0.42)",
+  segmentShadow: "0 1px 2px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(246, 244, 236, 0.06)",
+  cardShadow: "0 1px 4px rgba(0, 0, 0, 0.22)",
   softActBg: "rgba(246, 244, 236, 0.07)",
   softActHover: "rgba(246, 244, 236, 0.125)",
   softActBorder: "rgba(246, 244, 236, 0.12)",
@@ -172,47 +172,18 @@ export const dim = {
 export const sans = '"Segoe UI Variable Text", "Microsoft YaHei UI", "PingFang SC", sans-serif';
 export const display = '"Segoe UI Variable Display", "Segoe UI Variable Text", "Microsoft YaHei UI", sans-serif';
 export const mono = '"JetBrains Mono", "Cascadia Code", "Consolas", monospace';
-export const ease = "cubic-bezier(0.22, 1, 0.36, 1)" as const;
-export const springEase = "spring(380, 32)" as const;
-export const springSnappy = "spring(520, 38)" as const;
-
 export const motionTokens = {
-  instant: 120,
-  fast: 160,
-  base: 240,
-  slow: 280,
-  shiftPane: 8,
-  shiftLabel: 4,
-  ease,
-  spring: springEase,
-  springSnappy,
+  pane: { duration: 220, shift: 6 },
+  label: { duration: 150, shift: 3 },
+  diff: { duration: 130, shift: 0 },
+  list: { duration: 160, shift: 0 },
+  reveal: { duration: 160, shift: 3 },
+  feedback: { row: 120, button: 130, field: 150, icon: 180, popup: 220, status: 220 },
+  pulse: { busy: 680, status: 900, skeleton: 1600 },
+  ease: "cubic-bezier(0.22, 1, 0.36, 1)",
+  spring: "spring(380, 32)",
+  springSnappy: "spring(520, 38)",
 } as const;
-
-export function motion(ms = 160, property = "background-color, color, border-color, opacity, transform") {
-  return {
-    transitionProperty: property,
-    transitionDuration: reduceMotion() ? 0 : ms,
-    transitionTimingFunction: ease,
-  };
-}
-
-export function springMotion(property = "all", snappy = false) {
-  return reduceMotion()
-    ? {}
-    : {
-        transitionProperty: property,
-        transitionTimingFunction: snappy ? springSnappy : springEase,
-      };
-}
-
-export const pulse = (duration = 1800) =>
-  reduceMotion()
-    ? {}
-    : {
-        animationName: "pulse" as const,
-        animationDuration: duration,
-        animationIterationCount: "infinite" as const,
-      };
 
 export const row = { flexDirection: "row", alignItems: "center" } as const;
 export const fill = { flex: 1, minWidth: 0, minHeight: 0 } as const;

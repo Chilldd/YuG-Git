@@ -443,6 +443,7 @@ function createScenarioClient(): NativeGitClient {
       return { ok: true, content: { kind: "binary", text, truncated: false }, error: null };
     },
     async fileDiff(_id, path, comparison) {
+      if (path === "two-layer.txt" && comparison === "headToWorktree") await delay(80);
       if (path === "src/new name.ts") {
         return { ok: true, content: { kind: "text", text: "@@ -1 +1 @@\n-old\n+new\n", truncated: true }, error: null };
       }

@@ -1,20 +1,18 @@
+import { Motion, feedback } from "../ui/motion";
 import { computed, signal, Scroll, Text, View, type JSX } from "nsh";
 import { Menu } from "nsh/desktop";
 import { pathOf, splitGitPath, type Change, type FileStatus, type StatusCode } from "../contracts/git";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
-import { palette as c, font, monoFont, row, fill, motion, motionTokens, dim } from "../design/theme";
+import { palette as c, font, monoFont, row, fill, dim } from "../design/theme";
 import {
   ActiveBar,
-  Badge,
   Check,
-  ContentTransition,
   Icon,
   Btn,
-  LabelTransition,
   PanelHeader,
   Search,
-  Reveal,
+  StatusCodeMark,
 } from "../ui/controls";
 
 const statusGlyph: Record<StatusCode, string> = {
@@ -199,6 +197,48 @@ function TreeGuides(p: { depth: number }) {
   );
 }
 
+function fileListMotion(p: { bodyKey?: string; bodyDirection?: number }, tree: () => boolean) {
+  const key = computed(() => (p.bodyKey ?? "") + (tree() ? ":tree" : ":flat"));
+  let previous = p.bodyKey;
+  const direction = computed(() => {
+    void key();
+    const changed = previous !== p.bodyKey;
+    previous = p.bodyKey;
+    return changed ? p.bodyDirection : 0;
+  });
+  return { key, direction };
+}
+
+// 只有在同一份可见列表内切换文件才滚动数字，筛选和折叠仅淡化。
+function fileCounterDirection(files: () => readonly unknown[], index: () => number) {
+  let previous = files();
+  let position = index();
+  return computed(() => {
+    const current = files();
+    const next = index();
+    const direction = current === previous && position >= 0 && next >= 0 ? Math.sign(next - position) : 0;
+    previous = current;
+    position = next;
+    return direction;
+  });
+}
+
+function formatVisibleCounter(activeIndex: number, visibleCount: number, totalCount: number): string {
+  if (totalCount === 0) return "0/0";
+  if (visibleCount === 0) return `0/0 · 共 ${totalCount}`;
+  const base = activeIndex >= 0 ? `${activeIndex + 1}/${visibleCount}` : `–/${visibleCount}`;
+  return visibleCount !== totalCount ? `${base} · 共 ${totalCount}` : base;
+}
+
+function EmptyListHint(p: { label: string }) {
+  return (
+    <View style={{ alignItems: "center", justifyContent: "center", paddingHorizontal: 24, paddingVertical: 32, gap: 10 }}>
+      <View style={{ width: 20, height: 1, backgroundColor: c().lineStrong }} />
+      <Text style={{ ...font(12.5, c().ink3), textAlign: "center" }}>{p.label}</Text>
+    </View>
+  );
+}
+
 function TreeDirRow(p: {
   dirKey: string;
   name: string;
@@ -222,7 +262,7 @@ function TreeDirRow(p: {
         borderCurve: "continuous",
         gap: 6,
         cursor: "pointer",
-        ...motion(120),
+        ...feedback("row"),
       }}
       hoverStyle={{ backgroundColor: c().hover }}
       focusVisibleStyle={{ outlineColor: c().accentBorder, outlineWidth: 1.5, outlineOffset: 1 }}
@@ -230,7 +270,7 @@ function TreeDirRow(p: {
       <TreeGuides depth={p.depth} />
       <Icon name="down" size={11} color={c().ink3} rotate={p.collapsed} />
       <Icon name="folder" size={13} color={c().ink3} />
-      <Text style={{ ...monoFont(13, c().ink3), numberOfLines: 1, flex: 1 }}>{p.name}</Text>
+      <Text style={{ ...monoFont(12, c().ink3), numberOfLines: 1, flex: 1 }}>{p.name}</Text>
     </View>
   );
 }
@@ -252,15 +292,21 @@ export function Files(p: {
   const tree = computed(() => (p.readOnly ? s.pref().historyTree : s.pref().tree));
   const filtered = computed(() => p.items.filter((f) => pathOf(f).toLowerCase().includes(q().toLowerCase())));
   const treeRows = computed(() => flattenFileTree(buildFileTree(filtered(), pathOf), collapsed()));
-  let prevBodyKey = p.bodyKey ?? "";
-  const bodyTransitionKey = computed(() => `${p.bodyKey ?? ""}:${tree() ? "t" : "f"}`);
-  const bodyDirection = computed(() => {
-    void tree();
-    const key = p.bodyKey ?? "";
-    const changed = key !== prevBodyKey;
-    prevBodyKey = key;
-    return changed ? (p.bodyDirection ?? 0) : 0;
-  });
+  const visibleFiles = computed(() =>
+    tree()
+      ? treeRows()
+          .filter((item): item is Extract<TreeRow<Change>, { kind: "file" }> => item.kind === "file")
+          .map((item) => item.item)
+      : filtered(),
+  );
+  const activeVisibleIndex = computed(() =>
+    p.active ? visibleFiles().findIndex((item) => pathOf(item) === pathOf(p.active!)) : -1,
+  );
+  const counterLabel = computed(() =>
+    formatVisibleCounter(activeVisibleIndex(), visibleFiles().length, p.items.length),
+  );
+  const counterDirection = fileCounterDirection(visibleFiles, activeVisibleIndex);
+  const body = fileListMotion(p, tree);
 
   function entry(f: Change, depth = 0) {
     const path = pathOf(f),
@@ -283,7 +329,7 @@ export function Files(p: {
           borderCurve: "continuous",
           gap: 8,
           backgroundColor: active() ? c().selected : "transparent",
-          ...motion(120),
+          ...feedback("row"),
         }}
         hoverStyle={{ backgroundColor: active() ? c().selected : c().hover }}
         onContextMenu={(e) =>
@@ -305,7 +351,10 @@ export function Files(p: {
           testID={"file-" + f.name}
           role="button"
           focusable
-          onPress={() => p.select(f)}
+          onPress={() => {
+            if (p.active === f) return;
+            p.select(f);
+          }}
           tooltip={f.originalPath ? f.originalPath + " → " + path : path}
           style={{ ...row, ...fill, height: "100%", gap: 8, cursor: "pointer" }}
           focusVisibleStyle={{ outlineColor: c().accentBorder, outlineWidth: 1.5, outlineOffset: 1 }}
@@ -313,27 +362,20 @@ export function Files(p: {
           <View style={{ ...fill, gap: 2, justifyContent: "center" }}>
             <Text
               style={{
-                ...monoFont(13, active() ? c().ink : c().ink2),
-                fontWeight: active() ? 500 : 400,
+                ...monoFont(13, c().ink),
+                fontWeight: active() ? 600 : 500,
                 numberOfLines: 1,
               }}
             >
               {f.name}
             </Text>
             {!tree() && (f.originalPath || f.dir) ? (
-              <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 1 }}>
+              <Text style={{ ...monoFont(11, c().ink3), opacity: 0.82, numberOfLines: 1 }}>
                 {f.originalPath ? f.originalPath + " → " + path : f.dir}
               </Text>
             ) : null}
           </View>
-          <Badge
-            label={conflict() ? "!" : f.status}
-            tone={badgeTone()}
-            mono
-            size={10.5}
-            weight={600}
-            style={{ width: 18, height: 18, paddingHorizontal: 0, paddingVertical: 0 }}
-          />
+          <StatusCodeMark label={conflict() ? "!" : f.status} tone={badgeTone()} emphasize={conflict()} />
         </View>
       </View>
     );
@@ -341,7 +383,7 @@ export function Files(p: {
 
   return (
     <View style={fill}>
-      <PanelHeader style={{ paddingHorizontal: 14, gap: 9 }}>
+      <PanelHeader style={{ paddingHorizontal: 14, gap: 8 }}>
         {!p.readOnly ? (
           <Check
             label="全选"
@@ -350,11 +392,24 @@ export function Files(p: {
             toggle={() => s.chosen.set(s.chosen().length === p.items.length ? [] : p.items.map(pathOf))}
           />
         ) : null}
-        <LabelTransition value={String(p.items.length)} direction={p.bodyDirection ?? 1} style={fill}>
-          <Text style={{ ...fill, ...font(13, c().ink2), lineHeight: 16, marginTop: -1, fontWeight: 500 }}>
-            {t("files", { count: String(p.items.length) })}
+        <View style={{ ...row, ...fill, gap: 7 }}>
+          <Text style={{ ...font(12.5, c().ink2), lineHeight: 16, fontWeight: 500, numberOfLines: 1 }}>
+            改动文件
           </Text>
-        </LabelTransition>
+          <Motion
+            scene="label"
+            value={counterLabel()}
+            direction={counterDirection()}
+            style={{ flexShrink: 1, minWidth: 0 }}
+          >
+            <Text
+              testID="fileCounter"
+              style={{ ...monoFont(11.5, c().ink3), lineHeight: 15, fontWeight: 500, numberOfLines: 1 }}
+            >
+              {counterLabel()}
+            </Text>
+          </Motion>
+        </View>
         <View style={{ ...row, gap: 2 }}>
           <Btn
             tip="切换目录树 / 扁平列表"
@@ -376,22 +431,15 @@ export function Files(p: {
         </View>
       </PanelHeader>
       {search() ? (
-        <Reveal style={{ paddingHorizontal: 10, paddingTop: 10, paddingBottom: 4 }}>
+        <Motion scene="reveal" style={{ paddingHorizontal: 10, paddingTop: 10, paddingBottom: 4 }}>
           <Search focus id="filter" value={q} hint={t("fileSearch")} />
-        </Reveal>
+        </Motion>
       ) : null}
-      <ContentTransition
-        value={bodyTransitionKey()}
-        direction={bodyDirection()}
-        duration={bodyDirection() === 0 ? motionTokens.fast : motionTokens.base}
-        style={fill}
-      >
+      <Motion scene="list" value={body.key()} direction={body.direction()} style={fill}>
         <View style={fill}>
           <Scroll style={{ ...fill, paddingTop: 6, paddingBottom: 8 }}>
             {!filtered().length ? (
-              <Text style={{ ...font(12.5, c().ink3), padding: 28, textAlign: "center" }}>
-                {p.items.length ? "未匹配到相关文件" : p.readOnly ? "暂无文件" : "工作区干净"}
-              </Text>
+              <EmptyListHint label={p.items.length ? "未匹配到相关文件" : p.readOnly ? "暂无文件" : "工作区干净"} />
             ) : null}
             {tree()
               ? treeRows().map((item) =>
@@ -415,7 +463,7 @@ export function Files(p: {
           </Scroll>
           {p.footer ?? null}
         </View>
-      </ContentTransition>
+      </Motion>
     </View>
   );
 }
@@ -449,16 +497,22 @@ export function OverviewFiles(p: {
       collapsed(),
     ),
   );
+  const visibleFiles = computed(() =>
+    tree()
+      ? treeRows()
+          .filter((item): item is Extract<TreeRow<FileStatus>, { kind: "file" }> => item.kind === "file")
+          .map((item) => item.item)
+      : filtered(),
+  );
+  const activeVisibleIndex = computed(() =>
+    p.active ? visibleFiles().findIndex((item) => item.path === p.active!.path) : -1,
+  );
+  const counterLabel = computed(() =>
+    formatVisibleCounter(activeVisibleIndex(), visibleFiles().length, p.items.length),
+  );
+  const counterDirection = fileCounterDirection(visibleFiles, activeVisibleIndex);
   const committable = computed(() => p.items.filter((f) => f.eligibility.allowed));
-  let prevBodyKey = p.bodyKey ?? "";
-  const bodyTransitionKey = computed(() => `${p.bodyKey ?? ""}:${tree() ? "t" : "f"}`);
-  const bodyDirection = computed(() => {
-    void tree();
-    const key = p.bodyKey ?? "";
-    const changed = key !== prevBodyKey;
-    prevBodyKey = key;
-    return changed ? (p.bodyDirection ?? 0) : 0;
-  });
+  const body = fileListMotion(p, tree);
 
   function entry(f: FileStatus, depth = 0) {
     const display = splitGitPath(f.path);
@@ -483,7 +537,7 @@ export function OverviewFiles(p: {
           borderCurve: "continuous",
           gap: 8,
           backgroundColor: active() ? c().selected : "transparent",
-          ...motion(120),
+          ...feedback("row"),
         }}
         hoverStyle={{ backgroundColor: active() ? c().selected : c().hover }}
         onContextMenu={(e) =>
@@ -505,7 +559,10 @@ export function OverviewFiles(p: {
           testID={"overviewFile-" + f.path}
           role="button"
           focusable
-          onPress={() => p.select(f)}
+          onPress={() => {
+            if (p.active?.path === f.path) return;
+            p.select(f);
+          }}
           tooltip={tooltip}
           style={{ ...row, ...fill, height: "100%", gap: 8, cursor: "pointer" }}
           focusVisibleStyle={{ outlineColor: c().accentBorder, outlineWidth: 1.5, outlineOffset: 1 }}
@@ -513,28 +570,18 @@ export function OverviewFiles(p: {
           <View style={{ ...fill, gap: 2, justifyContent: "center" }}>
             <Text
               style={{
-                ...monoFont(13, active() ? c().ink : c().ink2),
-                fontWeight: active() ? 500 : 400,
+                ...monoFont(13, c().ink),
+                fontWeight: active() ? 600 : 500,
                 numberOfLines: 1,
               }}
             >
               {display.name}
             </Text>
-            {!tree() && subtitle ? <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 1 }}>{subtitle}</Text> : null}
+            {!tree() && subtitle ? (
+              <Text style={{ ...monoFont(11, c().ink3), opacity: 0.82, numberOfLines: 1 }}>{subtitle}</Text>
+            ) : null}
           </View>
-          <Badge
-            label={status.label}
-            tone={status.tone}
-            mono
-            size={10.5}
-            weight={600}
-            style={{
-              minWidth: 18,
-              height: 18,
-              paddingHorizontal: status.label.length > 1 ? 4 : 0,
-              paddingVertical: 0,
-            }}
-          />
+          <StatusCodeMark label={status.label} tone={status.tone} emphasize={f.state.kind === "unmerged"} />
         </View>
       </View>
     );
@@ -542,7 +589,7 @@ export function OverviewFiles(p: {
 
   return (
     <View style={fill}>
-      <PanelHeader style={{ paddingHorizontal: 14, gap: 9 }}>
+      <PanelHeader style={{ paddingHorizontal: 14, gap: 8 }}>
         <Check
           label="全选"
           disabled={!committable().length || !!s.busy() || !!s.submission.report()?.refresh}
@@ -554,11 +601,24 @@ export function OverviewFiles(p: {
             )
           }
         />
-        <LabelTransition value={String(p.items.length)} direction={p.bodyDirection ?? 1} style={fill}>
-          <Text style={{ ...fill, ...font(13, c().ink2), lineHeight: 16, marginTop: -1, fontWeight: 500 }}>
-            {t("files", { count: String(p.items.length) })}
+        <View style={{ ...row, ...fill, gap: 7 }}>
+          <Text style={{ ...font(12.5, c().ink2), lineHeight: 16, fontWeight: 500, numberOfLines: 1 }}>
+            改动文件
           </Text>
-        </LabelTransition>
+          <Motion
+            scene="label"
+            value={counterLabel()}
+            direction={counterDirection()}
+            style={{ flexShrink: 1, minWidth: 0 }}
+          >
+            <Text
+              testID="fileCounter"
+              style={{ ...monoFont(11.5, c().ink3), lineHeight: 15, fontWeight: 500, numberOfLines: 1 }}
+            >
+              {counterLabel()}
+            </Text>
+          </Motion>
+        </View>
         <View style={{ ...row, gap: 2 }}>
           <Btn
             tip="切换目录树 / 扁平列表"
@@ -580,22 +640,17 @@ export function OverviewFiles(p: {
         </View>
       </PanelHeader>
       {search() ? (
-        <Reveal style={{ paddingHorizontal: 10, paddingTop: 10, paddingBottom: 4 }}>
+        <Motion scene="reveal" style={{ paddingHorizontal: 10, paddingTop: 10, paddingBottom: 4 }}>
           <Search focus id="filter" value={q} hint={t("fileSearch")} />
-        </Reveal>
+        </Motion>
       ) : null}
-      <ContentTransition
-        value={bodyTransitionKey()}
-        direction={bodyDirection()}
-        duration={bodyDirection() === 0 ? motionTokens.fast : motionTokens.base}
-        style={fill}
-      >
+      <Motion scene="list" value={body.key()} direction={body.direction()} style={fill}>
         <View style={fill}>
           <Scroll style={{ ...fill, paddingTop: 6, paddingBottom: 8 }}>
             {!filtered().length ? (
-              <Text style={{ ...font(12.5, c().ink3), padding: 28, textAlign: "center" }}>
-                {p.items.length ? "未匹配到相关文件" : s.overview()?.isClean ? "工作区干净" : "暂无改动数据"}
-              </Text>
+              <EmptyListHint
+                label={p.items.length ? "未匹配到相关文件" : s.overview()?.isClean ? "工作区干净" : "暂无改动数据"}
+              />
             ) : null}
             {tree()
               ? treeRows().map((item) =>
@@ -619,7 +674,7 @@ export function OverviewFiles(p: {
           </Scroll>
           {p.footer ?? null}
         </View>
-      </ContentTransition>
+      </Motion>
     </View>
   );
 }

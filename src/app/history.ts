@@ -156,7 +156,7 @@ export function createHistory(service: GitService, repo: () => string, overview:
   });
   const files = computed(() => demo ? current()?.files ?? [] : info()?.files.map(fileRow) ?? []);
   const file = computed(() => files().find((f) => pathOf(f) === path()) ?? files()[0]);
-  const patch = signal<ServiceResult<DiffContent>>();
+  const patch = signal<{ file: Change; response: ServiceResult<DiffContent> }>();
   let hasPatch = false;
   effect(() => {
     if (demo) return;
@@ -184,7 +184,7 @@ export function createHistory(service: GitService, repo: () => string, overview:
       if (timer !== undefined) clearTimeout(timer);
       if (active) {
         hasPatch = true;
-        patch.set(result);
+        patch.set({ file: entry, response: result });
       }
     });
   });

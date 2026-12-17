@@ -85,3 +85,49 @@ test("快速连续切换仓库、空工作区与改动历史页签无残影并�
     expect(app.shows("id:submit")).toBe(true);
   }
 });
+
+test("上下切文件时表头保持固定，遵循 reduceMotion 且无关操作不影响当前视图", async () => {
+  for (const reducedMotion of [false, true]) {
+    const app = await open("./MockApp.tsx", {
+      clock: {},
+      platform: "windows",
+      width: 1280,
+      height: 800,
+      reducedMotion,
+    });
+    const clock = app.clock!;
+    clock.pause();
+    await clock.runFor(400);
+    expect(app.texts()).toContain("1/6");
+    const wrap = app.layout("换行");
+    const counter = app.layout("id:fileCounter");
+    expect(wrap).not.toBeNull();
+    expect(counter).not.toBeNull();
+
+    await app.press("id:file-BidController.cs");
+    await clock.runFor(60);
+    expect(app.layout("换行")).toEqual(wrap);
+    expect(app.layout("id:fileCounter")!.y).toBe(counter!.y);
+    expect(app.texts()).toContain("2/6");
+
+    await app.press("id:file-BidPdfExporter.cs");
+    await clock.runFor(40);
+    expect(app.texts()).toContain("3/6");
+    expect(app.texts()).toContain("新增文件 · 展示完整内容");
+
+    await app.press("id:file-TenderSubmissionService.cs");
+    await clock.runFor(220);
+    expect(app.texts()).toContain("1/6");
+    expect(app.layout("换行")).toEqual(wrap);
+    expect(app.shows("新增文件 · 展示完整内容")).toBe(false);
+    expect(app.shows("修改前 · HEAD")).toBe(true);
+
+    // 勾选和换行等无关操作不改变当前文件与序号
+    await app.press("id:勾选 BidController.cs");
+    await app.press("换行");
+    await clock.runFor(220);
+    expect(app.texts()).toContain("1/6");
+    expect(app.texts()).toContain("已选 3/6");
+    expect(app.shows("修改前 · HEAD")).toBe(true);
+  }
+});

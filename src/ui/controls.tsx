@@ -1,3 +1,4 @@
+import { Motion, feedback, pulse, springMotion } from "./motion";
 import {
   Canvas,
   Path2D,
@@ -17,12 +18,8 @@ import {
   fill,
   font,
   monoFont,
-  motion,
-  motionTokens,
   palette as c,
-  pulse,
   row,
-  springMotion,
   tabular,
 } from "../design/theme";
 
@@ -82,9 +79,9 @@ export function Icon(p: {
         width: dimSize(),
         height: dimSize(),
         pointerEvents: "none",
-        ...motion(200, "transform, opacity"),
+        ...feedback("icon", "transform, opacity"),
         transform: p.rotate ? "rotate(-90deg)" : "rotate(0deg)",
-        ...(p.busy ? pulse(680) : {}),
+        ...(p.busy ? pulse("busy") : {}),
       }}
       draw={(ctx) => {
         const scale = dimSize() / 24;
@@ -144,10 +141,10 @@ export function Btn(p: {
         borderWidth: p.framed || p.main ? 1 : 0,
         borderColor: p.main ? c().ctaBorder : p.framed ? c().line : "transparent",
         backgroundColor: p.main ? c().ctaBg : p.selected ? c().selected : "transparent",
-        boxShadow: p.main ? c().ctaShadow : p.framed ? c().controlShadow : undefined,
+        boxShadow: p.main ? c().ctaShadow : undefined,
         cursor: p.disabled ? "not-allowed" : "pointer",
         opacity: p.disabled ? 0.52 : 1,
-        ...motion(130, "background-color, color, border-color, opacity, transform"),
+        ...feedback("button"),
         ...p.style,
       }}
       hoverStyle={
@@ -204,20 +201,20 @@ export function Kbd(p: { label: string }) {
   return (
     <View
       style={{
-        paddingHorizontal: 6,
-        paddingVertical: 2,
+        paddingHorizontal: 5,
+        paddingVertical: 1.5,
         borderRadius: dim.radiusSm,
         borderCurve: "continuous",
-        backgroundColor: c().surface,
+        backgroundColor: "transparent",
         borderWidth: 1,
-        borderColor: c().line,
+        borderColor: c().lineSoft,
       }}
     >
       <Text
         style={{
           ...monoFont(10.5, c().ink3),
           lineHeight: 12,
-          fontWeight: 500,
+          fontWeight: 400,
           numberOfLines: 1,
         }}
       >
@@ -244,7 +241,7 @@ export function Search(p: {
         paddingHorizontal: 10,
         gap: 8,
         backgroundColor: c().canvas,
-        ...motion(150, "border-color, background-color"),
+        ...feedback("field", "border-color, background-color"),
       }}
       focusWithinStyle={{
         borderColor: c().accent,
@@ -317,16 +314,13 @@ export function Flyout(p: {
         gap: 8,
         filter: "none",
         clipPath: "inset(0 0 0 0 round 12px)",
-        ...motion(220, "opacity, filter, clip-path"),
+        ...feedback("popup", "opacity, filter, clip-path"),
       }}
     >
       {p.children}
     </Popover>
   );
 }
-
-import { ContentTransition, LabelTransition, Reveal, contentOpacity } from "./motion";
-export { ContentTransition, LabelTransition, Reveal, contentOpacity };
 
 export function Check(p: {
   on: boolean;
@@ -358,7 +352,7 @@ export function Check(p: {
         backgroundColor: checked() ? c().cbBg : "transparent",
         opacity: p.disabled ? 0.42 : 1,
         cursor: p.disabled ? "not-allowed" : "pointer",
-        ...motion(150, "background-color, border-color, transform"),
+        ...feedback("field", "background-color, border-color, transform"),
       }}
       hoverStyle={p.disabled ? undefined : { borderColor: checked() ? c().cbBg : c().ink3 }}
       activeStyle={p.disabled || reduceMotion() ? undefined : { transform: "translateY(0.5px)" }}
@@ -370,7 +364,7 @@ export function Check(p: {
             pointerEvents: "none",
             opacity: checked() ? 1 : 0,
             transform: checked() ? "scale(1)" : "scale(0.5)",
-            ...springMotion("opacity, transform", true),
+            ...springMotion("check"),
           }}
         >
           {p.partial ? (
@@ -425,7 +419,7 @@ export function Badge(p: {
         alignItems: "center",
         justifyContent: "center",
         backgroundColor: bg(),
-        ...motion(motionTokens.fast, "background-color, border-color"),
+        ...feedback("field", "background-color, border-color"),
         ...(p.bordered ? { borderWidth: 1, borderColor: bc() } : {}),
         ...p.style,
       }}
@@ -444,6 +438,57 @@ export function Badge(p: {
   );
 }
 
+export function DiffStat(p: { added: number; deleted: number; size?: number }) {
+  const size = () => p.size ?? 11.5;
+  return (
+    <View style={{ ...row, gap: 6, flexShrink: 0 }}>
+      <Text style={{ ...monoFont(size(), c().addInk), fontWeight: 500, numberOfLines: 1 }}>
+        {"+" + p.added}
+      </Text>
+      <Text style={{ ...monoFont(size(), c().delInk), fontWeight: 500, numberOfLines: 1 }}>
+        {"−" + p.deleted}
+      </Text>
+    </View>
+  );
+}
+
+export function StatusCodeMark(p: { label: string; tone?: Tone; emphasize?: boolean }) {
+  const tone = () => p.tone ?? "neutral";
+  const fg = () =>
+    ({
+      neutral: c().ink3,
+      accent: c().accent,
+      add: c().addInk,
+      del: c().delInk,
+    })[tone()];
+  return (
+    <View
+      style={{
+        width: 22,
+        height: 18,
+        borderRadius: dim.radiusSm,
+        borderCurve: "continuous",
+        alignItems: "center",
+        justifyContent: "center",
+        flexShrink: 0,
+        backgroundColor: p.emphasize ? c().delBadgeBg : "transparent",
+      }}
+    >
+      <Text
+        style={{
+          ...monoFont(11, fg()),
+          lineHeight: 13,
+          fontWeight: 600,
+          textAlign: "center",
+          numberOfLines: 1,
+        }}
+      >
+        {p.label}
+      </Text>
+    </View>
+  );
+}
+
 export function Segmented(p: { options: readonly string[]; active: number; onSelect: (index: number) => void }) {
   const rects = signal<Record<number, { x: number; width: number }>>({});
   const activeRect = computed(() => rects()[p.active]);
@@ -451,11 +496,11 @@ export function Segmented(p: { options: readonly string[]; active: number; onSel
     <View
       style={{
         ...row,
-        backgroundColor: c().surface,
+        backgroundColor: c().hover,
         borderRadius: dim.radius,
         borderCurve: "continuous",
         borderWidth: 1,
-        borderColor: c().line,
+        borderColor: c().lineSoft,
         padding: 2,
       }}
     >
@@ -474,7 +519,7 @@ export function Segmented(p: { options: readonly string[]; active: number; onSel
             transform: `translateX(${activeRect()?.x ?? 0}px)`,
             opacity: activeRect() ? 1 : 0,
             pointerEvents: "none",
-            ...springMotion("all"),
+            ...springMotion("indicator"),
           }}
         />
         {p.options.map((label, i) => (
@@ -526,7 +571,7 @@ export function Banner(p: {
     ...p.style,
   });
   return p.reveal ? (
-    <Reveal style={boxStyle()}>{p.children as JSX.Element}</Reveal>
+    <Motion scene="reveal" style={boxStyle()}>{p.children as JSX.Element}</Motion>
   ) : (
     <View style={boxStyle()}>{p.children}</View>
   );
@@ -569,7 +614,7 @@ export function PanelHeader(p: { style?: ViewStyle; children: JSX.Element | (JSX
 
 export function Skeleton(p: { code?: boolean; log?: boolean }) {
   return (
-    <View style={{ ...fill, padding: 16, overflow: "hidden", gap: p.code ? 11 : 18, ...pulse(1600) }}>
+    <View style={{ ...fill, padding: 16, overflow: "hidden", gap: p.code ? 11 : 18, ...pulse("skeleton") }}>
       {Array.from({ length: p.code ? 22 : 6 }, (_, i) => (
         <View style={{ ...row, gap: 12 }}>
           <View

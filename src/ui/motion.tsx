@@ -24,19 +24,10 @@ fn ease_out_cubic(x: f32) -> f32 {
   return 1.0 - inv * inv * inv;
 }
 
-fn ease_out_quad(x: f32) -> f32 {
-  let inv = 1.0 - clamp(x, 0.0, 1.0);
-  return 1.0 - inv * inv;
-}
-
-fn in_bounds(uv: vec2f) -> f32 {
-  return step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
-}
-
 fn shade(uv: vec2f) -> vec4f {
   let p = clamp(nsh.progress, 0.0, 1.0);
   let move_t = ease_out_cubic(p);
-  let fade_t = ease_out_quad(p);
+  let fade_t = smoothstep(0.0, 1.0, p);
 
   let delta_px = uniforms.dir * uniforms.shift;
   let is_y = step(0.5, uniforms.axis);
@@ -45,11 +36,9 @@ fn shade(uv: vec2f) -> vec4f {
     is_y * delta_px / max(nsh.size.y, 1.0),
   );
 
-  let raw_from = uv + step_uv * (0.35 * move_t);
   let raw_to = uv - step_uv * (1.0 - move_t);
-
-  let from_col = sample_from(clamp(raw_from, vec2f(0.0), vec2f(1.0))) * in_bounds(raw_from);
-  let to_col = sample_to(clamp(raw_to, vec2f(0.0), vec2f(1.0))) * in_bounds(raw_to);
+  let from_col = sample_from(uv);
+  let to_col = sample_to(clamp(raw_to, vec2f(0.0), vec2f(1.0)));
 
   let fa = from_col.a * (1.0 - fade_t);
   let ta = to_col.a * fade_t;
@@ -63,31 +52,45 @@ fn shade(uv: vec2f) -> vec4f {
 }
 `;
 
-export function ContentTransition(p: {
-  value: string;
-  direction?: number;
-  axis?: "x" | "y";
-  distance?: number;
-  duration?: number;
+type MotionProps = {
   style?: ViewStyle;
-  children: JSX.Element | (JSX.Element | null)[];
-}) {
-  const enabled = () => !reduceMotion() && shadersAvailable();
+  children: JSX.Element;
+} & (
+  | { scene: "reveal" }
+  | { scene: "pane" | "label" | "list"; value: string; direction?: number }
+  | { scene: "diff"; value: string; direction?: never }
+);
+
+// 场景固定，value 只标识正在查看的内容。刷新同一内容时不重播。
+export function Motion(p: MotionProps) {
+  if (p.scene === "reveal") return <Reveal style={p.style}>{p.children}</Reveal>;
+  return p.scene === "label" ? LabelTransition(p) : ContentTransition(p);
+}
+
+type TransitionProps = Exclude<MotionProps, { scene: "reveal" }>;
+
+function LabelTransition(p: TransitionProps) {
+  return ContentTransition(p, "y");
+}
+
+function ContentTransition(p: TransitionProps, axis: "x" | "y" = "x") {
+  const useShader = () => !reduceMotion() && shadersAvailable();
+  const preset = () => motionTokens[p.scene === "list" && p.direction ? "pane" : p.scene];
   return (
     <ShaderTransition
       value={p.value}
-      source={enabled() ? crossSlideShader : undefined}
+      source={useShader() ? crossSlideShader : undefined}
       uniforms={
-        enabled()
+        useShader()
           ? {
               dir: p.direction ?? 0,
-              shift: p.distance ?? motionTokens.shiftPane,
-              axis: p.axis === "y" ? 1 : 0,
+              shift: preset().shift,
+              axis: axis === "y" ? 1 : 0,
             }
           : undefined
       }
-      duration={enabled() ? (p.duration ?? motionTokens.base) : 0}
-      fallback="none"
+      duration={reduceMotion() ? 0 : preset().duration}
+      fallback={reduceMotion() ? "none" : "fade"}
       style={p.style}
     >
       {p.children}
@@ -95,38 +98,44 @@ export function ContentTransition(p: {
   );
 }
 
-export function LabelTransition(p: {
-  value: string;
-  direction?: number;
-  style?: ViewStyle;
-  children: JSX.Element;
-}) {
-  return (
-    <ContentTransition
-      value={p.value}
-      direction={p.direction ?? 1}
-      axis="y"
-      distance={motionTokens.shiftLabel}
-      duration={motionTokens.fast}
-      style={p.style}
-    >
-      {p.children}
-    </ContentTransition>
-  );
-}
-
-export function contentOpacity(...sources: (() => unknown)[]) {
+function Reveal(p: { style?: ViewStyle; children: JSX.Element }) {
   const fade = createMotion();
+  const { duration, shift } = motionTokens.reveal;
   effect(() => {
-    for (const read of sources) read();
     if (reduceMotion()) return;
-    void fade.play({ keyframes: { opacity: [0.35, 1], translateY: [4, 0] }, duration: motionTokens.fast, easing: "easeOut" });
+    void fade.play({ keyframes: { opacity: [0.5, 1], translateY: [shift, 0] }, duration, easing: "easeOut" });
+    cleanup(() => fade.stop());
   });
-  cleanup(() => fade.stop());
-  return fade.style;
+  return <View style={{ ...p.style, ...fade.style }}>{p.children}</View>;
 }
 
-export function Reveal(p: { style?: ViewStyle; children: JSX.Element }) {
-  const motionStyle = contentOpacity();
-  return <View style={{ ...p.style, ...motionStyle }}>{p.children}</View>;
+// 原生控件直接使用样式，避免额外容器改变布局、焦点和点击范围。
+export function feedback(
+  kind: keyof typeof motionTokens.feedback,
+  property = "background-color, color, border-color, opacity, transform",
+) {
+  return {
+    transitionProperty: property,
+    transitionDuration: reduceMotion() ? 0 : motionTokens.feedback[kind],
+    transitionTimingFunction: motionTokens.ease,
+  };
 }
+
+export function springMotion(kind: "indicator" | "check") {
+  if (reduceMotion()) return {};
+  return {
+    transitionProperty: kind === "check" ? "opacity, transform" : "all",
+    transitionTimingFunction: kind === "check" ? motionTokens.springSnappy : motionTokens.spring,
+  };
+}
+
+export const pulse = (kind: keyof typeof motionTokens.pulse) =>
+  reduceMotion()
+    ? {}
+    : {
+        animationName: "pulse" as const,
+        animationDuration: motionTokens.pulse[kind],
+        animationIterationCount: "infinite" as const,
+      };
+
+export const dialogAnimation = () => (reduceMotion() ? "none" : "fade");

@@ -33,10 +33,18 @@ test("首次启动空列表、打开子目录去重、尚无提交、主动刷�
   await app.waitFor("id:overviewFile-src/new name.ts");
   await app.waitFor("差异过长，仅显示前 128 KiB，统计仅包含预览部分");
   await app.waitFor("修改前 · HEAD");
+  expect(app.texts()).toContain("1/2");
+  expect(app.texts()).toContain("已选 0/1 · 共 2");
   expect(app.texts()).toContain("R");
   expect(app.texts()).toContain("MM");
+  // 新差异尚未返回时，表头和正文仍应属于同一个文件。
   await app.press("id:overviewFile-two-layer.txt");
+  await app.wait(32);
+  expect(app.texts()).toContain("src/new name.ts");
+  expect(app.texts()).toContain("old");
   await app.waitFor("暂存区和工作区都有变化，请先在外部整理暂存内容");
+  expect(app.texts()).not.toContain("src/new name.ts");
+  expect(app.texts()).toContain("2/2");
   expect(app.texts()).toContain("暂不可按文件提交");
 
   await app.press("已暂存");
@@ -46,6 +54,7 @@ test("首次启动空列表、打开子目录去重、尚无提交、主动刷�
   expect(app.texts()).not.toContain("暂存版本");
   await app.press("全选");
   await app.waitFor("预览提交 (1)");
+  expect(app.texts()).toContain("已选 1/1 · 共 2");
   await app.press("全选");
   await app.press("id:refresh");
   await app.waitFor("预览提交 (0)");
