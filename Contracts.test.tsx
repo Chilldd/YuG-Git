@@ -88,6 +88,93 @@ function fakeClient(samples: ContractSamples): NativeGitClient {
         error: null,
       };
     },
+    async pull() {
+      return {
+        ok: true,
+        branch: "main",
+        upstream: "origin/main",
+        beforeHead: "1".repeat(40),
+        afterHead: "2".repeat(40),
+        updated: true,
+        overview: {
+          head: {
+            kind: "branch",
+            branch: "main",
+            commit: "2".repeat(40),
+            upstream: { name: "origin/main", aheadBehind: { ahead: 0, behind: 0 } },
+          },
+          branches: [
+            {
+              name: "main",
+              commit: "2".repeat(40),
+              isCurrent: true,
+              upstream: { name: "origin/main", aheadBehind: { ahead: 0, behind: 0 } },
+            },
+          ],
+          operation: null,
+          files: [],
+          isClean: true,
+        },
+        refreshError: null,
+        error: null,
+      };
+    },
+    async push() {
+      return {
+        ok: true,
+        branch: "main",
+        remote: "origin",
+        remoteBranch: "origin/main",
+        published: true,
+        overview: {
+          head: {
+            kind: "branch",
+            branch: "main",
+            commit: "2".repeat(40),
+            upstream: { name: "origin/main", aheadBehind: { ahead: 0, behind: 0 } },
+          },
+          branches: [
+            {
+              name: "main",
+              commit: "2".repeat(40),
+              isCurrent: true,
+              upstream: { name: "origin/main", aheadBehind: { ahead: 0, behind: 0 } },
+            },
+          ],
+          operation: null,
+          files: [],
+          isClean: true,
+        },
+        refreshError: null,
+        error: null,
+      };
+    },
+    async fetch() {
+      return {
+        ok: true,
+        overview: {
+          head: {
+            kind: "branch",
+            branch: "main",
+            commit: "2".repeat(40),
+            upstream: { name: "origin/main", aheadBehind: { ahead: 0, behind: 1 } },
+          },
+          branches: [
+            {
+              name: "main",
+              commit: "2".repeat(40),
+              isCurrent: true,
+              upstream: { name: "origin/main", aheadBehind: { ahead: 0, behind: 1 } },
+            },
+          ],
+          operation: null,
+          files: [],
+          isClean: true,
+        },
+        refreshError: null,
+        error: null,
+      };
+    },
     fileDiff: unexpected,
     async overview() {
       return {
@@ -151,6 +238,7 @@ test("真实服务适配器与 Mock 共用仓库列表、概览和结构化错�
   expect(native.capabilities.demoControls).toBe(false);
   expect(native.capabilities.commit).toBe(true);
   expect(native.capabilities.discard).toBe(true);
+  expect(native.capabilities.remoteSync).toBe(true);
   expect(await native.repositories()).toEqual(samples.repositoriesBeforeInitialize);
   expect((await native.initialize()).ok).toBe(true);
   expect(await native.repositories()).toEqual({ ok: true, value: samples.repositories });
@@ -171,6 +259,23 @@ test("真实服务适配器与 Mock 共用仓库列表、概览和结构化错�
     expect(discarded.value.overview?.isClean).toBe(true);
     expect(discarded.value.refreshError).toBeNull();
   }
+  const pulled = await native.pull("yug-git");
+  expect(pulled.ok).toBe(true);
+  if (pulled.ok) {
+    expect(pulled.value.updated).toBe(true);
+    expect(pulled.value.upstream).toBe("origin/main");
+  }
+  const pushed = await native.push("yug-git");
+  expect(pushed.ok).toBe(true);
+  if (pushed.ok) {
+    expect(pushed.value.published).toBe(true);
+    expect(pushed.value.remoteBranch).toBe("origin/main");
+  }
+  const fetched = await native.fetch("yug-git");
+  expect(fetched.ok).toBe(true);
+  if (fetched.ok) {
+    expect(fetched.value.overview?.head.upstream?.aheadBehind?.behind).toBe(1);
+  }
 });
 
 test("桥接调用异常转换为通信错误", async () => {
@@ -190,6 +295,9 @@ test("桥接调用异常转换为通信错误", async () => {
     loadDraft: unexpected, saveDraft: unexpected, clearDraft: unexpected,
     commit: unexpected, previewCommit: unexpected, cancelPreview() {},
     discardFile: () => Promise.reject(new Error("桥接断开")),
+    pull: () => Promise.reject(new Error("桥接断开")),
+    push: () => Promise.reject(new Error("桥接断开")),
+    fetch: () => Promise.reject(new Error("桥接断开")),
     fileDiff: unexpected,
     overview: () => Promise.reject(new Error("桥接断开")),
   } as NativeGitClient;

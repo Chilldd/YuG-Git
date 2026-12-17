@@ -51,7 +51,7 @@ fn verify_details(
     actual_branch: Option<&str>,
     operation: &'static str,
 ) -> Result<CommitVerification, crate::error::CoreError> {
-    let expected_parents: Vec<String> = preview.head.iter().cloned().collect();
+    let expected_parents = preview.expected_parents.clone();
     let base_entries = match &preview.head {
         Some(base) => entries::read_full_tree(git, root, base, operation)?,
         None => BTreeMap::new(),

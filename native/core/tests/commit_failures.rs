@@ -29,6 +29,7 @@ fn make_preview(
             CommitSelection {
                 message: message.to_owned(),
                 paths: paths.iter().map(|path| (*path).to_owned()).collect(),
+                amend: false,
             },
         )
         .expect("preview commit")

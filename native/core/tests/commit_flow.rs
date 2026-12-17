@@ -27,6 +27,7 @@ fn preview(
             CommitSelection {
                 message: message.to_owned(),
                 paths: paths.iter().map(|path| (*path).to_owned()).collect(),
+                amend: false,
             },
         )
         .expect("preview commit")
@@ -253,6 +254,7 @@ fn two_layer_file_is_rejected_while_other_file_can_be_committed() {
             CommitSelection {
                 message: "只提交 A".to_owned(),
                 paths: vec!["a.txt".to_owned()],
+                amend: false,
             },
         )
         .expect_err("two-layer file must be rejected");

@@ -487,6 +487,7 @@ fn drafts_survive_restart_and_preview_is_read_only() {
                 yug_git_core::CommitSelection {
                     message: draft.message,
                     paths: draft.selected_paths,
+                    amend: false,
                 },
             )
         })
@@ -547,6 +548,7 @@ fn confirmation_consumes_only_the_bound_preview_and_preserves_other_staged_bytes
                 yug_git_core::CommitSelection {
                     message: "只提交 B 和 C".into(),
                     paths: vec!["B".into(), "C".into()],
+                    amend: false,
                 },
             )
         });
@@ -592,6 +594,7 @@ fn confirmation_consumes_only_the_bound_preview_and_preserves_other_staged_bytes
                 yug_git_core::CommitSelection {
                     message: "只提交 B".into(),
                     paths: vec!["B".into()],
+                    amend: false,
                 },
             )
         })
@@ -633,6 +636,7 @@ fn history_matches_selected_rename_deletion_and_binary_without_matching_globs() 
             "remove.txt".into(),
             "binary.bin".into(),
         ],
+        amend: false,
     };
     let preview = state
         .with_tree(&id, "预览", |s, t| s.preview_commit(t, selection))
@@ -721,5 +725,101 @@ fn discard_file_bridge_restores_changes_and_maps_outcome() {
     assert_eq!(
         out_unknown_repo.error.expect("应返回未登记仓库错误").kind,
         GitErrorKind::RepositoryNotRegistered
+    );
+}
+
+#[test]
+fn bridge_remote_sync_and_amend_roundtrip() {
+    use crate::model::commit::PreviewSlot;
+    use crate::model::receipt::CommitOutcome;
+    use crate::model::remote::{FetchOutcome, PullOutcome, PushOutcome};
+    use yug_git_core::CommitSelection;
+
+    let sandbox = TempSandbox::new();
+    let bare = sandbox.path("remote.git");
+    fs::create_dir_all(&bare).unwrap();
+    sandbox.git_ok(&bare, &["init", "--bare", "-b", "main"]);
+
+    let repo = sandbox.init_repo("local-repo");
+    configure_repo(&sandbox, &repo);
+    commit_file(&sandbox, &repo, "a.txt", "v1\n", "初始提交");
+    let bare_url = bare.to_string_lossy().replace('\\', "/");
+    sandbox.git_ok(&repo, &["remote", "add", "origin", &bare_url]);
+
+    let state = BridgeState::new(sandbox.git_cli());
+    state
+        .initialize(Some(sandbox.path("settings")), sandbox.git_cli())
+        .unwrap();
+    let opened = state.open_folder(repo.to_str().unwrap()).unwrap();
+
+    // 首次推送无上游自动发布
+    let pushed: PushOutcome = state.push(&opened.id).into();
+    assert!(pushed.ok);
+    assert!(pushed.published);
+    assert_eq!(pushed.remote_branch.as_deref(), Some("origin/main"));
+    assert!(pushed.overview.is_some());
+
+    // 另一克隆推送更新，本地 fetch + pull
+    let peer = sandbox.path("peer-repo");
+    sandbox.git_ok(
+        &sandbox.path("."),
+        &["clone", "-b", "main", &bare_url, peer.to_str().unwrap()],
+    );
+    configure_repo(&sandbox, &peer);
+    commit_file(&sandbox, &peer, "b.txt", "peer\n", "远端更新");
+    sandbox.git_ok(&peer, &["push"]);
+
+    let fetched: FetchOutcome = state.fetch(&opened.id).into();
+    assert!(fetched.ok);
+    let behind = fetched
+        .overview
+        .as_ref()
+        .and_then(|o| o.head.upstream.as_ref())
+        .and_then(|u| u.ahead_behind.as_ref())
+        .map(|ab| ab.behind);
+    assert_eq!(behind, Some(1));
+
+    let pulled: PullOutcome = state.pull(&opened.id).into();
+    assert!(pulled.ok);
+    assert!(pulled.updated);
+    assert_eq!(pulled.upstream.as_deref(), Some("origin/main"));
+    assert!(pulled.overview.is_some());
+
+    // Amend 预览（ahead == 0 触发已推送警示）+ 0 文件改说明提交
+    let mut slot = PreviewSlot::default();
+    let generation = slot.invalidate();
+    let preview_res = state.with_tree(&opened.id, "预览提交", |s, t| {
+        s.preview_commit(
+            t,
+            CommitSelection {
+                message: "桥接层仅改说明".into(),
+                paths: vec![],
+                amend: true,
+            },
+        )
+    });
+    let preview_out = slot.finish(generation, preview_res);
+    assert!(preview_out.ok);
+    let dto = preview_out.preview.expect("preview dto");
+    assert!(dto.amend);
+    assert!(dto.rewrite_published_warning);
+    assert!(dto.files.is_empty());
+
+    let req = slot.take(&opened.id, &dto.token).unwrap();
+    let commit_out: CommitOutcome = state
+        .with_tree(&opened.id, "提交", |s, t| s.commit(t, req))
+        .into();
+    assert!(commit_out.ok);
+    let receipt = commit_out.committed.expect("receipt");
+    assert_eq!(receipt.verification, crate::model::receipt::Verification::Matched);
+    let log_out = sandbox
+        .git_command()
+        .current_dir(&repo)
+        .args(["log", "-1", "--format=%s"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&log_out.stdout).trim(),
+        "桥接层仅改说明"
     );
 }

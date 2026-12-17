@@ -7,6 +7,7 @@ mod executor;
 pub(crate) mod history;
 mod history_parse;
 pub(crate) mod operations;
+pub(crate) mod remote;
 pub(crate) mod status;
 mod status_parse;
 pub(crate) mod worktree;
@@ -28,6 +29,18 @@ pub(crate) fn execute(
     target: &str,
 ) -> Result<CommandOutput, CoreError> {
     git.run(cwd, args, None)
+        .map_err(|error| executor_error(error, operation, target))
+}
+
+pub(crate) fn execute_with_env(
+    git: &GitCli,
+    cwd: &Path,
+    args: &[&str],
+    extra_env: &[(&str, &str)],
+    operation: &'static str,
+    target: &str,
+) -> Result<CommandOutput, CoreError> {
+    git.run_with_env(cwd, args, None, extra_env)
         .map_err(|error| executor_error(error, operation, target))
 }
 

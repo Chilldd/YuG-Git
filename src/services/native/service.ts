@@ -18,7 +18,7 @@ import type { Action, Workspace } from "../../contracts/workspace";
 export type NativeGitClient = Pick<
   GitClient,
   | "commit" | "loadDraft" | "saveDraft" | "clearDraft" | "previewCommit" | "cancelPreview"
-  | "discardFile"
+  | "discardFile" | "pull" | "push" | "fetch"
   | "initialize"
   | "gitVersion"
   | "repositories"
@@ -38,7 +38,7 @@ export type NativeGitClient = Pick<
 const nativeCapabilities: GitCapabilities = {
   demoControls: false,
   branchWrite: false,
-  remoteSync: false,
+  remoteSync: true,
   discard: true,
   commit: true,
   history: true,
@@ -252,8 +252,8 @@ export function createNativeService(client: NativeGitClient): GitService {
         verificationError: c.verificationError ? mapError(c.verificationError, "核对提交", id) : null,
       } : undefined);
     },
-    previewCommit(id, draft) {
-      return call("预览提交", id, () => client.previewCommit(id, draft.message, draft.selectedPaths),
+    previewCommit(id, draft, amend = false) {
+      return call("预览提交", id, () => client.previewCommit(id, draft.message, draft.selectedPaths, amend),
         (r) => r.preview ?? undefined);
     },
     cancelPreview: () => client.cancelPreview(),
@@ -272,6 +272,60 @@ export function createNativeService(client: NativeGitClient): GitService {
                   : null,
               }
             : undefined,
+      );
+    },
+    pull(id) {
+      return call(
+        "拉取更新",
+        id,
+        () => client.pull(id),
+        (result) =>
+          result.branch && result.upstream && result.beforeHead && result.afterHead
+            ? {
+                branch: result.branch,
+                upstream: result.upstream,
+                beforeHead: result.beforeHead,
+                afterHead: result.afterHead,
+                updated: result.updated,
+                overview: result.overview ? mapOverview(result.overview) : null,
+                refreshError: result.refreshError
+                  ? mapError(result.refreshError, "刷新工作树概览", id)
+                  : null,
+              }
+            : undefined,
+      );
+    },
+    push(id) {
+      return call(
+        "推送提交",
+        id,
+        () => client.push(id),
+        (result) =>
+          result.branch && result.remoteBranch
+            ? {
+                branch: result.branch,
+                remote: result.remote ?? "",
+                remoteBranch: result.remoteBranch,
+                published: result.published,
+                overview: result.overview ? mapOverview(result.overview) : null,
+                refreshError: result.refreshError
+                  ? mapError(result.refreshError, "刷新工作树概览", id)
+                  : null,
+              }
+            : undefined,
+      );
+    },
+    fetch(id) {
+      return call(
+        "获取远端状态",
+        id,
+        () => client.fetch(id),
+        (result) => ({
+          overview: result.overview ? mapOverview(result.overview) : null,
+          refreshError: result.refreshError
+            ? mapError(result.refreshError, "刷新工作树概览", id)
+            : null,
+        }),
       );
     },
     async read(id) {

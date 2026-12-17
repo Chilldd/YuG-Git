@@ -305,6 +305,7 @@ fn concurrent_discard_is_rejected_while_commit_holds_write_lock() {
             CommitSelection {
                 message: "hold lock".to_owned(),
                 paths: vec!["a.txt".to_owned()],
+                amend: false,
             },
         )
         .expect("preview commit");

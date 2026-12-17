@@ -9,7 +9,10 @@ pub struct CommitSelection {
     /// 完整提交说明，不能为空或仅包含空白。
     pub message: String,
     /// 选中的 `FileStatus.path` 列表；重命名状态项会自动展开为旧、新两个路径。
+    /// 追加到上次提交（Amend）时允许为空，表示仅修改提交说明。
     pub paths: Vec<String>,
+    /// 是否追加到上次提交（Amend）。
+    pub amend: bool,
 }
 
 /// Git 索引、大小写无关的工作区内容或提交树中的单个文件条目。
@@ -71,6 +74,12 @@ pub struct CommitPreview {
     pub branch: String,
     /// 生成预览时的 HEAD 提交 ID；尚无提交的分支为 `None`。
     pub head: Option<String>,
+    /// 是否为追加到上次提交（Amend）。
+    pub amend: bool,
+    /// 预期新提交的父提交 ID 列表；普通提交为 `[head]`（或首次提交为空），Amend 为原 `HEAD` 的父提交。
+    pub expected_parents: Vec<String>,
+    /// Amend 时上游已存在且本地领先数为 0，提示上次提交可能已推送至远端。
+    pub rewrite_published_warning: bool,
     pub message: String,
     /// 按选择顺序排列的文件预览。
     pub files: Vec<CommitFilePreview>,

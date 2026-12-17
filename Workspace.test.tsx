@@ -59,12 +59,11 @@ test("首次启动空列表、打开子目录去重、尚无提交、主动刷�
   await app.press("id:refresh");
   await app.waitFor("预览提交 (0)");
 
-  // 未支持操作与快捷键均禁用
-  await expect(app.press("id:pull")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
-  await expect(app.press("id:push")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+  // 未选文件时提交按钮与快捷键均不触发预览
   await expect(app.press("id:submit")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
   await app.keyboard.press("Control+Enter");
   await app.keyboard.press("Control+Shift+Enter");
+  expect(app.shows("id:confirmCommit")).toBe(false);
   expect(app.texts()).toContain("two-layer.txt");
 });
 
@@ -440,4 +439,63 @@ test("单文件撤销支持文本差异、空新文件及冲突文件禁用，�
   // 冲突文件禁用单文件撤销按钮
   await app.waitFor("id:overviewFile-conflict.txt");
   await expect(app.press("id:discardFile")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+});
+
+test("拉取与推送同步领先落后计数，分叉失败展示原因与可折叠原始输出", async () => {
+  const app = await openScenario("remoteAndModes");
+  await app.waitFor("id:overviewFile-src/sync.ts");
+  expect(app.texts().join(" ")).toContain("拉取 2");
+  expect(app.texts().join(" ")).toContain("推送 1");
+
+  await app.press("id:pull");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("拉取成功")));
+  expect(app.texts().join(" ")).not.toContain("拉取 2");
+
+  await app.press("id:push");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("推送成功")));
+  expect(app.texts().join(" ")).not.toContain("推送 1");
+
+  const diverged = await openScenario("remoteDiverged");
+  await diverged.waitFor("id:overviewFile-src/feature.ts");
+  await diverged.press("id:pull");
+  await diverged.waitUntil(() =>
+    diverged.texts().some((t) => t.includes("本地分支与远端已分叉，无法仅快进拉取")),
+  );
+  await diverged.press("id:toggleNoticeDiagnostics");
+  await diverged.waitFor("text:fatal: Not possible to fast-forward, aborting.");
+  await diverged.press("id:dismissNotice");
+  await diverged.waitUntil(() => !diverged.shows("id:dismissNotice"));
+});
+
+test("提交并推送部分失败时保留已创建提交报告与重试推送入口且不重复提交", async () => {
+  const app = await openScenario("remoteDiverged");
+  await app.waitFor("id:overviewFile-src/feature.ts");
+  await app.press("全选");
+  await app.type("id:message", "提交并推送测试");
+  await app.keyboard.press("Control+Shift+Enter");
+  await app.waitFor("提交并推送到 main");
+  await app.waitFor("确认提交并推送");
+  await app.press("id:confirmCommit");
+  await app.waitFor("本地提交已创建 (abcdef0)，但推送失败");
+  await app.waitFor("id:retryPush");
+  expect(app.texts().join(" ")).toContain("远端已有新提交，请先拉取更新后再推送");
+  await app.waitFor("工作区干净，暂无未提交改动");
+});
+
+test("追加提交自动预填上次提交说明，支持无文件仅改说明并提示已推送历史改写", async () => {
+  const app = await openScenario("amendClean");
+  await app.waitFor("工作区干净，暂无未提交改动");
+  await app.press("id:更多提交方式");
+  await app.waitFor("追加到上次提交 (Amend)");
+  await app.press("追加到上次提交 (Amend)");
+  await app.waitFor("预览追加提交 (0)");
+  // 自动预填最近一次提交说明（commitDetail 200ms 延迟后回填）
+  await app.wait(260);
+  await app.press("id:submit");
+  await app.waitFor("追加到上次提交 (Amend) · main");
+  await app.waitFor("上次提交可能已推送至远端，追加将改写提交历史");
+  await app.waitFor("仅修改提交说明（不改动文件）");
+  expect(app.texts()).toContain("修改说明");
+  await app.press("id:confirmCommit");
+  await app.waitFor("已追加提交 abcdef0 · 内容一致");
 });

@@ -133,6 +133,7 @@ fn run(workspace: &TempWorkspace) -> Result<(), ExampleError> {
                 "A.txt".to_owned(),
                 "B.txt".to_owned(),
             ],
+            amend: false,
         },
     )?;
     println!(
@@ -182,6 +183,7 @@ fn run(workspace: &TempWorkspace) -> Result<(), ExampleError> {
         CommitSelection {
             message: "只提交选中的 B 和 C\n\n保留 A 的暂存内容".to_owned(),
             paths: vec!["B.txt".to_owned(), "C 新文件.txt".to_owned()],
+            amend: false,
         },
     )?;
     workspace.assert_git_root(&repo, &repo)?;
@@ -246,6 +248,7 @@ fn run(workspace: &TempWorkspace) -> Result<(), ExampleError> {
         CommitSelection {
             message: "演示过期预览".to_owned(),
             paths: vec!["B.txt".to_owned()],
+            amend: false,
         },
     )?;
     fs::write(repo.join("B.txt"), "B4 external edit\n")
@@ -267,6 +270,7 @@ fn run(workspace: &TempWorkspace) -> Result<(), ExampleError> {
         CommitSelection {
             message: "重新确认后提交 B".to_owned(),
             paths: vec!["B.txt".to_owned()],
+            amend: false,
         },
     )?;
     workspace.assert_git_root(&repo, &repo)?;

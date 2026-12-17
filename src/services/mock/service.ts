@@ -341,6 +341,15 @@ export function mockService(): GitService {
       workspaces.set(id, next);
       return succeeded({ path, overview: toOverview(next), refreshError: null });
     },
+    async pull(id) {
+      return mockError("unsupported", "拉取更新", id, "演示仓库请使用工作区演示操作", "使用本地仓库");
+    },
+    async push(id) {
+      return mockError("unsupported", "推送提交", id, "演示仓库请使用工作区演示操作", "使用本地仓库");
+    },
+    async fetch(id) {
+      return mockError("unsupported", "获取远端状态", id, "演示仓库请使用工作区演示操作", "使用本地仓库");
+    },
     async read(id) {
       if (!ready) return notInitialized("读取工作区", id);
       return succeeded(workspace(id));

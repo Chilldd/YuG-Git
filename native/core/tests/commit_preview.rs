@@ -18,6 +18,7 @@ fn selection(message: &str, paths: &[&str]) -> CommitSelection {
     CommitSelection {
         message: message.to_owned(),
         paths: paths.iter().map(|path| (*path).to_owned()).collect(),
+        amend: false,
     }
 }
 

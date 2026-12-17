@@ -12,6 +12,30 @@ export interface DiscardResult {
   refreshError: GitError | null;
 }
 
+export interface PullResult {
+  branch: string;
+  upstream: string;
+  beforeHead: string;
+  afterHead: string;
+  updated: boolean;
+  overview: WorkspaceOverview | null;
+  refreshError: GitError | null;
+}
+
+export interface PushResult {
+  branch: string;
+  remote: string;
+  remoteBranch: string;
+  published: boolean;
+  overview: WorkspaceOverview | null;
+  refreshError: GitError | null;
+}
+
+export interface FetchResult {
+  overview: WorkspaceOverview | null;
+  refreshError: GitError | null;
+}
+
 export { pathOf } from "./diff";
 export type { Change } from "./diff";
 export type { Commit } from "./history";
@@ -66,9 +90,12 @@ export interface GitService {
   saveDraft(id: string, draft: Draft): Promise<ServiceResult<void>>;
   clearDraft(id: string): Promise<ServiceResult<void>>;
   commit(id: string, token: string): Promise<ServiceResult<Receipt>>;
-  previewCommit(id: string, draft: Draft): Promise<ServiceResult<Preview>>;
+  previewCommit(id: string, draft: Draft, amend?: boolean): Promise<ServiceResult<Preview>>;
   cancelPreview(): void;
   discardFile(id: string, path: string): Promise<ServiceResult<DiscardResult>>;
+  pull(id: string): Promise<ServiceResult<PullResult>>;
+  push(id: string): Promise<ServiceResult<PushResult>>;
+  fetch(id: string): Promise<ServiceResult<FetchResult>>;
   read(id: string): Promise<ServiceResult<Workspace>>;
   execute(id: string, action: Action): Promise<ServiceResult<Workspace>>;
 }

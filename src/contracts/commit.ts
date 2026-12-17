@@ -12,6 +12,8 @@ export interface Preview {
   root: string;
   branch: string;
   head?: string | null;
+  amend: boolean;
+  rewritePublishedWarning: boolean;
   message: string;
   files: { path: string; originalPath?: string | null; action: string }[];
 }

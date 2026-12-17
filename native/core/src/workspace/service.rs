@@ -12,9 +12,11 @@ use crate::paths::path_key;
 use crate::settings::{CommitDraft, RepositoryEntry, RepositoryId, SettingsStore};
 
 use super::model::{
-    CommitRefresh, CommitResult, DiscardRefresh, DiscardResult, WorkspaceOverview, Worktree,
+    CommitRefresh, CommitResult, DiscardRefresh, DiscardResult, FetchResult, PullResult,
+    PushResult, WorkspaceOverview, Worktree,
 };
 use super::overview;
+use super::remote;
 
 /// 本机 Git 读取操作入口，显式绑定设置文件和 Git 执行器。
 #[derive(Debug)]
@@ -187,6 +189,24 @@ impl WorkspaceService {
             path: discarded_path,
             refresh,
         })
+    }
+
+    /// 仅快进拉取当前分支上游更新；与提交、撤销共用单工作树写锁。
+    pub fn pull(&self, worktree: &Worktree) -> Result<PullResult, CoreError> {
+        let _guard = self.acquire_write(worktree.root(), "拉取更新")?;
+        remote::pull(&self.git, worktree.root())
+    }
+
+    /// 推送当前分支；无上游时按约定远端自动发布并建立上游跟踪。
+    pub fn push(&self, worktree: &Worktree) -> Result<PushResult, CoreError> {
+        let _guard = self.acquire_write(worktree.root(), "推送提交")?;
+        remote::push(&self.git, worktree.root())
+    }
+
+    /// 获取远端最新引用并重新读取工作树概览。
+    pub fn fetch(&self, worktree: &Worktree) -> Result<FetchResult, CoreError> {
+        let _guard = self.acquire_write(worktree.root(), "获取远端状态")?;
+        remote::fetch(&self.git, worktree.root())
     }
 
     pub fn save_draft(&mut self, worktree: &Worktree, draft: CommitDraft) -> Result<(), CoreError> {

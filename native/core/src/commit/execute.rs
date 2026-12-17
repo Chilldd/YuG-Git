@@ -41,7 +41,14 @@ pub(crate) fn execute_commit(
         ));
     }
 
-    match git_commit::run_commit_only(git, root, &preview.message, &prepared.endpoints, OPERATION) {
+    match git_commit::run_commit_only(
+        git,
+        root,
+        &preview.message,
+        &prepared.endpoints,
+        preview.amend,
+        OPERATION,
+    ) {
         Ok(output) if output.success => finish_success(git, root, &preview),
         Ok(output) => Err(handle_failure(git, root, &preview, &registrations, &output)),
         Err(error) => handle_execution_error(git, root, &preview, &registrations, error),
@@ -147,9 +154,14 @@ fn finish_success(
             ));
         }
     };
-    let expected_parents: Vec<String> = preview.head.iter().cloned().collect();
-    if actual_branch.as_deref() != Some(preview.branch.as_str()) || parent_ids != expected_parents {
+    let expected_parents = &preview.expected_parents;
+    if actual_branch.as_deref() != Some(preview.branch.as_str()) || parent_ids != *expected_parents {
         let actual_branch_text = actual_branch.as_deref().unwrap_or("(分离 HEAD)");
+        let expected_parents_text = if expected_parents.is_empty() {
+            "(无父提交)".to_owned()
+        } else {
+            expected_parents.join("、")
+        };
         let actual_parents_text = if parent_ids.is_empty() {
             "(无父提交)".to_owned()
         } else {
@@ -161,9 +173,8 @@ fn finish_success(
             &preview.branch,
             preview.head.as_deref(),
             format!(
-                "提交命令已成功退出，但当前分支或新 HEAD 的父提交与预览不一致，无法确认该提交由本次操作创建：预期分支 {}，预期父提交 {}，实际分支 {actual_branch_text}，实际父提交 {actual_parents_text}，实际 HEAD {new_commit}",
+                "提交命令已成功退出，但当前分支或新 HEAD 的父提交与预览不一致，无法确认该提交由本次操作创建：预期分支 {}，预期父提交 {expected_parents_text}，实际分支 {actual_branch_text}，实际父提交 {actual_parents_text}，实际 HEAD {new_commit}",
                 preview.branch,
-                preview.head.as_deref().unwrap_or("(尚无提交)"),
             ),
             preview_paths(preview),
         ));

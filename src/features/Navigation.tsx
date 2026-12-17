@@ -697,17 +697,30 @@ export function TopBar(props: { s: State }) {
           {(["pull", "push"] as const).map((kind) => {
             const counts = () => s.overview()?.head.upstream?.aheadBehind ?? null;
             const count = () =>
-              s.capabilities.remoteSync
+              s.capabilities.demoControls
                 ? ((kind === "pull" ? s.data()?.behind : s.data()?.ahead) ?? 0)
                 : (counts() ? (kind === "pull" ? counts()!.behind : counts()!.ahead) : 0);
             const showCount = () =>
-              s.capabilities.remoteSync ? count() > 0 : counts() !== null && count() > 0;
+              s.capabilities.demoControls ? count() > 0 : counts() !== null && count() > 0;
             const highlight = () => kind === "pull" && showCount();
             const iconColor = () => (highlight() ? c().ink : c().ink2);
+            const disabled = () =>
+              !s.repo() ||
+              !!s.busy() ||
+              s.loading() ||
+              s.refreshing() ||
+              !s.capabilities.remoteSync ||
+              (!s.capabilities.demoControls && !s.overview());
             return (
               <Btn
                 id={kind}
-                tip={s.capabilities.remoteSync ? undefined : "暂不支持拉取与推送"}
+                tip={
+                  !s.capabilities.remoteSync
+                    ? "暂不支持拉取与推送"
+                    : kind === "pull"
+                      ? "仅快进拉取远端更新"
+                      : "推送当前分支到远端"
+                }
                 style={{
                   height: dim.control - 2,
                   paddingHorizontal: 10,
@@ -717,8 +730,8 @@ export function TopBar(props: { s: State }) {
                   borderLeftWidth: kind === "push" ? 1 : 0,
                   borderColor: c().lineSoft,
                 }}
-                disabled={!!s.busy() || !s.capabilities.remoteSync}
-                onPress={() => s.run({ kind })}
+                disabled={disabled()}
+                onPress={() => void s.syncRemote(kind)}
               >
                 <View style={{ ...row, gap: 5 }}>
                   <View style={{ width: 14, height: 14, alignItems: "center", justifyContent: "center" }}>

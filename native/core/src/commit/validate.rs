@@ -45,13 +45,31 @@ pub(crate) fn validate_preview(
             "重新生成包含提交说明的预览后再提交",
         ));
     }
-    if preview.files.is_empty() {
+    if !preview.amend && preview.files.is_empty() {
         return Err(invalid_request(
             operation,
             canonical_root.display().to_string(),
             "提交预览没有选中任何文件",
             "刷新文件列表并重新生成提交预览",
         ));
+    }
+    if preview.amend {
+        if preview.head.is_none() {
+            return Err(invalid_request(
+                operation,
+                canonical_root.display().to_string(),
+                "当前分支尚无提交，无法追加到上次提交",
+                "请先创建首次提交，或改用普通提交模式",
+            ));
+        }
+        if preview.expected_parents.len() > 1 {
+            return Err(invalid_request(
+                operation,
+                canonical_root.display().to_string(),
+                "最近一次提交是合并提交，暂不支持追加修改",
+                "请改用普通提交，或在终端中手动处理合并提交",
+            ));
+        }
     }
     let endpoints = validate_preview_paths(preview, operation, &canonical_root)?;
 

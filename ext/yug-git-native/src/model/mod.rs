@@ -28,3 +28,4 @@ pub use history::{DetailResult, PageResult};
 pub(crate) mod commit;
 pub(crate) mod discard;
 pub(crate) mod receipt;
+pub(crate) mod remote;

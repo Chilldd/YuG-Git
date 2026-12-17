@@ -46,6 +46,8 @@ pub struct PreviewDto {
     pub root: String,
     pub branch: String,
     pub head: Option<String>,
+    pub amend: bool,
+    pub rewrite_published_warning: bool,
     pub message: String,
     pub files: Vec<PreviewFile>,
 }
@@ -105,6 +107,8 @@ impl PreviewSlot {
                 root: preview.worktree_root.display().to_string(),
                 branch: preview.branch.clone(),
                 head: preview.head.clone(),
+                amend: preview.amend,
+                rewrite_published_warning: preview.rewrite_published_warning,
                 message: preview.message.clone(),
                 files: preview
                     .files

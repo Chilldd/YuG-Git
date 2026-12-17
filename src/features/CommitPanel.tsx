@@ -20,7 +20,9 @@ export function CommitPanel(props: { s: State }) {
           if (!composing()) s.submit();
         },
         "ctrl+shift+enter": () => {
-          if (!composing() && demo) s.submit("push");
+          if (!composing() && (demo || (s.capabilities.commit && s.capabilities.remoteSync))) {
+            s.submit("push");
+          }
         },
       },
       { when: "always" },
@@ -36,8 +38,25 @@ export function CommitPanel(props: { s: State }) {
     const total = totalCount();
     return committable < total ? `已选 ${chosen}/${committable} · 共 ${total}` : `已选 ${chosen}/${total}`;
   };
-  const canSubmit = () => demo ? !!s.chosen().length || mode() === "amend" :
-    !!s.chosen().length && !!s.draft().trim() && !s.submission.blocked() && !s.submission.preparing() && !s.refreshing();
+  const canAmend = () =>
+    demo || (s.overview()?.head.kind === "branch" && !s.overview()?.operation);
+  const canSubmit = () => {
+    if (demo) return !!s.chosen().length || mode() === "amend";
+    if (!s.capabilities.commit || !s.draft().trim() || s.submission.blocked() || s.submission.preparing() || s.refreshing()) {
+      return false;
+    }
+    if (mode() === "amend") return canAmend();
+    if (mode() === "push" && !s.capabilities.remoteSync) return false;
+    return !!s.chosen().length;
+  };
+  const submitLabel = () => {
+    if (demo) {
+      return { commit: "提交", push: "提交并推送", amend: "追加提交" }[mode()] + " (" + s.chosen().length + ")";
+    }
+    if (s.submission.preparing()) return "正在预览 (" + s.chosen().length + ")";
+    const base = { commit: "预览提交", push: "预览提交并推送", amend: "预览追加提交" }[mode()];
+    return base + " (" + s.chosen().length + ")";
+  };
   return (
     <View style={{ padding: 10, borderTopWidth: 1, borderColor: c().line }}>
       <View
@@ -127,12 +146,7 @@ export function CommitPanel(props: { s: State }) {
                 paddingHorizontal: 11,
                 opacity: 1,
               }}
-              label={
-                (demo ? { commit: "提交", push: "提交并推送", amend: "追加提交" }[mode()] : s.submission.preparing() ? "正在预览" : "预览提交") +
-                " (" +
-                s.chosen().length +
-                ")"
-              }
+              label={submitLabel()}
               disabled={!!s.busy() || !canSubmit()}
               onPress={() => s.submit()}
             />
@@ -146,8 +160,8 @@ export function CommitPanel(props: { s: State }) {
                 <Btn
                   main
                   icon="down"
-                  tip={demo ? "更多提交方式" : "暂不支持其他提交方式"}
-                  disabled={!demo}
+                  tip={demo || s.capabilities.commit ? "更多提交方式" : "暂不支持其他提交方式"}
+                  disabled={!(demo || s.capabilities.commit) || !!s.busy()}
                   style={{
                     height: 27,
                     width: 26,
@@ -166,7 +180,11 @@ export function CommitPanel(props: { s: State }) {
                 <Btn
                   label={t(m)}
                   selected={mode() === m}
-                  disabled={!demo}
+                  disabled={
+                    !(demo || s.capabilities.commit) ||
+                    (!demo && m === "push" && !s.capabilities.remoteSync) ||
+                    (!demo && m === "amend" && !canAmend())
+                  }
                   style={{ justifyContent: "flex-start", height: 32, paddingHorizontal: 10 }}
                   onPress={() => {
                     s.setCommitMode(m);

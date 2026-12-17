@@ -40,7 +40,7 @@ pub(crate) fn build_preview(
             "填写提交说明后重新生成预览",
         ));
     }
-    if selection.paths.is_empty() {
+    if !selection.amend && selection.paths.is_empty() {
         return Err(invalid_request(
             OPERATION,
             canonical_root.display().to_string(),
@@ -53,7 +53,43 @@ pub(crate) fn build_preview(
     let operation = operations::detect_operation(&git_dir);
     let eligibilities = eligibility::evaluate_status_files(&status, operation);
     let selected = select_status_files(&status, &eligibilities, &selection.paths)?;
-    let (branch, head) = head_binding(&status.head, &canonical_root)?;
+    if operation.is_some() {
+        return Err(invalid_request(
+            OPERATION,
+            canonical_root.display().to_string(),
+            "仓库存在进行中的 Git 操作，整个工作树当前只读",
+            "请先完成或中止当前 Git 操作后再提交",
+        ));
+    }
+    if status
+        .files
+        .iter()
+        .any(|file| matches!(file.state, crate::git::status::ParsedFileState::Unmerged { .. }))
+    {
+        return Err(invalid_request(
+            OPERATION,
+            canonical_root.display().to_string(),
+            "工作树存在未解决的冲突，整个工作树当前只读",
+            "请先解决冲突后再提交",
+        ));
+    }
+    let (branch, head, rewrite_published_warning) =
+        head_binding(&status.head, &canonical_root, selection.amend)?;
+    let expected_parents = if selection.amend {
+        let head_oid = head.as_deref().expect("amend requires existing HEAD");
+        let parents = entries::read_commit_parents(git, &canonical_root, head_oid, OPERATION)?;
+        if parents.len() > 1 {
+            return Err(invalid_request(
+                OPERATION,
+                head_oid,
+                "最近一次提交是合并提交，暂不支持追加修改",
+                "请改用普通提交，或在终端中手动处理合并提交",
+            ));
+        }
+        parents
+    } else {
+        head.iter().cloned().collect()
+    };
     let (endpoints, plans) = collect_endpoints(&status, &selected)?;
     let base_entries = match &head {
         Some(commit) => {
@@ -115,6 +151,9 @@ pub(crate) fn build_preview(
         worktree_root: canonical_root,
         branch,
         head,
+        amend: selection.amend,
+        expected_parents,
+        rewrite_published_warning,
         message: selection.message,
         files,
     })
@@ -179,10 +218,35 @@ fn select_status_files<'a>(
     Ok(selected)
 }
 
-fn head_binding(head: &ParsedHead, root: &Path) -> Result<(String, Option<String>), CoreError> {
+fn head_binding(
+    head: &ParsedHead,
+    root: &Path,
+    amend: bool,
+) -> Result<(String, Option<String>, bool), CoreError> {
     match head {
-        ParsedHead::Unborn { branch } => Ok((branch.clone(), None)),
-        ParsedHead::Branch { name, commit, .. } => Ok((name.clone(), Some(commit.clone()))),
+        ParsedHead::Unborn { branch } => {
+            if amend {
+                return Err(invalid_request(
+                    OPERATION,
+                    branch.clone(),
+                    "当前分支尚无提交，无法追加到上次提交",
+                    "请先创建首次提交，或改用普通提交模式",
+                ));
+            }
+            Ok((branch.clone(), None, false))
+        }
+        ParsedHead::Branch {
+            name,
+            commit,
+            upstream,
+        } => {
+            let rewrite_published_warning = amend
+                && upstream
+                    .as_ref()
+                    .and_then(|up| up.ahead_behind)
+                    .is_some_and(|(ahead, _behind)| ahead == 0);
+            Ok((name.clone(), Some(commit.clone()), rewrite_published_warning))
+        }
         ParsedHead::Detached { .. } => Err(invalid_request(
             OPERATION,
             root.display().to_string(),

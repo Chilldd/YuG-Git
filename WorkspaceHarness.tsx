@@ -238,6 +238,85 @@ function createScenarioClient(): NativeGitClient {
           ],
           isClean: false,
         });
+      } else if (scenario === "remoteAndModes") {
+        repos = [{ id: "wt-sync", path: "D:/Repos/sync-repo", pinned: true }];
+        overviews.set("wt-sync", {
+          head: {
+            kind: "branch",
+            branch: "main",
+            commit: "1".repeat(40),
+            upstream: { name: "origin/main", aheadBehind: { ahead: 1, behind: 2 } },
+          },
+          branches: [
+            {
+              name: "main",
+              commit: "1".repeat(40),
+              isCurrent: true,
+              upstream: { name: "origin/main", aheadBehind: { ahead: 1, behind: 2 } },
+            },
+          ],
+          operation: null,
+          files: [
+            {
+              path: "src/sync.ts",
+              originalPath: null,
+              state: { kind: "changed", index: "unchanged", worktree: "modified" },
+              kind: "regular",
+              eligibility: { allowed: true, blockReason: null, reasonMessage: null },
+            },
+          ],
+          isClean: false,
+        });
+      } else if (scenario === "remoteDiverged") {
+        repos = [{ id: "wt-diverged", path: "D:/Repos/diverged-repo", pinned: true }];
+        overviews.set("wt-diverged", {
+          head: {
+            kind: "branch",
+            branch: "main",
+            commit: "1".repeat(40),
+            upstream: { name: "origin/main", aheadBehind: { ahead: 1, behind: 1 } },
+          },
+          branches: [
+            {
+              name: "main",
+              commit: "1".repeat(40),
+              isCurrent: true,
+              upstream: { name: "origin/main", aheadBehind: { ahead: 1, behind: 1 } },
+            },
+          ],
+          operation: null,
+          files: [
+            {
+              path: "src/feature.ts",
+              originalPath: null,
+              state: { kind: "changed", index: "unchanged", worktree: "modified" },
+              kind: "regular",
+              eligibility: { allowed: true, blockReason: null, reasonMessage: null },
+            },
+          ],
+          isClean: false,
+        });
+      } else if (scenario === "amendClean") {
+        repos = [{ id: "wt-amend", path: "D:/Repos/amend-repo", pinned: true }];
+        overviews.set("wt-amend", {
+          head: {
+            kind: "branch",
+            branch: "main",
+            commit: "2".repeat(40),
+            upstream: { name: "origin/main", aheadBehind: { ahead: 0, behind: 0 } },
+          },
+          branches: [
+            {
+              name: "main",
+              commit: "2".repeat(40),
+              isCurrent: true,
+              upstream: { name: "origin/main", aheadBehind: { ahead: 0, behind: 0 } },
+            },
+          ],
+          operation: null,
+          files: [],
+          isClean: true,
+        });
       } else if (scenario === "discardFlow") {
         repos = [{ id: "wt-discard", path: "D:/work/discard-repo", pinned: true }];
         overviews.set("wt-discard", {
@@ -428,35 +507,178 @@ function createScenarioClient(): NativeGitClient {
       return { ok: true };
     },
     cancelPreview() {},
-    async previewCommit(id, message, paths) {
+    async previewCommit(id, message, paths, amend) {
       pendingMessage = message;
       if (message === "慢预览") await delay(200);
       const root = repos.find((r) => r.id === id)!.path;
-      return { ok: true, preview: {
-        token: "1", root, branch: "main", head: null, message,
-        files: paths.map((path) => ({ path, action: "新增" })),
-      } };
+      const ov = overviews.get(id);
+      const isAmend = !!amend;
+      const rewritePublishedWarning =
+        isAmend && ov?.head.upstream?.aheadBehind?.ahead === 0;
+      return {
+        ok: true,
+        preview: {
+          token: "1",
+          root,
+          branch: ov?.head.branch ?? "main",
+          head: ov?.head.commit ?? null,
+          amend: isAmend,
+          rewritePublishedWarning,
+          message,
+          files: paths.map((path) => ({ path, action: isAmend ? "修改" : "新增" })),
+        },
+      };
     },
     async commit(id, token) {
       const message = pendingMessage;
       pendingMessage = "";
-      if (!message || id !== "wt-a" || token !== "1") throw new Error("重复确认或目标错误");
+      if (!message || token !== "1") throw new Error("重复确认或目标错误");
       await delay(140);
       if (message === "通信中断") throw new Error("断开连接");
       const failure = { ...makeError("gitCommandFailed", "提交", id, "执行失败", "检查仓库"),
         diagnostics: "检查输出", affectedPaths: ["only-in-a.txt"] };
       if (message === "版本变化") return { ok: false, error: { ...failure, kind: "versionChanged" } };
       if (message === "锁定") return { ok: false, error: { ...failure, kind: "gitLocked" } };
-      const overview = { ...overviews.get(id)!, files: [], isClean: true };
+      const current = overviews.get(id)!;
+      const nextHead = {
+        ...current.head,
+        commit: "abcdef0".padEnd(40, "1"),
+        upstream: current.head.upstream
+          ? {
+              ...current.head.upstream,
+              aheadBehind: current.head.upstream.aheadBehind
+                ? {
+                    ahead: current.head.upstream.aheadBehind.ahead + 1,
+                    behind: current.head.upstream.aheadBehind.behind,
+                  }
+                : null,
+            }
+          : null,
+      };
+      const overview = { ...current, head: nextHead, files: [], isClean: true };
       overviews.set(id, overview);
       return { ok: true, committed: {
-        commitId: "abcdef0".padEnd(40, "1"), branch: "main", parentIds: [],
+        commitId: "abcdef0".padEnd(40, "1"), branch: current.head.branch ?? "main", parentIds: [],
         verification: message === "不一致" ? "mismatched" : message === "核对失败" ? "unavailable" : "matched",
         verificationError: message === "核对失败" ? failure : null,
         differences: message === "不一致" ? [{ path: "extra.txt", actual: "100644 abc" }] : [],
         overview: message === "刷新失败" ? null : overview,
         refreshError: message === "刷新失败" ? failure : null,
       } };
+    },
+    async pull(id) {
+      await ensureScenario();
+      if (scenario === "remoteDiverged") {
+        return {
+          ok: false,
+          branch: null,
+          upstream: null,
+          beforeHead: null,
+          afterHead: null,
+          updated: false,
+          overview: null,
+          refreshError: null,
+          error: {
+            ...makeError(
+              "gitCommandFailed",
+              "拉取更新",
+              id,
+              "本地分支与远端已分叉，无法仅快进拉取",
+              "请先核对本地与远端提交差异，在终端手动合并或变基后再同步",
+            ),
+            diagnostics: "fatal: Not possible to fast-forward, aborting.",
+          },
+        };
+      }
+      const current = overviews.get(id)!;
+      const beforeHead = current.head.commit ?? "1".repeat(40);
+      const afterHead = "9".repeat(40);
+      const nextOverview: WorkspaceOverviewDto = {
+        ...current,
+        head: {
+          ...current.head,
+          commit: afterHead,
+          upstream: current.head.upstream
+            ? {
+                ...current.head.upstream,
+                aheadBehind: {
+                  ahead: current.head.upstream.aheadBehind?.ahead ?? 0,
+                  behind: 0,
+                },
+              }
+            : null,
+        },
+      };
+      overviews.set(id, nextOverview);
+      return {
+        ok: true,
+        branch: current.head.branch ?? "main",
+        upstream: current.head.upstream?.name ?? "origin/main",
+        beforeHead,
+        afterHead,
+        updated: true,
+        overview: nextOverview,
+        refreshError: null,
+        error: null,
+      };
+    },
+    async push(id) {
+      await ensureScenario();
+      if (scenario === "remoteDiverged") {
+        return {
+          ok: false,
+          branch: null,
+          remote: null,
+          remoteBranch: null,
+          published: false,
+          overview: null,
+          refreshError: null,
+          error: {
+            ...makeError(
+              "gitCommandFailed",
+              "推送提交",
+              id,
+              "远端已有新提交，请先拉取更新后再推送",
+              "先执行拉取更新本地分支，再重新推送（不会自动强制推送）",
+            ),
+            diagnostics: "! [rejected] main -> main (non-fast-forward)",
+          },
+        };
+      }
+      const current = overviews.get(id)!;
+      const nextOverview: WorkspaceOverviewDto = {
+        ...current,
+        head: {
+          ...current.head,
+          upstream: {
+            name: current.head.upstream?.name ?? "origin/main",
+            aheadBehind: {
+              ahead: 0,
+              behind: current.head.upstream?.aheadBehind?.behind ?? 0,
+            },
+          },
+        },
+      };
+      overviews.set(id, nextOverview);
+      return {
+        ok: true,
+        branch: current.head.branch ?? "main",
+        remote: "origin",
+        remoteBranch: current.head.upstream?.name ?? "origin/main",
+        published: !current.head.upstream,
+        overview: nextOverview,
+        refreshError: null,
+        error: null,
+      };
+    },
+    async fetch(id) {
+      await ensureScenario();
+      return {
+        ok: true,
+        overview: overviews.get(id) ?? null,
+        refreshError: null,
+        error: null,
+      };
     },
     async history(_id, start, offset) {
       if (scenario === "firstLaunch") return { ok: true, page: { commits: [] }, error: null };

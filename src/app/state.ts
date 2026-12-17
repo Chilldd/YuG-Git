@@ -94,6 +94,7 @@ export function createState(service: GitService) {
   const confirm = signal<ConfirmDialog | undefined>(undefined);
   const discardTarget = signal("");
   const commitMode = signal<Mode>("commit");
+  let autoFilledAmendMessage: string | undefined;
 
   const selections = new Map<string, string[]>();
   const submission = createCommit(service, repo, (error) => noticeError.set(error));
@@ -216,8 +217,43 @@ export function createState(service: GitService) {
   }
 
   function setCommitMode(mode: Mode) {
-    if (!capabilities.demoControls || !capabilities.commit) return;
+    if (!capabilities.commit) return;
+    if (!capabilities.demoControls) {
+      if (mode === "push" && !capabilities.remoteSync) return;
+      if (mode === "amend" && (overview()?.head.kind !== "branch" || !!overview()?.operation)) return;
+    }
+    const prevMode = commitMode();
     commitMode.set(mode);
+    if (!capabilities.demoControls && prevMode === "amend" && mode !== "amend") {
+      if (autoFilledAmendMessage !== undefined && draft() === autoFilledAmendMessage) {
+        submission.setMessage("");
+      }
+      autoFilledAmendMessage = undefined;
+    }
+    if (!capabilities.demoControls && mode === "amend" && !draft().trim()) {
+      const id = repo();
+      const headCommit = overview()?.head.kind === "branch" ? overview()?.head.commit : null;
+      if (id && headCommit) {
+        const epoch = epochOf(id);
+        void service.commitDetail(id, headCommit).then((detail) => {
+          if (
+            disposed ||
+            !detail.ok ||
+            repo() !== id ||
+            epoch !== epochOf(id) ||
+            commitMode() !== "amend" ||
+            draft().trim()
+          ) {
+            return;
+          }
+          const fullMessage = detail.value.commit.message;
+          if (fullMessage.trim()) {
+            autoFilledAmendMessage = fullMessage;
+            submission.setMessage(fullMessage);
+          }
+        });
+      }
+    }
   }
 
   function setRepos(list: RepositoryEntry[]) {
@@ -402,6 +438,8 @@ export function createState(service: GitService) {
       transitionDirection.set(dir);
     }
     repo.set(id);
+    commitMode.set("commit");
+    autoFilledAmendMessage = undefined;
     loading.set(true);
     refreshing.set(false);
     reset();
@@ -869,12 +907,146 @@ export function createState(service: GitService) {
     status.set("已撤销改动 · " + path + "（状态刷新失败，请手动刷新）");
   }
 
+  function applyRemoteOverview(id: string, nextOverview: WorkspaceOverview) {
+    const allowed = new Set(
+      nextOverview.files.filter((f) => f.eligibility.allowed).map((f) => f.path),
+    );
+    const prevChosen = chosen();
+    const nextChosen = prevChosen.filter((p) => allowed.has(p));
+    const chosenChanged = nextChosen.length !== prevChosen.length;
+    batch(() => {
+      prefetchedDiff = undefined;
+      overview.set(nextOverview);
+      if (selected() && !nextOverview.files.some((f) => f.path === selected())) {
+        selected.set("");
+      }
+      submission.refreshed(id);
+    });
+    if (chosenChanged) {
+      submission.setSelection(nextChosen);
+      void submission.flush();
+      selections.set(id, nextChosen);
+    }
+  }
+
+  async function syncRemote(kind: "pull" | "push") {
+    if (!capabilities.remoteSync || busy() || loading() || refreshing()) return;
+    if (capabilities.demoControls) {
+      run({ kind });
+      return;
+    }
+    const id = repo();
+    if (!id || !overview()) return;
+    const ticket = ++navigation;
+    const epoch = epochOf(id);
+    popup.set("");
+    if (kind === "pull") submission.cancel();
+    noticeError.set(undefined);
+    busy.set(kind);
+    status.set(kind === "pull" ? "正在拉取更新…" : "正在推送提交…");
+
+    if (kind === "pull") {
+      const result = await service.pull(id);
+      if (disposed) return;
+      busy.set("");
+      if (repo() !== id || epoch !== epochOf(id) || ticket !== navigation) return;
+      if (!result.ok) {
+        noticeError.set(result.error);
+        status.set(errorMessage(result.error));
+        return;
+      }
+      const { overview: nextOverview, refreshError, updated, afterHead, branch } = result.value;
+      if (nextOverview) applyRemoteOverview(id, nextOverview);
+      if (refreshError) noticeError.set(refreshError);
+      const summary = updated
+        ? `拉取成功 · 已更新至 ${afterHead.slice(0, 7)}`
+        : `已是最新 · ${branch}`;
+      status.set(refreshError ? `${summary}（状态刷新失败，请手动刷新）` : summary);
+      return;
+    }
+
+    const result = await service.push(id);
+    if (disposed) return;
+    busy.set("");
+    if (repo() !== id || epoch !== epochOf(id) || ticket !== navigation) return;
+    if (!result.ok) {
+      noticeError.set(result.error);
+      status.set(errorMessage(result.error));
+      return;
+    }
+    const { overview: nextOverview, refreshError, published, remoteBranch } = result.value;
+    if (nextOverview) applyRemoteOverview(id, nextOverview);
+    if (refreshError) noticeError.set(refreshError);
+    const summary = published
+      ? `已发布分支并推送至 ${remoteBranch}`
+      : `推送成功 · ${remoteBranch}`;
+    status.set(refreshError ? `${summary}（状态刷新失败，请手动刷新）` : summary);
+  }
+
+  async function fetchRemote() {
+    if (!capabilities.remoteSync || capabilities.demoControls || busy() || loading() || refreshing()) return;
+    const id = repo();
+    if (!id || !overview()) return;
+    const ticket = ++navigation;
+    const epoch = epochOf(id);
+    noticeError.set(undefined);
+    busy.set("fetch");
+    status.set("正在获取远端状态…");
+    const result = await service.fetch(id);
+    if (disposed) return;
+    busy.set("");
+    if (repo() !== id || epoch !== epochOf(id) || ticket !== navigation) return;
+    if (!result.ok) {
+      noticeError.set(result.error);
+      status.set(errorMessage(result.error));
+      return;
+    }
+    if (result.value.overview) applyRemoteOverview(id, result.value.overview);
+    if (result.value.refreshError) noticeError.set(result.value.refreshError);
+    status.set(result.value.refreshError ? "已获取远端状态（刷新概览失败）" : "已获取远端状态");
+  }
+
+  async function retryPushAfterCommit() {
+    const currentReport = submission.report();
+    const id = repo();
+    if (!currentReport?.retryPush || !id || busy() || loading() || refreshing() || !capabilities.remoteSync) return;
+    const commitId = currentReport.commitId ?? overview()?.head.commit ?? "";
+    const ticket = ++navigation;
+    const epoch = epochOf(id);
+    noticeError.set(undefined);
+    busy.set("push");
+    status.set("正在重新推送提交…");
+    const pushed = await service.push(id);
+    if (disposed) return;
+    busy.set("");
+    if (repo() !== id || epoch !== epochOf(id) || ticket !== navigation) return;
+    if (!pushed.ok) {
+      submission.reportPushFailure(id, commitId, pushed.error);
+      status.set(`本地提交已创建 (${commitId.slice(0, 7)})，推送仍失败 · ${pushed.error.reason}`);
+      return;
+    }
+    if (pushed.value.overview) applyRemoteOverview(id, pushed.value.overview);
+    submission.reportPushSuccess(
+      id,
+      commitId,
+      pushed.value.remoteBranch,
+      pushed.value.published,
+      pushed.value.refreshError,
+    );
+    status.set(
+      pushed.value.published
+        ? `已提交 ${commitId.slice(0, 7)} 并发布分支至 ${pushed.value.remoteBranch}`
+        : `已提交 ${commitId.slice(0, 7)} 并推送至 ${pushed.value.remoteBranch}`,
+    );
+  }
+
   async function confirmCommit() {
     const target = submission.preview();
     if (!target || target.id !== repo() || busy() || refreshing() || loading()) return;
-    navigation++;
+    const ticket = ++navigation;
+    const epoch = epochOf(target.id);
     busy.set("commit");
-    status.set("正在提交");
+    status.set(target.mode === "amend" ? "正在追加提交" : "正在提交");
     const result = await submission.execute();
     if (disposed) return;
     busy.set("");
@@ -894,16 +1066,65 @@ export function createState(service: GitService) {
       selections.set(target.id, chosen());
       drafts.set(target.id, draft());
     }
+    if (target.mode === "amend" && receipt.verification === "matched") {
+      commitMode.set("commit");
+      autoFilledAmendMessage = undefined;
+    }
+    if (
+      target.mode === "push" &&
+      receipt.verification === "matched" &&
+      capabilities.remoteSync &&
+      repo() === target.id &&
+      epoch === epochOf(target.id) &&
+      ticket === navigation
+    ) {
+      if (!receipt.overview) {
+        submission.clearSubmitted(target.id);
+        selections.set(target.id, chosen());
+        drafts.set(target.id, draft());
+      }
+      busy.set("push");
+      status.set(`已提交 ${receipt.commitId.slice(0, 7)}，正在推送…`);
+      const pushed = await service.push(target.id);
+      if (disposed) return;
+      busy.set("");
+      if (repo() !== target.id || epoch !== epochOf(target.id) || ticket !== navigation) return;
+      if (!pushed.ok) {
+        submission.reportPushFailure(
+          target.id,
+          receipt.commitId,
+          pushed.error,
+          receipt.refreshError,
+          !receipt.overview,
+        );
+        status.set(`本地提交已创建 (${receipt.commitId.slice(0, 7)})，但推送失败 · ${pushed.error.reason}`);
+        return;
+      }
+      if (pushed.value.overview) applyRemoteOverview(target.id, pushed.value.overview);
+      submission.reportPushSuccess(
+        target.id,
+        receipt.commitId,
+        pushed.value.remoteBranch,
+        pushed.value.published,
+        pushed.value.refreshError,
+      );
+      status.set(
+        pushed.value.published
+          ? `已提交 ${receipt.commitId.slice(0, 7)} 并发布分支至 ${pushed.value.remoteBranch}`
+          : `已提交 ${receipt.commitId.slice(0, 7)} 并推送至 ${pushed.value.remoteBranch}`,
+      );
+    }
   }
 
   function submit(mode = commitMode()) {
     if (refreshing() || busy() || history() || loading() || empty() || confirm() || popup()) return;
     if (!capabilities.demoControls) {
-      if (capabilities.commit && mode === "commit" && overview() && !workspaceError()) {
-        void submission.prepare().then(error => {
-          if (error?.kind === "versionChanged") void refresh();
-        });
-      }
+      if (!capabilities.commit || !overview() || workspaceError()) return;
+      if (mode === "push" && !capabilities.remoteSync) return;
+      if (mode === "amend" && (overview()?.head.kind !== "branch" || !!overview()?.operation)) return;
+      void submission.prepare(mode).then(error => {
+        if (error?.kind === "versionChanged") void refresh();
+      });
       return;
     }
     const action: Action = { kind: "commit", mode, paths: chosen(), message: draft().trim() };
@@ -1000,6 +1221,9 @@ export function createState(service: GitService) {
     requestRemoveRepository,
     removeRepository,
     run,
+    syncRemote,
+    fetchRemote,
+    retryPushAfterCommit,
     submit,
     confirmCommit,
     copy,

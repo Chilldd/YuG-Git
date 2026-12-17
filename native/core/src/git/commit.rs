@@ -99,10 +99,18 @@ pub(crate) fn run_commit_only(
     root: &Path,
     message: &str,
     paths: &[String],
+    amend: bool,
     operation: &'static str,
 ) -> Result<CommandOutput, CoreError> {
     let target = root.display().to_string();
-    let mut args = vec!["--literal-pathspecs", "commit", "--only", "-F", "-", "--"];
-    args.extend(paths.iter().map(String::as_str));
+    let mut args = vec!["--literal-pathspecs", "commit"];
+    if amend {
+        args.push("--amend");
+    }
+    args.extend(["--only", "-F", "-"]);
+    if !paths.is_empty() {
+        args.push("--");
+        args.extend(paths.iter().map(String::as_str));
+    }
     execute_with_input(git, root, &args, message.as_bytes(), operation, &target)
 }

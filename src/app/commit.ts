@@ -1,5 +1,5 @@
 import { cleanup, computed, signal } from "nsh";
-import type { Draft, Preview, Receipt } from "../contracts/commit";
+import type { Draft, Mode, Preview, Receipt } from "../contracts/commit";
 import type { GitError, GitService } from "../contracts/git";
 
 type Report = {
@@ -8,6 +8,8 @@ type Report = {
   review: boolean;
   refresh: boolean;
   refreshDetails?: string;
+  retryPush?: boolean;
+  commitId?: string;
 };
 
 function describe(error: GitError) {
@@ -21,8 +23,9 @@ function previewDetails(p: Preview) {
 function created(c: Receipt, target: Preview): Report {
   const matched = c.verification === "matched";
   const summary = matched ? "内容一致" : c.verification === "mismatched" ? "与预览不一致" : "无法核对内容";
+  const prefix = target.amend ? "已追加提交 " : "已提交 ";
   return {
-    title: "已提交 " + c.commitId.slice(0, 7) + " · " + summary,
+    title: prefix + c.commitId.slice(0, 7) + " · " + summary,
     details: [
       c.commitId,
       ...(!matched ? previewDetails(target) : []),
@@ -31,6 +34,7 @@ function created(c: Receipt, target: Preview): Report {
     ].filter(Boolean).join("\n"),
     review: !matched, refresh: !c.overview,
     refreshDetails: c.refreshError ? describe(c.refreshError) : undefined,
+    commitId: c.commitId,
   };
 }
 
@@ -49,7 +53,7 @@ function failure(e: GitError, p?: Preview): Report {
 export function createCommit(service: GitService, repo: () => string, notify: (error: GitError) => void) {
   const message = signal("");
   const chosen = signal<string[]>([]);
-  const preview = signal<(Preview & { id: string })>();
+  const preview = signal<(Preview & { id: string; mode: Mode })>();
   const preparing = signal(false);
   const reports = signal(new Map<string, Report>());
   const report = computed(() => reports().get(repo()));
@@ -111,21 +115,22 @@ export function createCommit(service: GitService, repo: () => string, notify: (e
     return service.loadDraft(id);
   }
 
-  async function prepare() {
-    if (blocked() || preparing() || preview() || !chosen().length || !message().trim()) return;
+  async function prepare(mode: Mode = "commit") {
+    const amend = mode === "amend";
+    if (blocked() || preparing() || preview() || (!amend && !chosen().length) || !message().trim()) return;
     const ticket = ++generation;
     const id = repo();
     const draft = snapshot();
     preparing.set(true);
     void flush();
-    const response = await service.previewCommit(id, draft);
+    const response = await service.previewCommit(id, draft, amend);
     if (ticket !== generation || disposed) return;
     preparing.set(false);
     if (!response.ok) {
       show(id, failure(response.error));
       return response.error;
     }
-    preview.set({ ...response.value, id });
+    preview.set({ ...response.value, id, mode });
   }
 
   // 调用前同步移走预览。正常关闭弹层时不能再取消已送往 Rust 的请求。
@@ -156,6 +161,44 @@ export function createCommit(service: GitService, repo: () => string, notify: (e
     show(id, { ...current, refresh: false, refreshDetails: undefined, title: current.title + " · 已刷新" });
   }
 
+  function reportPushSuccess(
+    id: string,
+    commitId: string,
+    remoteBranch: string,
+    published: boolean,
+    refreshError: GitError | null,
+  ) {
+    const shortSha = commitId.slice(0, 7);
+    const actionText = published ? "并发布分支至 " : "并推送至 ";
+    show(id, {
+      title: `已提交 ${shortSha} ${actionText}${remoteBranch}`,
+      details: commitId,
+      review: false,
+      refresh: !!refreshError,
+      refreshDetails: refreshError ? describe(refreshError) : undefined,
+      commitId,
+    });
+  }
+
+  function reportPushFailure(
+    id: string,
+    commitId: string,
+    error: GitError,
+    refreshError?: GitError | null,
+    needsRefresh = false,
+  ) {
+    const shortSha = commitId.slice(0, 7);
+    show(id, {
+      title: `本地提交已创建 (${shortSha})，但推送失败`,
+      details: [commitId, `推送失败：${error.reason}`, error.nextStep, error.diagnostics].filter(Boolean).join("\n"),
+      review: false,
+      refresh: needsRefresh || !!refreshError,
+      refreshDetails: refreshError ? describe(refreshError) : undefined,
+      retryPush: true,
+      commitId,
+    });
+  }
+
   cleanup(() => {
     disposed = true;
     cancel();
@@ -165,6 +208,7 @@ export function createCommit(service: GitService, repo: () => string, notify: (e
   return {
     message, chosen, cancel, prepare, preview, preparing, restore, flush,
     report, blocked, execute, refreshed, clearSubmitted,
+    reportPushSuccess, reportPushFailure,
     dismiss: () => show(repo()),
     forget(id: string) { local.delete(id); show(id); },
     setMessage: (text: string) => edit(text, chosen()),

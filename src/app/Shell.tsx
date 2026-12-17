@@ -1,5 +1,5 @@
 import { Motion, feedback, pulse, dialogAnimation } from "../ui/motion";
-import { computed, Text, View } from "nsh";
+import { computed, effect, signal, Scroll, Text, View } from "nsh";
 import { Dialog, ResizablePanelGroup, ResizablePanel } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { pathOf, type GitError, type GitService, type OngoingOperation } from "../contracts/git";
@@ -158,6 +158,65 @@ function Blocker(props: { s: State }) {
             {paths()}
             {"\n"}Aborting
           </Text>
+        </View>
+      ) : null}
+    </Banner>
+  );
+}
+
+function NoticeBanner(props: { error: () => GitError | undefined; onDismiss: () => void }) {
+  const showRaw = signal(false);
+  effect(() => {
+    void props.error();
+    showRaw.set(false);
+  });
+  return (
+    <Banner reveal tone="warn" style={{ gap: 6 }}>
+      <View style={{ ...row, gap: 10 }}>
+        <View style={{ ...fill, gap: 2 }}>
+          <Text style={{ ...font(12.5, c().warnInk), fontWeight: 500 }}>
+            {props.error()?.operation}失败 · {props.error()?.reason}
+          </Text>
+          {props.error()?.nextStep ? (
+            <Text style={{ ...font(12, c().ink2), lineHeight: 17 }}>
+              {props.error()?.nextStep}
+            </Text>
+          ) : null}
+        </View>
+        {props.error()?.diagnostics ? (
+          <Btn
+            id="toggleNoticeDiagnostics"
+            label={showRaw() ? "收起原始输出" : "查看原始输出"}
+            size={12}
+            framed
+            style={{ height: 26, backgroundColor: c().surface }}
+            onPress={() => showRaw.set(!showRaw())}
+          />
+        ) : null}
+        <Btn
+          id="dismissNotice"
+          label="知道了"
+          size={12}
+          framed
+          style={{ height: 26, backgroundColor: c().surface }}
+          onPress={props.onDismiss}
+        />
+      </View>
+      {showRaw() && props.error()?.diagnostics ? (
+        <View
+          style={{
+            ...border(7),
+            borderColor: c().line,
+            backgroundColor: c().canvas,
+            padding: 10,
+            marginTop: 2,
+          }}
+        >
+          <Scroll style={{ maxHeight: 120 }}>
+            <Text style={{ ...monoFont(11.5, c().ink2), lineHeight: 18, userSelect: "text" }}>
+              {props.error()?.diagnostics}
+            </Text>
+          </Scroll>
         </View>
       ) : null}
     </Banner>
@@ -387,7 +446,11 @@ function Workspace(props: { s: State }) {
                 select={(f) => s.selected.set(f.path)}
                 bodyKey={leftBodyKey()}
                 bodyDirection={leftBodyDirection()}
-                footer={ready() && hasFiles() ? <CommitPanel s={s} /> : null}
+                footer={
+                  ready() && (hasFiles() || (s.overview()?.head.kind === "branch" && !s.overview()?.operation))
+                    ? <CommitPanel s={s} />
+                    : null
+                }
               />
             )}
           </Motion>
@@ -488,18 +551,7 @@ export function Shell(props: { service: GitService }) {
         ) : null}
         {s.submission.report() ? <CommitReport s={s} /> : null}
         {s.noticeError() ? (
-          <Banner reveal tone="warn" style={{ ...row, gap: 10 }}>
-            <Text style={{ ...fill, ...font(12.5, c().warnInk), fontWeight: 500 }}>
-              {s.noticeError()!.operation}失败 · {s.noticeError()!.reason}
-            </Text>
-            <Btn
-              label="知道了"
-              size={12}
-              framed
-              style={{ height: 26, backgroundColor: c().surface }}
-              onPress={() => s.noticeError.set(undefined)}
-            />
-          </Banner>
+          <NoticeBanner error={s.noticeError} onDismiss={() => s.noticeError.set(undefined)} />
         ) : null}
         {!s.capabilities.demoControls && s.overview()?.operation ? (
           <Banner tone="warn" style={{ ...row, gap: 10 }}>

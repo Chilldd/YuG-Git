@@ -8,7 +8,10 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use yug_git_core::{DiscardResult, GitCli, RepositoryId, WorkspaceService, Worktree};
+use yug_git_core::{
+    DiscardResult, FetchResult, GitCli, PullResult, PushResult, RepositoryId, WorkspaceService,
+    Worktree,
+};
 
 use crate::model::{GitError, GitErrorKind, RepositoryDto, WorkspaceOverviewDto, WorktreeDto};
 
@@ -194,6 +197,21 @@ impl BridgeState {
         self.with_tree(id, "撤销文件改动", |service, tree| {
             service.discard_file(tree, path)
         })
+    }
+
+    /// 仅快进拉取已激活工作树的远端更新。
+    pub(crate) fn pull(&self, id: &str) -> BridgeResult<PullResult> {
+        self.with_tree(id, "拉取更新", |service, tree| service.pull(tree))
+    }
+
+    /// 推送已激活工作树的当前分支；无上游时自动发布分支。
+    pub(crate) fn push(&self, id: &str) -> BridgeResult<PushResult> {
+        self.with_tree(id, "推送提交", |service, tree| service.push(tree))
+    }
+
+    /// 获取远端最新引用并重新读取工作树概览。
+    pub(crate) fn fetch(&self, id: &str) -> BridgeResult<FetchResult> {
+        self.with_tree(id, "获取远端状态", |service, tree| service.fetch(tree))
     }
 
     pub(crate) fn update_draft(

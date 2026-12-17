@@ -4,6 +4,7 @@ use crate::model::BridgeResult;
 use crate::model::commit::{DraftResult, PreviewResult, PreviewSlot};
 use crate::model::discard::DiscardOutcome;
 use crate::model::receipt::CommitOutcome;
+use crate::model::remote::{FetchOutcome, PullOutcome, PushOutcome};
 use crate::model::{Comparison, DetailResult, DiffResult, PageResult};
 use std::sync::Arc;
 use yug_git_core::HistoryRequest;
@@ -305,11 +306,13 @@ impl GitClient {
         id: String,
         message: String,
         paths: Vec<String>,
+        amend: Option<bool>,
     ) -> PreviewResult {
+        let amend = amend.unwrap_or(false);
         let (shared, generation) = this.with_mut(|c| (c.shared.clone(), c.preview.invalidate()));
         let result = run_blocking("预览提交", id.clone(), move || {
             shared.with_tree(&id, "预览提交", |s, t| {
-                s.preview_commit(t, CommitSelection { message, paths })
+                s.preview_commit(t, CommitSelection { message, paths, amend })
             })
         })
         .await;
@@ -346,5 +349,41 @@ impl GitClient {
         })
         .await
         .into()
+    }
+
+    /// 仅快进拉取当前分支上游更新，同时使既有提交预览失效。
+    pub async fn pull(this: Instance<Self>, id: String) -> PullOutcome {
+        let shared = this.with_mut(|c| {
+            c.preview.invalidate();
+            c.shared.clone()
+        });
+        let target = id.clone();
+        run_blocking("拉取更新", target, move || shared.pull(&id))
+            .await
+            .into()
+    }
+
+    /// 推送当前分支；无上游时按约定远端自动发布，同时使既有提交预览失效。
+    pub async fn push(this: Instance<Self>, id: String) -> PushOutcome {
+        let shared = this.with_mut(|c| {
+            c.preview.invalidate();
+            c.shared.clone()
+        });
+        let target = id.clone();
+        run_blocking("推送提交", target, move || shared.push(&id))
+            .await
+            .into()
+    }
+
+    /// 获取远端最新引用并重新读取工作树概览，同时使既有提交预览失效。
+    pub async fn fetch(this: Instance<Self>, id: String) -> FetchOutcome {
+        let shared = this.with_mut(|c| {
+            c.preview.invalidate();
+            c.shared.clone()
+        });
+        let target = id.clone();
+        run_blocking("获取远端状态", target, move || shared.fetch(&id))
+            .await
+            .into()
     }
 }

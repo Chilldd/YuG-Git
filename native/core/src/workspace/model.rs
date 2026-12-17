@@ -227,3 +227,37 @@ pub struct DiscardResult {
     pub path: String,
     pub refresh: DiscardRefresh,
 }
+
+/// 远程同步完成后重新读取工作树概览的结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RemoteSyncRefresh {
+    Refreshed(WorkspaceOverview),
+    Failed(CoreError),
+}
+
+/// 仅快进拉取结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullResult {
+    pub branch: String,
+    pub upstream: String,
+    pub before_head: String,
+    pub after_head: String,
+    pub updated: bool,
+    pub refresh: RemoteSyncRefresh,
+}
+
+/// 推送结果；若分支原无上游且本次自动发布，则 `published` 为 `true`。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushResult {
+    pub branch: String,
+    pub remote: String,
+    pub remote_branch: String,
+    pub published: bool,
+    pub refresh: RemoteSyncRefresh,
+}
+
+/// 获取远端引用结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FetchResult {
+    pub refresh: RemoteSyncRefresh,
+}

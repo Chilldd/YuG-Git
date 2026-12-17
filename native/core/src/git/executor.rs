@@ -64,6 +64,16 @@ impl GitCli {
         args: &[S],
         stdin: Option<&[u8]>,
     ) -> Result<CommandOutput, ExecutorError> {
+        self.run_with_env(cwd, args, stdin, &[])
+    }
+
+    pub(crate) fn run_with_env<S: AsRef<OsStr>>(
+        &self,
+        cwd: &Path,
+        args: &[S],
+        stdin: Option<&[u8]>,
+        extra_env: &[(&str, &str)],
+    ) -> Result<CommandOutput, ExecutorError> {
         if !cwd.is_dir() {
             return Err(ExecutorError::WorkingDirectoryUnavailable {
                 path: cwd.to_path_buf(),
@@ -81,9 +91,12 @@ impl GitCli {
             })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        command.envs(self.env.iter().map(|(key, value)| (key, value)));
         for name in REPOSITORY_ENV_VARS {
             command.env_remove(name);
+        }
+        command.envs(self.env.iter().map(|(key, value)| (key, value)));
+        for (key, value) in extra_env {
+            command.env(key, value);
         }
 
         let mut child = command.spawn().map_err(|source| ExecutorError::Spawn {
