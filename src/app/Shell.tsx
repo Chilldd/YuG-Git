@@ -202,6 +202,16 @@ function NoticeBanner(props: { error: () => GitError | undefined; onDismiss: () 
           onPress={props.onDismiss}
         />
       </View>
+      {props.error()?.affectedPaths.length ? (
+        <View style={{ gap: 2 }}>
+          <Text style={{ ...font(11.5, c().ink3), fontWeight: 500 }}>
+            受影响文件（{props.error()!.affectedPaths.length}）
+          </Text>
+          <Text style={{ ...monoFont(11.5, c().warnInk), lineHeight: 17, userSelect: "text" }}>
+            {props.error()!.affectedPaths.join("    ")}
+          </Text>
+        </View>
+      ) : null}
       {showRaw() && props.error()?.diagnostics ? (
         <View
           style={{
@@ -553,7 +563,26 @@ export function Shell(props: { service: GitService }) {
         {s.noticeError() ? (
           <NoticeBanner error={s.noticeError} onDismiss={() => s.noticeError.set(undefined)} />
         ) : null}
-        {!s.capabilities.demoControls && s.overview()?.operation ? (
+        {!s.capabilities.demoControls && s.conflictFiles().length > 0 ? (
+          <Banner reveal tone="danger" style={{ ...row, gap: 10 }}>
+            <Text style={{ ...fill, ...font(12.5, c().warnInk), fontWeight: 500 }}>
+              {s.overview()?.operation
+                ? `${operationLabel[s.overview()!.operation!]}产生冲突`
+                : "工作树存在合并冲突"}
+              {" · "}共 {s.conflictFiles().length} 个冲突文件，请在编辑器中解决后点击刷新
+            </Text>
+            <Btn
+              id="refreshConflict"
+              label="刷新状态"
+              size={12}
+              framed
+              disabled={!!s.busy() || s.refreshing()}
+              style={{ height: 26, backgroundColor: c().surface }}
+              onPress={() => void s.refresh()}
+            />
+          </Banner>
+        ) : null}
+        {!s.capabilities.demoControls && s.overview()?.operation && s.conflictFiles().length === 0 ? (
           <Banner tone="warn" style={{ ...row, gap: 10 }}>
             <Text style={{ ...fill, ...font(12.5, c().warnInk), fontWeight: 500 }}>
               正在进行 {operationLabel[s.overview()!.operation!]}，当前工作树只读
@@ -590,16 +619,44 @@ export function Shell(props: { service: GitService }) {
             margin: "auto",
           }}
         >
-          <Text style={{ ...font(14, c().ink), lineHeight: 22, fontWeight: 500 }}>{s.confirm()?.message}</Text>
+          <View style={{ gap: 8 }}>
+            <Text style={{ ...font(14, c().ink), lineHeight: 22, fontWeight: 500 }}>
+              {s.confirm()?.message}
+            </Text>
+            {(() => {
+              const dialog = s.confirm();
+              return dialog?.kind === "deleteBranch" && dialog.detail ? (
+                <Text style={{ ...font(12.5, c().ink2), lineHeight: 19 }}>{dialog.detail}</Text>
+              ) : null;
+            })()}
+          </View>
           <View style={{ ...row, justifyContent: "flex-end", gap: 8 }}>
             <Btn label={t("cancel")} framed style={{ height: 30, paddingHorizontal: 14 }} onPress={() => s.confirm.set(undefined)} />
-            <Btn
-              id="confirmAction"
-              main
-              label={t("confirm")}
-              style={{ height: 30, paddingHorizontal: 16 }}
-              onPress={() => s.confirmDialogAction()}
-            />
+            {(() => {
+              const dialog = s.confirm();
+              const destructive = dialog?.kind === "deleteBranch" && dialog.force;
+              const label =
+                dialog?.kind === "deleteBranch" && dialog.confirmLabel
+                  ? dialog.confirmLabel
+                  : t("confirm");
+              return (
+                <Btn
+                  id="confirmAction"
+                  main={!destructive}
+                  framed={destructive}
+                  color={destructive ? c().delInk : undefined}
+                  label={label}
+                  style={{
+                    height: 30,
+                    paddingHorizontal: 16,
+                    ...(destructive
+                      ? { backgroundColor: c().delBg, borderColor: c().delBar }
+                      : {}),
+                  }}
+                  onPress={() => s.confirmDialogAction()}
+                />
+              );
+            })()}
           </View>
         </Dialog>
       </View>

@@ -11,9 +11,10 @@ use crate::history::{self, CommitDetail, CommitFileDiff, HistoryPage, HistoryReq
 use crate::paths::path_key;
 use crate::settings::{CommitDraft, RepositoryEntry, RepositoryId, SettingsStore};
 
+use super::branch;
 use super::model::{
-    CommitRefresh, CommitResult, DiscardRefresh, DiscardResult, FetchResult, PullResult,
-    PushResult, WorkspaceOverview, Worktree,
+    CommitRefresh, CommitResult, DeleteBranchResult, DiscardRefresh, DiscardResult, FetchResult,
+    MergeBranchResult, PullResult, PushResult, SwitchBranchResult, WorkspaceOverview, Worktree,
 };
 use super::overview;
 use super::remote;
@@ -207,6 +208,57 @@ impl WorkspaceService {
     pub fn fetch(&self, worktree: &Worktree) -> Result<FetchResult, CoreError> {
         let _guard = self.acquire_write(worktree.root(), "获取远端状态")?;
         remote::fetch(&self.git, worktree.root())
+    }
+
+    /// 切换到指定本地分支；与提交、撤销及远程同步共用单工作树写锁。
+    pub fn switch_branch(
+        &self,
+        worktree: &Worktree,
+        branch: &str,
+    ) -> Result<SwitchBranchResult, CoreError> {
+        let _guard = self.acquire_write(worktree.root(), "切换分支")?;
+        branch::switch_branch(&self.git, worktree.root(), branch)
+    }
+
+    /// 基于当前提交新建并切换到指定本地分支。
+    pub fn create_branch(
+        &self,
+        worktree: &Worktree,
+        name: &str,
+    ) -> Result<SwitchBranchResult, CoreError> {
+        let _guard = self.acquire_write(worktree.root(), "新建分支")?;
+        branch::create_branch(&self.git, worktree.root(), name)
+    }
+
+    /// 将指定本地分支合入当前分支；产生冲突时返回冲突文件清单与最新概览。
+    pub fn merge_branch(
+        &self,
+        worktree: &Worktree,
+        branch: &str,
+    ) -> Result<MergeBranchResult, CoreError> {
+        let _guard = self.acquire_write(worktree.root(), "合并分支")?;
+        branch::merge_branch(&self.git, worktree.root(), branch)
+    }
+
+    /// 不切换当前工作树分支，仅快进更新目标本地分支引用后再合入当前分支。
+    pub fn update_and_merge_branch(
+        &self,
+        worktree: &Worktree,
+        branch: &str,
+    ) -> Result<MergeBranchResult, CoreError> {
+        let _guard = self.acquire_write(worktree.root(), "更新并合入分支")?;
+        branch::update_and_merge_branch(&self.git, worktree.root(), branch)
+    }
+
+    /// 删除指定非当前本地分支；`force = false` 时拒绝删除包含未合并提交的分支。
+    pub fn delete_branch(
+        &self,
+        worktree: &Worktree,
+        branch: &str,
+        force: bool,
+    ) -> Result<DeleteBranchResult, CoreError> {
+        let _guard = self.acquire_write(worktree.root(), "删除分支")?;
+        branch::delete_branch(&self.git, worktree.root(), branch, force)
     }
 
     pub fn save_draft(&mut self, worktree: &Worktree, draft: CommitDraft) -> Result<(), CoreError> {

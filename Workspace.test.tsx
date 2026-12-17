@@ -499,3 +499,86 @@ test("追加提交自动预填上次提交说明，支持无文件仅改说明�
   await app.press("id:confirmCommit");
   await app.waitFor("已追加提交 abcdef0 · 内容一致");
 });
+
+test("分支切换、新建与受阻提示展示受影响文件和可折叠原始输出", async () => {
+  const app = await openScenario("branchOps");
+  await app.waitFor("feature");
+
+  // 切换到受阻分支：展示受影响文件列表和可折叠 Git 原始输出
+  await app.press("id:branch");
+  await app.waitFor("id:branch-blocked-branch");
+  await app.press("id:branch-blocked-branch");
+  await app.waitUntil(() =>
+    app.texts().some((t) => t.includes("本地未提交改动或未跟踪文件会被切换操作覆盖")),
+  );
+  await app.waitFor("受影响文件（2）");
+  expect(app.texts().join(" ")).toContain("src/dirty.ts");
+  await app.press("id:toggleNoticeDiagnostics");
+  await app.waitUntil(() =>
+    app.texts().some((t) => t.includes("would be overwritten by checkout")),
+  );
+  await app.press("id:dismissNotice");
+  await app.waitUntil(() => !app.shows("id:dismissNotice"));
+
+  // 新建分支：非法名称给出错误提示，合法名称创建并切换
+  await app.press("id:branch");
+  await app.press("新建");
+  await app.waitFor("id:newBranch");
+  await app.type("id:newBranch", "bad name");
+  await app.press("id:createBranchSubmit");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("不符合 Git 命名规则")));
+  await app.press("id:dismissNotice");
+
+  await app.press("id:branch");
+  await app.waitFor("id:newBranch");
+  await app.clear("id:newBranch");
+  await app.type("id:newBranch", "feat/release");
+  await app.press("id:createBranchSubmit");
+  await app.waitFor("已新建并切换到分支 feat/release");
+  expect(app.texts()).toContain("feat/release");
+
+  // 切回 feature 分支
+  await app.press("id:branch");
+  await app.waitFor("id:branch-feature");
+  await app.press("id:branch-feature");
+  await app.waitFor("已切换到分支 feature");
+});
+
+test("更新并合入、合并冲突横幅复制路径与未合并分支显式强制删除二次确认", async () => {
+  const app = await openScenario("branchOps");
+  await app.waitFor("feature");
+
+  // 打开分支弹层，悬停 main 行并执行“更新并合入”，当前分支保持 feature
+  await app.press("id:branch");
+  await app.waitFor("id:branch-main");
+  await app.hover("id:branch-main");
+  await app.waitFor("id:updateBranch-main");
+  await app.press("id:updateBranch-main");
+  await app.waitFor("已更新 main 并合入 feature");
+
+  // 删除未合并分支：先弹出普通删除确认，被拒绝后弹出显式强制删除二次确认并删除成功
+  await app.press("id:branch");
+  await app.waitFor("id:branch-unmerged");
+  await app.hover("id:branch-unmerged");
+  await app.waitFor("id:删除分支 unmerged");
+  await app.press("id:删除分支 unmerged");
+  await app.waitFor("确定删除本地分支 unmerged 吗？");
+  await app.press("id:confirmAction");
+  await app.waitFor("分支 unmerged 包含尚未合并的提交，确定要强制删除吗？");
+  await app.waitFor("强制删除");
+  await app.press("id:confirmAction");
+  await app.waitFor("已强制删除分支 unmerged");
+
+  // 合并产生冲突：展示工作区冲突横幅与差异区冲突横幅，并支持复制路径
+  await app.press("id:branch");
+  await app.waitFor("id:branch-conflict-branch");
+  await app.hover("id:branch-conflict-branch");
+  await app.waitFor("id:mergeBranch-conflict-branch");
+  await app.press("id:mergeBranch-conflict-branch");
+  await app.waitUntil(() =>
+    app.texts().some((t) => t.includes("合并 (Merge)产生冲突 · 共 1 个冲突文件")),
+  );
+  await app.waitFor("此文件存在合并冲突，请在编辑器中解决。");
+  await app.press("id:copyConflictPath");
+  await app.waitFor("已复制 · src/conflict.ts");
+});

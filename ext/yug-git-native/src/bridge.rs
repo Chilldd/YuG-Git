@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use yug_git_core::{
-    DiscardResult, FetchResult, GitCli, PullResult, PushResult, RepositoryId, WorkspaceService,
-    Worktree,
+    DeleteBranchResult, DiscardResult, FetchResult, GitCli, MergeBranchResult, PullResult,
+    PushResult, RepositoryId, SwitchBranchResult, WorkspaceService, Worktree,
 };
 
 use crate::model::{GitError, GitErrorKind, RepositoryDto, WorkspaceOverviewDto, WorktreeDto};
@@ -212,6 +212,50 @@ impl BridgeState {
     /// 获取远端最新引用并重新读取工作树概览。
     pub(crate) fn fetch(&self, id: &str) -> BridgeResult<FetchResult> {
         self.with_tree(id, "获取远端状态", |service, tree| service.fetch(tree))
+    }
+
+    /// 切换到指定本地分支。
+    pub(crate) fn switch_branch(&self, id: &str, branch: &str) -> BridgeResult<SwitchBranchResult> {
+        self.with_tree(id, "切换分支", |service, tree| {
+            service.switch_branch(tree, branch)
+        })
+    }
+
+    /// 基于当前提交新建并切换本地分支。
+    pub(crate) fn create_branch(&self, id: &str, name: &str) -> BridgeResult<SwitchBranchResult> {
+        self.with_tree(id, "新建分支", |service, tree| {
+            service.create_branch(tree, name)
+        })
+    }
+
+    /// 将指定本地分支合入当前分支。
+    pub(crate) fn merge_branch(&self, id: &str, branch: &str) -> BridgeResult<MergeBranchResult> {
+        self.with_tree(id, "合并分支", |service, tree| {
+            service.merge_branch(tree, branch)
+        })
+    }
+
+    /// 不切分支仅快进更新目标分支后再合入当前分支。
+    pub(crate) fn update_and_merge_branch(
+        &self,
+        id: &str,
+        branch: &str,
+    ) -> BridgeResult<MergeBranchResult> {
+        self.with_tree(id, "更新并合入分支", |service, tree| {
+            service.update_and_merge_branch(tree, branch)
+        })
+    }
+
+    /// 删除指定非当前本地分支。
+    pub(crate) fn delete_branch(
+        &self,
+        id: &str,
+        branch: &str,
+        force: bool,
+    ) -> BridgeResult<DeleteBranchResult> {
+        self.with_tree(id, "删除分支", |service, tree| {
+            service.delete_branch(tree, branch, force)
+        })
     }
 
     pub(crate) fn update_draft(

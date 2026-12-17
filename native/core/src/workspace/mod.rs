@@ -1,11 +1,13 @@
+mod branch;
 mod model;
 mod overview;
 mod remote;
 mod service;
 
 pub use model::{
-    AheadBehind, CommitRefresh, CommitResult, DiscardRefresh, DiscardResult, FetchResult,
-    FileKind, FileState, FileStatus, Head, LocalBranch, OngoingOperation, PullResult, PushResult,
-    RemoteSyncRefresh, StatusCode, UpstreamTracking, WorkspaceOverview, Worktree,
+    AheadBehind, BranchOpRefresh, CommitRefresh, CommitResult, DeleteBranchResult, DiscardRefresh,
+    DiscardResult, FetchResult, FileKind, FileState, FileStatus, Head, LocalBranch,
+    MergeBranchResult, OngoingOperation, PullResult, PushResult, RemoteSyncRefresh, StatusCode,
+    SwitchBranchResult, UpstreamTracking, WorkspaceOverview, Worktree,
 };
 pub use service::WorkspaceService;

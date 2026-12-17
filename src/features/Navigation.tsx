@@ -41,7 +41,15 @@ function Branches(props: { s: State }) {
   const q = signal("");
   const name = signal("");
   const adding = signal(false);
+  const createError = signal("");
   const hover = signal("");
+  effect(() => {
+    void name();
+    createError.set("");
+  });
+  effect(() => {
+    if (s.popup() !== "branches") createError.set("");
+  });
   const head = () => s.overview()?.head;
   const branchLabel = () =>
     s.capabilities.demoControls
@@ -53,12 +61,17 @@ function Branches(props: { s: State }) {
     return items.filter((b) => b.name.toLowerCase().includes(query));
   });
   function create() {
-    if (!s.capabilities.branchWrite) return;
-    if (name().trim()) {
-      s.run({ kind: "create", branch: name().trim() });
-      name.set("");
-      adding.set(false);
-    }
+    if (!s.capabilities.branchWrite || s.busy()) return;
+    createError.set("");
+    void s.createBranch(name()).then((ok) => {
+      if (ok) {
+        name.set("");
+        adding.set(false);
+        createError.set("");
+      } else {
+        createError.set(s.noticeError()?.reason ?? "新建分支失败");
+      }
+    });
   }
   return (
     <Flyout
@@ -120,11 +133,25 @@ function Branches(props: { s: State }) {
         />
       </View>
       {adding() && s.capabilities.branchWrite ? (
-        <View style={{ ...row, gap: 8 }}>
-          <View style={fill}>
-            <Search focus id="newBranch" value={name} hint="输入新分支名称" submit={create} />
+        <View style={{ gap: 6 }}>
+          <View style={{ ...row, gap: 8 }}>
+            <View style={fill}>
+              <Search focus id="newBranch" value={name} hint="输入新分支名称" submit={create} />
+            </View>
+            <Btn
+              id="createBranchSubmit"
+              main
+              label="创建"
+              disabled={!!s.busy()}
+              style={{ height: 34, paddingHorizontal: 12 }}
+              onPress={create}
+            />
           </View>
-          <Btn main label="创建" style={{ height: 34, paddingHorizontal: 12 }} onPress={create} />
+          {createError() ? (
+            <Text style={{ ...font(11.5, c().delInk), lineHeight: 16, paddingHorizontal: 2 }}>
+              {createError()}
+            </Text>
+          ) : null}
         </View>
       ) : null}
       {head()?.kind === "unborn" ? (
@@ -156,7 +183,7 @@ function Branches(props: { s: State }) {
           <Text style={{ ...font(12, c().warnInk), fontWeight: 500 }}>
             分离 HEAD · {shortSha(head()?.commit ?? null)}
           </Text>
-          <Badge label="只读" tone="neutral" />
+          <Badge label={s.capabilities.branchWrite ? "可切回分支" : "只读"} tone="neutral" />
         </View>
       ) : null}
       <Scroll style={{ maxHeight: 320 }}>
@@ -189,7 +216,7 @@ function Branches(props: { s: State }) {
                 onFocus={() => hover.set(b.name)}
                 onPress={() => {
                   if (isCurrent()) s.popup.set("");
-                  else if (s.capabilities.branchWrite) s.run({ kind: "switch", branch: b.name });
+                  else if (s.capabilities.branchWrite) void s.switchBranch(b.name);
                 }}
                 style={{
                   ...row,
@@ -219,44 +246,42 @@ function Branches(props: { s: State }) {
                 </Text>
               </View>
               {isCurrent() ? (
-                <View style={{ ...row, gap: 4 }}>
-                  {!s.capabilities.branchWrite ? (
+                <View style={{ ...row, gap: 4, flexShrink: 0 }}>
+                  {!s.capabilities.demoControls ? (
                     <Badge label={branchUpstreamBadge(b.upstream)} tone="neutral" mono size={10.5} />
                   ) : null}
                   <Badge label="当前分支" tone="accent" />
                 </View>
               ) : s.capabilities.branchWrite && isHover() ? (
-                <View style={{ ...row, gap: 4 }}>
+                <View style={{ ...row, gap: 4, flexShrink: 0 }}>
                   <Btn
+                    id={"updateBranch-" + b.name}
                     label="更新并合入"
                     size={11.5}
                     main
+                    disabled={!!s.busy()}
                     style={{ height: 24, paddingHorizontal: 8, borderRadius: 6 }}
-                    onPress={() => s.run({ kind: "update", branch: b.name })}
+                    onPress={() => void s.updateAndMergeBranch(b.name)}
                   />
                   <Btn
+                    id={"mergeBranch-" + b.name}
                     label="合并"
                     size={11.5}
                     framed
+                    disabled={!!s.busy()}
                     style={{ height: 24, paddingHorizontal: 8, borderRadius: 6, backgroundColor: c().surface }}
-                    onPress={() => s.run({ kind: "merge", branch: b.name })}
+                    onPress={() => void s.mergeBranch(b.name)}
                   />
                   <Btn
                     icon="trash"
                     tip={"删除分支 " + b.name}
+                    disabled={!!s.busy()}
                     color={c().delInk}
                     style={{ height: 24, width: 24, paddingHorizontal: 0, borderRadius: 6 }}
-                    onPress={() => {
-                      s.popup.set("");
-                      s.confirm.set({
-                        kind: "action",
-                        message: "确定删除分支 " + b.name + " 吗？",
-                        action: { kind: "delete", branch: b.name },
-                      });
-                    }}
+                    onPress={() => s.requestDeleteBranch(b.name)}
                   />
                 </View>
-              ) : !s.capabilities.branchWrite && b.upstream ? (
+              ) : !s.capabilities.demoControls && b.upstream ? (
                 <Badge label={branchUpstreamBadge(b.upstream)} tone="neutral" mono size={10.5} />
               ) : null}
             </View>

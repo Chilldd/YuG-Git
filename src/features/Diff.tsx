@@ -64,6 +64,13 @@ export function Diff(p: {
   const hasFile = computed(() => !!p.file);
   const fileKey = computed(() => (p.file ? pathOf(p.file) : ""));
   const asking = computed(() => !p.commit && !p.readOnly && !!fileKey() && s.discardTarget() === fileKey());
+  const isUnmerged = computed(
+    () =>
+      !p.commit &&
+      (s.capabilities.demoControls
+        ? s.conflict() && s.files()[0] === p.file
+        : p.fileStatus?.state.kind === "unmerged"),
+  );
   const discardBlocked = computed(() => s.discardBlockReason(p.fileStatus));
   const split = computed(() => p.file?.status === "M" && s.pref().split);
   const diffBodyKey = computed(
@@ -223,12 +230,19 @@ export function Diff(p: {
             willDelete={willDeleteOnDiscard(p.fileStatus)}
           />
         ) : null}
-        {!p.commit && s.conflict() && s.files()[0] === f() ? (
+        {isUnmerged() ? (
           <Banner tone="danger" style={{ ...row, gap: 10 }}>
             <Text style={{ ...fill, ...font(12.5, c().warnInk), fontWeight: 500 }}>
               此文件存在合并冲突，请在编辑器中解决。
             </Text>
-            <Btn label={t("copy")} size={12} framed style={{ height: 26 }} onPress={() => void s.copy(pathOf(f()))} />
+            <Btn
+              id="copyConflictPath"
+              label={t("copy")}
+              size={12}
+              framed
+              style={{ height: 26, backgroundColor: c().surface }}
+              onPress={() => void s.copy(pathOf(f()))}
+            />
           </Banner>
         ) : null}
         <Motion scene="diff" value={diffBodyKey()} style={fill}>
@@ -461,6 +475,21 @@ export function Patch(p: {
               path={p.path}
               willDelete={willDeleteOnDiscard(p.fileStatus)}
             />
+          ) : null}
+          {!isReadOnly() && !p.s.capabilities.demoControls && p.fileStatus?.state.kind === "unmerged" ? (
+            <Banner tone="danger" style={{ ...row, gap: 10 }}>
+              <Text style={{ ...fill, ...font(12.5, c().warnInk), fontWeight: 500 }}>
+                此文件存在合并冲突，请在编辑器中解决。
+              </Text>
+              <Btn
+                id="copyConflictPath"
+                label={t("copy")}
+                size={12}
+                framed
+                style={{ height: 26, backgroundColor: c().surface }}
+                onPress={() => void p.s.copy(p.path)}
+              />
+            </Banner>
           ) : null}
           <View style={{ ...fill, alignItems: "center", justifyContent: "center", padding: 28, gap: 8 }}>
             <Text style={{ ...monoFont(11.5, c().ink3), numberOfLines: 1, maxWidth: "85%", textOverflow: "ellipsis-middle" }}>

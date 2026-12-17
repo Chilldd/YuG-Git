@@ -15,6 +15,7 @@ export type GitErrorKind =
   | "commitResultUnknown"
   | "settingsReadFailed"
   | "settingsWriteFailed"
+  | "branchNotMerged"
   | "notInitialized"
   | "communication"
   | "unsupported"

@@ -352,6 +352,59 @@ function createScenarioClient(): NativeGitClient {
           ],
           isClean: false,
         });
+      } else if (scenario === "branchOps") {
+        repos = [{ id: "wt-branch", path: "D:/Repos/branch-ops", pinned: true }];
+        overviews.set("wt-branch", {
+          head: {
+            kind: "branch",
+            branch: "feature",
+            commit: "a".repeat(40),
+            upstream: { name: "origin/feature", aheadBehind: { ahead: 1, behind: 0 } },
+          },
+          branches: [
+            {
+              name: "main",
+              commit: "1".repeat(40),
+              isCurrent: false,
+              upstream: { name: "origin/main", aheadBehind: { ahead: 0, behind: 1 } },
+            },
+            {
+              name: "feature",
+              commit: "a".repeat(40),
+              isCurrent: true,
+              upstream: { name: "origin/feature", aheadBehind: { ahead: 1, behind: 0 } },
+            },
+            {
+              name: "blocked-branch",
+              commit: "2".repeat(40),
+              isCurrent: false,
+              upstream: null,
+            },
+            {
+              name: "conflict-branch",
+              commit: "3".repeat(40),
+              isCurrent: false,
+              upstream: null,
+            },
+            {
+              name: "unmerged",
+              commit: "4".repeat(40),
+              isCurrent: false,
+              upstream: null,
+            },
+          ],
+          operation: null,
+          files: [
+            {
+              path: "src/app.ts",
+              originalPath: null,
+              state: { kind: "changed", index: "unchanged", worktree: "modified" },
+              kind: "regular",
+              eligibility: { allowed: true, blockReason: null, reasonMessage: null },
+            },
+          ],
+          isClean: false,
+        });
       }
     })();
     return scenarioPromise;
@@ -680,6 +733,237 @@ function createScenarioClient(): NativeGitClient {
         error: null,
       };
     },
+    async switchBranch(id, branch) {
+      await ensureScenario();
+      const current = overviews.get(id);
+      if (!current) {
+        return {
+          ok: false,
+          branch: null,
+          overview: null,
+          refreshError: null,
+          error: makeError("repositoryUnavailable", "切换分支", branch, "工作树不可用", "刷新后重试"),
+        };
+      }
+      if (branch === "blocked-branch") {
+        return {
+          ok: false,
+          branch: null,
+          overview: null,
+          refreshError: null,
+          error: {
+            ...makeError(
+              "gitCommandFailed",
+              "切换分支",
+              branch,
+              "本地未提交改动或未跟踪文件会被切换操作覆盖，已中止切换",
+              "请先提交或撤销受影响文件的改动后再切换分支",
+            ),
+            affectedPaths: ["src/dirty.ts", "src/extra.ts"],
+            diagnostics:
+              "error: Your local changes to the following files would be overwritten by checkout:\n\tsrc/dirty.ts\n\tsrc/extra.ts\nAborting",
+          },
+        };
+      }
+      const nextOverview: WorkspaceOverviewDto = {
+        ...current,
+        head: {
+          kind: "branch",
+          branch,
+          commit: current.branches.find((b) => b.name === branch)?.commit ?? "9".repeat(40),
+          upstream: current.branches.find((b) => b.name === branch)?.upstream ?? null,
+        },
+        branches: current.branches.map((b) => ({ ...b, isCurrent: b.name === branch })),
+      };
+      overviews.set(id, nextOverview);
+      return { ok: true, branch, overview: nextOverview, refreshError: null, error: null };
+    },
+    async createBranch(id, name) {
+      await ensureScenario();
+      const current = overviews.get(id);
+      if (!current) {
+        return {
+          ok: false,
+          branch: null,
+          overview: null,
+          refreshError: null,
+          error: makeError("repositoryUnavailable", "新建分支", name, "工作树不可用", "刷新后重试"),
+        };
+      }
+      if (!name.trim() || /\s/.test(name) || name.includes("..")) {
+        return {
+          ok: false,
+          branch: null,
+          overview: null,
+          refreshError: null,
+          error: makeError(
+            "invalidRequest",
+            "新建分支",
+            name,
+            `分支名称“${name}”不符合 Git 命名规则`,
+            "请更换合法的分支名称",
+          ),
+        };
+      }
+      const nextOverview: WorkspaceOverviewDto = {
+        ...current,
+        head: { kind: "branch", branch: name, commit: current.head.commit ?? "a".repeat(40), upstream: null },
+        branches: [
+          ...current.branches.map((b) => ({ ...b, isCurrent: false })),
+          { name, commit: current.head.commit ?? "a".repeat(40), isCurrent: true, upstream: null },
+        ],
+      };
+      overviews.set(id, nextOverview);
+      return { ok: true, branch: name, overview: nextOverview, refreshError: null, error: null };
+    },
+    async mergeBranch(id, branch) {
+      await ensureScenario();
+      const current = overviews.get(id);
+      if (!current) {
+        return {
+          ok: false,
+          targetBranch: null,
+          currentBranch: null,
+          conflicted: false,
+          conflictedPaths: [],
+          alreadyUpToDate: false,
+          fastForward: false,
+          updatedTarget: false,
+          overview: null,
+          refreshError: null,
+          error: makeError("repositoryUnavailable", "合并分支", branch, "工作树不可用", "刷新后重试"),
+        };
+      }
+      const currentBranch = current.head.branch ?? "feature";
+      if (branch === "conflict-branch") {
+        const nextOverview: WorkspaceOverviewDto = {
+          ...current,
+          operation: "merge",
+          files: [
+            {
+              path: "src/conflict.ts",
+              originalPath: null,
+              state: { kind: "unmerged", index: "unmerged", worktree: "unmerged" },
+              kind: "regular",
+              eligibility: {
+                allowed: false,
+                blockReason: "unresolvedConflict",
+                reasonMessage: "该文件存在未解决冲突",
+              },
+            },
+          ],
+          isClean: false,
+        };
+        overviews.set(id, nextOverview);
+        return {
+          ok: true,
+          targetBranch: branch,
+          currentBranch,
+          conflicted: true,
+          conflictedPaths: ["src/conflict.ts"],
+          alreadyUpToDate: false,
+          fastForward: false,
+          updatedTarget: false,
+          overview: nextOverview,
+          refreshError: null,
+          error: null,
+        };
+      }
+      return {
+        ok: true,
+        targetBranch: branch,
+        currentBranch,
+        conflicted: false,
+        conflictedPaths: [],
+        alreadyUpToDate: false,
+        fastForward: false,
+        updatedTarget: false,
+        overview: current,
+        refreshError: null,
+        error: null,
+      };
+    },
+    async updateAndMergeBranch(id, branch) {
+      await ensureScenario();
+      const current = overviews.get(id);
+      if (!current) {
+        return {
+          ok: false,
+          targetBranch: null,
+          currentBranch: null,
+          conflicted: false,
+          conflictedPaths: [],
+          alreadyUpToDate: false,
+          fastForward: false,
+          updatedTarget: false,
+          overview: null,
+          refreshError: null,
+          error: makeError("repositoryUnavailable", "更新并合入分支", branch, "工作树不可用", "刷新后重试"),
+        };
+      }
+      const currentBranch = current.head.branch ?? "feature";
+      const nextOverview: WorkspaceOverviewDto = {
+        ...current,
+        branches: current.branches.map((b) =>
+          b.name === branch && b.upstream
+            ? { ...b, upstream: { ...b.upstream, aheadBehind: { ahead: 0, behind: 0 } } }
+            : b,
+        ),
+      };
+      overviews.set(id, nextOverview);
+      return {
+        ok: true,
+        targetBranch: branch,
+        currentBranch,
+        conflicted: false,
+        conflictedPaths: [],
+        alreadyUpToDate: false,
+        fastForward: false,
+        updatedTarget: true,
+        overview: nextOverview,
+        refreshError: null,
+        error: null,
+      };
+    },
+    async deleteBranch(id, branch, force) {
+      await ensureScenario();
+      const current = overviews.get(id);
+      if (!current) {
+        return {
+          ok: false,
+          branch: null,
+          forced: false,
+          overview: null,
+          refreshError: null,
+          error: makeError("repositoryUnavailable", "删除分支", branch, "工作树不可用", "刷新后重试"),
+        };
+      }
+      if (branch === "unmerged" && !force) {
+        return {
+          ok: false,
+          branch: null,
+          forced: false,
+          overview: null,
+          refreshError: null,
+          error: {
+            ...makeError(
+              "branchNotMerged",
+              "删除分支",
+              branch,
+              `分支 ${branch} 包含尚未合并的提交，已阻止普通删除`,
+              "如确认放弃这些提交，可在二次确认后执行强制删除",
+            ),
+            diagnostics: `error: the branch '${branch}' is not fully merged`,
+          },
+        };
+      }
+      const nextOverview: WorkspaceOverviewDto = {
+        ...current,
+        branches: current.branches.filter((b) => b.name !== branch),
+      };
+      overviews.set(id, nextOverview);
+      return { ok: true, branch, forced: force, overview: nextOverview, refreshError: null, error: null };
+    },
     async history(_id, start, offset) {
       if (scenario === "firstLaunch") return { ok: true, page: { commits: [] }, error: null };
       if (offset && (!pageAttempts++ || start !== commits[0].id || offset !== 2)) {
@@ -743,6 +1027,17 @@ function createScenarioClient(): NativeGitClient {
     async fileDiff(_id, path, comparison) {
       if (path === "src/app.ts") {
         return { ok: true, content: { kind: "text", text: "@@ -1 +1 @@\n-before\n+after\n", truncated: false }, error: null };
+      }
+      if (path === "src/conflict.ts") {
+        return {
+          ok: true,
+          content: {
+            kind: "text",
+            text: "@@ -1 +1,5 @@\n-base\n+<<<<<<< HEAD\n+feature\n+=======\n+incoming\n+>>>>>>> conflict-branch\n",
+            truncated: false,
+          },
+          error: null,
+        };
       }
       if (path === "empty-new.txt") {
         return { ok: true, content: { kind: "text", text: "", truncated: false }, error: null };

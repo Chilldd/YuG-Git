@@ -36,6 +36,31 @@ export interface FetchResult {
   refreshError: GitError | null;
 }
 
+export interface SwitchBranchResult {
+  branch: string;
+  overview: WorkspaceOverview | null;
+  refreshError: GitError | null;
+}
+
+export interface MergeBranchResult {
+  targetBranch: string;
+  currentBranch: string;
+  conflicted: boolean;
+  conflictedPaths: string[];
+  alreadyUpToDate: boolean;
+  fastForward: boolean;
+  updatedTarget: boolean;
+  overview: WorkspaceOverview | null;
+  refreshError: GitError | null;
+}
+
+export interface DeleteBranchResult {
+  branch: string;
+  forced: boolean;
+  overview: WorkspaceOverview | null;
+  refreshError: GitError | null;
+}
+
 export { pathOf } from "./diff";
 export type { Change } from "./diff";
 export type { Commit } from "./history";
@@ -96,6 +121,11 @@ export interface GitService {
   pull(id: string): Promise<ServiceResult<PullResult>>;
   push(id: string): Promise<ServiceResult<PushResult>>;
   fetch(id: string): Promise<ServiceResult<FetchResult>>;
+  switchBranch(id: string, branch: string): Promise<ServiceResult<SwitchBranchResult>>;
+  createBranch(id: string, name: string): Promise<ServiceResult<SwitchBranchResult>>;
+  mergeBranch(id: string, branch: string): Promise<ServiceResult<MergeBranchResult>>;
+  updateAndMergeBranch(id: string, branch: string): Promise<ServiceResult<MergeBranchResult>>;
+  deleteBranch(id: string, branch: string, force: boolean): Promise<ServiceResult<DeleteBranchResult>>;
   read(id: string): Promise<ServiceResult<Workspace>>;
   execute(id: string, action: Action): Promise<ServiceResult<Workspace>>;
 }

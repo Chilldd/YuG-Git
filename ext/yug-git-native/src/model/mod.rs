@@ -25,6 +25,7 @@ pub use diff::{Comparison, DiffResult};
 mod history;
 pub use history::{DetailResult, PageResult};
 
+pub(crate) mod branch;
 pub(crate) mod commit;
 pub(crate) mod discard;
 pub(crate) mod receipt;

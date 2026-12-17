@@ -38,6 +38,8 @@ pub enum GitErrorKind {
     SettingsReadFailed,
     /// 本机设置写入失败。
     SettingsWriteFailed,
+    /// 目标本地分支包含尚未合并的提交，普通删除被拒绝。
+    BranchNotMerged,
     /// 调用前尚未完成服务初始化。
     NotInitialized,
     /// 未归类的内部错误。
@@ -100,6 +102,7 @@ impl GitError {
             ErrorKind::CommitResultUnknown => GitErrorKind::CommitResultUnknown,
             ErrorKind::SettingsReadFailed => GitErrorKind::SettingsReadFailed,
             ErrorKind::SettingsWriteFailed => GitErrorKind::SettingsWriteFailed,
+            ErrorKind::BranchNotMerged => GitErrorKind::BranchNotMerged,
             _ => GitErrorKind::Unknown,
         };
         Self {

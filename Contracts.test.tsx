@@ -175,6 +175,120 @@ function fakeClient(samples: ContractSamples): NativeGitClient {
         error: null,
       };
     },
+    async switchBranch(_id, branch) {
+      return {
+        ok: true,
+        branch,
+        overview: {
+          head: { kind: "branch", branch, commit: "2".repeat(40), upstream: null },
+          branches: [{ name: branch, commit: "2".repeat(40), isCurrent: true, upstream: null }],
+          operation: null,
+          files: [],
+          isClean: true,
+        },
+        refreshError: null,
+        error: null,
+      };
+    },
+    async createBranch(_id, name) {
+      return {
+        ok: true,
+        branch: name,
+        overview: {
+          head: { kind: "branch", branch: name, commit: "2".repeat(40), upstream: null },
+          branches: [{ name, commit: "2".repeat(40), isCurrent: true, upstream: null }],
+          operation: null,
+          files: [],
+          isClean: true,
+        },
+        refreshError: null,
+        error: null,
+      };
+    },
+    async mergeBranch(_id, branch) {
+      return {
+        ok: true,
+        targetBranch: branch,
+        currentBranch: "main",
+        conflicted: true,
+        conflictedPaths: ["conflict.txt"],
+        alreadyUpToDate: false,
+        fastForward: false,
+        updatedTarget: false,
+        overview: {
+          head: { kind: "branch", branch: "main", commit: "2".repeat(40), upstream: null },
+          branches: [{ name: "main", commit: "2".repeat(40), isCurrent: true, upstream: null }],
+          operation: "merge",
+          files: [
+            {
+              path: "conflict.txt",
+              originalPath: null,
+              state: { kind: "unmerged", index: "unmerged", worktree: "unmerged" },
+              kind: "regular",
+              eligibility: { allowed: false, blockReason: "unresolvedConflict", reasonMessage: "存在未解决冲突" },
+            },
+          ],
+          isClean: false,
+        },
+        refreshError: null,
+        error: null,
+      };
+    },
+    async updateAndMergeBranch(_id, branch) {
+      return {
+        ok: true,
+        targetBranch: branch,
+        currentBranch: "feature",
+        conflicted: false,
+        conflictedPaths: [],
+        alreadyUpToDate: false,
+        fastForward: false,
+        updatedTarget: true,
+        overview: {
+          head: { kind: "branch", branch: "feature", commit: "3".repeat(40), upstream: null },
+          branches: [{ name: "feature", commit: "3".repeat(40), isCurrent: true, upstream: null }],
+          operation: null,
+          files: [],
+          isClean: true,
+        },
+        refreshError: null,
+        error: null,
+      };
+    },
+    async deleteBranch(_id, branch, force) {
+      if (!force) {
+        return {
+          ok: false,
+          branch: null,
+          forced: false,
+          overview: null,
+          refreshError: null,
+          error: {
+            kind: "branchNotMerged",
+            operation: "删除分支",
+            target: branch,
+            reason: `分支 ${branch} 包含尚未合并的提交`,
+            nextStep: "确认后可强制删除",
+            diagnostics: "error: the branch is not fully merged",
+            affectedPaths: [],
+          },
+        };
+      }
+      return {
+        ok: true,
+        branch,
+        forced: true,
+        overview: {
+          head: { kind: "branch", branch: "main", commit: "2".repeat(40), upstream: null },
+          branches: [{ name: "main", commit: "2".repeat(40), isCurrent: true, upstream: null }],
+          operation: null,
+          files: [],
+          isClean: true,
+        },
+        refreshError: null,
+        error: null,
+      };
+    },
     fileDiff: unexpected,
     async overview() {
       return {
@@ -239,6 +353,7 @@ test("真实服务适配器与 Mock 共用仓库列表、概览和结构化错�
   expect(native.capabilities.commit).toBe(true);
   expect(native.capabilities.discard).toBe(true);
   expect(native.capabilities.remoteSync).toBe(true);
+  expect(native.capabilities.branchWrite).toBe(true);
   expect(await native.repositories()).toEqual(samples.repositoriesBeforeInitialize);
   expect((await native.initialize()).ok).toBe(true);
   expect(await native.repositories()).toEqual({ ok: true, value: samples.repositories });
@@ -276,6 +391,31 @@ test("真实服务适配器与 Mock 共用仓库列表、概览和结构化错�
   if (fetched.ok) {
     expect(fetched.value.overview?.head.upstream?.aheadBehind?.behind).toBe(1);
   }
+  const switched = await native.switchBranch("yug-git", "dev");
+  expect(switched.ok).toBe(true);
+  if (switched.ok) expect(switched.value.branch).toBe("dev");
+  const created = await native.createBranch("yug-git", "feat/new");
+  expect(created.ok).toBe(true);
+  if (created.ok) expect(created.value.branch).toBe("feat/new");
+  const merged = await native.mergeBranch("yug-git", "dev");
+  expect(merged.ok).toBe(true);
+  if (merged.ok) {
+    expect(merged.value.conflicted).toBe(true);
+    expect(merged.value.conflictedPaths).toEqual(["conflict.txt"]);
+    expect(merged.value.overview?.operation).toBe("merge");
+  }
+  const updated = await native.updateAndMergeBranch("yug-git", "main");
+  expect(updated.ok).toBe(true);
+  if (updated.ok) {
+    expect(updated.value.updatedTarget).toBe(true);
+    expect(updated.value.currentBranch).toBe("feature");
+  }
+  const unmergedDel = await native.deleteBranch("yug-git", "wip", false);
+  expect(unmergedDel.ok).toBe(false);
+  if (!unmergedDel.ok) expect(unmergedDel.error.kind).toBe("branchNotMerged");
+  const forcedDel = await native.deleteBranch("yug-git", "wip", true);
+  expect(forcedDel.ok).toBe(true);
+  if (forcedDel.ok) expect(forcedDel.value.forced).toBe(true);
 });
 
 test("桥接调用异常转换为通信错误", async () => {
@@ -298,6 +438,11 @@ test("桥接调用异常转换为通信错误", async () => {
     pull: () => Promise.reject(new Error("桥接断开")),
     push: () => Promise.reject(new Error("桥接断开")),
     fetch: () => Promise.reject(new Error("桥接断开")),
+    switchBranch: () => Promise.reject(new Error("桥接断开")),
+    createBranch: () => Promise.reject(new Error("桥接断开")),
+    mergeBranch: () => Promise.reject(new Error("桥接断开")),
+    updateAndMergeBranch: () => Promise.reject(new Error("桥接断开")),
+    deleteBranch: () => Promise.reject(new Error("桥接断开")),
     fileDiff: unexpected,
     overview: () => Promise.reject(new Error("桥接断开")),
   } as NativeGitClient;

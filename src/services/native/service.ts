@@ -19,6 +19,7 @@ export type NativeGitClient = Pick<
   GitClient,
   | "commit" | "loadDraft" | "saveDraft" | "clearDraft" | "previewCommit" | "cancelPreview"
   | "discardFile" | "pull" | "push" | "fetch"
+  | "switchBranch" | "createBranch" | "mergeBranch" | "updateAndMergeBranch" | "deleteBranch"
   | "initialize"
   | "gitVersion"
   | "repositories"
@@ -37,7 +38,7 @@ export type NativeGitClient = Pick<
 
 const nativeCapabilities: GitCapabilities = {
   demoControls: false,
-  branchWrite: false,
+  branchWrite: true,
   remoteSync: true,
   discard: true,
   commit: true,
@@ -326,6 +327,104 @@ export function createNativeService(client: NativeGitClient): GitService {
             ? mapError(result.refreshError, "刷新工作树概览", id)
             : null,
         }),
+      );
+    },
+    switchBranch(id, branch) {
+      return call(
+        "切换分支",
+        branch,
+        () => client.switchBranch(id, branch),
+        (result) =>
+          result.branch
+            ? {
+                branch: result.branch,
+                overview: result.overview ? mapOverview(result.overview) : null,
+                refreshError: result.refreshError
+                  ? mapError(result.refreshError, "刷新工作树概览", id)
+                  : null,
+              }
+            : undefined,
+      );
+    },
+    createBranch(id, name) {
+      return call(
+        "新建分支",
+        name,
+        () => client.createBranch(id, name),
+        (result) =>
+          result.branch
+            ? {
+                branch: result.branch,
+                overview: result.overview ? mapOverview(result.overview) : null,
+                refreshError: result.refreshError
+                  ? mapError(result.refreshError, "刷新工作树概览", id)
+                  : null,
+              }
+            : undefined,
+      );
+    },
+    mergeBranch(id, branch) {
+      return call(
+        "合并分支",
+        branch,
+        () => client.mergeBranch(id, branch),
+        (result) =>
+          result.targetBranch && result.currentBranch
+            ? {
+                targetBranch: result.targetBranch,
+                currentBranch: result.currentBranch,
+                conflicted: result.conflicted,
+                conflictedPaths: [...result.conflictedPaths],
+                alreadyUpToDate: result.alreadyUpToDate,
+                fastForward: result.fastForward,
+                updatedTarget: result.updatedTarget,
+                overview: result.overview ? mapOverview(result.overview) : null,
+                refreshError: result.refreshError
+                  ? mapError(result.refreshError, "刷新工作树概览", id)
+                  : null,
+              }
+            : undefined,
+      );
+    },
+    updateAndMergeBranch(id, branch) {
+      return call(
+        "更新并合入分支",
+        branch,
+        () => client.updateAndMergeBranch(id, branch),
+        (result) =>
+          result.targetBranch && result.currentBranch
+            ? {
+                targetBranch: result.targetBranch,
+                currentBranch: result.currentBranch,
+                conflicted: result.conflicted,
+                conflictedPaths: [...result.conflictedPaths],
+                alreadyUpToDate: result.alreadyUpToDate,
+                fastForward: result.fastForward,
+                updatedTarget: result.updatedTarget,
+                overview: result.overview ? mapOverview(result.overview) : null,
+                refreshError: result.refreshError
+                  ? mapError(result.refreshError, "刷新工作树概览", id)
+                  : null,
+              }
+            : undefined,
+      );
+    },
+    deleteBranch(id, branch, force) {
+      return call(
+        "删除分支",
+        branch,
+        () => client.deleteBranch(id, branch, force),
+        (result) =>
+          result.branch
+            ? {
+                branch: result.branch,
+                forced: result.forced,
+                overview: result.overview ? mapOverview(result.overview) : null,
+                refreshError: result.refreshError
+                  ? mapError(result.refreshError, "刷新工作树概览", id)
+                  : null,
+              }
+            : undefined,
       );
     },
     async read(id) {

@@ -103,3 +103,23 @@ pub(crate) fn run_fetch(
         &target,
     )
 }
+
+pub(crate) fn run_fetch_branch_ff_only(
+    git: &GitCli,
+    root: &Path,
+    remote: &str,
+    remote_ref: &str,
+    local_branch: &str,
+    operation: &'static str,
+) -> Result<CommandOutput, CoreError> {
+    let target = root.display().to_string();
+    let refspec = format!("{remote_ref}:refs/heads/{local_branch}");
+    execute_with_env(
+        git,
+        root,
+        &["fetch", remote, refspec.as_str()],
+        REMOTE_NON_INTERACTIVE_ENV,
+        operation,
+        &target,
+    )
+}

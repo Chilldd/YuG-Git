@@ -323,7 +323,7 @@ fn classify_push_failure(git: &GitCli, root: &Path, output: &CommandOutput) -> C
     classify_common_remote_failure(git, root, OP_PUSH, output)
 }
 
-fn classify_common_remote_failure(
+pub(crate) fn classify_common_remote_failure(
     git: &GitCli,
     root: &Path,
     operation: &'static str,

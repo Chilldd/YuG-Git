@@ -261,3 +261,38 @@ pub struct PushResult {
 pub struct FetchResult {
     pub refresh: RemoteSyncRefresh,
 }
+
+/// 分支写操作完成后重新读取工作树概览的结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BranchOpRefresh {
+    Refreshed(WorkspaceOverview),
+    Failed(CoreError),
+}
+
+/// 切换分支或新建并切换分支结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SwitchBranchResult {
+    pub branch: String,
+    pub refresh: BranchOpRefresh,
+}
+
+/// 合并分支（含更新并合入）结果；合并产生冲突时 `conflicted` 为 `true` 并携带最新概览与冲突路径。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergeBranchResult {
+    pub target_branch: String,
+    pub current_branch: String,
+    pub conflicted: bool,
+    pub conflicted_paths: Vec<String>,
+    pub already_up_to_date: bool,
+    pub fast_forward: bool,
+    pub updated_target: bool,
+    pub refresh: BranchOpRefresh,
+}
+
+/// 删除本地分支结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeleteBranchResult {
+    pub branch: String,
+    pub forced: bool,
+    pub refresh: BranchOpRefresh,
+}

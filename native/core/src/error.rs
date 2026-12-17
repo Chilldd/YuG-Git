@@ -38,6 +38,8 @@ pub enum ErrorKind {
     SettingsReadFailed,
     /// 本机设置文件无法写入或替换。
     SettingsWriteFailed,
+    /// 目标本地分支包含尚未合并的提交，普通删除被拒绝。
+    BranchNotMerged,
 }
 
 /// 核心库对外返回的错误，包含操作、目标、原因和下一步建议。

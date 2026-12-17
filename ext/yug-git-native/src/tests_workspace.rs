@@ -823,3 +823,103 @@ fn bridge_remote_sync_and_amend_roundtrip() {
         "桥接层仅改说明"
     );
 }
+
+#[test]
+fn bridge_branch_write_operations_map_conflicts_affected_paths_and_unmerged_delete() {
+    use crate::model::branch::{DeleteBranchOutcome, MergeBranchOutcome, SwitchBranchOutcome};
+
+    let sandbox = TempSandbox::new();
+    let appdata = sandbox.path("appdata");
+    let bare = sandbox.path("remote.git");
+    fs::create_dir_all(&bare).expect("create bare dir");
+    sandbox.git_ok(&bare, &["init", "--bare", "-b", "main"]);
+
+    let repo = sandbox.init_repo("local-repo");
+    configure_repo(&sandbox, &repo);
+    commit_file(&sandbox, &repo, "shared.txt", "base\n", "初始提交");
+    let bare_url = bare.to_string_lossy().replace('\\', "/");
+    sandbox.git_ok(&repo, &["remote", "add", "origin", &bare_url]);
+    sandbox.git_ok(&repo, &["push", "-u", "origin", "main"]);
+
+    let peer = sandbox.path("peer-repo");
+    sandbox.git_ok(
+        &sandbox.path("."),
+        &["clone", "-b", "main", &bare_url, peer.to_str().unwrap()],
+    );
+    configure_repo(&sandbox, &peer);
+
+    let state = BridgeState::new(sandbox.git_cli());
+    state
+        .initialize(Some(appdata), sandbox.git_cli())
+        .expect("初始化桥接服务");
+    let opened = state
+        .open_folder(repo.to_str().unwrap())
+        .expect("打开工作树");
+
+    // 新建并切换到 feature 分支
+    let created: SwitchBranchOutcome = state.create_branch(&opened.id, "feature").into();
+    assert!(created.ok);
+    assert_eq!(created.branch.as_deref(), Some("feature"));
+    assert_eq!(
+        created.overview.as_ref().and_then(|o| o.head.branch.as_deref()),
+        Some("feature")
+    );
+    commit_file(&sandbox, &repo, "shared.txt", "feature change\n", "分支改动");
+
+    // 切回 main 被本地未提交改动阻断 -> 返回 affected_paths 与 diagnostics
+    fs::write(repo.join("shared.txt"), "dirty local\n").unwrap();
+    let blocked: SwitchBranchOutcome = state.switch_branch(&opened.id, "main").into();
+    assert!(!blocked.ok);
+    let blocked_err = blocked.error.expect("expected switch blocked error");
+    assert_eq!(blocked_err.kind, GitErrorKind::GitCommandFailed);
+    assert!(blocked_err.affected_paths.iter().any(|p| p == "shared.txt"));
+    assert!(blocked_err.diagnostics.is_some());
+
+    // 恢复工作区后可正常切回 main
+    sandbox.git_ok(&repo, &["checkout", "--", "shared.txt"]);
+    let switched: SwitchBranchOutcome = state.switch_branch(&opened.id, "main").into();
+    assert!(switched.ok);
+    assert_eq!(
+        switched.overview.as_ref().and_then(|o| o.head.branch.as_deref()),
+        Some("main")
+    );
+
+    // 普通删除未合并分支 feature -> 映射为 GitErrorKind::BranchNotMerged
+    let unmerged_del: DeleteBranchOutcome = state.delete_branch(&opened.id, "feature", false).into();
+    assert!(!unmerged_del.ok);
+    assert_eq!(
+        unmerged_del.error.expect("branch not merged").kind,
+        GitErrorKind::BranchNotMerged
+    );
+
+    // 切回 feature，在 peer 推送冲突改动到远端 main，触发更新并合入冲突映射
+    let back: SwitchBranchOutcome = state.switch_branch(&opened.id, "feature").into();
+    assert!(back.ok);
+    commit_file(&sandbox, &peer, "shared.txt", "remote main change\n", "远端主干改动");
+    sandbox.git_ok(&peer, &["push"]);
+
+    let merged: MergeBranchOutcome = state.update_and_merge_branch(&opened.id, "main").into();
+    assert!(merged.ok);
+    assert!(merged.conflicted);
+    assert!(merged.updated_target);
+    assert_eq!(merged.conflicted_paths, vec!["shared.txt".to_owned()]);
+    let ov = merged.overview.expect("expected overview on merge conflict");
+    assert!(ov.operation.is_some());
+    assert!(ov
+        .files
+        .iter()
+        .any(|f| f.path == "shared.txt" && f.state.kind == FileStateKind::Unmerged));
+
+    // 中止合并后切回 main 并显式强制删除 feature
+    sandbox.git_ok(&repo, &["merge", "--abort"]);
+    assert!(SwitchBranchOutcome::from(state.switch_branch(&opened.id, "main")).ok);
+    let forced: DeleteBranchOutcome = state.delete_branch(&opened.id, "feature", true).into();
+    assert!(forced.ok);
+    assert!(forced.forced);
+    assert!(!forced
+        .overview
+        .expect("overview after force delete")
+        .branches
+        .iter()
+        .any(|b| b.name == "feature"));
+}

@@ -33,7 +33,15 @@ export interface UiPreferences {
 
 export type ConfirmDialog =
   | { kind: "action"; message: string; action: Action }
-  | { kind: "removeRepo"; id: string; message: string };
+  | { kind: "removeRepo"; id: string; message: string }
+  | {
+      kind: "deleteBranch";
+      branch: string;
+      force: boolean;
+      message: string;
+      detail?: string;
+      confirmLabel?: string;
+    };
 
 function pickUiPreferences(raw: unknown): Partial<UiPreferences> {
   if (!raw || typeof raw !== "object") return {};
@@ -106,6 +114,7 @@ export function createState(service: GitService) {
   const files = computed(() => (empty() ? [] : (data()?.files ?? [])));
   const file = computed(() => files().find((f) => pathOf(f) === selected()) ?? files()[0]);
   const overviewFiles = computed(() => overview()?.files ?? []);
+  const conflictFiles = computed(() => overviewFiles().filter((f) => f.state.kind === "unmerged"));
   const activeOverviewFile = computed(
     () => overviewFiles().find((f) => f.path === selected()) ?? overviewFiles()[0],
   );
@@ -907,17 +916,29 @@ export function createState(service: GitService) {
     status.set("已撤销改动 · " + path + "（状态刷新失败，请手动刷新）");
   }
 
-  function applyRemoteOverview(id: string, nextOverview: WorkspaceOverview) {
+  function applyWorkspaceOverview(
+    id: string,
+    nextOverview: WorkspaceOverview,
+    focusPath?: string,
+  ) {
     const allowed = new Set(
       nextOverview.files.filter((f) => f.eligibility.allowed).map((f) => f.path),
     );
     const prevChosen = chosen();
     const nextChosen = prevChosen.filter((p) => allowed.has(p));
     const chosenChanged = nextChosen.length !== prevChosen.length;
+    const mustResetCommitMode =
+      nextOverview.head.kind !== "branch" || !!nextOverview.operation;
     batch(() => {
       prefetchedDiff = undefined;
       overview.set(nextOverview);
-      if (selected() && !nextOverview.files.some((f) => f.path === selected())) {
+      if (mustResetCommitMode && commitMode() !== "commit") {
+        commitMode.set("commit");
+        autoFilledAmendMessage = undefined;
+      }
+      if (focusPath && nextOverview.files.some((f) => f.path === focusPath)) {
+        selected.set(focusPath);
+      } else if (selected() && !nextOverview.files.some((f) => f.path === selected())) {
         selected.set("");
       }
       submission.refreshed(id);
@@ -927,6 +948,218 @@ export function createState(service: GitService) {
       void submission.flush();
       selections.set(id, nextChosen);
     }
+  }
+
+  function applyRemoteOverview(id: string, nextOverview: WorkspaceOverview) {
+    applyWorkspaceOverview(id, nextOverview);
+  }
+
+  async function switchBranch(branch: string) {
+    if (!capabilities.branchWrite || !branch || busy() || loading() || refreshing()) return;
+    if (capabilities.demoControls) {
+      run({ kind: "switch", branch });
+      return;
+    }
+    const id = repo();
+    if (!id || !overview()) return;
+    const ticket = ++navigation;
+    const epoch = epochOf(id);
+    popup.set("");
+    confirm.set(undefined);
+    discardTarget.set("");
+    submission.cancel();
+    noticeError.set(undefined);
+    busy.set("switch");
+    status.set("正在切换分支 · " + branch);
+    const result = await service.switchBranch(id, branch);
+    if (disposed) return;
+    busy.set("");
+    if (repo() !== id || epoch !== epochOf(id) || ticket !== navigation) return;
+    if (!result.ok) {
+      noticeError.set(result.error);
+      status.set(errorMessage(result.error));
+      return;
+    }
+    const { overview: nextOverview, refreshError } = result.value;
+    if (nextOverview) applyWorkspaceOverview(id, nextOverview);
+    if (refreshError) noticeError.set(refreshError);
+    status.set(
+      refreshError
+        ? `已切换到分支 ${branch}（状态刷新失败，请手动刷新）`
+        : `已切换到分支 ${branch}`,
+    );
+  }
+
+  async function createBranch(name: string): Promise<boolean> {
+    if (!capabilities.branchWrite || busy() || loading() || refreshing()) return false;
+    const trimmed = name.trim();
+    if (capabilities.demoControls) {
+      if (!trimmed) return false;
+      run({ kind: "create", branch: trimmed });
+      return true;
+    }
+    const id = repo();
+    if (!id || !overview()) return false;
+    const ticket = ++navigation;
+    const epoch = epochOf(id);
+    confirm.set(undefined);
+    discardTarget.set("");
+    submission.cancel();
+    noticeError.set(undefined);
+    busy.set("create");
+    status.set("正在新建分支 · " + (trimmed || name));
+    const result = await service.createBranch(id, trimmed);
+    if (disposed) return false;
+    busy.set("");
+    if (repo() !== id || epoch !== epochOf(id) || ticket !== navigation) return false;
+    if (!result.ok) {
+      noticeError.set(result.error);
+      status.set(errorMessage(result.error));
+      return false;
+    }
+    popup.set("");
+    const { branch: created, overview: nextOverview, refreshError } = result.value;
+    if (nextOverview) applyWorkspaceOverview(id, nextOverview);
+    if (refreshError) noticeError.set(refreshError);
+    status.set(
+      refreshError
+        ? `已新建并切换到分支 ${created}（状态刷新失败，请手动刷新）`
+        : `已新建并切换到分支 ${created}`,
+    );
+    return true;
+  }
+
+  async function runMergeBranch(branch: string, updateFirst: boolean) {
+    if (!capabilities.branchWrite || !branch || busy() || loading() || refreshing()) return;
+    if (capabilities.demoControls) {
+      run({ kind: updateFirst ? "update" : "merge", branch });
+      return;
+    }
+    const id = repo();
+    if (!id || !overview()) return;
+    const ticket = ++navigation;
+    const epoch = epochOf(id);
+    popup.set("");
+    confirm.set(undefined);
+    discardTarget.set("");
+    submission.cancel();
+    noticeError.set(undefined);
+    busy.set(updateFirst ? "update" : "merge");
+    status.set(updateFirst ? `正在更新 ${branch} 并合入当前分支…` : `正在合并分支 ${branch}…`);
+    const result = updateFirst
+      ? await service.updateAndMergeBranch(id, branch)
+      : await service.mergeBranch(id, branch);
+    if (disposed) return;
+    busy.set("");
+    if (repo() !== id || epoch !== epochOf(id) || ticket !== navigation) return;
+    if (!result.ok) {
+      noticeError.set(result.error);
+      status.set(errorMessage(result.error));
+      return;
+    }
+    const {
+      targetBranch,
+      currentBranch,
+      conflicted,
+      conflictedPaths,
+      alreadyUpToDate,
+      updatedTarget,
+      overview: nextOverview,
+      refreshError,
+    } = result.value;
+    if (nextOverview) {
+      applyWorkspaceOverview(id, nextOverview, conflicted ? conflictedPaths[0] : undefined);
+    }
+    if (refreshError) noticeError.set(refreshError);
+    if (conflicted) {
+      const count = conflictedPaths.length || (nextOverview?.files.filter((f) => f.state.kind === "unmerged").length ?? 0);
+      const summary =
+        count > 0
+          ? `合并 ${targetBranch} 时产生 ${count} 个冲突文件，请在编辑器中解决`
+          : `合并 ${targetBranch} 时产生冲突，请在编辑器中解决`;
+      status.set(refreshError ? `${summary}（状态刷新失败，请手动刷新）` : summary);
+      return;
+    }
+    const summary = alreadyUpToDate
+      ? updatedTarget
+        ? `已更新 ${targetBranch}，${currentBranch} 已是最新`
+        : `${currentBranch} 已包含 ${targetBranch} 的全部提交`
+      : updateFirst
+        ? updatedTarget
+          ? `已更新 ${targetBranch} 并合入 ${currentBranch}`
+          : `已将 ${targetBranch} 合入 ${currentBranch}（远端无新提交）`
+        : `已将 ${targetBranch} 合入 ${currentBranch}`;
+    status.set(refreshError ? `${summary}（状态刷新失败，请手动刷新）` : summary);
+  }
+
+  function mergeBranch(branch: string) {
+    return runMergeBranch(branch, false);
+  }
+
+  function updateAndMergeBranch(branch: string) {
+    return runMergeBranch(branch, true);
+  }
+
+  function requestDeleteBranch(branch: string) {
+    if (!capabilities.branchWrite || !branch || busy() || loading() || refreshing()) return;
+    popup.set("");
+    if (capabilities.demoControls) {
+      confirm.set({
+        kind: "action",
+        message: "确定删除分支 " + branch + " 吗？",
+        action: { kind: "delete", branch },
+      });
+      return;
+    }
+    confirm.set({
+      kind: "deleteBranch",
+      branch,
+      force: false,
+      message: `确定删除本地分支 ${branch} 吗？`,
+      detail: "若该分支包含尚未合并的提交，普通删除将被阻止并提示确认。",
+      confirmLabel: "删除分支",
+    });
+  }
+
+  async function deleteBranch(branch: string, force: boolean) {
+    if (!capabilities.branchWrite || !branch || busy() || loading() || refreshing()) return;
+    const id = repo();
+    if (!id || !overview()) return;
+    const ticket = ++navigation;
+    const epoch = epochOf(id);
+    popup.set("");
+    confirm.set(undefined);
+    discardTarget.set("");
+    submission.cancel();
+    noticeError.set(undefined);
+    busy.set("delete");
+    status.set(force ? `正在强制删除分支 ${branch}…` : `正在删除分支 ${branch}…`);
+    const result = await service.deleteBranch(id, branch, force);
+    if (disposed) return;
+    busy.set("");
+    if (repo() !== id || epoch !== epochOf(id) || ticket !== navigation) return;
+    if (!result.ok) {
+      if (!force && result.error.kind === "branchNotMerged") {
+        status.set(result.error.reason);
+        confirm.set({
+          kind: "deleteBranch",
+          branch,
+          force: true,
+          message: `分支 ${branch} 包含尚未合并的提交，确定要强制删除吗？`,
+          detail: "强制删除会丢弃该分支独有的提交记录，此操作无法撤销。",
+          confirmLabel: "强制删除",
+        });
+        return;
+      }
+      noticeError.set(result.error);
+      status.set(errorMessage(result.error));
+      return;
+    }
+    const { overview: nextOverview, refreshError } = result.value;
+    if (nextOverview) applyWorkspaceOverview(id, nextOverview);
+    if (refreshError) noticeError.set(refreshError);
+    const summary = force ? `已强制删除分支 ${branch}` : `已删除分支 ${branch}`;
+    status.set(refreshError ? `${summary}（状态刷新失败，请手动刷新）` : summary);
   }
 
   async function syncRemote(kind: "pull" | "push") {
@@ -1139,6 +1372,7 @@ export function createState(service: GitService) {
     const current = confirm();
     if (!current) return;
     if (current.kind === "action") run(current.action);
+    else if (current.kind === "deleteBranch") void deleteBranch(current.branch, current.force);
     else void removeRepository(current.id);
   }
 
@@ -1168,6 +1402,7 @@ export function createState(service: GitService) {
     displayName,
     overview,
     overviewFiles,
+    conflictFiles,
     activeOverviewFile,
     createPatchReader: () => createPatchReader(service, settledRepo, activeOverviewFile, takePrefetchedDiff),
     data,
@@ -1221,6 +1456,12 @@ export function createState(service: GitService) {
     requestRemoveRepository,
     removeRepository,
     run,
+    switchBranch,
+    createBranch,
+    mergeBranch,
+    updateAndMergeBranch,
+    requestDeleteBranch,
+    deleteBranch,
     syncRemote,
     fetchRemote,
     retryPushAfterCommit,

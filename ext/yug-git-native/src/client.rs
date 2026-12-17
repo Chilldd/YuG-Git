@@ -1,6 +1,7 @@
 //! TypeScript 可见的本机 Git 客户端：异步方法只做参数转换和后台调度。
 
 use crate::model::BridgeResult;
+use crate::model::branch::{DeleteBranchOutcome, MergeBranchOutcome, SwitchBranchOutcome};
 use crate::model::commit::{DraftResult, PreviewResult, PreviewSlot};
 use crate::model::discard::DiscardOutcome;
 use crate::model::receipt::CommitOutcome;
@@ -385,5 +386,96 @@ impl GitClient {
         run_blocking("获取远端状态", target, move || shared.fetch(&id))
             .await
             .into()
+    }
+
+    /// 切换到指定本地分支，同时使既有提交预览失效。
+    pub async fn switch_branch(
+        this: Instance<Self>,
+        id: String,
+        branch: String,
+    ) -> SwitchBranchOutcome {
+        let shared = this.with_mut(|c| {
+            c.preview.invalidate();
+            c.shared.clone()
+        });
+        let target = branch.clone();
+        run_blocking("切换分支", target, move || {
+            shared.switch_branch(&id, &branch)
+        })
+        .await
+        .into()
+    }
+
+    /// 基于当前提交新建并切换本地分支，同时使既有提交预览失效。
+    pub async fn create_branch(
+        this: Instance<Self>,
+        id: String,
+        name: String,
+    ) -> SwitchBranchOutcome {
+        let shared = this.with_mut(|c| {
+            c.preview.invalidate();
+            c.shared.clone()
+        });
+        let target = name.clone();
+        run_blocking("新建分支", target, move || {
+            shared.create_branch(&id, &name)
+        })
+        .await
+        .into()
+    }
+
+    /// 将指定本地分支合入当前分支，同时使既有提交预览失效。
+    pub async fn merge_branch(
+        this: Instance<Self>,
+        id: String,
+        branch: String,
+    ) -> MergeBranchOutcome {
+        let shared = this.with_mut(|c| {
+            c.preview.invalidate();
+            c.shared.clone()
+        });
+        let target = branch.clone();
+        run_blocking("合并分支", target, move || {
+            shared.merge_branch(&id, &branch)
+        })
+        .await
+        .into()
+    }
+
+    /// 不切分支仅快进更新目标分支后再合入当前分支，同时使既有提交预览失效。
+    pub async fn update_and_merge_branch(
+        this: Instance<Self>,
+        id: String,
+        branch: String,
+    ) -> MergeBranchOutcome {
+        let shared = this.with_mut(|c| {
+            c.preview.invalidate();
+            c.shared.clone()
+        });
+        let target = branch.clone();
+        run_blocking("更新并合入分支", target, move || {
+            shared.update_and_merge_branch(&id, &branch)
+        })
+        .await
+        .into()
+    }
+
+    /// 删除指定非当前本地分支，同时使既有提交预览失效。
+    pub async fn delete_branch(
+        this: Instance<Self>,
+        id: String,
+        branch: String,
+        force: bool,
+    ) -> DeleteBranchOutcome {
+        let shared = this.with_mut(|c| {
+            c.preview.invalidate();
+            c.shared.clone()
+        });
+        let target = branch.clone();
+        run_blocking("删除分支", target, move || {
+            shared.delete_branch(&id, &branch, force)
+        })
+        .await
+        .into()
     }
 }

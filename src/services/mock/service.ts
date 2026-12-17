@@ -350,6 +350,21 @@ export function mockService(): GitService {
     async fetch(id) {
       return mockError("unsupported", "获取远端状态", id, "演示仓库请使用工作区演示操作", "使用本地仓库");
     },
+    async switchBranch(_id, branch) {
+      return mockError("unsupported", "切换分支", branch, "演示仓库请使用工作区演示操作", "使用本地仓库");
+    },
+    async createBranch(_id, name) {
+      return mockError("unsupported", "新建分支", name, "演示仓库请使用工作区演示操作", "使用本地仓库");
+    },
+    async mergeBranch(_id, branch) {
+      return mockError("unsupported", "合并分支", branch, "演示仓库请使用工作区演示操作", "使用本地仓库");
+    },
+    async updateAndMergeBranch(_id, branch) {
+      return mockError("unsupported", "更新并合入分支", branch, "演示仓库请使用工作区演示操作", "使用本地仓库");
+    },
+    async deleteBranch(_id, branch, _force) {
+      return mockError("unsupported", "删除分支", branch, "演示仓库请使用工作区演示操作", "使用本地仓库");
+    },
     async read(id) {
       if (!ready) return notInitialized("读取工作区", id);
       return succeeded(workspace(id));

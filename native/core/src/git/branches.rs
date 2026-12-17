@@ -4,7 +4,7 @@ use crate::error::CoreError;
 
 use super::executor::GitCli;
 use super::status::{validate_oid, ParseError, ParsedUpstream};
-use super::{invalid_output, run_in_worktree};
+use super::{execute, invalid_output, run_in_worktree, CommandOutput};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ParsedBranch {
@@ -33,6 +33,146 @@ pub(crate) fn read_local_branches(
     )?;
     parse_branch_output(&output.stdout)
         .map_err(|error| invalid_output(OPERATION, &target, error.message))
+}
+
+pub(crate) fn check_branch_name(
+    git: &GitCli,
+    root: &Path,
+    name: &str,
+    operation: &'static str,
+) -> Result<bool, CoreError> {
+    if name.is_empty() || name.starts_with('-') {
+        return Ok(false);
+    }
+    let target = root.display().to_string();
+    let output = execute(
+        git,
+        root,
+        &["check-ref-format", "--branch", name],
+        operation,
+        &target,
+    )?;
+    Ok(output.success)
+}
+
+pub(crate) fn read_branch_config(
+    git: &GitCli,
+    root: &Path,
+    key: &str,
+    operation: &'static str,
+) -> Result<Option<String>, CoreError> {
+    let target = root.display().to_string();
+    let output = execute(
+        git,
+        root,
+        &["--no-optional-locks", "config", "--get", key],
+        operation,
+        &target,
+    )?;
+    if output.success {
+        let value = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        return Ok(if value.is_empty() { None } else { Some(value) });
+    }
+    if output.exit_code == Some(1) {
+        return Ok(None);
+    }
+    Err(crate::error::CoreError::new(
+        crate::error::ErrorKind::GitCommandFailed,
+        operation,
+        target,
+        format!("读取分支配置 {key} 失败（{}）", output.exit_description()),
+        "确认仓库配置正常后重试",
+    )
+    .with_stderr(&output.stderr))
+}
+
+pub(crate) fn run_switch(
+    git: &GitCli,
+    root: &Path,
+    branch: &str,
+    operation: &'static str,
+) -> Result<CommandOutput, CoreError> {
+    let target = root.display().to_string();
+    execute(git, root, &["switch", "--", branch], operation, &target)
+}
+
+pub(crate) fn run_switch_create(
+    git: &GitCli,
+    root: &Path,
+    name: &str,
+    operation: &'static str,
+) -> Result<CommandOutput, CoreError> {
+    let target = root.display().to_string();
+    execute(git, root, &["switch", "-c", name], operation, &target)
+}
+
+pub(crate) fn run_merge(
+    git: &GitCli,
+    root: &Path,
+    branch: &str,
+    operation: &'static str,
+) -> Result<CommandOutput, CoreError> {
+    let target = root.display().to_string();
+    execute(git, root, &["merge", "--no-edit", "--", branch], operation, &target)
+}
+
+pub(crate) fn run_delete(
+    git: &GitCli,
+    root: &Path,
+    branch: &str,
+    force: bool,
+    operation: &'static str,
+) -> Result<CommandOutput, CoreError> {
+    let target = root.display().to_string();
+    let flag = if force { "-D" } else { "-d" };
+    execute(git, root, &["branch", flag, "--", branch], operation, &target)
+}
+
+/// 从 Git stderr 中解析受本地改动或未跟踪文件覆盖阻断的相对路径列表。
+pub(crate) fn parse_affected_paths_from_stderr(stderr: &[u8]) -> Vec<String> {
+    let text = String::from_utf8_lossy(stderr);
+    let mut paths = Vec::new();
+    let mut in_path_block = false;
+
+    for raw_line in text.lines() {
+        let line = raw_line.trim_end_matches('\r');
+        let lower = line.to_ascii_lowercase();
+        if is_overwrite_header(&lower) {
+            in_path_block = true;
+            continue;
+        }
+        if !in_path_block {
+            continue;
+        }
+        if line.starts_with('\t') || line.starts_with("  ") {
+            let trimmed = line.trim();
+            let trimmed_lower = trimmed.to_ascii_lowercase();
+            if trimmed.is_empty()
+                || trimmed_lower.starts_with("please ")
+                || trimmed_lower == "aborting"
+            {
+                in_path_block = false;
+                continue;
+            }
+            let normalized = trimmed
+                .trim_matches('"')
+                .replace('\\', "/");
+            if !normalized.is_empty() && !paths.contains(&normalized) {
+                paths.push(normalized);
+            }
+        } else {
+            in_path_block = false;
+        }
+    }
+
+    paths
+}
+
+fn is_overwrite_header(lower_line: &str) -> bool {
+    lower_line.contains("would be overwritten by")
+        || lower_line.contains("would be removed by")
+        || lower_line.contains("local changes to the following files")
+        || lower_line.contains("untracked working tree files would be overwritten")
 }
 
 pub(crate) fn parse_branch_output(stdout: &[u8]) -> Result<Vec<ParsedBranch>, ParseError> {
@@ -173,5 +313,18 @@ mod tests {
             format!("refs/heads/main\0main\0{}\0\0garbage\n", oid('a')).as_bytes()
         )
         .is_err());
+    }
+
+    #[test]
+    fn parses_affected_paths_from_overwrite_stderr() {
+        let stderr = b"error: Your local changes to the following files would be overwritten by checkout:\n\tsrc/app/state.ts\n\tsrc/features/Diff.tsx\nPlease commit your changes or stash them before you switch branches.\nerror: The following untracked working tree files would be overwritten by checkout:\n\tnew-file.txt\nPlease move or remove them before you switch branches.\nAborting\n";
+        assert_eq!(
+            parse_affected_paths_from_stderr(stderr),
+            vec![
+                "src/app/state.ts".to_owned(),
+                "src/features/Diff.tsx".to_owned(),
+                "new-file.txt".to_owned(),
+            ]
+        );
     }
 }
