@@ -42,6 +42,11 @@ export function createHistory(service: GitService, repo: () => string, overview:
   const summaries = signal<Summary[]>([]);
   const pageError = signal(""), pending = signal(false), next = signal<number | null>(null);
   const start = signal<string | null>(null);
+  const headKey = computed(() => {
+    const ov = overview();
+    if (!ov) return "";
+    return `${ov.head.kind}:${ov.head.branch ?? ""}:${ov.head.commit ?? ""}`;
+  });
   let generation = 0;
 
   async function fetchPage(
@@ -81,7 +86,7 @@ export function createHistory(service: GitService, repo: () => string, overview:
   }
 
   effect(() => {
-    if (demo || !visible() || !overview()) return;
+    if (demo || !visible() || !headKey()) return;
     const id = repo();
     if (!id) return;
     const ticket = ++generation;
@@ -143,7 +148,7 @@ export function createHistory(service: GitService, repo: () => string, overview:
     retryDetail();
     detail.set(undefined);
     path.set("");
-    if (!visible() || !overview() || !commit) return;
+    if (!visible() || !headKey() || !commit) return;
     let active = true;
     cleanup(() => { active = false; });
     void service.commitDetail(id, commit).then((result) => {

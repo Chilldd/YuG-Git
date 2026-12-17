@@ -582,3 +582,69 @@ test("更新并合入、合并冲突横幅复制路径与未合并分支显式�
   await app.press("id:copyConflictPath");
   await app.waitFor("已复制 · src/conflict.ts");
 });
+
+test("窗口获焦静默刷新同步当前文件差异与文件列表，保留草稿且遵守冷却、防打扰与失败降级", async () => {
+  const app = await openScenario("focusAutoRefresh");
+  await app.waitFor("id:overviewFile-src/app.ts");
+  await app.waitFor("after-v1");
+
+  // 勾选文件并输入未保存的提交草稿
+  await app.press("id:勾选 src/app.ts");
+  await app.waitFor("预览提交 (1)");
+  await app.type("id:message", "保留未提交草稿");
+
+  // 1. 超过冷却期后切回前台：文件状态码未变但内容被外部修改，Diff 同步更新且等待期间不白屏闪烁，草稿和勾选保留
+  await app.clock!.fastForward(1600);
+  await app.setLifecycle("inactive");
+  await app.setLifecycle("active");
+  await app.wait(60);
+  expect(app.texts()).toContain("after-v1");
+  expect(app.texts()).not.toContain("正在读取差异…");
+  await app.waitFor("after-v2");
+  expect(app.value("id:message")).toBe("保留未提交草稿");
+  expect(app.texts()).toContain("预览提交 (1)");
+
+  // 2. 冷却期内再次切回前台不重复触发刷新（不拉取第 3 次概览）
+  await app.clock!.fastForward(400);
+  await app.setLifecycle("inactive");
+  await app.setLifecycle("active");
+  await app.wait(60);
+  expect(app.shows("id:overviewFile-src/extra.ts")).toBe(false);
+
+  // 3. 打开提交预览弹窗期间切回前台不打断当前操作
+  await app.press("id:submit");
+  await app.waitFor("id:confirmCommit");
+  await app.clock!.fastForward(1600);
+  await app.setLifecycle("inactive");
+  await app.setLifecycle("active");
+  await app.wait(60);
+  expect(app.shows("id:confirmCommit")).toBe(true);
+  expect(app.shows("id:overviewFile-src/extra.ts")).toBe(false);
+  await app.press("取消");
+  await app.waitUntil(() => !app.shows("id:confirmCommit"));
+
+  // 关闭弹窗后再次切回前台，触发第 3 次概览：新文件与 HEAD 变更均同步，草稿与已勾选文件仍保留
+  await app.clock!.fastForward(1600);
+  await app.setLifecycle("inactive");
+  await app.setLifecycle("active");
+  await app.waitFor("id:overviewFile-src/extra.ts");
+  expect(app.value("id:message")).toBe("保留未提交草稿");
+  expect(app.texts()).toContain("预览提交 (1)");
+
+  // 切换到历史视图可看到外部新提交
+  await app.press("id:tabHistory");
+  await app.waitFor("外部终端新提交");
+  await app.press("id:tabChanges");
+  await app.waitFor("id:overviewFile-src/app.ts");
+
+  // 4. 静默刷新遇到临时锁文件错误时静默降级，不覆盖当前工作区也不弹出打断式错误页
+  await app.clock!.fastForward(1600);
+  await app.setLifecycle("inactive");
+  await app.setLifecycle("active");
+  await app.wait(80);
+  expect(app.shows("id:overviewFile-src/app.ts")).toBe(true);
+  expect(app.shows("id:overviewFile-src/extra.ts")).toBe(true);
+  expect(app.texts()).toContain("after-v2");
+  expect(app.texts()).not.toContain("工作树读取失败");
+  expect(app.texts()).not.toContain("Git 锁文件存在");
+});

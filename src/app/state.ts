@@ -64,6 +64,12 @@ function parentTail(path: string): string {
   return parts.length >= 2 ? parts.slice(-2).join("/") : parts[0] || path;
 }
 
+const FOCUS_REFRESH_COOLDOWN_MS = 1500;
+
+function overviewEquals(a: WorkspaceOverview | undefined, b: WorkspaceOverview): boolean {
+  return a !== undefined && JSON.stringify(a) === JSON.stringify(b);
+}
+
 export function createState(service: GitService) {
   const capabilities = service.capabilities;
   const repos = signal<RepositoryEntry[]>([]);
@@ -86,7 +92,14 @@ export function createState(service: GitService) {
   const loading = signal(true);
   const skeleton = signal(true);
   const refreshing = signal(false);
+  const diffRefreshSeq = signal(0);
+  let silentRefreshing = false;
+  let lastSyncedAt = 0;
   let skeletonTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function markSynced() {
+    lastSyncedAt = Date.now();
+  }
 
   function clearSkeletonTimer() {
     if (skeletonTimer !== undefined) {
@@ -356,6 +369,7 @@ export function createState(service: GitService) {
         skeleton.set(false);
         refreshing.set(false);
       });
+      markSynced();
       return;
     }
 
@@ -377,6 +391,7 @@ export function createState(service: GitService) {
         skeleton.set(false);
         refreshing.set(false);
       });
+      markSynced();
       return;
     }
     if (saved && !saved.ok) {
@@ -392,6 +407,7 @@ export function createState(service: GitService) {
         skeleton.set(false);
         refreshing.set(false);
       });
+      markSynced();
       return;
     }
     const firstFile = !isRefresh && !history() ? ovResult.value.files[0] : undefined;
@@ -406,13 +422,20 @@ export function createState(service: GitService) {
         state.kind === "changed" && state.index !== "unchanged" && state.worktree === "unchanged"),
     ).map((file) => file.path);
     clearSkeletonTimer();
+    markSynced();
     prefetchedDiff = firstFile && firstDiff
       ? { repoId: id, path: firstFile.path, comparison: "headToWorktree", entry: firstDiff }
       : undefined;
+    const mustResetCommitMode =
+      ovResult.value.head.kind !== "branch" || !!ovResult.value.operation;
     batch(() => {
       if (!isRefresh) selected.set("");
       overview.set(ovResult.value);
       workspaceError.set(undefined);
+      if (mustResetCommitMode && commitMode() !== "commit") {
+        commitMode.set("commit");
+        autoFilledAmendMessage = undefined;
+      }
       if (saved?.value) draft.set(saved.value.message);
       else if (!isRefresh) draft.set(drafts.get(id) ?? "");
       chosen.set(paths);
@@ -423,6 +446,7 @@ export function createState(service: GitService) {
       loading.set(false);
       skeleton.set(false);
       refreshing.set(false);
+      if (isRefresh) diffRefreshSeq.update((n) => n + 1);
     });
   }
 
@@ -524,6 +548,135 @@ export function createState(service: GitService) {
       }
     }
     await fetchWorkspaceState(id, ticket, epoch, true);
+  }
+
+  function canSilentRefresh(): boolean {
+    return (
+      !disposed &&
+      !capabilities.demoControls &&
+      !!repo() &&
+      !busy() &&
+      !loading() &&
+      !refreshing() &&
+      !silentRefreshing &&
+      !confirm() &&
+      !submission.preview() &&
+      !submission.preparing() &&
+      !discardTarget() &&
+      !popup()
+    );
+  }
+
+  async function refreshOnFocus() {
+    if (!canSilentRefresh()) return;
+    if (Date.now() - lastSyncedAt < FOCUS_REFRESH_COOLDOWN_MS) return;
+    const id = repo();
+    const ver = version;
+    const nav = navigation;
+    const epoch = epochOf(id);
+    const hadWorkspaceError = !!workspaceError();
+    const hadOverview = !!overview();
+    silentRefreshing = true;
+    try {
+      if (!hadOverview) {
+        const activated = await service.activateRepository(id);
+        if (
+          disposed ||
+          !activated.ok ||
+          repo() !== id ||
+          version !== ver ||
+          navigation !== nav ||
+          epoch !== epochOf(id)
+        ) {
+          return;
+        }
+      }
+      const restoring = !selections.has(id);
+      const [ovResult, saved] = await Promise.all([
+        service.overview(id),
+        restoring ? submission.restore(id) : undefined,
+      ]);
+      if (
+        disposed ||
+        repo() !== id ||
+        version !== ver ||
+        navigation !== nav ||
+        epoch !== epochOf(id) ||
+        busy() ||
+        loading() ||
+        refreshing() ||
+        !!confirm() ||
+        !!submission.preview() ||
+        !!submission.preparing() ||
+        !!discardTarget() ||
+        !!popup()
+      ) {
+        return;
+      }
+      if (!ovResult.ok || (saved && !saved.ok)) {
+        markSynced();
+        return;
+      }
+      markSynced();
+      const nextOverview = ovResult.value;
+      const unchanged = !hadWorkspaceError && overviewEquals(overview(), nextOverview);
+      if (unchanged) {
+        diffRefreshSeq.update((n) => n + 1);
+        return;
+      }
+      const previous = restoring ? saved?.value?.selectedPaths : chosen();
+      const nextChosen = nextOverview.files
+        .filter(
+          ({ path, state, eligibility }) =>
+            eligibility.allowed &&
+            (previous
+              ? previous.includes(path)
+              : state.kind === "changed" &&
+                state.index !== "unchanged" &&
+                state.worktree === "unchanged"),
+        )
+        .map((file) => file.path);
+      const chosenChanged =
+        !restoring &&
+        (nextChosen.length !== chosen().length ||
+          nextChosen.some((p, i) => p !== chosen()[i]));
+      const mustResetCommitMode =
+        nextOverview.head.kind !== "branch" || !!nextOverview.operation;
+      batch(() => {
+        prefetchedDiff = undefined;
+        overview.set(nextOverview);
+        if (hadWorkspaceError) {
+          workspaceError.set(undefined);
+          status.set("就绪");
+        }
+        if (restoring && saved?.value && !draft().trim()) {
+          draft.set(saved.value.message);
+        }
+        if (restoring) {
+          chosen.set(nextChosen);
+          selections.set(id, nextChosen);
+        }
+        if (mustResetCommitMode && commitMode() !== "commit") {
+          commitMode.set("commit");
+          autoFilledAmendMessage = undefined;
+        }
+        if (selected() && !nextOverview.files.some((f) => f.path === selected())) {
+          selected.set("");
+        }
+        submission.refreshed(id);
+        settledRepo.set(id);
+        diffRefreshSeq.update((n) => n + 1);
+      });
+      if (chosenChanged) {
+        submission.setSelection(nextChosen);
+        void submission.flush();
+        selections.set(id, nextChosen);
+      }
+    } catch {
+      // 静默刷新遇到临时异常时保留当前工作区界面，等待下次刷新重试。
+    } finally {
+      silentRefreshing = false;
+    }
   }
 
   async function bootstrap() {
@@ -898,12 +1051,14 @@ export function createState(service: GitService) {
       const prevChosen = chosen();
       const nextChosen = prevChosen.filter((p) => allowed.has(p));
       const chosenChanged = nextChosen.length !== prevChosen.length;
+      markSynced();
       batch(() => {
         prefetchedDiff = undefined;
         overview.set(nextOverview);
         if (selected() === path) selected.set("");
         submission.refreshed(id);
         status.set("已撤销改动 · " + path);
+        diffRefreshSeq.update((n) => n + 1);
       });
       if (chosenChanged) {
         submission.setSelection(nextChosen);
@@ -929,6 +1084,7 @@ export function createState(service: GitService) {
     const chosenChanged = nextChosen.length !== prevChosen.length;
     const mustResetCommitMode =
       nextOverview.head.kind !== "branch" || !!nextOverview.operation;
+    markSynced();
     batch(() => {
       prefetchedDiff = undefined;
       overview.set(nextOverview);
@@ -942,6 +1098,7 @@ export function createState(service: GitService) {
         selected.set("");
       }
       submission.refreshed(id);
+      diffRefreshSeq.update((n) => n + 1);
     });
     if (chosenChanged) {
       submission.setSelection(nextChosen);
@@ -1290,7 +1447,9 @@ export function createState(service: GitService) {
     }
     const receipt = result.value;
     if (receipt.overview) {
+      markSynced();
       overview.set(receipt.overview);
+      diffRefreshSeq.update((n) => n + 1);
       if (receipt.verification === "matched") submission.clearSubmitted(target.id);
       else {
         const allowed = receipt.overview.files.filter(f => f.eligibility.allowed).map(f => f.path);
@@ -1404,7 +1563,8 @@ export function createState(service: GitService) {
     overviewFiles,
     conflictFiles,
     activeOverviewFile,
-    createPatchReader: () => createPatchReader(service, settledRepo, activeOverviewFile, takePrefetchedDiff),
+    createPatchReader: () =>
+      createPatchReader(service, settledRepo, activeOverviewFile, takePrefetchedDiff, diffRefreshSeq),
     data,
     history,
     setHistory,
@@ -1448,6 +1608,7 @@ export function createState(service: GitService) {
     switchRepo,
     load,
     refresh,
+    refreshOnFocus,
     openFolder,
     pickAndOpenFolder,
     relocateRepository,

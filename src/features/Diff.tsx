@@ -532,7 +532,7 @@ export function OverviewDetail(p: { s: State; file?: FileStatus }) {
               <Segmented options={["整体改动", "已暂存", "未暂存"]}
                 active={comparisons.indexOf(reader.comparison())}
                 onSelect={(i) => {
-                  if (displayedFile() === p.file) reader.select(comparisons[i]);
+                  if (displayedFile()?.path === p.file?.path) reader.select(comparisons[i]);
                 }} />
             </PanelHeader>
           ) : null}

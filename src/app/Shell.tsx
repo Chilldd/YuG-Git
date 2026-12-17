@@ -1,5 +1,5 @@
 import { Motion, feedback, pulse, dialogAnimation } from "../ui/motion";
-import { computed, effect, signal, Scroll, Text, View } from "nsh";
+import { computed, effect, lifecycle, signal, Scroll, Text, View } from "nsh";
 import { Dialog, ResizablePanelGroup, ResizablePanel } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { pathOf, type GitError, type GitService, type OngoingOperation } from "../contracts/git";
@@ -533,6 +533,14 @@ function Workspace(props: { s: State }) {
 export function Shell(props: { service: GitService }) {
   const service = props.service;
   const s = createState(service);
+  let wasMinimized = false;
+  let prevLifecycle = lifecycle();
+  effect(() => {
+    const next = lifecycle();
+    const becameActive = prevLifecycle !== "active" && next === "active";
+    prevLifecycle = next;
+    if (becameActive) void s.refreshOnFocus();
+  });
   return (
     <Window
       id="main"
@@ -541,6 +549,14 @@ export function Shell(props: { service: GitService }) {
       defaultSize={{ width: 1280, height: 800 }}
       minSize={{ width: 900, height: 540 }}
       restoreBounds
+      onFocusChange={(e) => {
+        if (e.focused) void s.refreshOnFocus();
+      }}
+      onModeChange={(e) => {
+        const restored = wasMinimized && !e.minimized;
+        wasMinimized = e.minimized;
+        if (restored) void s.refreshOnFocus();
+      }}
     >
       <View style={{ ...fill, backgroundColor: c().canvas }}>
         <TopBar s={s} />

@@ -41,6 +41,8 @@ function createScenarioClient(): NativeGitClient {
   let initAttempts = 0;
   const drafts = new Map<string, { message: string; selectedPaths: string[] }>();
   let refreshCount = 0;
+  let focusOverviewCalls = 0;
+  let focusDiffCalls = 0;
   let pickQueue: (string | null)[] = [];
   let repos: RepositoryDto[] = [];
   const overviews = new Map<string, WorkspaceOverviewDto>();
@@ -393,6 +395,23 @@ function createScenarioClient(): NativeGitClient {
               upstream: null,
             },
           ],
+          operation: null,
+          files: [
+            {
+              path: "src/app.ts",
+              originalPath: null,
+              state: { kind: "changed", index: "unchanged", worktree: "modified" },
+              kind: "regular",
+              eligibility: { allowed: true, blockReason: null, reasonMessage: null },
+            },
+          ],
+          isClean: false,
+        });
+      } else if (scenario === "focusAutoRefresh") {
+        repos = [{ id: "wt-focus", path: "D:/Repos/focus-repo", pinned: true }];
+        overviews.set("wt-focus", {
+          head: { kind: "branch", branch: "main", commit: "1".repeat(40), upstream: null },
+          branches: [{ name: "main", commit: "1".repeat(40), isCurrent: true, upstream: null }],
           operation: null,
           files: [
             {
@@ -966,6 +985,28 @@ function createScenarioClient(): NativeGitClient {
     },
     async history(_id, start, offset) {
       if (scenario === "firstLaunch") return { ok: true, page: { commits: [] }, error: null };
+      if (scenario === "focusAutoRefresh") {
+        const focusCommits = focusOverviewCalls >= 3
+          ? [
+              {
+                id: "9".repeat(40),
+                parentIds: [commits[0].id],
+                message: "外部终端新提交",
+                authorName: "张三",
+                authorEmail: "test@example.com",
+                authorTime: 1700000100,
+                branches: ["main"],
+                tags: [],
+              },
+              ...commits,
+            ]
+          : commits;
+        return {
+          ok: true,
+          page: { startCommit: focusCommits[0].id, nextOffset: null, commits: focusCommits },
+          error: null,
+        };
+      }
       if (offset && (!pageAttempts++ || start !== commits[0].id || offset !== 2)) {
         return { ok: false, error: makeError("gitCommandFailed", "历史", "", "分页读取失败", "重试") };
       }
@@ -973,7 +1014,18 @@ function createScenarioClient(): NativeGitClient {
         commits: offset ? commits.slice(2) : commits.slice(0, 2) }, error: null };
     },
     async commitDetail(_id, id) {
-      const commit = commits.find((c) => c.id === id)!;
+      const commit =
+        commits.find((c) => c.id === id) ??
+        {
+          id,
+          parentIds: [commits[0].id],
+          message: "外部终端新提交",
+          authorName: "张三",
+          authorEmail: "test@example.com",
+          authorTime: 1700000100,
+          branches: ["main"],
+          tags: [],
+        };
       if (id === commits[1].id) await delay(200);
       return { ok: true, detail: { commit, parentId: commit.parentIds[0],
         files: [{ path: commit.message + ".txt", status: "A" }] }, error: null };
@@ -1025,6 +1077,29 @@ function createScenarioClient(): NativeGitClient {
       };
     },
     async fileDiff(_id, path, comparison) {
+      if (scenario === "focusAutoRefresh" && path === "src/app.ts") {
+        focusDiffCalls++;
+        if (focusDiffCalls >= 2) {
+          await delay(140);
+          return {
+            ok: true,
+            content: { kind: "text", text: "@@ -1 +1 @@\n-before\n+after-v2\n", truncated: false },
+            error: null,
+          };
+        }
+        return {
+          ok: true,
+          content: { kind: "text", text: "@@ -1 +1 @@\n-before\n+after-v1\n", truncated: false },
+          error: null,
+        };
+      }
+      if (scenario === "focusAutoRefresh" && path === "src/extra.ts") {
+        return {
+          ok: true,
+          content: { kind: "text", text: "@@ -0,0 +1 @@\n+export const extra = 1;\n", truncated: false },
+          error: null,
+        };
+      }
       if (path === "src/app.ts") {
         return { ok: true, content: { kind: "text", text: "@@ -1 +1 @@\n-before\n+after\n", truncated: false }, error: null };
       }
@@ -1056,6 +1131,37 @@ function createScenarioClient(): NativeGitClient {
       const waitMs = delays.get(id) ?? 0;
       const snapshot = overviews.get(id);
       if (waitMs > 0) await delay(waitMs);
+      if (scenario === "focusAutoRefresh" && id === "wt-focus") {
+        focusOverviewCalls++;
+        if (focusOverviewCalls === 1 || focusOverviewCalls === 2) {
+          return { ok: true, overview: snapshot!, error: null };
+        }
+        if (focusOverviewCalls === 3) {
+          const next: WorkspaceOverviewDto = {
+            head: { kind: "branch", branch: "main", commit: "9".repeat(40), upstream: null },
+            branches: [{ name: "main", commit: "9".repeat(40), isCurrent: true, upstream: null }],
+            operation: null,
+            files: [
+              ...snapshot!.files,
+              {
+                path: "src/extra.ts",
+                originalPath: null,
+                state: { kind: "untracked", index: null, worktree: null },
+                kind: "regular",
+                eligibility: { allowed: true, blockReason: null, reasonMessage: null },
+              },
+            ],
+            isClean: false,
+          };
+          overviews.set(id, next);
+          return { ok: true, overview: next, error: null };
+        }
+        return {
+          ok: false,
+          overview: null,
+          error: makeError("gitLocked", "刷新工作树概览", id, "Git 锁文件存在", "稍后重试"),
+        };
+      }
       if (scenario === "firstLaunch" && id === "repo-demo") {
         refreshCount++;
         if (refreshCount >= 2) {
