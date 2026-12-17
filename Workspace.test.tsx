@@ -407,3 +407,37 @@ test("目录树支持单子目录折叠、多级嵌套与整棵子树收起", as
   await app.waitFor("id:treeDir-ext/yug-git-native/src/model");
   expect(app.shows("id:overviewFile-ext/yug-git-native/src/model/commit.rs")).toBe(true);
 });
+
+test("单文件撤销支持文本差异、空新文件及冲突文件禁用，并同步清理已选草稿", async () => {
+  const app = await openScenario("discardFlow");
+  await app.waitFor("id:overviewFile-src/app.ts");
+  await app.waitFor("before");
+
+  // 勾选文本修改文件，打开撤销确认条并取消
+  await app.press("id:勾选 src/app.ts");
+  await app.waitFor("预览提交 (1)");
+  await app.press("id:discardFile");
+  await app.waitFor("将丢弃该文件的全部未提交改动（含已暂存部分），此操作无法恢复。");
+  await app.press("取消");
+  await app.waitUntil(() => !app.shows("id:confirmDiscard"));
+
+  // 再次撤销并确认：列表移除文件，草稿勾选清零
+  await app.press("id:discardFile");
+  await app.waitFor("id:confirmDiscard");
+  await app.press("id:confirmDiscard");
+  await app.waitUntil(() => !app.shows("id:overviewFile-src/app.ts"));
+  await app.waitFor("预览提交 (0)");
+  await app.waitFor("已撤销改动 · src/app.ts");
+
+  // 空未跟踪文件无文本 diff 时也提供头部撤销入口，且确认文案明确提示永久删除
+  await app.waitFor("新增的空文件");
+  await app.press("id:discardFile");
+  await app.waitFor("将永久删除该新增文件，此操作无法恢复。");
+  await app.press("id:confirmDiscard");
+  await app.waitUntil(() => !app.shows("id:overviewFile-empty-new.txt"));
+  await app.waitFor("已撤销改动 · empty-new.txt");
+
+  // 冲突文件禁用单文件撤销按钮
+  await app.waitFor("id:overviewFile-conflict.txt");
+  await expect(app.press("id:discardFile")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+});

@@ -213,3 +213,17 @@ pub enum CommitRefresh {
     Refreshed(WorkspaceOverview),
     Failed(CoreError),
 }
+
+/// 单文件撤销改动后的工作树重新读取结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiscardRefresh {
+    Refreshed(WorkspaceOverview),
+    Failed(CoreError),
+}
+
+/// 单文件撤销改动结果；撤销完成后刷新失败时仍保留已完成信息。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscardResult {
+    pub path: String,
+    pub refresh: DiscardRefresh,
+}

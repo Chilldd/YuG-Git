@@ -16,19 +16,55 @@ function splitCommitMessage(message: string): { subject: string; body: string } 
   return { subject, body };
 }
 
+function willDeleteOnDiscard(file?: FileStatus): boolean {
+  if (!file) return false;
+  return file.state.kind === "untracked" || file.state.index === "added";
+}
+
+function DiscardConfirmBanner(p: { s: State; path: string; willDelete?: boolean }) {
+  return (
+    <Banner reveal style={{ ...row, gap: 8 }}>
+      <Text style={{ ...font(12.5, c().warnInk), fontWeight: 500, ...fill }}>
+        {p.willDelete
+          ? "将永久删除该新增文件，此操作无法恢复。"
+          : "将丢弃该文件的全部未提交改动（含已暂存部分），此操作无法恢复。"}
+      </Text>
+      <Btn
+        label={t("cancel")}
+        size={12}
+        framed
+        disabled={!!p.s.busy()}
+        style={{ height: 26 }}
+        onPress={() => p.s.cancelDiscard()}
+      />
+      <Btn
+        id="confirmDiscard"
+        label="确认撤销"
+        size={12}
+        main
+        disabled={!!p.s.busy()}
+        style={{ height: 26 }}
+        onPress={() => void p.s.discardFile(p.path)}
+      />
+    </Banner>
+  );
+}
+
 export function Diff(p: {
   s: State;
   file?: Change;
+  fileStatus?: FileStatus;
   commit?: Commit;
   labels?: string[];
   readOnly?: boolean;
 }) {
   const s = p.s,
-    ask = signal(false),
     expanded = signal(false),
     stats = signal({ added: 0, deleted: 0 });
   const hasFile = computed(() => !!p.file);
   const fileKey = computed(() => (p.file ? pathOf(p.file) : ""));
+  const asking = computed(() => !p.commit && !p.readOnly && !!fileKey() && s.discardTarget() === fileKey());
+  const discardBlocked = computed(() => s.discardBlockReason(p.fileStatus));
   const split = computed(() => p.file?.status === "M" && s.pref().split);
   const diffBodyKey = computed(
     () =>
@@ -37,7 +73,6 @@ export function Diff(p: {
   effect(() => {
     fileKey();
     void p.commit?.fullSha;
-    ask.set(false);
     expanded.set(false);
   });
 
@@ -170,33 +205,23 @@ export function Diff(p: {
           />
           {!p.commit && !p.readOnly ? (
             <Btn
+              id="discardFile"
               label={t("discard")}
-              tip={s.capabilities.discard ? undefined : "暂不支持撤销改动"}
-              disabled={!s.capabilities.discard}
+              tip={discardBlocked() ?? undefined}
+              disabled={!s.capabilities.discard || !!s.busy() || !!discardBlocked()}
               size={12}
               color={c().delInk}
               style={{ height: 26, paddingHorizontal: 9 }}
-              onPress={() => ask.set(true)}
+              onPress={() => s.requestDiscard(pathOf(f()))}
             />
           ) : null}
         </PanelHeader>
-        {ask() ? (
-          <Banner reveal style={{ ...row, gap: 8 }}>
-            <Text style={{ ...font(12.5, c().warnInk), fontWeight: 500, ...fill }}>
-              确定撤销该文件的全部未提交改动吗？此操作无法恢复。
-            </Text>
-            <Btn label={t("cancel")} size={12} framed style={{ height: 26 }} onPress={() => ask.set(false)} />
-            <Btn
-              label="确认撤销"
-              size={12}
-              main
-              style={{ height: 26 }}
-              onPress={() => {
-                ask.set(false);
-                s.run({ kind: "discard", path: pathOf(f()) });
-              }}
-            />
-          </Banner>
+        {asking() ? (
+          <DiscardConfirmBanner
+            s={s}
+            path={pathOf(f())}
+            willDelete={willDeleteOnDiscard(p.fileStatus)}
+          />
         ) : null}
         {!p.commit && s.conflict() && s.files()[0] === f() ? (
           <Banner tone="danger" style={{ ...row, gap: 10 }}>
@@ -363,11 +388,14 @@ function historyEmptyHint(file: Change): EmptyPatchHint {
 export function Patch(p: {
   s: State;
   path: string;
+  fileStatus?: FileStatus;
+  readOnly?: boolean;
   result?: ServiceResult<DiffContent>;
   retry: () => void;
   labels: string[];
   emptyHint?: EmptyPatchHint;
 }) {
+  const isReadOnly = computed(() => p.readOnly ?? p.s.history());
   const content = computed(() => p.result?.ok ? p.result.value : undefined);
   const patch = computed(() => {
     const value = content();
@@ -375,6 +403,9 @@ export function Patch(p: {
     return { ...splitGitPath(p.path), path: p.path, checked: false, status: "M" as const, patch: value.text };
   });
   const hasPatch = computed(() => !!patch());
+  const discardBlocked = computed(() => p.s.discardBlockReason(p.fileStatus));
+  const asking = computed(() => !isReadOnly() && !!p.path && p.s.discardTarget() === p.path);
+  const pathParts = computed(() => splitGitPath(p.path));
   const emptyTitle = () => {
     if (!p.result) return "正在读取差异…";
     if (!p.result.ok) return p.result.error.reason;
@@ -389,16 +420,57 @@ export function Patch(p: {
         <Banner><Text style={font(12, c().warnInk)}>差异过长，仅显示前 128 KiB，统计仅包含预览部分</Text></Banner>
       ) : null}
       {hasPatch() ? (
-        <Diff s={p.s} file={patch()} labels={p.labels} readOnly={p.s.history()} />
+        <Diff
+          s={p.s}
+          file={patch()}
+          fileStatus={p.fileStatus}
+          labels={p.labels}
+          readOnly={isReadOnly()}
+        />
       ) : (
-        <View style={{ ...fill, alignItems: "center", justifyContent: "center", padding: 28, gap: 8 }}>
-          <Text style={{ ...monoFont(11.5, c().ink3), numberOfLines: 1, maxWidth: "85%", textOverflow: "ellipsis-middle" }}>
-            {p.path}
-          </Text>
-          <View style={{ width: 22, height: 1, backgroundColor: c().lineStrong, marginVertical: 1 }} />
-          <Text style={{ ...font(15, c().ink), fontWeight: 500, letterSpacing: -0.15 }}>{emptyTitle()}</Text>
-          {emptyDetail() ? <Text style={{ ...font(12, c().ink3), textAlign: "center" }}>{emptyDetail()}</Text> : null}
-          {p.result && !p.result.ok ? <Btn label="重新读取差异" framed onPress={p.retry} /> : null}
+        <View style={fill}>
+          {!isReadOnly() && p.path ? (
+            <PanelHeader>
+              <Text
+                style={{
+                  flexShrink: 1,
+                  ...monoFont(12, c().ink3),
+                  numberOfLines: 1,
+                  textOverflow: "ellipsis-middle",
+                }}
+              >
+                {pathParts().dir ? pathParts().dir + "/" : ""}
+                <Text style={{ fontSize: 13, color: c().ink, fontWeight: 600 }}>{pathParts().name}</Text>
+              </Text>
+              <View style={fill} />
+              <Btn
+                id="discardFile"
+                label={t("discard")}
+                tip={discardBlocked() ?? undefined}
+                disabled={!p.s.capabilities.discard || !!p.s.busy() || !!discardBlocked()}
+                size={12}
+                color={c().delInk}
+                style={{ height: 26, paddingHorizontal: 9 }}
+                onPress={() => p.s.requestDiscard(p.path)}
+              />
+            </PanelHeader>
+          ) : null}
+          {asking() ? (
+            <DiscardConfirmBanner
+              s={p.s}
+              path={p.path}
+              willDelete={willDeleteOnDiscard(p.fileStatus)}
+            />
+          ) : null}
+          <View style={{ ...fill, alignItems: "center", justifyContent: "center", padding: 28, gap: 8 }}>
+            <Text style={{ ...monoFont(11.5, c().ink3), numberOfLines: 1, maxWidth: "85%", textOverflow: "ellipsis-middle" }}>
+              {p.path}
+            </Text>
+            <View style={{ width: 22, height: 1, backgroundColor: c().lineStrong, marginVertical: 1 }} />
+            <Text style={{ ...font(15, c().ink), fontWeight: 500, letterSpacing: -0.15 }}>{emptyTitle()}</Text>
+            {emptyDetail() ? <Text style={{ ...font(12, c().ink3), textAlign: "center" }}>{emptyDetail()}</Text> : null}
+            {p.result && !p.result.ok ? <Btn label="重新读取差异" framed onPress={p.retry} /> : null}
+          </View>
         </View>
       )}
     </View>
@@ -444,6 +516,8 @@ export function OverviewDetail(p: { s: State; file?: FileStatus }) {
           <Patch
             s={s}
             path={displayedFile()?.path ?? ""}
+            fileStatus={displayedFile()}
+            readOnly={false}
             labels={labels()}
             result={reader.result()?.response}
             retry={reader.retry}
@@ -550,6 +624,7 @@ export function HistoryDetail(p: { s: State }) {
             <Patch
               s={p.s}
               path={displayedFile() ? pathOf(displayedFile()!) : ""}
+              readOnly
               result={h.patch()?.response}
               retry={h.retryPatch}
               labels={["修改前 · " + base(), "修改后 · 当前提交"]}

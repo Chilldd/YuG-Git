@@ -6,6 +6,7 @@ import type { Comparison, DiffContent } from "../contracts/diff";
 import {
   pathOf,
   repoName,
+  type FileStatus,
   type GitService,
   type Action,
   type Workspace,
@@ -91,6 +92,7 @@ export function createState(service: GitService) {
   const raw = signal(false);
   const popup = signal("");
   const confirm = signal<ConfirmDialog | undefined>(undefined);
+  const discardTarget = signal("");
   const commitMode = signal<Mode>("commit");
 
   const selections = new Map<string, string[]>();
@@ -144,6 +146,12 @@ export function createState(service: GitService) {
 
   const theme = computed(() => pref().theme);
   effect(() => setColorScheme(theme()));
+  effect(() => {
+    const current = selected();
+    if (discardTarget() && current && current !== discardTarget()) {
+      discardTarget.set("");
+    }
+  });
 
   let version = 0;
   let navigation = 0;
@@ -193,12 +201,14 @@ export function createState(service: GitService) {
     blocked.set(false);
     raw.set(false);
     confirm.set(undefined);
+    discardTarget.set("");
     popup.set("");
   }
 
   function setHistory(next: boolean) {
     if (next && !capabilities.history) return;
     submission.cancel();
+    discardTarget.set("");
     if (next !== history()) {
       transitionDirection.set(next ? 1 : -1);
     }
@@ -778,6 +788,87 @@ export function createState(service: GitService) {
     );
   }
 
+  function discardBlockReason(file?: FileStatus): string | null {
+    if (!capabilities.discard) return "暂不支持撤销改动";
+    if (!file) return null;
+    if (overview()?.operation) return "仓库正在进行 Git 操作，暂不允许单文件撤销";
+    if (file.kind === "submodule") return "暂不支持撤销子模块改动";
+    if (file.kind === "directory") return "暂不支持撤销未跟踪目录";
+    if (file.state.kind === "unmerged") return "该文件存在未解决冲突，暂不允许单文件撤销";
+    return null;
+  }
+
+  function requestDiscard(path: string) {
+    if (!capabilities.discard || !path || busy() || loading() || refreshing() || history()) return;
+    if (!capabilities.demoControls) {
+      const target = overviewFiles().find((f) => f.path === path);
+      if (!target || discardBlockReason(target)) return;
+    }
+    popup.set("");
+    batch(() => {
+      selected.set(path);
+      discardTarget.set(path);
+    });
+  }
+
+  function cancelDiscard() {
+    discardTarget.set("");
+  }
+
+  async function discardFile(path: string) {
+    if (!capabilities.discard || !path || busy() || loading() || refreshing() || history()) return;
+    if (capabilities.demoControls) {
+      discardTarget.set("");
+      run({ kind: "discard", path });
+      return;
+    }
+    const id = repo();
+    if (!id || !overview()) return;
+    const ticket = ++navigation;
+    const epoch = epochOf(id);
+    discardTarget.set("");
+    popup.set("");
+    submission.cancel();
+    noticeError.set(undefined);
+    busy.set("discard");
+    status.set("正在撤销改动 · " + path);
+    const result = await service.discardFile(id, path);
+    if (disposed) return;
+    busy.set("");
+    if (!result.ok) {
+      if (repo() === id && epoch === epochOf(id) && ticket === navigation) {
+        noticeError.set(result.error);
+        status.set(errorMessage(result.error));
+      }
+      return;
+    }
+    if (repo() !== id || epoch !== epochOf(id) || ticket !== navigation) return;
+    const { overview: nextOverview, refreshError } = result.value;
+    if (nextOverview) {
+      const allowed = new Set(
+        nextOverview.files.filter((f) => f.eligibility.allowed).map((f) => f.path),
+      );
+      const prevChosen = chosen();
+      const nextChosen = prevChosen.filter((p) => allowed.has(p));
+      const chosenChanged = nextChosen.length !== prevChosen.length;
+      batch(() => {
+        prefetchedDiff = undefined;
+        overview.set(nextOverview);
+        if (selected() === path) selected.set("");
+        submission.refreshed(id);
+        status.set("已撤销改动 · " + path);
+      });
+      if (chosenChanged) {
+        submission.setSelection(nextChosen);
+        void submission.flush();
+        selections.set(id, nextChosen);
+      }
+      return;
+    }
+    if (refreshError) noticeError.set(refreshError);
+    status.set("已撤销改动 · " + path + "（状态刷新失败，请手动刷新）");
+  }
+
   async function confirmCommit() {
     const target = submission.preview();
     if (!target || target.id !== repo() || busy() || refreshing() || loading()) return;
@@ -879,6 +970,11 @@ export function createState(service: GitService) {
     popup,
     confirm,
     confirmDialogAction,
+    discardTarget,
+    discardBlockReason,
+    requestDiscard,
+    cancelDiscard,
+    discardFile,
     submission,
     commitMode,
     setCommitMode,

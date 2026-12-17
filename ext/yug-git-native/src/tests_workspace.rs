@@ -664,3 +664,62 @@ fn history_matches_selected_rename_deletion_and_binary_without_matching_globs() 
     );
     assert_eq!(fs::read(repo.join("中文 1.txt")).unwrap(), b"unselected");
 }
+
+#[test]
+fn discard_file_bridge_restores_changes_and_maps_outcome() {
+    use crate::model::discard::DiscardOutcome;
+
+    let sandbox = TempSandbox::new();
+    let state = BridgeState::new(sandbox.git_cli());
+    state
+        .initialize(Some(sandbox.path("appdata")), sandbox.git_cli())
+        .expect("初始化设置");
+
+    let repo = sandbox.init_repo("discard-bridge");
+    configure_repo(&sandbox, &repo);
+    commit_file(&sandbox, &repo, "tracked.txt", "v1\n", "init");
+    commit_file(&sandbox, &repo, "old.txt", "before\n", "add old");
+
+    fs::write(repo.join("tracked.txt"), "v2\n").expect("修改已跟踪文件");
+    fs::write(repo.join("new.txt"), "untracked\n").expect("创建未跟踪文件");
+    sandbox.git_ok(&repo, &["mv", "old.txt", "renamed.txt"]);
+
+    let opened = state
+        .open_folder(repo.to_str().unwrap())
+        .expect("打开工作树");
+
+    let out_tracked: DiscardOutcome = state.discard_file(&opened.id, "tracked.txt").into();
+    assert!(out_tracked.ok);
+    assert_eq!(out_tracked.path.as_deref(), Some("tracked.txt"));
+    assert!(out_tracked.error.is_none());
+    assert!(out_tracked.refresh_error.is_none());
+    let ov1 = out_tracked.overview.expect("应返回刷新后的概览");
+    assert!(ov1.files.iter().all(|f| f.path != "tracked.txt"));
+    assert_eq!(fs::read_to_string(repo.join("tracked.txt")).unwrap(), "v1\n");
+
+    let out_new: DiscardOutcome = state.discard_file(&opened.id, "new.txt").into();
+    assert!(out_new.ok);
+    assert!(!repo.join("new.txt").exists());
+
+    let out_renamed: DiscardOutcome = state.discard_file(&opened.id, "renamed.txt").into();
+    assert!(out_renamed.ok);
+    let ov_final = out_renamed.overview.expect("应返回干净工作树概览");
+    assert!(ov_final.is_clean);
+    assert!(!repo.join("renamed.txt").exists());
+    assert_eq!(fs::read_to_string(repo.join("old.txt")).unwrap(), "before\n");
+
+    let out_missing: DiscardOutcome = state.discard_file(&opened.id, "missing.txt").into();
+    assert!(!out_missing.ok);
+    assert!(out_missing.overview.is_none());
+    assert_eq!(
+        out_missing.error.expect("应返回结构化错误").kind,
+        GitErrorKind::InvalidRequest
+    );
+
+    let out_unknown_repo: DiscardOutcome = state.discard_file("no-such-repo", "tracked.txt").into();
+    assert!(!out_unknown_repo.ok);
+    assert_eq!(
+        out_unknown_repo.error.expect("应返回未登记仓库错误").kind,
+        GitErrorKind::RepositoryNotRegistered
+    );
+}

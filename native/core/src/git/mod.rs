@@ -1,6 +1,7 @@
 pub(crate) mod branches;
 pub(crate) mod commit;
 pub(crate) mod diff;
+pub(crate) mod discard;
 pub(crate) mod entries;
 mod executor;
 pub(crate) mod history;

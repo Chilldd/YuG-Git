@@ -238,6 +238,41 @@ function createScenarioClient(): NativeGitClient {
           ],
           isClean: false,
         });
+      } else if (scenario === "discardFlow") {
+        repos = [{ id: "wt-discard", path: "D:/work/discard-repo", pinned: true }];
+        overviews.set("wt-discard", {
+          head: { kind: "branch", branch: "main", commit: "3".repeat(40), upstream: null },
+          branches: [{ name: "main", commit: "3".repeat(40), isCurrent: true, upstream: null }],
+          operation: null,
+          files: [
+            {
+              path: "src/app.ts",
+              originalPath: null,
+              state: { kind: "changed", index: "unchanged", worktree: "modified" },
+              kind: "regular",
+              eligibility: { allowed: true, blockReason: null, reasonMessage: null },
+            },
+            {
+              path: "empty-new.txt",
+              originalPath: null,
+              state: { kind: "untracked", index: null, worktree: null },
+              kind: "regular",
+              eligibility: { allowed: true, blockReason: null, reasonMessage: null },
+            },
+            {
+              path: "conflict.txt",
+              originalPath: null,
+              state: { kind: "unmerged", index: "unmerged", worktree: "unmerged" },
+              kind: "regular",
+              eligibility: {
+                allowed: false,
+                blockReason: "unresolvedConflict",
+                reasonMessage: "该文件存在未解决冲突",
+              },
+            },
+          ],
+          isClean: false,
+        });
       }
     })();
     return scenarioPromise;
@@ -442,7 +477,54 @@ function createScenarioClient(): NativeGitClient {
       const text = (parent?.slice(0, 7) ?? "空目录") + " → " + path;
       return { ok: true, content: { kind: "binary", text, truncated: false }, error: null };
     },
+    async discardFile(id, path) {
+      await ensureScenario();
+      const snapshot = overviews.get(id);
+      if (!snapshot) {
+        return {
+          ok: false,
+          path: null,
+          overview: null,
+          refreshError: null,
+          error: makeError("repositoryUnavailable", "撤销文件改动", id, "工作树不可用", "刷新后重试"),
+        };
+      }
+      if (snapshot.operation) {
+        return {
+          ok: false,
+          path: null,
+          overview: null,
+          refreshError: null,
+          error: makeError("invalidRequest", "撤销文件改动", path, "仓库正在进行 Git 操作，暂不允许单文件撤销", "先完成或中止当前操作"),
+        };
+      }
+      const nextFiles = snapshot.files.filter((f) => f.path !== path);
+      if (nextFiles.length === snapshot.files.length) {
+        return {
+          ok: false,
+          path: null,
+          overview: null,
+          refreshError: null,
+          error: makeError("invalidRequest", "撤销文件改动", path, "当前工作树状态中没有该文件", "刷新文件列表后重试"),
+        };
+      }
+      const nextOverview = { ...snapshot, files: nextFiles, isClean: nextFiles.length === 0 };
+      overviews.set(id, nextOverview);
+      return {
+        ok: true,
+        path,
+        overview: nextOverview,
+        refreshError: null,
+        error: null,
+      };
+    },
     async fileDiff(_id, path, comparison) {
+      if (path === "src/app.ts") {
+        return { ok: true, content: { kind: "text", text: "@@ -1 +1 @@\n-before\n+after\n", truncated: false }, error: null };
+      }
+      if (path === "empty-new.txt") {
+        return { ok: true, content: { kind: "text", text: "", truncated: false }, error: null };
+      }
       if (path === "two-layer.txt" && comparison === "headToWorktree") await delay(80);
       if (path === "src/new name.ts") {
         return { ok: true, content: { kind: "text", text: "@@ -1 +1 @@\n-old\n+new\n", truncated: true }, error: null };

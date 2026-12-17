@@ -110,6 +110,16 @@ try {
   rmSync(lock);
   run("重开后");
   verify(parent, staged);
+  writeFileSync(join(main, "temp.txt"), "discard me\n");
+  run("单文件撤销");
+  assert.equal(readFileSync(join(main, "A.txt"), "utf8"), "original\n");
+  assert.equal(existsSync(join(main, "temp.txt")), false);
+  assert.equal(git(main, "status", "--porcelain").toString().trim(), "");
+  assert.equal(readFileSync(join(linked, "B.txt"), "utf8"), "before\n");
+  assert.equal(git(linked, "status", "--porcelain").toString().trim(), "");
+  const afterDiscard = JSON.parse(readFileSync(settings));
+  assert.deepEqual(afterDiscard.drafts.linked, { message: "关联草稿", selected_paths: [] });
+  console.log("单文件撤销、工作区还原与草稿勾选清理核对通过");
 } finally {
   rmSync(root, { recursive: true, force: true, maxRetries: 4 });
 }

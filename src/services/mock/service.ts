@@ -321,6 +321,26 @@ export function mockService(): GitService {
     async previewCommit(id) {
       return mockError("unsupported", "预览提交", id, "演示仓库不生成原生预览", "使用本地仓库");
     },
+    async discardFile(id, path) {
+      if (!ready) return notInitialized("撤销文件改动", path);
+      const entry = repository(id);
+      if (!entry) {
+        return mockError(
+          "repositoryNotRegistered",
+          "撤销文件改动",
+          id,
+          "仓库列表中不存在该工作树",
+          "刷新仓库列表后重新选择",
+        );
+      }
+      const current = workspace(id);
+      if (!current.files.some((f) => pathOf(f) === path)) {
+        return mockError("invalidRequest", "撤销文件改动", path, "当前工作树状态中没有该文件", "刷新文件列表后重试");
+      }
+      const next = { ...current, files: current.files.filter((f) => pathOf(f) !== path) };
+      workspaces.set(id, next);
+      return succeeded({ path, overview: toOverview(next), refreshError: null });
+    },
     async read(id) {
       if (!ready) return notInitialized("读取工作区", id);
       return succeeded(workspace(id));

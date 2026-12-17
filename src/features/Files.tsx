@@ -333,7 +333,21 @@ export function Files(p: {
         }}
         hoverStyle={{ backgroundColor: active() ? c().selected : c().hover }}
         onContextMenu={(e) =>
-          void Menu.popup([{ label: t("copy"), onSelect: () => void s.copy(path) }], e.pagePosition)
+          void Menu.popup(
+            [
+              { label: t("copy"), onSelect: () => void s.copy(path) },
+              !p.readOnly && s.capabilities.discard ? { type: "separator" as const } : null,
+              !p.readOnly && s.capabilities.discard
+                ? {
+                    label: "撤销改动",
+                    destructive: true,
+                    disabled: !!s.busy(),
+                    onSelect: () => s.requestDiscard(path),
+                  }
+                : null,
+            ],
+            e.pagePosition,
+          )
         }
       >
         {tree() ? <TreeGuides depth={depth} /> : null}
@@ -540,9 +554,24 @@ export function OverviewFiles(p: {
           ...feedback("row"),
         }}
         hoverStyle={{ backgroundColor: active() ? c().selected : c().hover }}
-        onContextMenu={(e) =>
-          void Menu.popup([{ label: t("copy"), onSelect: () => void s.copy(f.path) }], e.pagePosition)
-        }
+        onContextMenu={(e) => {
+          const blocked = s.discardBlockReason(f);
+          void Menu.popup(
+            [
+              { label: t("copy"), onSelect: () => void s.copy(f.path) },
+              s.capabilities.discard ? { type: "separator" as const } : null,
+              s.capabilities.discard
+                ? {
+                    label: "撤销改动",
+                    destructive: true,
+                    disabled: !!blocked || !!s.busy(),
+                    onSelect: () => s.requestDiscard(f.path),
+                  }
+                : null,
+            ],
+            e.pagePosition,
+          );
+        }}
       >
         {tree() ? <TreeGuides depth={depth} /> : null}
         {active() ? <ActiveBar inset={tree() ? 6 : 11} /> : null}

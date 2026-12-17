@@ -61,6 +61,33 @@ function fakeClient(samples: ContractSamples): NativeGitClient {
     commitFileDiff: unexpected,
     loadDraft: unexpected, saveDraft: unexpected, clearDraft: unexpected,
     commit: unexpected, previewCommit: unexpected, cancelPreview() {},
+    async discardFile(_id, path) {
+      return {
+        ok: true,
+        path,
+        overview: {
+          head: {
+            kind: "branch",
+            branch: "main",
+            commit: "1".repeat(40),
+            upstream: { name: "origin/main", aheadBehind: { ahead: 1, behind: 0 } },
+          },
+          branches: [
+            {
+              name: "main",
+              commit: "1".repeat(40),
+              isCurrent: true,
+              upstream: { name: "origin/main", aheadBehind: { ahead: 1, behind: 0 } },
+            },
+          ],
+          operation: null,
+          files: [],
+          isClean: true,
+        },
+        refreshError: null,
+        error: null,
+      };
+    },
     fileDiff: unexpected,
     async overview() {
       return {
@@ -123,6 +150,7 @@ test("真实服务适配器与 Mock 共用仓库列表、概览和结构化错�
   const native = createNativeService(fakeClient(samples));
   expect(native.capabilities.demoControls).toBe(false);
   expect(native.capabilities.commit).toBe(true);
+  expect(native.capabilities.discard).toBe(true);
   expect(await native.repositories()).toEqual(samples.repositoriesBeforeInitialize);
   expect((await native.initialize()).ok).toBe(true);
   expect(await native.repositories()).toEqual({ ok: true, value: samples.repositories });
@@ -135,6 +163,13 @@ test("真实服务适配器与 Mock 共用仓库列表、概览和结构化错�
     expect(ov.value.files[0].path).toBe("src/new name.ts");
     expect(ov.value.files[0].originalPath).toBe("src/old name.ts");
     expect(ov.value.files[0].eligibility.allowed).toBe(true);
+  }
+  const discarded = await native.discardFile("yug-git", "src/new name.ts");
+  expect(discarded.ok).toBe(true);
+  if (discarded.ok) {
+    expect(discarded.value.path).toBe("src/new name.ts");
+    expect(discarded.value.overview?.isClean).toBe(true);
+    expect(discarded.value.refreshError).toBeNull();
   }
 });
 
@@ -154,6 +189,7 @@ test("桥接调用异常转换为通信错误", async () => {
     commitFileDiff: unexpected,
     loadDraft: unexpected, saveDraft: unexpected, clearDraft: unexpected,
     commit: unexpected, previewCommit: unexpected, cancelPreview() {},
+    discardFile: () => Promise.reject(new Error("桥接断开")),
     fileDiff: unexpected,
     overview: () => Promise.reject(new Error("桥接断开")),
   } as NativeGitClient;

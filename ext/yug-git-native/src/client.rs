@@ -2,6 +2,7 @@
 
 use crate::model::BridgeResult;
 use crate::model::commit::{DraftResult, PreviewResult, PreviewSlot};
+use crate::model::discard::DiscardOutcome;
 use crate::model::receipt::CommitOutcome;
 use crate::model::{Comparison, DetailResult, DiffResult, PageResult};
 use std::sync::Arc;
@@ -324,6 +325,24 @@ impl GitClient {
         };
         run_blocking("提交", id.clone(), move || {
             shared.with_tree(&id, "提交", |s, t| s.commit(t, request))
+        })
+        .await
+        .into()
+    }
+
+    /// 撤销单个文件在暂存区与工作区的全部未提交改动，同时使既有提交预览失效。
+    pub async fn discard_file(
+        this: Instance<Self>,
+        id: String,
+        path: String,
+    ) -> DiscardOutcome {
+        let shared = this.with_mut(|c| {
+            c.preview.invalidate();
+            c.shared.clone()
+        });
+        let target = path.clone();
+        run_blocking("撤销文件改动", target, move || {
+            shared.discard_file(&id, &path)
         })
         .await
         .into()

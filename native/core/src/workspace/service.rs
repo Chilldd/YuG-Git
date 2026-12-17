@@ -11,7 +11,9 @@ use crate::history::{self, CommitDetail, CommitFileDiff, HistoryPage, HistoryReq
 use crate::paths::path_key;
 use crate::settings::{CommitDraft, RepositoryEntry, RepositoryId, SettingsStore};
 
-use super::model::{CommitRefresh, CommitResult, WorkspaceOverview, Worktree};
+use super::model::{
+    CommitRefresh, CommitResult, DiscardRefresh, DiscardResult, WorkspaceOverview, Worktree,
+};
 use super::overview;
 
 /// 本机 Git 读取操作入口，显式绑定设置文件和 Git 执行器。
@@ -154,19 +156,37 @@ impl WorkspaceService {
         commit::build_preview(&self.git, worktree.id(), worktree.root(), selection)
     }
 
-    /// 执行提交请求；同一工作树同一时间只接受一个提交写入。
+    /// 执行提交请求；同一工作树同一时间只接受一个写入操作。
     pub fn commit(
         &self,
         worktree: &Worktree,
         request: CommitRequest,
     ) -> Result<CommitResult, CoreError> {
-        let _guard = self.acquire_write(worktree.root())?;
+        let _guard = self.acquire_write(worktree.root(), "提交所选文件")?;
         let committed = commit::execute_commit(&self.git, worktree.id(), worktree.root(), request)?;
         let refresh = match overview::read_overview(&self.git, worktree.root()) {
             Ok(overview) => CommitRefresh::Refreshed(overview),
             Err(error) => CommitRefresh::Failed(error),
         };
         Ok(CommitResult { committed, refresh })
+    }
+
+    /// 撤销单个文件在暂存区和工作区的全部未提交改动；同一工作树与提交共用写锁。
+    pub fn discard_file(
+        &self,
+        worktree: &Worktree,
+        path: &str,
+    ) -> Result<DiscardResult, CoreError> {
+        let _guard = self.acquire_write(worktree.root(), "撤销文件改动")?;
+        let discarded_path = changes::discard_file(&self.git, worktree.root(), path)?;
+        let refresh = match overview::read_overview(&self.git, worktree.root()) {
+            Ok(overview) => DiscardRefresh::Refreshed(overview),
+            Err(error) => DiscardRefresh::Failed(error),
+        };
+        Ok(DiscardResult {
+            path: discarded_path,
+            refresh,
+        })
     }
 
     pub fn save_draft(&mut self, worktree: &Worktree, draft: CommitDraft) -> Result<(), CoreError> {
@@ -181,7 +201,11 @@ impl WorkspaceService {
         self.settings.clear_draft(worktree.id())
     }
 
-    fn acquire_write(&self, root: &Path) -> Result<ActiveWriteGuard, CoreError> {
+    fn acquire_write(
+        &self,
+        root: &Path,
+        operation: &'static str,
+    ) -> Result<ActiveWriteGuard, CoreError> {
         let key = path_key(root);
         let mut active = active_writes()
             .lock()
@@ -189,10 +213,10 @@ impl WorkspaceService {
         if !active.insert(key.clone()) {
             return Err(CoreError::new(
                 ErrorKind::CommitInProgress,
-                "提交所选文件",
+                operation,
                 root.display().to_string(),
-                "该工作树已有另一个提交请求正在执行",
-                "等待当前提交完成并刷新状态后再确认提交；不会并发执行",
+                "该工作树已有另一个写入操作正在执行",
+                "等待当前写入操作完成并刷新状态后再重试；不会并发执行",
             ));
         }
         Ok(ActiveWriteGuard { key })

@@ -18,6 +18,7 @@ import type { Action, Workspace } from "../../contracts/workspace";
 export type NativeGitClient = Pick<
   GitClient,
   | "commit" | "loadDraft" | "saveDraft" | "clearDraft" | "previewCommit" | "cancelPreview"
+  | "discardFile"
   | "initialize"
   | "gitVersion"
   | "repositories"
@@ -38,7 +39,7 @@ const nativeCapabilities: GitCapabilities = {
   demoControls: false,
   branchWrite: false,
   remoteSync: false,
-  discard: false,
+  discard: true,
   commit: true,
   history: true,
 };
@@ -256,6 +257,23 @@ export function createNativeService(client: NativeGitClient): GitService {
         (r) => r.preview ?? undefined);
     },
     cancelPreview: () => client.cancelPreview(),
+    discardFile(id, path) {
+      return call(
+        "撤销文件改动",
+        path,
+        () => client.discardFile(id, path),
+        (result) =>
+          result.path
+            ? {
+                path: result.path,
+                overview: result.overview ? mapOverview(result.overview) : null,
+                refreshError: result.refreshError
+                  ? mapError(result.refreshError, "刷新工作树概览", id)
+                  : null,
+              }
+            : undefined,
+      );
+    },
     async read(id) {
       return failed(unsupported("读取工作区", id));
     },

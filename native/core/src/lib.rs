@@ -26,6 +26,7 @@ pub use history::{
 };
 pub use settings::{CommitDraft, RepositoryEntry, RepositoryId, SettingsStore};
 pub use workspace::{
-    AheadBehind, CommitRefresh, CommitResult, FileKind, FileState, FileStatus, Head, LocalBranch,
-    OngoingOperation, StatusCode, UpstreamTracking, WorkspaceOverview, WorkspaceService, Worktree,
+    AheadBehind, CommitRefresh, CommitResult, DiscardRefresh, DiscardResult, FileKind, FileState,
+    FileStatus, Head, LocalBranch, OngoingOperation, StatusCode, UpstreamTracking,
+    WorkspaceOverview, WorkspaceService, Worktree,
 };

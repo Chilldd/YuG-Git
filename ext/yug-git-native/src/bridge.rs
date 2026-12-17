@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use yug_git_core::{GitCli, RepositoryId, WorkspaceService, Worktree};
+use yug_git_core::{DiscardResult, GitCli, RepositoryId, WorkspaceService, Worktree};
 
 use crate::model::{GitError, GitErrorKind, RepositoryDto, WorkspaceOverviewDto, WorktreeDto};
 
@@ -186,6 +186,13 @@ impl BridgeState {
             service
                 .overview(tree)
                 .map(|o| WorkspaceOverviewDto::from_overview(&o))
+        })
+    }
+
+    /// 撤销已激活工作树中单个文件的全部未提交改动。
+    pub(crate) fn discard_file(&self, id: &str, path: &str) -> BridgeResult<DiscardResult> {
+        self.with_tree(id, "撤销文件改动", |service, tree| {
+            service.discard_file(tree, path)
         })
     }
 

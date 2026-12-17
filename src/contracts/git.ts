@@ -3,8 +3,14 @@ import type { HistoryPage, Detail } from "./history";
 import type { Comparison, DiffContent } from "./diff";
 import type { WorkspaceOverview } from "./overview";
 import type { RepositoryEntry, WorktreeInfo } from "./repository";
-import type { ServiceResult } from "./result";
+import type { GitError, ServiceResult } from "./result";
 import type { Action, Workspace } from "./workspace";
+
+export interface DiscardResult {
+  path: string;
+  overview: WorkspaceOverview | null;
+  refreshError: GitError | null;
+}
 
 export { pathOf } from "./diff";
 export type { Change } from "./diff";
@@ -62,6 +68,7 @@ export interface GitService {
   commit(id: string, token: string): Promise<ServiceResult<Receipt>>;
   previewCommit(id: string, draft: Draft): Promise<ServiceResult<Preview>>;
   cancelPreview(): void;
+  discardFile(id: string, path: string): Promise<ServiceResult<DiscardResult>>;
   read(id: string): Promise<ServiceResult<Workspace>>;
   execute(id: string, action: Action): Promise<ServiceResult<Workspace>>;
 }
