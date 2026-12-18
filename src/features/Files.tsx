@@ -1,4 +1,4 @@
-import { Motion, feedback } from "../ui/motion";
+import { Collapse, Motion, feedback, indexDirection } from "../ui/motion";
 import { computed, signal, Scroll, Text, View, type JSX } from "nsh";
 import { Menu } from "nsh/desktop";
 import { pathOf, splitGitPath, type Change, type FileStatus, type StatusCode } from "../contracts/git";
@@ -6,12 +6,12 @@ import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import { palette as c, font, monoFont, row, fill, dim } from "../design/theme";
 import {
-  ActiveBar,
   Check,
   Icon,
   Btn,
   PanelHeader,
   Search,
+  SlidingActiveBar,
   StatusCodeMark,
 } from "../ui/controls";
 
@@ -86,7 +86,8 @@ function fileStatusDisplay(file: FileStatus): {
 
 const TREE_BASE_PAD = 8;
 const TREE_INDENT_STEP = 14;
-const TREE_ROW_HEIGHT = 28;
+const treeRow = { height: 28, marginBottom: 0 };
+const flatRow = { height: 52, marginBottom: 2 };
 
 type TreeDirNode<T> = {
   key: string;
@@ -197,32 +198,6 @@ function TreeGuides(p: { depth: number }) {
   );
 }
 
-function fileListMotion(p: { bodyKey?: string; bodyDirection?: number }, tree: () => boolean) {
-  const key = computed(() => (p.bodyKey ?? "") + (tree() ? ":tree" : ":flat"));
-  let previous = p.bodyKey;
-  const direction = computed(() => {
-    void key();
-    const changed = previous !== p.bodyKey;
-    previous = p.bodyKey;
-    return changed ? p.bodyDirection : 0;
-  });
-  return { key, direction };
-}
-
-// 只有在同一份可见列表内切换文件才滚动数字，筛选和折叠仅淡化。
-function fileCounterDirection(files: () => readonly unknown[], index: () => number) {
-  let previous = files();
-  let position = index();
-  return computed(() => {
-    const current = files();
-    const next = index();
-    const direction = current === previous && position >= 0 && next >= 0 ? Math.sign(next - position) : 0;
-    previous = current;
-    position = next;
-    return direction;
-  });
-}
-
 function formatVisibleCounter(activeIndex: number, visibleCount: number, totalCount: number): string {
   if (totalCount === 0) return "0/0";
   if (visibleCount === 0) return `0/0 · 共 ${totalCount}`;
@@ -254,7 +229,7 @@ function TreeDirRow(p: {
       onPress={p.onToggle}
       style={{
         ...row,
-        height: TREE_ROW_HEIGHT,
+        height: treeRow.height,
         marginHorizontal: 8,
         paddingLeft: TREE_BASE_PAD + p.depth * TREE_INDENT_STEP,
         paddingRight: 10,
@@ -262,7 +237,7 @@ function TreeDirRow(p: {
         borderCurve: "continuous",
         gap: 6,
         cursor: "pointer",
-        ...feedback("row"),
+        ...feedback("row", "background-color"),
       }}
       hoverStyle={{ backgroundColor: c().hover }}
       focusVisibleStyle={{ outlineColor: c().accentBorder, outlineWidth: 1.5, outlineOffset: 1 }}
@@ -275,43 +250,158 @@ function TreeDirRow(p: {
   );
 }
 
-export function Files(p: {
+type FileListProps<T> = {
   s: State;
-  items: Change[];
-  active?: Change;
-  select: (f: Change) => void;
+  items: T[];
+  active?: T;
+  select: (file: T) => void;
   readOnly?: boolean;
-  bodyKey?: string;
-  bodyDirection?: number;
+  loading?: boolean;
+  scope: string;
+  revision?: string;
   footer?: JSX.Element | null;
+};
+
+function FileList<T>(p: {
+  model: FileListProps<T>;
+  tree: boolean;
+  path: (file: T) => string;
+  filter: (query: string) => T[];
+  isActive: (file: T) => boolean;
+  entry: (file: T, depth: number) => JSX.Element;
+  selectAll: JSX.Element | null;
+  empty: string;
 }) {
-  const s = p.s,
-    search = signal(false),
-    q = signal(""),
-    collapsed = signal<string[]>([]);
-  const tree = computed(() => (p.readOnly ? s.pref().historyTree : s.pref().tree));
-  const filtered = computed(() => p.items.filter((f) => pathOf(f).toLowerCase().includes(q().toLowerCase())));
-  const treeRows = computed(() => flattenFileTree(buildFileTree(filtered(), pathOf), collapsed()));
+  const model = p.model;
+  const tree = () => p.tree;
+  const search = signal(false);
+  const q = signal("");
+  const collapsed = signal<string[]>([]);
+  const filtered = computed(() => p.filter(q().toLowerCase()));
+  const treeRows = computed(() => flattenFileTree(buildFileTree(filtered(), p.path), collapsed()));
+  // 计数器只数文件，选中条的位置还要计入目录行。
   const visibleFiles = computed(() =>
     tree()
       ? treeRows()
-          .filter((item): item is Extract<TreeRow<Change>, { kind: "file" }> => item.kind === "file")
+          .filter((item): item is Extract<TreeRow<T>, { kind: "file" }> => item.kind === "file")
           .map((item) => item.item)
       : filtered(),
   );
-  const activeVisibleIndex = computed(() =>
-    p.active ? visibleFiles().findIndex((item) => pathOf(item) === pathOf(p.active!)) : -1,
-  );
+  const activeVisibleIndex = computed(() => {
+    if (!model.active) return -1;
+    const path = p.path(model.active);
+    return visibleFiles().findIndex((file) => p.path(file) === path);
+  });
+  const activeRow = computed(() => {
+    if (!model.active) return -1;
+    return tree()
+      ? treeRows().findIndex((item) => item.kind === "file" && p.isActive(item.item))
+      : filtered().findIndex(p.isActive);
+  });
   const counterLabel = computed(() =>
-    formatVisibleCounter(activeVisibleIndex(), visibleFiles().length, p.items.length),
+    model.loading && model.items.length === 0
+      ? " "
+      : formatVisibleCounter(activeVisibleIndex(), visibleFiles().length, model.items.length),
   );
-  const counterDirection = fileCounterDirection(visibleFiles, activeVisibleIndex);
-  const body = fileListMotion(p, tree);
+  const counterDirection = indexDirection(visibleFiles, activeVisibleIndex);
+  const emptyLabel = () => (model.items.length ? "未匹配到相关文件" : p.empty);
+
+  return (
+    <View style={fill}>
+      <PanelHeader style={{ paddingHorizontal: 14, gap: 8 }}>
+        {p.selectAll}
+        <View style={{ ...row, ...fill, gap: 7 }}>
+          <Text style={{ ...font(12.5, c().ink2), lineHeight: 16, fontWeight: 500, numberOfLines: 1 }}>
+            改动文件
+          </Text>
+          <Motion
+            scene="label"
+            value={counterLabel()}
+            direction={counterDirection()}
+            style={{ flexShrink: 1, minWidth: 0, height: 15, justifyContent: "center" }}
+          >
+            <Text
+              testID="fileCounter"
+              style={{ ...monoFont(11.5, c().ink3), lineHeight: 15, fontWeight: 500, numberOfLines: 1 }}
+            >
+              {counterLabel()}
+            </Text>
+          </Motion>
+        </View>
+        <View style={{ ...row, gap: 2 }}>
+          <Btn
+            tip="切换目录树 / 扁平列表"
+            icon="tree"
+            selected={tree()}
+            style={{ width: 26, height: 26, paddingHorizontal: 0 }}
+            onPress={() => model.s.save(model.readOnly ? { historyTree: !tree() } : { tree: !tree() })}
+          />
+          <Btn
+            tip="按文件名过滤"
+            icon="search"
+            selected={search()}
+            style={{ width: 26, height: 26, paddingHorizontal: 0 }}
+            onPress={() => {
+              search.set(!search());
+              q.set("");
+            }}
+          />
+        </View>
+      </PanelHeader>
+      <Collapse open={search()}>
+        <View style={{ paddingHorizontal: 10, paddingTop: 10, paddingBottom: 4 }}>
+          <Search focus id="filter" value={q} hint={t("fileSearch")} />
+        </View>
+      </Collapse>
+      <Motion
+        scene="list"
+        scope={model.scope}
+        value={`${model.revision ?? ""}:${tree() ? "tree" : "flat"}`}
+        direction={model.s.transitionDirection()}
+        style={fill}
+      >
+        <View style={fill}>
+          <Scroll style={{ ...fill, paddingTop: 6, paddingBottom: 8 }} smoothWheel>
+            <View>
+              {!filtered().length && emptyLabel() ? <EmptyListHint label={emptyLabel()} /> : null}
+              {tree()
+                ? treeRows().map((item) =>
+                    item.kind === "dir" ? (
+                      <TreeDirRow
+                        dirKey={item.key}
+                        name={item.name}
+                        depth={item.depth}
+                        collapsed={item.collapsed}
+                        onToggle={() =>
+                          collapsed.update((list) =>
+                            list.includes(item.key) ? list.filter((d) => d !== item.key) : [...list, item.key],
+                          )
+                        }
+                      />
+                    ) : (
+                      p.entry(item.item, item.depth)
+                    ),
+                  )
+                : filtered().map((f) => p.entry(f, 0))}
+              <SlidingActiveBar index={activeRow()} row={tree() ? treeRow : flatRow} inset={tree() ? 6 : 11} />
+            </View>
+          </Scroll>
+          {model.footer ?? null}
+        </View>
+      </Motion>
+    </View>
+  );
+}
+
+export function Files(p: FileListProps<Change>) {
+  const s = p.s;
+  const tree = computed(() => (p.readOnly ? s.pref().historyTree : s.pref().tree));
+  const isActive = (file: Change) => p.active === file;
 
   function entry(f: Change, depth = 0) {
     const path = pathOf(f),
       on = () => s.chosen().includes(path),
-      active = () => p.active === f;
+      active = () => isActive(f);
     const conflict = () => !p.readOnly && s.conflict() && f === p.items[0];
     const badgeTone = () => (conflict() || f.status === "D" ? "del" : f.status === "A" ? "add" : "accent");
 
@@ -320,16 +410,15 @@ export function Files(p: {
         style={{
           ...row,
           opacity: s.busy() === "commit" && on() && !p.readOnly ? 0.45 : 1,
-          height: tree() ? TREE_ROW_HEIGHT : 52,
+          ...(tree() ? treeRow : flatRow),
           marginHorizontal: 8,
-          marginBottom: tree() ? 0 : 2,
           paddingLeft: tree() ? TREE_BASE_PAD + depth * TREE_INDENT_STEP + (p.readOnly ? 6 : 0) : 10,
           paddingRight: 10,
           borderRadius: dim.radius,
           borderCurve: "continuous",
           gap: 8,
           backgroundColor: active() ? c().selected : "transparent",
-          ...feedback("row"),
+          ...feedback("row", "background-color, opacity"),
         }}
         hoverStyle={{ backgroundColor: active() ? c().selected : c().hover }}
         onContextMenu={(e) =>
@@ -351,7 +440,6 @@ export function Files(p: {
         }
       >
         {tree() ? <TreeGuides depth={depth} /> : null}
-        {active() ? <ActiveBar inset={tree() ? 6 : 11} /> : null}
         {!p.readOnly ? (
           <Check
             label={"勾选 " + f.name}
@@ -366,7 +454,7 @@ export function Files(p: {
           role="button"
           focusable
           onPress={() => {
-            if (p.active === f) return;
+            if (active()) return;
             p.select(f);
           }}
           tooltip={f.originalPath ? f.originalPath + " → " + path : path}
@@ -396,143 +484,47 @@ export function Files(p: {
   }
 
   return (
-    <View style={fill}>
-      <PanelHeader style={{ paddingHorizontal: 14, gap: 8 }}>
-        {!p.readOnly ? (
+    <FileList
+      model={p}
+      tree={tree()}
+      path={pathOf}
+      filter={(query) => p.items.filter((f) => pathOf(f).toLowerCase().includes(query))}
+      isActive={isActive}
+      entry={entry}
+      empty={p.loading ? "" : p.readOnly ? "暂无文件" : "工作区干净"}
+      selectAll={
+        !p.readOnly ? (
           <Check
             label="全选"
             on={!!p.items.length && s.chosen().length === p.items.length}
             partial={s.chosen().length > 0 && s.chosen().length < p.items.length}
             toggle={() => s.chosen.set(s.chosen().length === p.items.length ? [] : p.items.map(pathOf))}
           />
-        ) : null}
-        <View style={{ ...row, ...fill, gap: 7 }}>
-          <Text style={{ ...font(12.5, c().ink2), lineHeight: 16, fontWeight: 500, numberOfLines: 1 }}>
-            改动文件
-          </Text>
-          <Motion
-            scene="label"
-            value={counterLabel()}
-            direction={counterDirection()}
-            style={{ flexShrink: 1, minWidth: 0 }}
-          >
-            <Text
-              testID="fileCounter"
-              style={{ ...monoFont(11.5, c().ink3), lineHeight: 15, fontWeight: 500, numberOfLines: 1 }}
-            >
-              {counterLabel()}
-            </Text>
-          </Motion>
-        </View>
-        <View style={{ ...row, gap: 2 }}>
-          <Btn
-            tip="切换目录树 / 扁平列表"
-            icon="tree"
-            selected={tree()}
-            style={{ width: 26, height: 26, paddingHorizontal: 0 }}
-            onPress={() => s.save(p.readOnly ? { historyTree: !tree() } : { tree: !tree() })}
-          />
-          <Btn
-            tip="按文件名过滤"
-            icon="search"
-            selected={search()}
-            style={{ width: 26, height: 26, paddingHorizontal: 0 }}
-            onPress={() => {
-              search.set(!search());
-              q.set("");
-            }}
-          />
-        </View>
-      </PanelHeader>
-      {search() ? (
-        <Motion scene="reveal" style={{ paddingHorizontal: 10, paddingTop: 10, paddingBottom: 4 }}>
-          <Search focus id="filter" value={q} hint={t("fileSearch")} />
-        </Motion>
-      ) : null}
-      <Motion scene="list" value={body.key()} direction={body.direction()} style={fill}>
-        <View style={fill}>
-          <Scroll style={{ ...fill, paddingTop: 6, paddingBottom: 8 }}>
-            {!filtered().length ? (
-              <EmptyListHint label={p.items.length ? "未匹配到相关文件" : p.readOnly ? "暂无文件" : "工作区干净"} />
-            ) : null}
-            {tree()
-              ? treeRows().map((item) =>
-                  item.kind === "dir" ? (
-                    <TreeDirRow
-                      dirKey={item.key}
-                      name={item.name}
-                      depth={item.depth}
-                      collapsed={item.collapsed}
-                      onToggle={() =>
-                        collapsed.update((list) =>
-                          list.includes(item.key) ? list.filter((d) => d !== item.key) : [...list, item.key],
-                        )
-                      }
-                    />
-                  ) : (
-                    entry(item.item, item.depth)
-                  ),
-                )
-              : filtered().map((f) => entry(f, 0))}
-          </Scroll>
-          {p.footer ?? null}
-        </View>
-      </Motion>
-    </View>
+        ) : null
+      }
+    />
   );
 }
 
-export function OverviewFiles(p: {
-  s: State;
-  items: FileStatus[];
-  active?: FileStatus;
-  select: (f: FileStatus) => void;
-  bodyKey?: string;
-  bodyDirection?: number;
-  footer?: JSX.Element | null;
-}) {
+export function OverviewFiles(p: FileListProps<FileStatus>) {
   const s = p.s;
-  const search = signal(false);
-  const q = signal("");
-  const collapsed = signal<string[]>([]);
   const tree = computed(() => s.pref().tree);
-  const filtered = computed(() => {
-    const query = q().trim().toLowerCase();
+  const isActive = (file: FileStatus) => p.active?.path === file.path;
+  const committable = computed(() => p.items.filter((f) => f.eligibility.allowed));
+
+  function filter(input: string) {
+    const query = input.trim();
     if (!query) return p.items;
     return p.items.filter(
-      (f) =>
-        f.path.toLowerCase().includes(query) ||
-        (f.originalPath?.toLowerCase().includes(query) ?? false),
+      (f) => f.path.toLowerCase().includes(query) || (f.originalPath?.toLowerCase().includes(query) ?? false),
     );
-  });
-  const treeRows = computed(() =>
-    flattenFileTree(
-      buildFileTree(filtered(), (f) => f.path),
-      collapsed(),
-    ),
-  );
-  const visibleFiles = computed(() =>
-    tree()
-      ? treeRows()
-          .filter((item): item is Extract<TreeRow<FileStatus>, { kind: "file" }> => item.kind === "file")
-          .map((item) => item.item)
-      : filtered(),
-  );
-  const activeVisibleIndex = computed(() =>
-    p.active ? visibleFiles().findIndex((item) => item.path === p.active!.path) : -1,
-  );
-  const counterLabel = computed(() =>
-    formatVisibleCounter(activeVisibleIndex(), visibleFiles().length, p.items.length),
-  );
-  const counterDirection = fileCounterDirection(visibleFiles, activeVisibleIndex);
-  const committable = computed(() => p.items.filter((f) => f.eligibility.allowed));
-  const body = fileListMotion(p, tree);
+  }
 
   function entry(f: FileStatus, depth = 0) {
     const display = splitGitPath(f.path);
     const status = fileStatusDisplay(f);
     const on = () => s.chosen().includes(f.path);
-    const active = () => p.active?.path === f.path;
+    const active = () => isActive(f);
     const subtitle = f.originalPath ? `${f.originalPath} → ${f.path}` : display.dir || "根目录";
     const tooltip = f.eligibility.reasonMessage
       ? `${f.path} · ${status.summary} · ${f.eligibility.reasonMessage}`
@@ -542,16 +534,15 @@ export function OverviewFiles(p: {
       <View
         style={{
           ...row,
-          height: tree() ? TREE_ROW_HEIGHT : 52,
+          ...(tree() ? treeRow : flatRow),
           marginHorizontal: 8,
-          marginBottom: tree() ? 0 : 2,
           paddingLeft: tree() ? TREE_BASE_PAD + depth * TREE_INDENT_STEP : 10,
           paddingRight: 10,
           borderRadius: dim.radius,
           borderCurve: "continuous",
           gap: 8,
           backgroundColor: active() ? c().selected : "transparent",
-          ...feedback("row"),
+          ...feedback("row", "background-color, opacity"),
         }}
         hoverStyle={{ backgroundColor: active() ? c().selected : c().hover }}
         onContextMenu={(e) => {
@@ -574,7 +565,6 @@ export function OverviewFiles(p: {
         }}
       >
         {tree() ? <TreeGuides depth={depth} /> : null}
-        {active() ? <ActiveBar inset={tree() ? 6 : 11} /> : null}
         <Check
           label={"勾选 " + f.path}
           on={on()}
@@ -589,7 +579,7 @@ export function OverviewFiles(p: {
           role="button"
           focusable
           onPress={() => {
-            if (p.active?.path === f.path) return;
+            if (active()) return;
             p.select(f);
           }}
           tooltip={tooltip}
@@ -617,8 +607,15 @@ export function OverviewFiles(p: {
   }
 
   return (
-    <View style={fill}>
-      <PanelHeader style={{ paddingHorizontal: 14, gap: 8 }}>
+    <FileList
+      model={p}
+      tree={tree()}
+      path={(f) => f.path}
+      filter={filter}
+      isActive={isActive}
+      entry={entry}
+      empty={s.overview()?.isClean ? "工作区干净" : "暂无改动数据"}
+      selectAll={
         <Check
           label="全选"
           disabled={!committable().length || !!s.busy() || !!s.submission.report()?.refresh}
@@ -630,80 +627,7 @@ export function OverviewFiles(p: {
             )
           }
         />
-        <View style={{ ...row, ...fill, gap: 7 }}>
-          <Text style={{ ...font(12.5, c().ink2), lineHeight: 16, fontWeight: 500, numberOfLines: 1 }}>
-            改动文件
-          </Text>
-          <Motion
-            scene="label"
-            value={counterLabel()}
-            direction={counterDirection()}
-            style={{ flexShrink: 1, minWidth: 0 }}
-          >
-            <Text
-              testID="fileCounter"
-              style={{ ...monoFont(11.5, c().ink3), lineHeight: 15, fontWeight: 500, numberOfLines: 1 }}
-            >
-              {counterLabel()}
-            </Text>
-          </Motion>
-        </View>
-        <View style={{ ...row, gap: 2 }}>
-          <Btn
-            tip="切换目录树 / 扁平列表"
-            icon="tree"
-            selected={tree()}
-            style={{ width: 26, height: 26, paddingHorizontal: 0 }}
-            onPress={() => s.save({ tree: !tree() })}
-          />
-          <Btn
-            tip="按文件名过滤"
-            icon="search"
-            selected={search()}
-            style={{ width: 26, height: 26, paddingHorizontal: 0 }}
-            onPress={() => {
-              search.set(!search());
-              q.set("");
-            }}
-          />
-        </View>
-      </PanelHeader>
-      {search() ? (
-        <Motion scene="reveal" style={{ paddingHorizontal: 10, paddingTop: 10, paddingBottom: 4 }}>
-          <Search focus id="filter" value={q} hint={t("fileSearch")} />
-        </Motion>
-      ) : null}
-      <Motion scene="list" value={body.key()} direction={body.direction()} style={fill}>
-        <View style={fill}>
-          <Scroll style={{ ...fill, paddingTop: 6, paddingBottom: 8 }}>
-            {!filtered().length ? (
-              <EmptyListHint
-                label={p.items.length ? "未匹配到相关文件" : s.overview()?.isClean ? "工作区干净" : "暂无改动数据"}
-              />
-            ) : null}
-            {tree()
-              ? treeRows().map((item) =>
-                  item.kind === "dir" ? (
-                    <TreeDirRow
-                      dirKey={item.key}
-                      name={item.name}
-                      depth={item.depth}
-                      collapsed={item.collapsed}
-                      onToggle={() =>
-                        collapsed.update((list) =>
-                          list.includes(item.key) ? list.filter((d) => d !== item.key) : [...list, item.key],
-                        )
-                      }
-                    />
-                  ) : (
-                    entry(item.item, item.depth)
-                  ),
-                )
-              : filtered().map((f) => entry(f, 0))}
-          </Scroll>
-          {p.footer ?? null}
-        </View>
-      </Motion>
-    </View>
+      }
+    />
   );
 }

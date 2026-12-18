@@ -131,7 +131,7 @@ export function CommitPanel(props: { s: State }) {
               boxShadow: c().ctaShadow,
               overflow: "hidden",
               opacity: canSubmit() ? 1 : 0.48,
-              ...feedback("button"),
+              ...feedback("button", "opacity, background-color, border-color"),
             }}
           >
             <Btn

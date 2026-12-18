@@ -1,4 +1,4 @@
-import { Motion, feedback, pulse, dialogAnimation } from "../ui/motion";
+import { Collapse, DialogSurface, Motion, feedback, pulse, dialogAnimation } from "../ui/motion";
 import { computed, effect, lifecycle, signal, Scroll, Text, View } from "nsh";
 import { Dialog, ResizablePanelGroup, ResizablePanel } from "nsh/base";
 import { Window } from "nsh/desktop";
@@ -71,20 +71,20 @@ function Footer(props: { s: State }) {
           ...(s.busy() || s.refreshing() || s.loading() ? pulse("status") : {}),
         }}
       />
-      <Motion
-        scene="label"
-        value={footerHeadLabel(s)}
-        direction={s.repoDirection()}
-        style={{ ...row, ...fill, gap: 8 }}
-      >
-        <View style={{ ...row, ...fill, gap: 8 }}>
-          <Text style={{ ...font(11.5, c().ink3), fontWeight: 500 }}>{footerHeadLabel(s)}</Text>
-          <View style={{ width: 1, height: 12, backgroundColor: c().line }} />
-          <Text accessibilityLiveRegion="polite" style={{ ...fill, ...font(11.5, c().ink2), numberOfLines: 1 }}>
-            {s.status()}
-          </Text>
-        </View>
-      </Motion>
+      <View style={{ ...row, ...fill, gap: 8 }}>
+        <Motion
+          scene="label"
+          value={footerHeadLabel(s)}
+          direction={s.repoDirection()}
+          style={{ flexShrink: 0 }}
+        >
+          <Text style={{ ...font(11.5, c().ink3), fontWeight: 500, numberOfLines: 1 }}>{footerHeadLabel(s)}</Text>
+        </Motion>
+        <View style={{ width: 1, height: 12, backgroundColor: c().line }} />
+        <Text accessibilityLiveRegion="polite" style={{ ...fill, ...font(11.5, c().ink2), numberOfLines: 1 }}>
+          {s.status()}
+        </Text>
+      </View>
       {s.capabilities.demoControls ? (
         <View style={{ ...row, gap: 4 }}>
           {(["empty", "blocked", "conflict"] as const).map((k, i) => (
@@ -142,7 +142,7 @@ function Blocker(props: { s: State }) {
         <Btn label="知道了" size={12} framed style={{ height: 26 }} onPress={() => s.blocked.set(false)} />
       </View>
       <Text style={monoFont(11.5, c().warnInk)}>{paths()}</Text>
-      {s.raw() ? (
+      <Collapse open={s.raw()}>
         <View
           style={{
             ...border(7),
@@ -159,7 +159,7 @@ function Blocker(props: { s: State }) {
             {"\n"}Aborting
           </Text>
         </View>
-      ) : null}
+      </Collapse>
     </Banner>
   );
 }
@@ -212,7 +212,7 @@ function NoticeBanner(props: { error: () => GitError | undefined; onDismiss: () 
           </Text>
         </View>
       ) : null}
-      {showRaw() && props.error()?.diagnostics ? (
+      <Collapse open={showRaw() && !!props.error()?.diagnostics}>
         <View
           style={{
             ...border(7),
@@ -222,13 +222,13 @@ function NoticeBanner(props: { error: () => GitError | undefined; onDismiss: () 
             marginTop: 2,
           }}
         >
-          <Scroll style={{ maxHeight: 120 }}>
+          <Scroll style={{ maxHeight: 120 }} smoothWheel>
             <Text style={{ ...monoFont(11.5, c().ink2), lineHeight: 18, userSelect: "text" }}>
               {props.error()?.diagnostics}
             </Text>
           </Scroll>
         </View>
-      ) : null}
+      </Collapse>
     </Banner>
   );
 }
@@ -330,49 +330,22 @@ function Workspace(props: { s: State }) {
   const hasFiles = computed(() =>
     s.capabilities.demoControls ? s.files().length > 0 : s.overviewFiles().length > 0,
   );
+  const view = () => (s.history() ? "h" : "c");
+  const paneStatus = computed(() => {
+    if (s.skeleton()) return "s";
+    if (hasInitError()) return "init";
+    if (!hasRepo()) return "emptyRepo";
+    if (hasWorkspaceError()) return "err";
+    return hasFiles() ? "files" : "clean";
+  });
   const leftModeKey = computed(() => {
-    const view = s.history() ? "h" : "c";
-    const status = s.skeleton()
-      ? "s"
-      : hasInitError() || !hasRepo() || hasWorkspaceError()
-        ? "e"
-        : "r";
-    return `${view}:${status}`;
+    const status = paneStatus();
+    const mode = status === "s" ? "s" : status === "files" || status === "clean" ? "r" : "e";
+    return `${view()}:${mode}`;
   });
-  const leftScopeKey = computed(
-    () => `${s.settledRepo()}:${s.history() ? "h" : "c"}:${hasFiles() ? "1" : "0"}`,
-  );
-  const historyCommitKey = computed(() =>
-    s.history()
-      ? s.capabilities.demoControls
-        ? (h.current()?.fullSha ?? "")
-        : (h.info()?.commit.id ?? "")
-      : "",
-  );
-  const leftBodyKey = computed(() => `${leftScopeKey()}:${historyCommitKey()}`);
-  let prevLeftScope = leftScopeKey();
-  const leftBodyDirection = computed(() => {
-    void historyCommitKey();
-    const scope = leftScopeKey();
-    const changed = scope !== prevLeftScope;
-    prevLeftScope = scope;
-    return changed ? s.transitionDirection() : 0;
-  });
-  const rightPaneKey = computed(() => {
-    const view = s.history() ? "h" : "c";
-    const status = s.skeleton()
-      ? "s"
-      : hasInitError()
-        ? "init"
-        : !hasRepo()
-          ? "emptyRepo"
-          : hasWorkspaceError()
-            ? "err"
-            : hasFiles()
-              ? "files"
-              : "clean";
-    return `${s.settledRepo()}:${view}:${status}`;
-  });
+  const rightPaneKey = computed(() => `${s.settledRepo()}:${view()}:${paneStatus()}`);
+  const listScope = computed(() => `${s.settledRepo()}:${view()}:${hasFiles() ? "1" : "0"}`);
+  const historyCommit = () => (s.capabilities.demoControls ? h.current()?.fullSha : h.info()?.commit.id);
   const handle = () => ({ backgroundColor: c().line });
   let lastAxis = "";
   let lastTime = 0;
@@ -412,7 +385,7 @@ function Workspace(props: { s: State }) {
           onResize={(e) => s.save({ left: e.size })}
           style={{ backgroundColor: c().chrome }}
         >
-          <Motion scene="pane" value={leftModeKey()} direction={s.transitionDirection()} style={fill}>
+          <Motion scene="pane" surface="chrome" value={leftModeKey()} direction={s.transitionDirection()} style={fill}>
             {s.skeleton() ? (
               <Skeleton />
             ) : hasInitError() || !hasRepo() || hasWorkspaceError() ? (
@@ -432,9 +405,10 @@ function Workspace(props: { s: State }) {
                   items={items()}
                   active={active()}
                   readOnly
+                  loading={h.detailLoading()}
                   select={(f) => h.path.set(pathOf(f))}
-                  bodyKey={leftBodyKey()}
-                  bodyDirection={leftBodyDirection()}
+                  scope={listScope()}
+                  revision={historyCommit()}
                   footer={ready() && !s.capabilities.demoControls ? <HistoryCommitCard s={s} /> : null}
                 />
               ) : (
@@ -443,8 +417,7 @@ function Workspace(props: { s: State }) {
                   items={items()}
                   active={active()}
                   select={(f) => s.selected.set(pathOf(f))}
-                  bodyKey={leftBodyKey()}
-                  bodyDirection={leftBodyDirection()}
+                  scope={listScope()}
                   footer={ready() && hasFiles() ? <CommitPanel s={s} /> : null}
                 />
               )
@@ -454,8 +427,7 @@ function Workspace(props: { s: State }) {
                 items={s.overviewFiles()}
                 active={s.activeOverviewFile()}
                 select={(f) => s.selected.set(f.path)}
-                bodyKey={leftBodyKey()}
-                bodyDirection={leftBodyDirection()}
+                scope={listScope()}
                 footer={
                   ready() && (hasFiles() || (s.overview()?.head.kind === "branch" && !s.overview()?.operation))
                     ? <CommitPanel s={s} />
@@ -466,7 +438,7 @@ function Workspace(props: { s: State }) {
           </Motion>
         </ResizablePanel>
         <ResizablePanel minSize={340}>
-          <Motion scene="pane" value={rightPaneKey()} direction={s.transitionDirection()} style={fill}>
+          <Motion scene="pane" surface="canvas" value={rightPaneKey()} direction={s.transitionDirection()} style={fill}>
             {s.skeleton() ? (
               <View style={{ ...fill, flexDirection: "row" }}>
                 <Skeleton code />
@@ -618,62 +590,69 @@ export function Shell(props: { service: GitService }) {
         <PreviewDialog s={s} />
         <Dialog
           role="alertdialog"
-          backdropStyle={{ backgroundColor: "transparent" }}
+          backdropStyle={{ backgroundColor: c().scrim }}
           open={!!s.confirm()}
           onOpenChange={(e) => {
             if (!e.open) s.confirm.set(undefined);
           }}
           animation={dialogAnimation()}
           style={{
-            ...border(14),
-            borderColor: c().lineStrong,
-            backgroundColor: c().overlayBg,
-            boxShadow: c().dialogShadow,
-            padding: 22,
-            gap: 20,
-            width: 388,
             margin: "auto",
+            backgroundColor: "transparent",
           }}
         >
-          <View style={{ gap: 8 }}>
-            <Text style={{ ...font(14, c().ink), lineHeight: 22, fontWeight: 500 }}>
-              {s.confirm()?.message}
-            </Text>
-            {(() => {
-              const dialog = s.confirm();
-              return dialog?.kind === "deleteBranch" && dialog.detail ? (
-                <Text style={{ ...font(12.5, c().ink2), lineHeight: 19 }}>{dialog.detail}</Text>
-              ) : null;
-            })()}
-          </View>
-          <View style={{ ...row, justifyContent: "flex-end", gap: 8 }}>
-            <Btn label={t("cancel")} framed style={{ height: 30, paddingHorizontal: 14 }} onPress={() => s.confirm.set(undefined)} />
-            {(() => {
-              const dialog = s.confirm();
-              const destructive = dialog?.kind === "deleteBranch" && dialog.force;
-              const label =
-                dialog?.kind === "deleteBranch" && dialog.confirmLabel
-                  ? dialog.confirmLabel
-                  : t("confirm");
-              return (
-                <Btn
-                  id="confirmAction"
-                  main={!destructive}
-                  framed={destructive}
-                  color={destructive ? c().delInk : undefined}
-                  label={label}
-                  style={{
-                    height: 30,
-                    paddingHorizontal: 16,
-                    ...(destructive
-                      ? { backgroundColor: c().delBg, borderColor: c().delBar }
-                      : {}),
-                  }}
-                  onPress={() => s.confirmDialogAction()}
-                />
-              );
-            })()}
-          </View>
+          <DialogSurface
+            open={!!s.confirm()}
+            style={{
+              ...border(14),
+              borderColor: c().lineStrong,
+              backgroundColor: c().overlayBg,
+              boxShadow: c().dialogShadow,
+              padding: 22,
+              gap: 20,
+              width: 388,
+            }}
+          >
+            <View style={{ gap: 8 }}>
+              <Text style={{ ...font(14, c().ink), lineHeight: 22, fontWeight: 500 }}>
+                {s.confirm()?.message}
+              </Text>
+              {(() => {
+                const dialog = s.confirm();
+                return dialog?.kind === "deleteBranch" && dialog.detail ? (
+                  <Text style={{ ...font(12.5, c().ink2), lineHeight: 19 }}>{dialog.detail}</Text>
+                ) : null;
+              })()}
+            </View>
+            <View style={{ ...row, justifyContent: "flex-end", gap: 8 }}>
+              <Btn label={t("cancel")} framed style={{ height: 30, paddingHorizontal: 14 }} onPress={() => s.confirm.set(undefined)} />
+              {(() => {
+                const dialog = s.confirm();
+                const destructive = dialog?.kind === "deleteBranch" && dialog.force;
+                const label =
+                  dialog?.kind === "deleteBranch" && dialog.confirmLabel
+                    ? dialog.confirmLabel
+                    : t("confirm");
+                return (
+                  <Btn
+                    id="confirmAction"
+                    main={!destructive}
+                    framed={destructive}
+                    color={destructive ? c().delInk : undefined}
+                    label={label}
+                    style={{
+                      height: 30,
+                      paddingHorizontal: 16,
+                      ...(destructive
+                        ? { backgroundColor: c().delBg, borderColor: c().delBar }
+                        : {}),
+                    }}
+                    onPress={() => s.confirmDialogAction()}
+                  />
+                );
+              })()}
+            </View>
+          </DialogSurface>
         </Dialog>
       </View>
     </Window>

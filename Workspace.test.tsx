@@ -191,7 +191,10 @@ test("历史翻页失败保留已有记录，切换提交丢弃迟到的详情�
   expect(app.texts()).toContain("合并主题");
   await app.press("重试加载历史");
   await app.waitFor("首次提交");
+  expect(app.texts()).toContain("1/1");
   await app.press("修改说明");
+  // 切换提交异步读取期间保留原文件计数，不闪跳 0/0
+  expect(app.texts()).not.toContain("0/0");
   await app.press("首次提交");
   await app.waitFor("空目录 → 首次提交.txt");
   await app.wait(350);

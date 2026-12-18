@@ -1,4 +1,5 @@
 import { setTheme, colorScheme } from "nsh";
+import { Scrollbar } from "nsh/base";
 
 const paper = {
   chrome: "#f3f1ec",
@@ -37,6 +38,7 @@ const paper = {
   cbBorder: "rgba(28, 26, 23, 0.26)",
   cbInk: "#f9f8f4",
   overlayBg: "#fdfcfa",
+  scrim: "rgba(24, 23, 21, 0.22)",
   overlayShadow:
     "0 18px 44px -12px rgba(24, 23, 21, 0.16), 0 6px 16px -4px rgba(24, 23, 21, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.85)",
   dialogShadow:
@@ -102,6 +104,7 @@ const obsidian: typeof paper = {
   cbBorder: "rgba(246, 244, 236, 0.24)",
   cbInk: "#141412",
   overlayBg: "#1b1a17",
+  scrim: "rgba(0, 0, 0, 0.48)",
   overlayShadow:
     "0 24px 56px -14px rgba(0, 0, 0, 0.72), 0 8px 20px -6px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(246, 244, 236, 0.08)",
   dialogShadow:
@@ -148,6 +151,40 @@ function nativeTokens(t: typeof paper) {
 
 export function installTheme() {
   setTheme({ cssVars: { light: nativeTokens(paper), dark: nativeTokens(obsidian) } });
+  Scrollbar.setTheme({
+    mode: "scrolling",
+    motion: {
+      idle: motionTokens.scrollbar.idle,
+      enter: motionTokens.scrollbar.enter,
+      exit: motionTokens.scrollbar.exit,
+      entrance: "fade",
+    },
+    minThumbLength: 36,
+    vertical: {
+      style: {
+        position: "absolute",
+        top: 3,
+        bottom: 3,
+        right: 2,
+        width: 8,
+        padding: 1.5,
+        backgroundColor: "transparent",
+      },
+      thumbClass: "rounded-full bg-foreground/20 hover:bg-foreground/35 transition-colors duration-150",
+    },
+    horizontal: {
+      style: {
+        position: "absolute",
+        left: 3,
+        right: 3,
+        bottom: 2,
+        height: 8,
+        padding: 1.5,
+        backgroundColor: "transparent",
+      },
+      thumbClass: "rounded-full bg-foreground/20 hover:bg-foreground/35 transition-colors duration-150",
+    },
+  });
 }
 
 export const palette = () => (colorScheme() === "dark" ? obsidian : paper);
@@ -173,16 +210,22 @@ export const sans = '"Segoe UI Variable Text", "Microsoft YaHei UI", "PingFang S
 export const display = '"Segoe UI Variable Display", "Segoe UI Variable Text", "Microsoft YaHei UI", sans-serif';
 export const mono = '"JetBrains Mono", "Cascadia Code", "Consolas", monospace';
 export const motionTokens = {
-  pane: { duration: 220, shift: 6 },
-  label: { duration: 150, shift: 3 },
-  diff: { duration: 130, shift: 0 },
-  list: { duration: 160, shift: 0 },
-  reveal: { duration: 160, shift: 3 },
-  feedback: { row: 120, button: 130, field: 150, icon: 180, popup: 220, status: 220 },
-  pulse: { busy: 680, status: 900, skeleton: 1600 },
-  ease: "cubic-bezier(0.22, 1, 0.36, 1)",
-  spring: "spring(380, 32)",
-  springSnappy: "spring(520, 38)",
+  pane: { duration: 210, shift: 6 },
+  label: { duration: 140, shift: 4 },
+  diff: { duration: 260, stagger: 0.36 },
+  list: { duration: 140, shift: 0 },
+  reveal: { duration: 170, shift: 5 },
+  dialog: { duration: 180 },
+  feedback: { row: 90, button: 110, field: 130, icon: 150, popup: 175, popupExit: 110, status: 180 },
+  pulse: { busy: 680, status: 900, skeleton: 1500 },
+  spin: { refresh: 820 },
+  scrollbar: { idle: 900, enter: 120, exit: 260 },
+  ease: "cubic-bezier(0.16, 1, 0.3, 1)",
+  easeOut: "cubic-bezier(0.16, 1, 0.3, 1)",
+  easeIn: "cubic-bezier(0.4, 0, 1, 1)",
+  spring: "spring(760, 50)",
+  springSnappy: "spring(580, 32)",
+  revealSpring: { stiffness: 480, damping: 38, mass: 1 },
 } as const;
 
 export const row = { flexDirection: "row", alignItems: "center" } as const;

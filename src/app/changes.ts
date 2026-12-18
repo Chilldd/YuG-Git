@@ -1,6 +1,6 @@
 import { cleanup, computed, effect, signal, untracked } from "nsh";
 import type { FileStatus, GitService, ServiceResult } from "../contracts/git";
-import type { Comparison, DiffContent } from "../contracts/diff";
+import { hasTextPatch, type Comparison, type DiffContent } from "../contracts/diff";
 
 export type PrefetchedDiff =
   | { ready: true; result: ServiceResult<DiffContent> }
@@ -55,12 +55,13 @@ export function createPatchReader(
       : "headToWorktree";
   });
   // 等待下一份差异时，文件、比较方式和正文必须来自同一次读取。
-  const result = signal<{ file: FileStatus; comparison: Comparison; response: ServiceResult<DiffContent> }>();
+  const result = signal<{
+    repoId: string;
+    file: FileStatus;
+    comparison: Comparison;
+    response: ServiceResult<DiffContent>;
+  }>();
   const retry = signal(0);
-  let hasResult = false;
-  let lastRepo = "";
-  let lastPath = "";
-  let lastMode: Comparison | undefined;
   effect(() => {
     const target = file();
     const id = repo();
@@ -68,62 +69,38 @@ export function createPatchReader(
     const retryCount = retry();
     if (refreshSeq) refreshSeq();
     if (!target || !id) {
-      hasResult = false;
-      lastRepo = "";
-      lastPath = "";
-      lastMode = undefined;
       result.set(undefined);
       return;
     }
-    const isSameTarget =
-      hasResult && lastRepo === id && lastPath === target.path && lastMode === mode;
+    const prev = untracked(result);
+    const isSameTarget = prev?.repoId === id && prev.file.path === target.path && prev.comparison === mode;
     const prefetched =
       retryCount === 0 && !isSameTarget && takePrefetched
         ? takePrefetched(id, target.path, mode)
         : undefined;
     if (prefetched?.ready) {
-      hasResult = true;
-      lastRepo = id;
-      lastPath = target.path;
-      lastMode = mode;
-      result.set({ file: target, comparison: mode, response: prefetched.result });
+      result.set({ repoId: id, file: target, comparison: mode, response: prefetched.result });
       return;
     }
+    // 保留同仓库的代码到下一份补丁到达，让过渡容器始终有上一帧可用。
+    if (prev && !isSameTarget && (prev.repoId !== id || !prev.response.ok || !hasTextPatch(prev.response.value))) {
+      result.set(undefined);
+    }
     let current = true;
-    const timer =
-      hasResult && !isSameTarget
-        ? setTimeout(() => {
-            if (current) {
-              hasResult = false;
-              lastRepo = "";
-              lastPath = "";
-              lastMode = undefined;
-              result.set(undefined);
-            }
-          }, 120)
-        : undefined;
     cleanup(() => {
       current = false;
-      if (timer !== undefined) clearTimeout(timer);
     });
     const request = prefetched ? prefetched.promise : service.fileDiff(id, target.path, mode);
     void request.then((response) => {
-      if (timer !== undefined) clearTimeout(timer);
       if (!current) return;
-      const prev = untracked(() => result());
-      hasResult = true;
-      lastRepo = id;
-      lastPath = target.path;
-      lastMode = mode;
       if (
         isSameTarget &&
-        prev &&
         fileStatusEquals(prev.file, target) &&
         diffResponseEquals(prev.response, response)
       ) {
         return;
       }
-      result.set({ file: target, comparison: mode, response });
+      result.set({ repoId: id, file: target, comparison: mode, response });
     });
   });
   return {

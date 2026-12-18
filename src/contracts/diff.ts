@@ -17,3 +17,7 @@ export interface DiffContent {
   text: string;
   truncated: boolean;
 }
+
+export function hasTextPatch(content: DiffContent): boolean {
+  return content.kind === "text" && /^@@ /m.test(content.text);
+}

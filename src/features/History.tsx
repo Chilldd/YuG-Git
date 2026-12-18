@@ -1,10 +1,10 @@
 import { feedback } from "../ui/motion";
-import { Canvas, Scroll, Text, View } from "nsh";
+import { Canvas, computed, Scroll, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import type { Commit } from "../contracts/git";
 import { dim, fill, font, monoFont, palette as c, row, tabular } from "../design/theme";
-import { ActiveBar, Badge, Btn, PanelHeader, Segmented, Search } from "../ui/controls";
+import { Badge, Btn, PanelHeader, Segmented, Search, SlidingActiveBar } from "../ui/controls";
 
 function Graph(p: { items: Commit[]; activeSha?: string }) {
   return (
@@ -59,6 +59,10 @@ function Graph(p: { items: Commit[]; activeSha?: string }) {
 export function History(props: { s: State; h: State["logState"] }) {
   const s = props.s,
     h = props.h;
+  const activeIndex = computed(() => {
+    const current = h.current();
+    return current ? h.commits().indexOf(current) : -1;
+  });
   return (
     <View style={{ ...fill, backgroundColor: c().chrome }}>
       <PanelHeader style={{ paddingHorizontal: 14, gap: 12 }}>
@@ -72,7 +76,7 @@ export function History(props: { s: State; h: State["logState"] }) {
           onSelect={(i) => h.all.set(i === 1)}
         /> : <Text style={{ ...monoFont(11.5, c().ink3), fontWeight: 500 }}>当前 HEAD</Text>}
       </PanelHeader>
-      <Scroll style={{ ...fill, paddingVertical: 4 }} onScroll={(e) => {
+      <Scroll style={{ ...fill, paddingVertical: 4 }} smoothWheel onScroll={(e) => {
         if (h.next() != null && !h.pageError() && e.offset.y + e.size.height >= e.contentSize.height - 80) h.more();
       }}>
         <View style={{ flexDirection: "row", paddingHorizontal: 12 }}>
@@ -87,7 +91,7 @@ export function History(props: { s: State; h: State["logState"] }) {
                   focusable
                   onPress={() => {
                     h.sha.set(item.fullSha);
-                    h.path.set("");
+                    if (s.capabilities.demoControls) h.path.set("");
                   }}
                   style={{
                     ...row,
@@ -98,11 +102,10 @@ export function History(props: { s: State; h: State["logState"] }) {
                     borderCurve: "continuous",
                     backgroundColor: active() ? c().selected : "transparent",
                     cursor: "pointer",
-                    ...feedback("row"),
+                    ...feedback("row", "background-color"),
                   }}
                   hoverStyle={{ backgroundColor: active() ? c().selected : c().hover }}
                 >
-                  {active() ? <ActiveBar inset={8} /> : null}
                   <Text
                     style={{
                       ...fill,
@@ -144,6 +147,7 @@ export function History(props: { s: State; h: State["logState"] }) {
                 </Text>
               </View>
             ) : null}
+            <SlidingActiveBar index={activeIndex()} row={{ height: dim.row }} inset={8} left={0} />
           </View>
         </View>
         {h.pending() ? <Text style={{ ...font(12, c().ink3), padding: 12 }}>正在读取历史…</Text> : null}

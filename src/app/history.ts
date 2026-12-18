@@ -1,7 +1,7 @@
 import { batch, cleanup, computed, effect, signal, untracked } from "nsh";
 import { pathOf, splitGitPath, type Change, type GitService, type ServiceResult, type WorkspaceOverview } from "../contracts/git";
 import type { Commit, Detail, Summary } from "../contracts/history";
-import type { DiffContent } from "../contracts/diff";
+import { hasTextPatch, type DiffContent } from "../contracts/diff";
 
 // 保留尚未遇到的父提交所在列，翻页后沿用已绘制的分支位置。
 function rows(commits: Summary[]): Commit[] {
@@ -141,59 +141,93 @@ export function createHistory(service: GitService, repo: () => string, overview:
   const current = computed(() => commits().find((item) => item.fullSha === sha()) ?? commits()[0]);
   const selectedId = computed(() => current()?.fullSha);
   const detail = signal<ServiceResult<Detail>>();
+  const detailRepo = signal("");
   const retryDetail = signal(0), retryPatch = signal(0);
+  let hasDetail = false;
   effect(() => {
     if (demo) return;
     const commit = selectedId(), id = repo();
     retryDetail();
-    detail.set(undefined);
-    path.set("");
-    if (!visible() || !headKey() || !commit) return;
+    if (!visible() || !headKey() || !commit) {
+      hasDetail = false;
+      batch(() => {
+        path.set("");
+        detail.set(undefined);
+        detailRepo.set("");
+      });
+      return;
+    }
+    const sameRepo = untracked(() => detailRepo() === id);
+    if (!sameRepo) {
+      hasDetail = false;
+      batch(() => {
+        path.set("");
+        detail.set(undefined);
+        detailRepo.set("");
+      });
+    }
     let active = true;
-    cleanup(() => { active = false; });
+    const clearTimer =
+      hasDetail && sameRepo
+        ? setTimeout(() => {
+            if (active) {
+              hasDetail = false;
+              batch(() => {
+                path.set("");
+                detail.set(undefined);
+              });
+            }
+          }, 120)
+        : undefined;
+    cleanup(() => {
+      active = false;
+      if (clearTimer !== undefined) clearTimeout(clearTimer);
+    });
     void service.commitDetail(id, commit).then((result) => {
-      if (active) detail.set(result);
+      if (clearTimer !== undefined) clearTimeout(clearTimer);
+      if (active) {
+        hasDetail = true;
+        batch(() => {
+          path.set("");
+          detailRepo.set(id);
+          detail.set(result);
+        });
+      }
     });
   });
   const info = computed(() => {
     const response = detail();
-    return response?.ok && response.value.commit.id === selectedId() ? response.value : undefined;
+    return response?.ok && detailRepo() === repo() && !!selectedId() ? response.value : undefined;
   });
+  const detailLoading = computed(
+    () => !demo && visible() && (pending() || (!!selectedId() && !detail())),
+  );
   const files = computed(() => demo ? current()?.files ?? [] : info()?.files.map(fileRow) ?? []);
   const file = computed(() => files().find((f) => pathOf(f) === path()) ?? files()[0]);
-  const patch = signal<{ file: Change; response: ServiceResult<DiffContent> }>();
-  let hasPatch = false;
+  const patch = signal<{ commitId: string; file: Change; response: ServiceResult<DiffContent> }>();
   effect(() => {
     if (demo) return;
     const target = info(), entry = file(), id = repo();
     retryPatch();
     if (!target || !entry || !visible()) {
-      hasPatch = false;
       patch.set(undefined);
       return;
     }
+    const prev = untracked(patch);
+    if (prev && (prev.commitId !== target.commit.id || !prev.response.ok || !hasTextPatch(prev.response.value))) {
+      patch.set(undefined);
+    }
     let active = true;
-    const timer = hasPatch
-      ? setTimeout(() => {
-          if (active) {
-            hasPatch = false;
-            patch.set(undefined);
-          }
-        }, 120)
-      : undefined;
     cleanup(() => {
       active = false;
-      if (timer !== undefined) clearTimeout(timer);
     });
     void service.commitFileDiff(id, target.commit.id, target.parentId ?? null, pathOf(entry)).then((result) => {
-      if (timer !== undefined) clearTimeout(timer);
       if (active) {
-        hasPatch = true;
-        patch.set({ file: entry, response: result });
+        patch.set({ commitId: target.commit.id, file: entry, response: result });
       }
     });
   });
-  return { query, all, sha, path, commits, current, files, file, info, detail, patch,
+  return { query, all, sha, path, commits, current, files, file, info, detail, detailLoading, patch,
     pending, start, next, pageError, more,
     retryDetail: () => retryDetail.update((n) => n + 1),
     retryPatch: () => retryPatch.update((n) => n + 1) };

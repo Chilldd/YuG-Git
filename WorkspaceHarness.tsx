@@ -26,6 +26,15 @@ function delay(ms: number) {
   return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
 
+async function treeFileDiff(path: string) {
+  if (path === "src/features/Files.tsx") await delay(260);
+  return {
+    ok: true,
+    content: { kind: "text" as const, text: "@@ -1 +1 @@\n-old\n+new " + path + "\n", truncated: false },
+    error: null,
+  };
+}
+
 function createScenarioClient(): NativeGitClient {
   let scenario = "";
   let scenarioPromise: Promise<void> | undefined;
@@ -1027,10 +1036,15 @@ function createScenarioClient(): NativeGitClient {
           tags: [],
         };
       if (id === commits[1].id) await delay(200);
+      if (scenario === "nestedTree") {
+        const files = ["package.json", "src/features/Files.tsx"].map((path) => ({ path, status: "M" }));
+        return { ok: true, detail: { commit, parentId: commit.parentIds[0], files }, error: null };
+      }
       return { ok: true, detail: { commit, parentId: commit.parentIds[0],
         files: [{ path: commit.message + ".txt", status: "A" }] }, error: null };
     },
     async commitFileDiff(_id, id, parent, path) {
+      if (scenario === "nestedTree") return treeFileDiff(path);
       if (id === commits[0].id) await delay(300);
       const text = (parent?.slice(0, 7) ?? "空目录") + " → " + path;
       return { ok: true, content: { kind: "binary", text, truncated: false }, error: null };
@@ -1077,6 +1091,7 @@ function createScenarioClient(): NativeGitClient {
       };
     },
     async fileDiff(_id, path, comparison) {
+      if (scenario === "nestedTree") return treeFileDiff(path);
       if (scenario === "focusAutoRefresh" && path === "src/app.ts") {
         focusDiffCalls++;
         if (focusDiffCalls >= 2) {

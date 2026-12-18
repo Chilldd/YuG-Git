@@ -1,9 +1,9 @@
-import { Motion, feedback, springMotion } from "../ui/motion";
+import { Collapse, Motion, feedback } from "../ui/motion";
 import { computed, effect, reduceMotion, signal, Scroll, View, Text, windowSize, type ScrollRef } from "nsh";
 import { TitleBar } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import type { HeadInfo, LocalBranch, UpstreamTracking } from "../contracts/git";
-import { ActiveBar, Badge, BrandLogo, Btn, Flyout, Icon, Search } from "../ui/controls";
+import { ActiveBar, Badge, BrandLogo, Btn, Flyout, Icon, Search, SlidingUnderline, indicatorSelection } from "../ui/controls";
 import {
   palette as c,
   row,
@@ -132,7 +132,7 @@ function Branches(props: { s: State }) {
           onPress={() => adding.set(!adding())}
         />
       </View>
-      {adding() && s.capabilities.branchWrite ? (
+      <Collapse open={adding() && s.capabilities.branchWrite}>
         <View style={{ gap: 6 }}>
           <View style={{ ...row, gap: 8 }}>
             <View style={fill}>
@@ -153,7 +153,7 @@ function Branches(props: { s: State }) {
             </Text>
           ) : null}
         </View>
-      ) : null}
+      </Collapse>
       {head()?.kind === "unborn" ? (
         <View
           style={{
@@ -186,7 +186,7 @@ function Branches(props: { s: State }) {
           <Badge label={s.capabilities.branchWrite ? "可切回分支" : "只读"} tone="neutral" />
         </View>
       ) : null}
-      <Scroll style={{ maxHeight: 320 }}>
+      <Scroll style={{ maxHeight: 320 }} smoothWheel>
         {localBranches().map((b) => {
           const isCurrent = () => b.isCurrent;
           const isHover = () => hover() === b.name;
@@ -202,7 +202,7 @@ function Branches(props: { s: State }) {
                 backgroundColor: isCurrent() ? c().selectedSoft : "transparent",
                 paddingHorizontal: 10,
                 gap: 8,
-                ...feedback("row"),
+                ...feedback("row", "background-color"),
               }}
               onMouseEnter={() => hover.set(b.name)}
               onMouseLeave={() => hover.set("")}
@@ -303,6 +303,7 @@ function Repositories(props: { s: State }) {
   const rects = signal<Record<string, { x: number; width: number }>>({});
   const viewportWidth = signal(0);
   const scrollX = signal(0);
+  const selection = indicatorSelection(s.repo, s.switchRepo);
   let scroller: ScrollRef | undefined;
 
   const visible = computed(() => {
@@ -413,26 +414,12 @@ function Repositories(props: { s: State }) {
                       backgroundColor: "transparent",
                       boxShadow: undefined,
                     }}
-                    onPress={() => s.switchRepo(item.id)}
+                    onPress={() => selection.select(item.id)}
                   />
                 </View>
               );
             })}
-            <View
-              style={{
-                position: "absolute",
-                bottom: 5,
-                left: 0,
-                height: 2,
-                borderRadius: 2,
-                backgroundColor: c().accent,
-                width: Math.max(0, (activeRect()?.width ?? 0) - 18),
-                transform: `translateX(${(activeRect()?.x ?? 0) + 9}px)`,
-                opacity: activeRect() ? 1 : 0,
-                pointerEvents: "none",
-                ...springMotion("indicator"),
-              }}
-            />
+            <SlidingUnderline rect={activeRect()} inset={9} bottom={5} animate={selection.animate()} />
           </View>
         </Scroll>
         {canScrollRight() ? (
@@ -488,7 +475,7 @@ function Repositories(props: { s: State }) {
             onPress={() => void s.pickAndOpenFolder()}
           />
         </View>
-        <Scroll style={{ maxHeight: 380 }}>
+        <Scroll style={{ maxHeight: 380 }} smoothWheel>
           {[true, false].map((pin) => {
             const group = () => matches().filter((r) => r.pinned === pin);
             return (
@@ -519,7 +506,7 @@ function Repositories(props: { s: State }) {
                         marginBottom: 2,
                         gap: 4,
                         backgroundColor: active() ? c().selectedSoft : "transparent",
-                        ...feedback("row"),
+                        ...feedback("row", "background-color"),
                       }}
                       hoverStyle={{ backgroundColor: active() ? c().selectedSoft : c().hover }}
                     >
@@ -659,18 +646,9 @@ export function TopBar(props: { s: State }) {
             </Btn>
           );
         })}
-        <View
-          style={{
-            position: "absolute",
-            bottom: 0,
-            left: tabsOffset,
-            height: 2,
-            borderRadius: 2,
-            width: tabWidths[s.history() ? 1 : 0],
-            transform: s.history() ? `translateX(${tabWidths[0] + tabGap}px)` : "translateX(0px)",
-            backgroundColor: c().accent,
-            ...springMotion("indicator"),
-          }}
+        <SlidingUnderline
+          left={tabsOffset}
+          rect={s.history() ? { x: tabWidths[0] + tabGap, width: tabWidths[1] } : { x: 0, width: tabWidths[0] }}
         />
         <View
           testID="titleResize"

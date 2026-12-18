@@ -1,4 +1,4 @@
-import { Motion, feedback, pulse, springMotion } from "./motion";
+import { Motion, feedback, pulse, spin, springMotion } from "./motion";
 import {
   Canvas,
   Path2D,
@@ -79,9 +79,13 @@ export function Icon(p: {
         width: dimSize(),
         height: dimSize(),
         pointerEvents: "none",
-        ...feedback("icon", "transform, opacity"),
-        transform: p.rotate ? "rotate(-90deg)" : "rotate(0deg)",
-        ...(p.busy ? pulse("busy") : {}),
+        ...(p.rotate !== undefined
+          ? {
+              ...springMotion("chevron"),
+              transform: p.rotate ? "rotate(-90deg)" : "rotate(0deg)",
+            }
+          : {}),
+        ...(p.busy ? (p.name === "refresh" ? spin("refresh") : pulse("busy")) : {}),
       }}
       draw={(ctx) => {
         const scale = dimSize() / 24;
@@ -161,8 +165,8 @@ export function Btn(p: {
           : {
               backgroundColor: p.main ? c().ctaActive : c().softActHover,
               boxShadow: p.main ? c().ctaActiveShadow : p.framed ? c().controlActiveShadow : undefined,
-              opacity: 0.92,
-              transform: reduceMotion() ? undefined : "translateY(1px)",
+              opacity: 0.94,
+              transform: reduceMotion() ? undefined : p.label ? "scale(0.975)" : "scale(0.94)",
             }
       }
       focusVisibleStyle={{ outlineWidth: 1.5, outlineOffset: 1, outlineColor: c().accentBorder }}
@@ -283,13 +287,20 @@ export function Flyout(p: {
   above?: boolean;
   end?: boolean;
 }) {
-  const fade = () =>
+  const enterFrom = () =>
     reduceMotion()
       ? {}
       : {
           opacity: 0,
-          filter: "blur(6px)",
-          clipPath: p.above ? "inset(14% 0 0 0 round 12px)" : "inset(0 0 14% 0 round 12px)",
+          clipPath: p.above ? "inset(12% 0 0 0 round 12px)" : "inset(0 0 12% 0 round 12px)",
+        };
+  const exitTo = () =>
+    reduceMotion()
+      ? {}
+      : {
+          opacity: 0,
+          clipPath: p.above ? "inset(10% 0 0 0 round 12px)" : "inset(0 0 10% 0 round 12px)",
+          ...feedback("popupExit", "opacity, clip-path"),
         };
   return (
     <Popover
@@ -302,8 +313,8 @@ export function Flyout(p: {
       placement={p.above ? "top" : "bottom"}
       align={p.end ? "end" : "start"}
       offset={8}
-      popupStartingStyle={fade()}
-      popupEndingStyle={fade()}
+      popupStartingStyle={enterFrom()}
+      popupEndingStyle={exitTo()}
       popupStyle={{
         ...border(dim.radiusOverlay),
         borderColor: c().lineStrong,
@@ -312,9 +323,9 @@ export function Flyout(p: {
         boxShadow: c().overlayShadow,
         padding: 10,
         gap: 8,
-        filter: "none",
+        opacity: 1,
         clipPath: "inset(0 0 0 0 round 12px)",
-        ...feedback("popup", "opacity, filter, clip-path"),
+        ...feedback("popup", "opacity, clip-path"),
       }}
     >
       {p.children}
@@ -355,7 +366,7 @@ export function Check(p: {
         ...feedback("field", "background-color, border-color, transform"),
       }}
       hoverStyle={p.disabled ? undefined : { borderColor: checked() ? c().cbBg : c().ink3 }}
-      activeStyle={p.disabled || reduceMotion() ? undefined : { transform: "translateY(0.5px)" }}
+      activeStyle={p.disabled || reduceMotion() ? undefined : { transform: "scale(0.88)" }}
       indicator={
         <View
           style={{
@@ -363,7 +374,7 @@ export function Check(p: {
             justifyContent: "center",
             pointerEvents: "none",
             opacity: checked() ? 1 : 0,
-            transform: checked() ? "scale(1)" : "scale(0.5)",
+            transform: checked() ? "scale(1)" : "scale(0.45)",
             ...springMotion("check"),
           }}
         >
@@ -489,9 +500,54 @@ export function StatusCodeMark(p: { label: string; tone?: Tone; emphasize?: bool
   );
 }
 
+// 首次测量或恢复初始选择时直接定位，用户选择后再启用弹簧过渡。
+export function indicatorSelection<T extends number | string>(active: () => T, select: (key: T) => void) {
+  const initial = active();
+  const moved = signal(false);
+  return {
+    animate: () => moved() || (initial !== "" && active() !== initial),
+    select(key: T) {
+      moved.set(true);
+      select(key);
+    },
+  };
+}
+
+export function SlidingUnderline(p: {
+  rect?: { x: number; width: number };
+  inset?: number;
+  left?: number;
+  bottom?: number;
+  animate?: boolean;
+}) {
+  const inset = () => p.inset ?? 0;
+  const x = () => (p.rect?.x ?? 0) + inset();
+  const width = () => Math.max(0, (p.rect?.width ?? 0) - 2 * inset());
+  return (
+    <View
+      style={{
+        position: "absolute",
+        bottom: p.bottom ?? 0,
+        left: p.left ?? 0,
+        width: 100,
+        height: 2,
+        borderRadius: 1,
+        backgroundColor: c().accent,
+        transformOrigin: "left center",
+        transform: `translateX(${x()}px) scaleX(${width() / 100})`,
+        opacity: p.rect ? 1 : 0,
+        pointerEvents: "none",
+        ...(p.animate === false ? {} : springMotion("indicator")),
+      }}
+    />
+  );
+}
+
 export function Segmented(p: { options: readonly string[]; active: number; onSelect: (index: number) => void }) {
   const rects = signal<Record<number, { x: number; width: number }>>({});
+  const selection = indicatorSelection(() => p.active, (i) => p.onSelect(i));
   const activeRect = computed(() => rects()[p.active]);
+  const baseWidth = () => rects()[0]?.width || activeRect()?.width || 1;
   return (
     <View
       style={{
@@ -515,11 +571,12 @@ export function Segmented(p: { options: readonly string[]; active: number; onSel
             borderCurve: "continuous",
             backgroundColor: c().surfaceElevated,
             boxShadow: c().segmentShadow,
-            width: activeRect()?.width ?? 0,
-            transform: `translateX(${activeRect()?.x ?? 0}px)`,
+            width: baseWidth(),
+            transformOrigin: "left center",
+            transform: `translateX(${activeRect()?.x ?? 0}px) scaleX(${(activeRect()?.width ?? 0) / baseWidth()})`,
             opacity: activeRect() ? 1 : 0,
             pointerEvents: "none",
-            ...springMotion("indicator"),
+            ...(selection.animate() ? springMotion("indicator") : {}),
           }}
         />
         {p.options.map((label, i) => (
@@ -545,7 +602,7 @@ export function Segmented(p: { options: readonly string[]; active: number; onSel
                 boxShadow: undefined,
               }}
               selected={p.active === i}
-              onPress={() => p.onSelect(i)}
+              onPress={() => selection.select(i)}
             />
           </View>
         ))}
@@ -589,6 +646,43 @@ export function ActiveBar(p: { inset?: number }) {
         borderRadius: 2,
         backgroundColor: c().accent,
         pointerEvents: "none",
+      }}
+    />
+  );
+}
+
+// 列表共享单根滑动指示条，仅驱动 GPU transform / opacity，避免逐行销毁重建与重排。
+export function SlidingActiveBar(p: {
+  index: number;
+  row: { height: number; marginBottom?: number };
+  inset: number;
+  left?: number;
+}) {
+  let lastY: number | undefined;
+  let hasChanged = false;
+  const visible = () => p.index >= 0;
+  const currentY = () => {
+    if (visible()) {
+      const next = p.index * (p.row.height + (p.row.marginBottom ?? 0)) + p.inset;
+      if (lastY !== undefined && next !== lastY) hasChanged = true;
+      lastY = next;
+    }
+    return lastY ?? 0;
+  };
+  return (
+    <View
+      style={{
+        position: "absolute",
+        left: p.left ?? 8,
+        top: 0,
+        width: 2.5,
+        height: p.row.height - 2 * p.inset,
+        borderRadius: 2,
+        backgroundColor: c().accent,
+        opacity: visible() ? 1 : 0,
+        transform: `translateY(${currentY()}px) scaleY(${visible() ? 1 : 0.25})`,
+        pointerEvents: "none",
+        ...(hasChanged ? springMotion("indicator") : {}),
       }}
     />
   );

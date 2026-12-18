@@ -1,94 +1,134 @@
 import {
   cleanup,
+  computed,
   createMotion,
   effect,
   reduceMotion,
   ShaderTransition,
   shadersAvailable,
+  signal,
   View,
   type JSX,
+  type ShaderUniform,
   type ViewStyle,
 } from "nsh";
-import { motionTokens } from "../design/theme";
+import { Collapsible } from "nsh/base";
+import { motionTokens, palette } from "../design/theme";
 
-// 等能量预乘交叉溶解 + 方向微滑，避免深色界面下单层 opacity 归零造成的黑闪。
-const crossSlideShader = `
+// 代码和行号原位交接。上方先淡入，下方稍后跟上，不移动字形或分栏线。
+const diffShader = `
 struct Uniforms {
-  dir: f32,
-  shift: f32,
-  axis: f32,
+  background: vec4f,
+  stagger: f32,
 };
 
-fn ease_out_cubic(x: f32) -> f32 {
-  let inv = 1.0 - clamp(x, 0.0, 1.0);
-  return 1.0 - inv * inv * inv;
+fn shade(uv: vec2f) -> vec4f {
+  let start = uv.y * uniforms.stagger;
+  let blend = smoothstep(start, start + 1.0 - uniforms.stagger, nsh.progress);
+  let old = sample_from(uv);
+  let next = sample_to(uv);
+  let bg = uniforms.background.rgb;
+  return vec4f(mix(mix(bg, old.rgb, old.a), mix(bg, next.rgb, next.a), blend), 1.0);
 }
+`;
+
+// 按透明度混合两帧，保持共同的背景、行号和文字稳定。只移动新面板，序号沿纵向滚动。
+const crossFadeShader = `
+struct Uniforms {
+  background: vec4f,
+  offset: vec2f,
+};
 
 fn shade(uv: vec2f) -> vec4f {
   let p = clamp(nsh.progress, 0.0, 1.0);
-  let move_t = ease_out_cubic(p);
-  let fade_t = smoothstep(0.0, 1.0, p);
+  let remaining = (1.0 - p) * (1.0 - p);
+  let blend = smoothstep(0.0, 1.0, 1.0 - remaining);
+  let shift = uniforms.offset / max(nsh.size, vec2f(1.0));
+  let old = sample_from(uv + vec2f(0.0, shift.y) * blend);
+  let next = sample_to(uv - shift * remaining * remaining);
 
-  let delta_px = uniforms.dir * uniforms.shift;
-  let is_y = step(0.5, uniforms.axis);
-  let step_uv = vec2f(
-    (1.0 - is_y) * delta_px / max(nsh.size.x, 1.0),
-    is_y * delta_px / max(nsh.size.y, 1.0),
-  );
-
-  let raw_to = uv - step_uv * (1.0 - move_t);
-  let from_col = sample_from(uv);
-  let to_col = sample_to(clamp(raw_to, vec2f(0.0), vec2f(1.0)));
-
-  let fa = from_col.a * (1.0 - fade_t);
-  let ta = to_col.a * fade_t;
-  let out_a = fa + ta;
-  let out_rgb = select(
-    vec3f(0.0),
-    (from_col.rgb * fa + to_col.rgb * ta) / max(out_a, 0.0001),
-    out_a > 0.0001,
-  );
-  return vec4f(out_rgb, out_a);
+  let fromWeight = old.a * (1.0 - blend);
+  let toWeight = next.a * blend;
+  let bgWeight = (1.0 - fromWeight - toWeight) * uniforms.background.a;
+  let alpha = fromWeight + toWeight + bgWeight;
+  let rgb = old.rgb * fromWeight + next.rgb * toWeight + uniforms.background.rgb * bgWeight;
+  return vec4f(rgb / max(alpha, 0.0001), alpha);
 }
 `;
+
+// 对话框卡片打开时播放原生 GPU 缩放上浮入场，不阻塞首帧点击与键盘焦点。
+export function DialogSurface(p: { open: boolean; style?: ViewStyle; children: JSX.Element | (JSX.Element | null)[] }) {
+  const surface = createMotion();
+  let wasOpen = false;
+  effect(() => {
+    const isOpen = p.open;
+    const justOpened = isOpen && !wasOpen;
+    wasOpen = isOpen;
+    if (!justOpened || reduceMotion()) return;
+    void surface.play({
+      keyframes: { opacity: [0.4, 1], translateY: [8, 0], scale: [0.968, 1] },
+      duration: motionTokens.dialog.duration,
+      easing: "easeOut",
+    });
+  });
+  cleanup(() => surface.stop());
+  return <View style={{ ...p.style, ...surface.style }}>{p.children}</View>;
+}
+
+type MotionSurface = "chrome" | "canvas";
 
 type MotionProps = {
   style?: ViewStyle;
   children: JSX.Element;
 } & (
   | { scene: "reveal" }
-  | { scene: "pane" | "label" | "list"; value: string; direction?: number }
-  | { scene: "diff"; value: string; direction?: never }
+  | { scene: "pane" | "label"; value: string; direction?: number; surface?: MotionSurface }
+  | { scene: "list"; scope: string; value: string; direction: number; surface?: MotionSurface }
+  | { scene: "diff"; value: string; direction?: never; surface?: MotionSurface }
 );
 
 // 场景固定，value 只标识正在查看的内容。刷新同一内容时不重播。
 export function Motion(p: MotionProps) {
   if (p.scene === "reveal") return <Reveal style={p.style}>{p.children}</Reveal>;
-  return p.scene === "label" ? LabelTransition(p) : ContentTransition(p);
+  return ContentTransition(p);
 }
 
 type TransitionProps = Exclude<MotionProps, { scene: "reveal" }>;
 
-function LabelTransition(p: TransitionProps) {
-  return ContentTransition(p, "y");
+// 只在跨范围切换时跟随面板移动，同一范围内更换内容只淡入淡出。
+function listTransition(p: Extract<TransitionProps, { scene: "list" }>) {
+  let previous = p.scope;
+  return computed(() => {
+    const scope = p.scope;
+    const value = `${scope}:${p.value}`;
+    const direction = scope !== previous ? p.direction : 0;
+    previous = scope;
+    return { value, direction };
+  });
 }
 
-function ContentTransition(p: TransitionProps, axis: "x" | "y" = "x") {
+function ContentTransition(p: TransitionProps) {
   const useShader = () => !reduceMotion() && shadersAvailable();
-  const preset = () => motionTokens[p.scene === "list" && p.direction ? "pane" : p.scene];
+  const list = p.scene === "list" ? listTransition(p) : undefined;
+  const direction = () => (list ? list().direction : (p.direction ?? 0));
+  const preset = () => motionTokens[p.scene === "list" && direction() ? "pane" : p.scene];
+  const shader = p.scene === "diff" ? diffShader : crossFadeShader;
+  const uniforms = (): Record<string, ShaderUniform> => {
+    const motion = preset();
+    const surface = p.surface ?? (p.scene === "list" ? "chrome" : "canvas");
+    if ("stagger" in motion) return { background: palette()[surface], stagger: motion.stagger };
+    const shift = direction() * motion.shift;
+    const label = p.scene === "label";
+    return {
+      background: label ? "transparent" : palette()[surface],
+      offset: label ? [0, shift] : [shift, 0],
+    };
+  };
   return (
     <ShaderTransition
-      value={p.value}
-      source={useShader() ? crossSlideShader : undefined}
-      uniforms={
-        useShader()
-          ? {
-              dir: p.direction ?? 0,
-              shift: preset().shift,
-              axis: axis === "y" ? 1 : 0,
-            }
-          : undefined
-      }
+      value={list ? list().value : p.value}
+      source={useShader() ? shader : undefined}
+      uniforms={useShader() ? uniforms() : undefined}
       duration={reduceMotion() ? 0 : preset().duration}
       fallback={reduceMotion() ? "none" : "fade"}
       style={p.style}
@@ -98,34 +138,81 @@ function ContentTransition(p: TransitionProps, axis: "x" | "y" = "x") {
   );
 }
 
-function Reveal(p: { style?: ViewStyle; children: JSX.Element }) {
-  const fade = createMotion();
-  const { duration, shift } = motionTokens.reveal;
-  effect(() => {
-    if (reduceMotion()) return;
-    void fade.play({ keyframes: { opacity: [0.5, 1], translateY: [shift, 0] }, duration, easing: "easeOut" });
-    cleanup(() => fade.stop());
+// 同一列表切换选中项时滚动序号，筛选、折叠或重新加载列表时只淡化。
+export function indexDirection(items: () => readonly unknown[], index: () => number) {
+  let previous = items();
+  let position = index();
+  return computed(() => {
+    const current = items();
+    const next = index();
+    const direction = current === previous && position >= 0 && next >= 0 ? Math.sign(next - position) : 0;
+    previous = current;
+    position = next;
+    return direction;
   });
+}
+
+export function delayedLoading(pending: () => boolean) {
+  const visible = signal(false);
+  effect(() => {
+    if (!pending()) return;
+    const timer = setTimeout(() => visible.set(true), 120);
+    cleanup(() => {
+      clearTimeout(timer);
+      visible.set(false);
+    });
+  });
+  return visible;
+}
+
+function Reveal(p: { style?: ViewStyle; children: JSX.Element }) {
+  const { duration, shift } = motionTokens.reveal;
+  const fade = createMotion(
+    reduceMotion()
+      ? undefined
+      : {
+          initial: { opacity: 0, translateY: shift },
+          enter: {
+            keyframes: { opacity: [0, 1], translateY: [shift, 0] },
+            duration,
+            easing: "easeOut",
+          },
+        },
+  );
+  cleanup(() => fade.stop());
   return <View style={{ ...p.style, ...fade.style }}>{p.children}</View>;
+}
+
+// 原生 UI 线程高度弹簧展开/收起，下方内容自动跟随推移。
+export function Collapse(p: { open: boolean; style?: ViewStyle; children: JSX.Element }) {
+  return (
+    <Collapsible
+      open={p.open}
+      reveal={!reduceMotion()}
+      revealSpring={motionTokens.revealSpring}
+      style={p.style}
+      content={p.children}
+    />
+  );
 }
 
 // 原生控件直接使用样式，避免额外容器改变布局、焦点和点击范围。
 export function feedback(
   kind: keyof typeof motionTokens.feedback,
-  property = "background-color, color, border-color, opacity, transform",
+  property = "background-color, border-color, opacity, transform",
 ) {
   return {
     transitionProperty: property,
     transitionDuration: reduceMotion() ? 0 : motionTokens.feedback[kind],
-    transitionTimingFunction: motionTokens.ease,
+    transitionTimingFunction: kind === "popupExit" ? motionTokens.easeIn : motionTokens.easeOut,
   };
 }
 
-export function springMotion(kind: "indicator" | "check") {
+export function springMotion(kind: "indicator" | "check" | "chevron") {
   if (reduceMotion()) return {};
   return {
-    transitionProperty: kind === "check" ? "opacity, transform" : "all",
-    transitionTimingFunction: kind === "check" ? motionTokens.springSnappy : motionTokens.spring,
+    transitionProperty: kind === "chevron" ? "transform" : "transform, opacity",
+    transitionTimingFunction: kind === "indicator" ? motionTokens.spring : motionTokens.springSnappy,
   };
 }
 
@@ -135,6 +222,16 @@ export const pulse = (kind: keyof typeof motionTokens.pulse) =>
     : {
         animationName: "pulse" as const,
         animationDuration: motionTokens.pulse[kind],
+        animationIterationCount: "infinite" as const,
+      };
+
+export const spin = (kind: keyof typeof motionTokens.spin) =>
+  reduceMotion()
+    ? {}
+    : {
+        animationName: "spin" as const,
+        animationDuration: motionTokens.spin[kind],
+        animationTimingFunction: "linear" as const,
         animationIterationCount: "infinite" as const,
       };
 

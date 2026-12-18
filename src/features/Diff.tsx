@@ -1,5 +1,5 @@
-import { Motion } from "../ui/motion";
-import type { DiffContent } from "../contracts/diff";
+import { Collapse, Motion, delayedLoading, feedback } from "../ui/motion";
+import { hasTextPatch, type DiffContent } from "../contracts/diff";
 import { splitGitPath, type ServiceResult } from "../contracts/git";
 import { computed, Scroll, Text, View, signal, effect } from "nsh";
 import { DiffView } from "nsh/base";
@@ -23,7 +23,7 @@ function willDeleteOnDiscard(file?: FileStatus): boolean {
 
 function DiscardConfirmBanner(p: { s: State; path: string; willDelete?: boolean }) {
   return (
-    <Banner reveal style={{ ...row, gap: 8 }}>
+    <Banner style={{ ...row, gap: 8 }}>
       <Text style={{ ...font(12.5, c().warnInk), fontWeight: 500, ...fill }}>
         {p.willDelete
           ? "将永久删除该新增文件，此操作无法恢复。"
@@ -57,11 +57,13 @@ export function Diff(p: {
   commit?: Commit;
   labels?: string[];
   readOnly?: boolean;
+  switching?: boolean;
 }) {
   const s = p.s,
     expanded = signal(false),
     stats = signal({ added: 0, deleted: 0 });
   const hasFile = computed(() => !!p.file);
+  const showLoading = delayedLoading(() => !!p.switching);
   const fileKey = computed(() => (p.file ? pathOf(p.file) : ""));
   const asking = computed(() => !p.commit && !p.readOnly && !!fileKey() && s.discardTarget() === fileKey());
   const isUnmerged = computed(
@@ -89,6 +91,8 @@ export function Diff(p: {
     // 切换文件时重建原生差异视图，避免沿用上一份补丁的高亮状态。
     function renderPatch(path: string) {
       if (!path) return null;
+      // 同一份补丁的所有分隔行共享标题，避免逐行扫描整个文件。
+      const headers = computed(() => currentPatch().match(/^@@.*$/gm));
       return (
         <DiffView
           onStatsChange={(e) => stats.set(e.stats)}
@@ -108,7 +112,7 @@ export function Diff(p: {
               }}
             >
               <Text style={{ ...fill, ...monoFont(11.5, c().ink3), numberOfLines: 1 }}>
-                {currentPatch().match(/^@@.*$/gm)?.[sep.gap] ?? sep.header}
+                {headers()?.[sep.gap] ?? sep.header}
               </Text>
               {f().expandedPatch && !expanded() && sep.gap > 0 ? (
                 <Btn
@@ -187,13 +191,14 @@ export function Diff(p: {
                 textOverflow: "ellipsis-middle",
               }}
             >
-              {f().dir ? f().dir + "/" : ""}
-              <Text style={{ fontSize: 13, color: c().ink, fontWeight: 600 }}>{f().name}</Text>
+              {p.file?.dir ? p.file.dir + "/" : ""}
+              <Text style={{ fontSize: 13, color: c().ink, fontWeight: 600 }}>{p.file?.name ?? ""}</Text>
             </Text>
           )}
           <DiffStat added={stats().added} deleted={stats().deleted} />
+          {showLoading() ? <Text style={font(12, c().ink2)}>正在读取差异…</Text> : null}
           <View style={fill} />
-          {f().status === "M" ? (
+          {p.file?.status === "M" ? (
             <Segmented
               options={[t("split"), t("unified")]}
               active={split() ? 0 : 1}
@@ -215,21 +220,21 @@ export function Diff(p: {
               id="discardFile"
               label={t("discard")}
               tip={discardBlocked() ?? undefined}
-              disabled={!s.capabilities.discard || !!s.busy() || !!discardBlocked()}
+              disabled={p.switching || !s.capabilities.discard || !!s.busy() || !!discardBlocked()}
               size={12}
               color={c().delInk}
               style={{ height: 26, paddingHorizontal: 9 }}
-              onPress={() => s.requestDiscard(pathOf(f()))}
+              onPress={() => s.requestDiscard(fileKey())}
             />
           ) : null}
         </PanelHeader>
-        {asking() ? (
+        <Collapse open={asking()}>
           <DiscardConfirmBanner
             s={s}
-            path={pathOf(f())}
+            path={fileKey()}
             willDelete={willDeleteOnDiscard(p.fileStatus)}
           />
-        ) : null}
+        </Collapse>
         {isUnmerged() ? (
           <Banner tone="danger" style={{ ...row, gap: 10 }}>
             <Text style={{ ...fill, ...font(12.5, c().warnInk), fontWeight: 500 }}>
@@ -241,7 +246,7 @@ export function Diff(p: {
               size={12}
               framed
               style={{ height: 26, backgroundColor: c().surface }}
-              onPress={() => void s.copy(pathOf(f()))}
+              onPress={() => void s.copy(fileKey())}
             />
           </Banner>
         ) : null}
@@ -268,7 +273,7 @@ export function Diff(p: {
                 </Text>
                 <View style={{ width: 1, height: 11, backgroundColor: c().line, flexShrink: 0 }} />
                 <Text style={{ ...fill, ...monoFont(11.5, c().ink2), numberOfLines: 1, textOverflow: "ellipsis-middle" }}>
-                  {pathOf(f())}
+                  {fileKey()}
                 </Text>
               </View>
             ) : null}
@@ -308,14 +313,14 @@ export function Diff(p: {
                   ),
                 )}
               </View>
-            ) : f().status !== "M" ? (
+            ) : p.file && p.file.status !== "M" ? (
               <View
                 style={{
                   ...row,
                   paddingHorizontal: 16,
                   height: 32,
                   gap: 7,
-                  backgroundColor: f().status === "A" ? c().addBg : c().delBg,
+                  backgroundColor: p.file.status === "A" ? c().addBg : c().delBg,
                   borderBottomWidth: 1,
                   borderColor: c().lineSoft,
                 }}
@@ -325,11 +330,11 @@ export function Diff(p: {
                     width: 6,
                     height: 6,
                     borderRadius: 3,
-                    backgroundColor: f().status === "A" ? c().addInk : c().delInk,
+                    backgroundColor: p.file.status === "A" ? c().addInk : c().delInk,
                   }}
                 />
-                <Text style={{ ...font(12, f().status === "A" ? c().addInk : c().delInk), fontWeight: 500 }}>
-                  {f().status === "A" ? "新增文件 · 展示完整内容" : "已删除文件 · 展示删除前内容"}
+                <Text style={{ ...font(12, p.file.status === "A" ? c().addInk : c().delInk), fontWeight: 500 }}>
+                  {p.file.status === "A" ? "新增文件 · 展示完整内容" : "已删除文件 · 展示删除前内容"}
                 </Text>
               </View>
             ) : null}
@@ -402,6 +407,7 @@ function historyEmptyHint(file: Change): EmptyPatchHint {
 export function Patch(p: {
   s: State;
   path: string;
+  switching: boolean;
   fileStatus?: FileStatus;
   readOnly?: boolean;
   result?: ServiceResult<DiffContent>;
@@ -413,7 +419,7 @@ export function Patch(p: {
   const content = computed(() => p.result?.ok ? p.result.value : undefined);
   const patch = computed(() => {
     const value = content();
-    if (value?.kind !== "text" || !/^@@ /m.test(value.text)) return undefined;
+    if (!value || !hasTextPatch(value)) return undefined;
     return { ...splitGitPath(p.path), path: p.path, checked: false, status: "M" as const, patch: value.text };
   });
   const hasPatch = computed(() => !!patch());
@@ -437,6 +443,7 @@ export function Patch(p: {
         <Diff
           s={p.s}
           file={patch()}
+          switching={p.switching}
           fileStatus={p.fileStatus}
           labels={p.labels}
           readOnly={isReadOnly()}
@@ -469,13 +476,13 @@ export function Patch(p: {
               />
             </PanelHeader>
           ) : null}
-          {asking() ? (
+          <Collapse open={asking()}>
             <DiscardConfirmBanner
               s={p.s}
               path={p.path}
               willDelete={willDeleteOnDiscard(p.fileStatus)}
             />
-          ) : null}
+          </Collapse>
           {!isReadOnly() && !p.s.capabilities.demoControls && p.fileStatus?.state.kind === "unmerged" ? (
             <Banner tone="danger" style={{ ...row, gap: 10 }}>
               <Text style={{ ...fill, ...font(12.5, c().warnInk), fontWeight: 500 }}>
@@ -545,6 +552,7 @@ export function OverviewDetail(p: { s: State; file?: FileStatus }) {
           <Patch
             s={s}
             path={displayedFile()?.path ?? ""}
+            switching={displayedFile()?.path !== p.file?.path || displayedMode() !== reader.comparison()}
             fileStatus={displayedFile()}
             readOnly={false}
             labels={labels()}
@@ -575,7 +583,7 @@ export function HistoryCommitCard(p: { s: State }) {
             borderColor: c().line,
           }}
         >
-          <Scroll style={{ maxHeight: 140 }}>
+          <Scroll style={{ maxHeight: 140 }} smoothWheel>
             <View
               role="button"
               focusable
@@ -587,6 +595,7 @@ export function HistoryCommitCard(p: { s: State }) {
                 borderRadius: 5,
                 borderCurve: "continuous",
                 cursor: "pointer",
+                ...feedback("row", "background-color"),
               }}
               hoverStyle={{ backgroundColor: c().hover }}
               focusVisibleStyle={{ outlineColor: c().accentBorder, outlineWidth: 1.5, outlineOffset: 1 }}
@@ -653,6 +662,7 @@ export function HistoryDetail(p: { s: State }) {
             <Patch
               s={p.s}
               path={displayedFile() ? pathOf(displayedFile()!) : ""}
+              switching={displayedFile() !== h.file()}
               readOnly
               result={h.patch()?.response}
               retry={h.retryPatch}

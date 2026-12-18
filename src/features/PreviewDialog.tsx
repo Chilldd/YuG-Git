@@ -1,4 +1,4 @@
-import { dialogAnimation } from "../ui/motion";
+import { DialogSurface, dialogAnimation } from "../ui/motion";
 import { Scroll, Text, View } from "nsh";
 import { Dialog } from "nsh/base";
 import type { State } from "../app/state";
@@ -29,10 +29,13 @@ export function PreviewDialog(props: { s: State }) {
   };
   return (
     <Dialog testID="commitPreview" role="alertdialog" accessibilityLabel={confirmLabel()}
-      backdropStyle={{ backgroundColor: "transparent" }} open={!!preview()} onOpenChange={(e) => { if (!e.open) cancel(); }}
+      backdropStyle={{ backgroundColor: c().scrim }} open={!!preview()} onOpenChange={(e) => { if (!e.open) cancel(); }}
       animation={dialogAnimation()}
-      style={{ ...border(14), borderColor: c().lineStrong, backgroundColor: c().overlayBg,
-        boxShadow: c().dialogShadow, padding: 22, gap: 14, width: 520, margin: "auto" }}>
+      style={{ margin: "auto", backgroundColor: "transparent" }}>
+      <DialogSurface
+        open={!!preview()}
+        style={{ ...border(14), borderColor: c().lineStrong, backgroundColor: c().overlayBg,
+          boxShadow: c().dialogShadow, padding: 22, gap: 14, width: 520 }}>
       <Text style={{ ...font(16, c().ink), fontWeight: 600 }}>{dialogTitle()}</Text>
       {preview()?.rewritePublishedWarning ? (
         <View
@@ -49,7 +52,7 @@ export function PreviewDialog(props: { s: State }) {
           </Text>
         </View>
       ) : null}
-      <Scroll style={{ maxHeight: 286 }}>
+      <Scroll style={{ maxHeight: 286 }} smoothWheel>
         <View style={{ gap: 10 }}>
           <Text style={monoFont(12, c().ink2)}>{preview()?.root}</Text>
           <Text style={font(12, c().ink3)}>{headLabel()}</Text>
@@ -70,6 +73,7 @@ export function PreviewDialog(props: { s: State }) {
         <Btn label="取消" framed onPress={cancel} />
         <Btn id="confirmCommit" label={confirmLabel()} main onPress={() => void props.s.confirmCommit()} />
       </View>
+      </DialogSurface>
     </Dialog>
   );
 }
@@ -81,7 +85,7 @@ export function CommitReport(props: { s: State }) {
     <Banner style={{ ...row, gap: 12 }}>
       <View style={{ flex: 1, gap: 4 }}>
         <Text style={{ ...font(13, c().ink), fontWeight: 600 }}>{result()?.title}{result()?.refresh ? " · 刷新失败" : ""}</Text>
-        <Scroll style={{ maxHeight: 76 }}>
+        <Scroll style={{ maxHeight: 76 }} smoothWheel>
           <Text style={monoFont(12, c().ink2)}>{[result()?.details, result()?.refreshDetails].filter(Boolean).join("\n")}</Text>
         </Scroll>
       </View>
