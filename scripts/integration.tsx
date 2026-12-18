@@ -66,6 +66,7 @@ test("单文件撤销可还原暂存改动、删除未跟踪文件并清理草�
 
   // 撤销主工作树已暂存的 A.txt
   await app.press("id:overviewFile-A.txt");
+  await app.waitFor("staged");
   await app.waitFor("id:discardFile");
   await app.press("id:discardFile");
   await app.waitFor("将丢弃该文件的全部未提交改动（含已暂存部分），此操作无法恢复。");
@@ -75,6 +76,7 @@ test("单文件撤销可还原暂存改动、删除未跟踪文件并清理草�
 
   // 撤销主工作树未跟踪的 temp.txt
   await app.press("id:overviewFile-temp.txt");
+  await app.waitFor("discard me");
   await app.waitFor("id:discardFile");
   await app.press("id:discardFile");
   await app.waitFor("将永久删除该新增文件，此操作无法恢复。");
@@ -86,6 +88,8 @@ test("单文件撤销可还原暂存改动、删除未跟踪文件并清理草�
   await app.press("id:repoTab-linked");
   await app.waitFor("id:overviewFile-B.txt");
   await app.waitFor("预览提交 (1)");
+  await app.waitFor("linked edit");
+  await app.waitFor("id:discardFile");
   await app.press("id:discardFile");
   await app.waitFor("id:confirmDiscard");
   await app.press("id:confirmDiscard");
