@@ -1,6 +1,7 @@
-import type { JSX, ViewStyle } from "nsh";
+import { computed, Text, View, type JSX, type ViewStyle } from "nsh";
 import { DiffView, type DiffSeparator, type DiffStats } from "nsh/base";
-import { dim, fill, mono, palette as c } from "../design/theme";
+import { dim, fill, font, mono, palette as c, row } from "../design/theme";
+import { Banner, Skeleton } from "./feedback";
 
 export function CodeDiffView(p: {
   patch: string;
@@ -41,5 +42,115 @@ export function CodeDiffView(p: {
         filler: { backgroundColor: c().chrome },
       }}
     />
+  );
+}
+
+export type DiffPreviewState =
+  | { kind: "loading" }
+  | { kind: "error"; title: string; detail?: string; action?: JSX.Element }
+  | { kind: "nonText"; text: string }
+  | {
+      kind: "patch";
+      text: string;
+      truncated: boolean;
+      truncatedMessage?: string;
+      truncatedAction?: JSX.Element;
+    }
+  | { kind: "empty"; title: string; detail?: string; action?: JSX.Element };
+
+// 差异预览 128 KiB 截断提示，供完整差异视图与暂存箱预览共用。
+export function DiffTruncatedNotice(p: { message?: string; action?: JSX.Element }) {
+  return (
+    <Banner style={{ ...row, gap: 10 }}>
+      <Text style={{ ...fill, ...font(12, c().warnInk) }}>
+        {p.message ?? "差异过长，仅显示前 128 KiB，统计仅包含预览部分"}
+      </Text>
+      {p.action ?? null}
+    </Banner>
+  );
+}
+
+// 纯展示的差异预览状态壳层：统一承接加载、错误、非文本、截断横幅与补丁视图。
+export function DiffPreview(p: {
+  state: () => DiffPreviewState;
+  language?: () => string | undefined;
+  layout?: () => "split" | "unified";
+  softWrap?: () => boolean;
+  header?: () => JSX.Element | null;
+  style?: ViewStyle;
+}) {
+  const preview = computed(() => p.state());
+  const kind = () => preview().kind;
+  const isError = () => kind() === "error";
+  const title = () => {
+    const state = preview();
+    if (state.kind === "nonText") return state.text || "无文本差异可预览";
+    if (state.kind === "error" || state.kind === "empty") return state.title;
+    return "";
+  };
+  const detail = () => {
+    const state = preview();
+    return state.kind === "error" || state.kind === "empty" ? state.detail : undefined;
+  };
+  const action = () => {
+    const state = preview();
+    return state.kind === "error" || state.kind === "empty" ? state.action : undefined;
+  };
+  const patchText = () => {
+    const state = preview();
+    return state.kind === "patch" ? state.text : "";
+  };
+  const truncated = () => {
+    const state = preview();
+    return state.kind === "patch" && state.truncated;
+  };
+  const truncatedMessage = () => {
+    const state = preview();
+    return state.kind === "patch" ? state.truncatedMessage : undefined;
+  };
+  const truncatedAction = () => {
+    const state = preview();
+    return state.kind === "patch" ? state.truncatedAction : undefined;
+  };
+  return (
+    <View style={{ ...fill, ...p.style }}>
+      {kind() === "loading" ? (
+        <Skeleton code />
+      ) : kind() === "patch" ? (
+        <View style={fill}>
+          {truncated() ? (
+            <DiffTruncatedNotice message={truncatedMessage()} action={truncatedAction()} />
+          ) : null}
+          <CodeDiffView
+            patch={patchText()}
+            language={p.language?.()}
+            layout={p.layout?.() ?? "unified"}
+            softWrap={p.softWrap?.() ?? false}
+          />
+        </View>
+      ) : (
+        <View style={{ ...fill, alignItems: "center", justifyContent: "center", padding: 28, gap: 8 }}>
+          {p.header?.() ?? null}
+          <Text
+            role={isError() ? "alert" : "status"}
+            accessibilityLiveRegion={isError() ? "assertive" : "polite"}
+            style={{
+              ...font(15, isError() ? c().dangerInk : c().ink),
+              fontWeight: 500,
+              letterSpacing: -0.15,
+              textAlign: "center",
+            }}
+          >
+            {title()}
+          </Text>
+          {detail() ? (
+            <Text style={{ ...font(12.5, c().ink2), lineHeight: 18, maxWidth: 460, textAlign: "center" }}>
+              {detail()}
+            </Text>
+          ) : null}
+          {action() ?? null}
+        </View>
+      )}
+    </View>
   );
 }

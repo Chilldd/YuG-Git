@@ -2,7 +2,7 @@ export type { DiffSeparator, DiffStats, SelectItem } from "nsh/base";
 export { BrandLogo, Icon } from "./icons";
 export { Btn, Kbd, Search, Check, FocusableRow } from "./inputs";
 export { FormField, TextArea, TextField, Select } from "./fields";
-export { CodeDiffView } from "./diff";
+export { CodeDiffView, DiffPreview, DiffTruncatedNotice, type DiffPreviewState } from "./diff";
 export { Flyout, ModalDialog, RowActionMenu, TitleBarSurface, type RowActionItem } from "./overlay";
 export {
   Badge,

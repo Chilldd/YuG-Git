@@ -1,12 +1,25 @@
 import { Collapse, Motion, delayedLoading, feedback } from "../ui/motion";
 import { hasTextPatch, type DiffContent } from "../contracts/diff";
-import { formatHeadSummary, pathOf, splitGitPath, type Change, type Commit, type FileStatus, type ServiceResult } from "../contracts/git";
-import { computed, linkedSignal, Text, View, signal, type JSX } from "nsh";
+import { formatHeadSummary, pathOf, splitGitPath, type Change, type FileStatus, type ServiceResult } from "../contracts/git";
+import { computed, Text, View, signal, type JSX } from "nsh";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import { palette as c, border, controlSize, font, monoFont, dim, row, fill } from "../design/theme";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
-import { Banner, Btn, CodeDiffView, DiffStat, FocusableRow, Icon, PanelHeader, SectionHeading, Segmented } from "../ui/controls";
+import {
+  Banner,
+  Btn,
+  CodeDiffView,
+  DiffPreview,
+  DiffStat,
+  DiffTruncatedNotice,
+  FocusableRow,
+  Icon,
+  PanelHeader,
+  SectionHeading,
+  Segmented,
+  type DiffPreviewState,
+} from "../ui/controls";
 
 const willDeleteOnDiscard = (file?: FileStatus) =>
   !!file && (file.state.kind === "untracked" || file.state.index === "added");
@@ -23,11 +36,11 @@ function DiscardConfirmBanner(p: { s: State; path: string; willDelete?: boolean 
   );
 }
 
-function PathButton(p: { s: State; path: string; testID?: string }) {
+function PathButton(p: { s: State; path: string }) {
   const parts = () => splitGitPath(p.path);
   return (
     <FocusableRow
-      id={p.testID ?? "diffPath"}
+      id="diffPath"
       role="button"
       focusable={!!p.path}
       accessibilityLabel={"复制路径 " + p.path}
@@ -66,42 +79,20 @@ const statusBannerBg = (status: Change["status"]) => (status === "A" ? c().addBg
 const statusBannerInk = (status: Change["status"]) => (status === "A" ? c().addInk : status === "D" ? c().delInk : c().warnInk);
 
 function DiffChrome(p: {
-  s: State; path: string; fileStatus?: FileStatus; commit?: Commit; readOnly?: boolean;
+  s: State; path: string; fileStatus?: FileStatus; readOnly?: boolean;
   asking: boolean; switching?: boolean; showHeader?: boolean;
   headerExtra?: () => JSX.Element | null; children: JSX.Element | (JSX.Element | null)[];
 }) {
   const s = p.s;
   const discardBlocked = computed(() => s.discardBlockReason(p.fileStatus));
-  const showConflict = () => !p.commit && !p.readOnly && p.fileStatus?.state.kind === "unmerged";
+  const showConflict = () => !p.readOnly && p.fileStatus?.state.kind === "unmerged";
   return (
     <View style={{ ...fill, backgroundColor: c().canvas }}>
       {p.showHeader === false ? null : (
         <PanelHeader>
-          {p.commit ? (
-            <View style={{ ...row, flexShrink: 1, minWidth: 0, gap: 8 }}>
-              <SectionHeading
-                level={2}
-                accessibilityLabel={p.commit.subject}
-                tooltip={p.commit.subject}
-                style={{ flexShrink: 1, ...font(13.5, c().ink), fontWeight: 600, numberOfLines: 2 }}
-              >
-                {p.commit.subject}
-              </SectionHeading>
-              <Btn
-                id="copyCommitSha"
-                accessibilityLabel={"复制提交 " + p.commit.sha}
-                tip="复制完整提交 SHA"
-                style={{ height: controlSize.xs.height, paddingHorizontal: 6, borderRadius: dim.radiusSm, flexShrink: 0 }}
-                onPress={() => void s.copy(p.commit!.fullSha)}
-              >
-                <Text style={{ ...monoFont(11.5, c().ink3), fontWeight: 400, numberOfLines: 1 }}>{p.commit.sha}</Text>
-              </Btn>
-            </View>
-          ) : (
-            <PathButton s={s} path={p.path} />
-          )}
+          <PathButton s={s} path={p.path} />
           {p.headerExtra?.() ?? null}
-          {!p.commit && !p.readOnly ? (
+          {!p.readOnly ? (
             <Btn
               id="discardFile"
               label={t("discard")}
@@ -139,7 +130,7 @@ function DiffChrome(p: {
 }
 
 export function Diff(p: {
-  s: State; file?: Change; fileStatus?: FileStatus; commit?: Commit; labels?: string[];
+  s: State; file?: Change; fileStatus?: FileStatus; labels?: string[];
   readOnly?: boolean; switching?: boolean; fullContext?: boolean; canExpandContext?: boolean;
   onToggleFullContext?: () => void; comparisonTabs?: ComparisonTabs;
 }) {
@@ -148,25 +139,22 @@ export function Diff(p: {
   const hasFile = computed(() => !!p.file);
   const showLoading = delayedLoading(() => !!p.switching);
   const fileKey = computed(() => (p.file ? pathOf(p.file) : ""));
-  const localExpanded = linkedSignal(() => { fileKey(); void p.commit?.fullSha; return false; });
-  const asking = computed(() => !p.commit && !p.readOnly && !!fileKey() && s.discardTarget() === fileKey());
+  const asking = computed(() => !p.readOnly && !!fileKey() && s.discardTarget() === fileKey());
   const supportsSplit = computed(() => !!p.file && p.file.status !== "A" && p.file.status !== "D");
   const split = computed(() => supportsSplit() && s.pref().split);
-  const isExpanded = computed(() => (p.onToggleFullContext ? !!p.fullContext : localExpanded()));
-  const canExpand = computed(() => p.onToggleFullContext ? !!p.canExpandContext : !!p.file?.expandedPatch && supportsSplit());
+  const isExpanded = computed(() => (p.onToggleFullContext ? !!p.fullContext : false));
+  const canExpand = computed(() => p.onToggleFullContext ? !!p.canExpandContext : false);
   function toggleExpand() {
-    if (p.onToggleFullContext) p.onToggleFullContext();
-    else localExpanded.set(!localExpanded());
+    p.onToggleFullContext?.();
   }
   const diffBodyKey = computed(
     () =>
-      `${fileKey()}:${split() ? "s" : "u"}:${p.labels?.join("|") ?? ""}:${p.commit?.fullSha ?? ""}:${isExpanded() ? "e" : "c"}`,
+      `${fileKey()}:${split() ? "s" : "u"}:${p.labels?.join("|") ?? ""}:${isExpanded() ? "e" : "c"}`,
   );
 
   function content() {
     const f = () => p.file!;
-    const currentPatch = () =>
-      !p.onToggleFullContext && localExpanded() && f().expandedPatch ? f().expandedPatch! : f().patch;
+    const currentPatch = () => f().patch;
     // 切换文件时重建原生差异视图，避免沿用上一份补丁的高亮状态。
     function renderPatch(path: string) {
       if (!path) return null;
@@ -214,7 +202,6 @@ export function Diff(p: {
         s={s}
         path={fileKey()}
         fileStatus={p.fileStatus}
-        commit={p.commit}
         readOnly={p.readOnly}
         asking={asking()}
         switching={p.switching}
@@ -236,41 +223,6 @@ export function Diff(p: {
       >
 <Motion scene="diff" value={diffBodyKey()} style={fill}>
           <View style={fill}>
-            {p.commit ? (
-              <View
-                style={{
-                  ...row,
-                  paddingHorizontal: 16,
-                  paddingVertical: 4,
-                  minHeight: 32,
-                  gap: 10,
-                  flexWrap: "wrap",
-                  backgroundColor: c().chrome,
-                  borderBottomWidth: 1,
-                  borderColor: c().lineSoft,
-                }}
-              >
-                <Text
-                  tooltip={p.commit.author}
-                  accessibilityLabel={"作者 " + p.commit.author}
-                  style={{ ...font(12, c().ink2), fontWeight: 500, flexShrink: 0 }}
-                >
-                  {p.commit.author}
-                </Text>
-                <Text style={{ ...font(11.5, c().ink3), flexShrink: 0 }}>·</Text>
-                <Text
-                  tooltip={p.commit.date}
-                  accessibilityLabel={"提交时间 " + p.commit.date}
-                  style={{ ...monoFont(11.5, c().ink3), flexShrink: 0 }}
-                >
-                  {p.commit.date}
-                </Text>
-                <View style={{ width: 1, height: 11, backgroundColor: c().line, flexShrink: 0 }} />
-                <View style={{ ...row, ...fill, minWidth: 120 }}>
-                  <PathButton s={s} path={fileKey()} testID="diffCommitPath" />
-                </View>
-              </View>
-            ) : null}
             {split() ? (
               <View
                 style={{
@@ -281,7 +233,7 @@ export function Diff(p: {
                   borderColor: c().line,
                 }}
               >
-                {(p.labels ?? (p.commit ? ["修改前 · 父提交", "修改后 · 当前提交"] : ["修改前 · HEAD", "修改后 · 工作区"])).map(
+                {(p.labels ?? ["修改前 · HEAD", "修改后 · 工作区"]).map(
                   (label, idx) => (
                     <View
                       style={{
@@ -389,27 +341,77 @@ export function Patch(p: {
   });
   const hasPatch = computed(() => !!patch());
   const asking = computed(() => !isReadOnly() && !!p.path && p.s.discardTarget() === p.path);
-  const emptyTitle = () => {
-    if (!p.result) return "正在读取差异…";
-    if (!p.result.ok) return p.result.error.reason;
-    if (content()?.kind === "text") return p.emptyHint?.title ?? "没有文本行变化";
-    return content()?.text ?? "";
+  const previewState = (): DiffPreviewState => {
+    if (!p.result) return { kind: "empty", title: "正在读取差异…" };
+    if (!p.result.ok) {
+      const error = p.result.error;
+      return {
+        kind: "error",
+        title: error.reason,
+        detail: error.nextStep,
+        action: (
+          <View style={{ alignItems: "center", gap: 8, width: "100%", maxWidth: 520, paddingTop: 4 }}>
+            <View style={{ ...row, gap: 8 }}>
+              <Btn id="retryDiff" label="重新读取差异" framed onPress={p.retry} />
+              {error.diagnostics ? (
+                <Btn
+                  id="toggleDiffDiagnostics"
+                  label={showRaw() ? "收起原始输出" : "查看原始输出"}
+                  framed
+                  onPress={() => showRaw.set(!showRaw())}
+                />
+              ) : null}
+            </View>
+            <DiagnosticsBox open={showRaw()} text={error.diagnostics} style={{ width: "100%" }} />
+          </View>
+        ),
+      };
+    }
+    const value = content();
+    if (value?.kind === "text") {
+      return {
+        kind: "empty",
+        title: p.emptyHint?.title ?? "没有文本行变化",
+        detail: p.emptyHint?.detail,
+      };
+    }
+    return { kind: "empty", title: value?.text ?? "" };
   };
-  const emptyDetail = () =>
-    p.result?.ok && content()?.kind === "text" ? p.emptyHint?.detail : undefined;
+  const stateHeader = () => (
+    <>
+      <Text
+        tooltip={p.path}
+        accessibilityLabel={p.path}
+        style={{ ...monoFont(11.5, c().ink3), numberOfLines: 2, maxWidth: "85%", textOverflow: "ellipsis-middle", textAlign: "center" }}
+      >
+        {p.path}
+      </Text>
+      <View style={{ width: 22, height: 1, backgroundColor: c().lineStrong, marginVertical: 1 }} />
+    </>
+  );
   return (
     <View style={fill}>
       {content()?.truncated ? (
-        p.fullContext && p.onToggleFullContext ? (
-          <Banner style={{ ...row, gap: 10 }}>
-            <Text style={{ ...fill, ...font(12, c().warnInk) }}>
-              完整上下文超过 128 KiB 预览上限，可能未包含文件后部改动
-            </Text>
-            <Btn id="collapseFullContext" label="收起上下文" size={12} framed density="sm" style={{ backgroundColor: c().surface }} onPress={p.onToggleFullContext} />
-          </Banner>
-        ) : (
-          <Banner><Text style={font(12, c().warnInk)}>差异过长，仅显示前 128 KiB，统计仅包含预览部分</Text></Banner>
-        )
+        <DiffTruncatedNotice
+          message={
+            p.fullContext && p.onToggleFullContext
+              ? "完整上下文超过 128 KiB 预览上限，可能未包含文件后部改动"
+              : undefined
+          }
+          action={
+            p.fullContext && p.onToggleFullContext ? (
+              <Btn
+                id="collapseFullContext"
+                label="收起上下文"
+                size={12}
+                framed
+                density="sm"
+                style={{ backgroundColor: c().surface }}
+                onPress={p.onToggleFullContext}
+              />
+            ) : undefined
+          }
+        />
       ) : null}
       {hasPatch() ? (
         <Diff
@@ -446,41 +448,7 @@ export function Patch(p: {
             </>
           )}
         >
-          <View style={{ ...fill, alignItems: "center", justifyContent: "center", padding: 28, gap: 8 }}>
-            <Text
-              tooltip={p.path}
-              accessibilityLabel={p.path}
-              style={{ ...monoFont(11.5, c().ink3), numberOfLines: 2, maxWidth: "85%", textOverflow: "ellipsis-middle", textAlign: "center" }}
-            >
-              {p.path}
-            </Text>
-            <View style={{ width: 22, height: 1, backgroundColor: c().lineStrong, marginVertical: 1 }} />
-            <Text
-              role={diffError() ? "alert" : "status"}
-              accessibilityLiveRegion={diffError() ? "assertive" : "polite"}
-              style={{ ...font(15, diffError() ? c().dangerInk : c().ink), fontWeight: 500, letterSpacing: -0.15 }}
-            >
-              {emptyTitle()}
-            </Text>
-            {diffError()?.nextStep ? (
-              <Text style={{ ...font(12.5, c().ink2), lineHeight: 18, maxWidth: 460, textAlign: "center" }}>
-                {diffError()!.nextStep}
-              </Text>
-            ) : emptyDetail() ? (
-              <Text style={{ ...font(12, c().ink3), textAlign: "center" }}>{emptyDetail()}</Text>
-            ) : null}
-            {diffError() ? (
-              <View style={{ alignItems: "center", gap: 8, width: "100%", maxWidth: 520, paddingTop: 4 }}>
-                <View style={{ ...row, gap: 8 }}>
-                  <Btn id="retryDiff" label="重新读取差异" framed onPress={p.retry} />
-                  {diffError()!.diagnostics ? (
-                    <Btn id="toggleDiffDiagnostics" label={showRaw() ? "收起原始输出" : "查看原始输出"} framed onPress={() => showRaw.set(!showRaw())} />
-                  ) : null}
-                </View>
-                <DiagnosticsBox open={showRaw()} text={diffError()!.diagnostics} style={{ width: "100%" }} />
-              </View>
-            ) : null}
-          </View>
+          <DiffPreview state={previewState} header={stateHeader} />
         </DiffChrome>
       )}
     </View>

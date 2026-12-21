@@ -992,6 +992,8 @@ test("暂存箱与受阻引导：切分支触发 localChangesBlocked 打开暂�
   await app.waitFor("id:stashFile-stashed.ts");
   await app.waitFor("id:stashFile-notes.txt");
   expect(app.texts()).toContain("未跟踪");
+  await app.press("id:stashFile-notes.txt");
+  await app.waitFor("untracked note");
 
   // 3. 创建新 Stash
   await app.type("id:stashMessageInput", "临时保存改动");
