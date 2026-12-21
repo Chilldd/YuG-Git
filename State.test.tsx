@@ -17,6 +17,7 @@ import type {
 import type { Detail, HistoryPage, Summary } from "./src/contracts/history";
 import { failed, succeeded } from "./src/contracts/result";
 import { createState, type State } from "./src/app/state";
+import { commitRows, CommitRowStore } from "./src/app/historyModel";
 
 interface Deferred<T> {
   promise: Promise<T>;
@@ -880,4 +881,46 @@ test("切换仓库或隐藏历史页切仓时立即清空旧提交、拒绝跨�
   } finally {
     dispose();
   }
+});
+
+test("CommitRowStore 增量追加保持泳道一致且复用既有行引用", () => {
+  const all: Summary[] = [];
+  for (let i = 0; i < 120; i++) {
+    const id = i.toString(16).padStart(40, "0");
+    const nextId = (i + 1).toString(16).padStart(40, "0");
+    const branchId = (i + 2).toString(16).padStart(40, "0");
+    const parents = i === 119 ? [] : i % 10 === 0 && i + 2 < 120 ? [nextId, branchId] : [nextId];
+    all.push({
+      id,
+      parentIds: parents,
+      branches: i === 0 ? ["main"] : [],
+      tags: i === 5 ? ["v1.0"] : [],
+      authorName: "Tester",
+      authorEmail: "tester@example.com",
+      authorTime: 1700000000 - i * 60,
+      message: `commit ${i}`,
+    });
+  }
+
+  const store = new CommitRowStore();
+  const page1 = store.replace(all.slice(0, 50));
+  const firstRowRef = page1[0];
+  const page2 = store.append(all.slice(50, 100));
+  const page3 = store.append(all.slice(100));
+
+  expect(page2[0]).toBe(firstRowRef);
+  expect(page3[0]).toBe(firstRowRef);
+  expect(page3).toEqual(commitRows(all));
+  expect(store.getRow(all[75]!.id)).toBe(page3[75]);
+  expect(store.getSummary(all[75]!.id)).toBe(all[75]);
+
+  // 仅更新前缀 refs 时，未变化的行对象引用保持不变，变化行反映最新 tags。
+  const untouchedRef = page3[10];
+  const updated = store.updateRefsPrefix([
+    { ...all[0]!, tags: ["v2.0"] },
+    all[10]!,
+  ]);
+  expect(updated[10]).toBe(untouchedRef);
+  expect(updated[0]!.refs).toEqual(["main", "v2.0"]);
+  expect(store.getSummary(all[0]!.id)?.tags).toEqual(["v2.0"]);
 });

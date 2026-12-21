@@ -1,8 +1,8 @@
 import { batch, cleanup, computed, effect, signal, untracked } from "nsh";
 import type { GitError, GitService, HistoryScope, ServiceResult, WorkspaceOverview } from "../contracts/git";
-import type { Detail, Summary } from "../contracts/history";
+import type { Commit, Summary } from "../contracts/history";
 import { createHistoryDetail } from "./historyDetail";
-import { commitRows, SEARCH_DEBOUNCE_MS } from "./historyModel";
+import { CommitRowStore, SEARCH_DEBOUNCE_MS } from "./historyModel";
 
 export function createHistory(
   service: GitService,
@@ -21,7 +21,8 @@ export function createHistory(
   const sha = signal("");
   const path = signal("");
   const selectedParent = signal<string | null>(null);
-  const summaries = signal<Summary[]>([]);
+  const rowStore = new CommitRowStore();
+  const commitList = signal<Commit[]>([]);
   const summariesRepo = signal("");
   const summariesEpoch = signal(-1);
   const scanTruncated = signal(false);
@@ -59,7 +60,6 @@ export function createHistory(
     const id = repo();
     return !!id && summariesRepo() === id && summariesEpoch() === currentEpoch();
   });
-  const activeSummaries = computed(() => (listOwned() ? summaries() : []));
   const activePageError = computed(() => {
     const owner = errorOwner();
     const id = repo();
@@ -100,7 +100,7 @@ export function createHistory(
     queueMicrotask(() => {
       if (seq !== switchSeq) return;
       batch(() => {
-        summaries.set([]);
+        commitList.set(rowStore.clear());
         summariesRepo.set("");
         summariesEpoch.set(-1);
         scanTruncated.set(false);
@@ -215,7 +215,7 @@ export function createHistory(
         pageError.set(response.error);
         errorOwner.set({ repoId: id, epoch: reqEpoch });
         if (replace) {
-          summaries.set([]);
+          commitList.set(rowStore.clear());
           summariesRepo.set("");
           summariesEpoch.set(-1);
           scanTruncated.set(false);
@@ -247,9 +247,9 @@ export function createHistory(
         sha.set("");
         path.set("");
         selectedParent.set(null);
-        summaries.set(page.commits);
+        commitList.set(rowStore.replace(page.commits));
       } else {
-        summaries.update((items) => items.concat(page.commits));
+        commitList.set(rowStore.append(page.commits));
       }
     });
   }
@@ -268,13 +268,13 @@ export function createHistory(
     if (loadedQueryKey === queryKey) return;
     const ticket = ++generation;
     const hadSameRepoItems = untracked(
-      () => summaries().length > 0 && summariesRepo() === id && summariesEpoch() === current,
+      () => commitList().length > 0 && summariesRepo() === id && summariesEpoch() === current,
     );
     const clearTimer = hadSameRepoItems
       ? setTimeout(() => {
           if (ticket !== generation) return;
           batch(() => {
-            summaries.set([]);
+            commitList.set(rowStore.clear());
             summariesRepo.set("");
             summariesEpoch.set(-1);
             scanTruncated.set(false);
@@ -306,7 +306,7 @@ export function createHistory(
       }
       if (!hadSameRepoItems) {
         batch(() => {
-          summaries.set([]);
+          commitList.set(rowStore.clear());
           summariesRepo.set("");
           summariesEpoch.set(-1);
           scanTruncated.set(false);
@@ -346,7 +346,7 @@ export function createHistory(
     const current = currentEpoch();
     if (!id) return;
     const loadedCount = untracked(() =>
-      summariesRepo() === id && summariesEpoch() === current ? summaries().length : 0,
+      summariesRepo() === id && summariesEpoch() === current ? commitList().length : 0,
     );
     if (loadedCount === 0) {
       lastRefsSeq = seq;
@@ -375,15 +375,9 @@ export function createHistory(
           return;
         }
         const page = response.value;
-        const prevItems = untracked(summaries);
-        if (prevItems.length > limit) {
+        if (rowStore.length > limit) {
           // 已加载超过 200 条时仅就地更新可见前缀的 branches/tags，绝不截断较旧记录或丢失选中。
-          const updatedById = new Map(page.commits.map((item) => [item.id, item]));
-          const merged = prevItems.map((item) => {
-            const fresh = updatedById.get(item.id);
-            return fresh ? { ...item, branches: fresh.branches, tags: fresh.tags } : item;
-          });
-          summaries.set(merged);
+          commitList.set(rowStore.updateRefsPrefix(page.commits));
           return;
         }
         const currentSha = untracked(sha);
@@ -394,7 +388,7 @@ export function createHistory(
           scanTruncated.set(!!page.scanTruncated);
           summariesRepo.set(id);
           summariesEpoch.set(current);
-          summaries.set(page.commits);
+          commitList.set(rowStore.replace(page.commits));
           if (currentSha && !keepSha) {
             sha.set("");
             path.set("");
@@ -441,13 +435,19 @@ export function createHistory(
     );
   }
 
-  const commits = computed(() => commitRows(activeSummaries()));
-  const current = computed(() => commits().find((item) => item.fullSha === sha()) ?? commits()[0]);
+  const commits = computed(() => (listOwned() ? commitList() : []));
+  const current = computed(() => {
+    const list = commits();
+    if (!list.length) return undefined;
+    const id = sha();
+    return (id ? rowStore.getRow(id) : undefined) ?? list[0];
+  });
   const selectedId = computed(() => current()?.fullSha);
-  const summaryById = computed(() => new Map(activeSummaries().map((item) => [item.id, item])));
   const currentSummary = computed(() => {
+    const list = commits();
+    if (!list.length) return undefined;
     const id = selectedId();
-    return id ? summaryById().get(id) : undefined;
+    return id ? rowStore.getSummary(id) : undefined;
   });
 
   // 切换提交时重置所选父提交。
@@ -486,9 +486,10 @@ export function createHistory(
   clearDetailCache = detailState.clearDetailCache;
 
   const headCommitRow = computed(() => {
+    const list = commits();
     const headId = overview()?.head.commit;
-    if (!headId || activeStart() !== headId) return undefined;
-    return commits().find((item) => item.fullSha === headId);
+    if (!list.length || !headId || activeStart() !== headId) return undefined;
+    return rowStore.getRow(headId);
   });
 
   return {
