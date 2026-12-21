@@ -350,3 +350,103 @@ fn worktree_validation_rejects_unborn_nested_path_non_empty_dir_and_lock_files()
     assert_eq!(locked_err.kind(), ErrorKind::GitLocked);
     fs::remove_file(&lock_file).unwrap();
 }
+
+fn create_dir_link(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, link).expect("create unix directory symlink");
+    }
+    #[cfg(windows)]
+    {
+        // Windows 下优先使用无需管理员权限的目录联接（NTFS Junction），与符号链接同样由 canonicalize 解析。
+        let output = std::process::Command::new("cmd")
+            .args([
+                "/C",
+                "mklink",
+                "/J",
+                &link.to_string_lossy(),
+                &target.to_string_lossy(),
+            ])
+            .output()
+            .expect("spawn mklink /J");
+        assert!(
+            output.status.success(),
+            "mklink /J failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn create_worktree_blocks_symlink_or_junction_parent_into_git_dir_and_existing_worktree() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "init.txt", "hi\n", "init");
+
+    let service = make_service(&sandbox);
+    let main_wt = service.open_folder(&repo).expect("open main");
+
+    // 1. 父目录链接指向 .git，目标子目录尚不存在 -> 必须被拦截
+    let link_to_git = sandbox.path("link-to-git");
+    create_dir_link(&repo.join(".git"), &link_to_git);
+    let git_target = link_to_git.join("nested").join("new-wt");
+    let git_err = service
+        .create_worktree(
+            &main_wt,
+            CreateWorktreeRequest {
+                branch_name: "feat/escape-git".to_owned(),
+                base_ref: "main".to_owned(),
+                target_path: git_target.to_string_lossy().into_owned(),
+            },
+        )
+        .expect_err("symlinked parent pointing into .git must be rejected");
+    assert_eq!(git_err.kind(), ErrorKind::InvalidRequest);
+    assert!(
+        git_err.reason().contains(".git"),
+        "unexpected reason: {}",
+        git_err.reason()
+    );
+    assert!(!repo.join(".git").join("nested").exists());
+
+    // 2. 父目录链接指向主工作树，目标子目录尚不存在 -> 必须被拦截
+    let link_to_wt = sandbox.path("link-to-wt");
+    create_dir_link(&repo, &link_to_wt);
+    let wt_target = link_to_wt.join("child-wt");
+    let wt_err = service
+        .create_worktree(
+            &main_wt,
+            CreateWorktreeRequest {
+                branch_name: "feat/escape-wt".to_owned(),
+                base_ref: "main".to_owned(),
+                target_path: wt_target.to_string_lossy().into_owned(),
+            },
+        )
+        .expect_err("symlinked parent pointing into main worktree must be rejected");
+    assert_eq!(wt_err.kind(), ErrorKind::InvalidRequest);
+    assert!(
+        wt_err.reason().contains("现有工作树"),
+        "unexpected reason: {}",
+        wt_err.reason()
+    );
+    assert!(!repo.join("child-wt").exists());
+
+    // 3. 链接指向主工作树子目录后再通过 `..` 回到主工作树根目录 -> 必须被拦截
+    let sub_dir = repo.join("sub");
+    fs::create_dir_all(&sub_dir).expect("create sub dir");
+    let link_to_sub = sandbox.path("link-to-sub");
+    create_dir_link(&sub_dir, &link_to_sub);
+    let dotdot_target = link_to_sub.join("..").join("sibling-inside-repo");
+    let dotdot_err = service
+        .create_worktree(
+            &main_wt,
+            CreateWorktreeRequest {
+                branch_name: "feat/escape-dotdot".to_owned(),
+                base_ref: "main".to_owned(),
+                target_path: dotdot_target.to_string_lossy().into_owned(),
+            },
+        )
+        .expect_err("parent traversal after symlink into worktree must be rejected");
+    assert_eq!(dotdot_err.kind(), ErrorKind::InvalidRequest);
+    assert!(!repo.join("sibling-inside-repo").exists());
+}

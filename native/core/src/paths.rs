@@ -1,9 +1,93 @@
+use std::ffi::OsString;
+use std::fs;
+use std::io;
 use std::path::{Component, Path, PathBuf};
 
+const MAX_SYMLINK_RESOLVE_DEPTH: usize = 32;
+
 /// 规范化已存在的路径，并去掉 Windows 扩展长度前缀，便于展示和持久化。
-pub(crate) fn canonicalize_existing(path: &Path) -> std::io::Result<PathBuf> {
-    let canonical = std::fs::canonicalize(path)?;
+pub(crate) fn canonicalize_existing(path: &Path) -> io::Result<PathBuf> {
+    let canonical = fs::canonicalize(path)?;
     Ok(strip_verbatim_prefix(canonical))
+}
+
+/// 规范化可能尚不存在的路径：逐段解析最近已存在的祖先目录（含符号链接、NTFS 联接及符号链接后的 `..`），
+/// 并在其后拼接剩余尚不存在的相对路径组件。
+pub(crate) fn canonicalize_with_existing_ancestor(path: &Path) -> io::Result<PathBuf> {
+    canonicalize_with_existing_ancestor_depth(path, 0)
+}
+
+fn canonicalize_with_existing_ancestor_depth(path: &Path, depth: usize) -> io::Result<PathBuf> {
+    if depth > MAX_SYMLINK_RESOLVE_DEPTH {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "符号链接层级过深或存在循环",
+        ));
+    }
+
+    if let Ok(canonical) = canonicalize_existing(path) {
+        return Ok(canonical);
+    }
+
+    let stripped = strip_verbatim_prefix(path.to_path_buf());
+    let mut resolved = PathBuf::new();
+    let mut missing_tail: Vec<OsString> = Vec::new();
+
+    for component in stripped.components() {
+        match component {
+            Component::Prefix(prefix) => resolved.push(prefix.as_os_str()),
+            Component::RootDir => resolved.push(component.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if missing_tail.pop().is_none() {
+                    resolved.push(Component::ParentDir);
+                    resolved = match canonicalize_existing(&resolved) {
+                        Ok(canon) => canon,
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                            let lex = lexical_normalize(&resolved);
+                            canonicalize_existing(&lex).unwrap_or(lex)
+                        }
+                        Err(error) => return Err(error),
+                    };
+                }
+            }
+            Component::Normal(segment) => {
+                if !missing_tail.is_empty() {
+                    missing_tail.push(segment.to_os_string());
+                    continue;
+                }
+                let next = resolved.join(segment);
+                match canonicalize_existing(&next) {
+                    Ok(canon) => resolved = canon,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                        match fs::symlink_metadata(&next) {
+                            Ok(meta) if meta.file_type().is_symlink() => {
+                                let link_target = fs::read_link(&next)?;
+                                let target_abs = if link_target.is_absolute() {
+                                    link_target
+                                } else {
+                                    resolved.join(link_target)
+                                };
+                                resolved = canonicalize_with_existing_ancestor_depth(
+                                    &target_abs,
+                                    depth + 1,
+                                )?;
+                            }
+                            Ok(_) | Err(_) => {
+                                missing_tail.push(segment.to_os_string());
+                            }
+                        }
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+    }
+
+    for segment in missing_tail {
+        resolved.push(segment);
+    }
+    Ok(strip_verbatim_prefix(resolved))
 }
 
 #[cfg(windows)]
@@ -133,4 +217,49 @@ pub(crate) fn path_key(path: &Path) -> String {
 /// 判断已存在的候选路径是否位于已存在的工作树根目录内。
 pub(crate) fn path_is_within(root: &Path, candidate: &Path) -> bool {
     relative_git_path(root, candidate).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonicalize_with_existing_ancestor_resolves_nonexistent_children_and_parent_dots() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let base = canonicalize_existing(dir.path()).expect("canonicalize tempdir");
+        let sub = base.join("existing");
+        fs::create_dir_all(&sub).expect("create sub");
+
+        let resolved = canonicalize_with_existing_ancestor(&sub.join("missing/nested/../leaf"))
+            .expect("resolve nonexistent nested path");
+        assert_eq!(resolved, sub.join("missing").join("leaf"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn canonicalize_with_existing_ancestor_resolves_symlinked_and_dangling_parents() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let base = canonicalize_existing(dir.path()).expect("canonicalize tempdir");
+        let target = base.join("real").join("inner");
+        fs::create_dir_all(&target).expect("create target");
+
+        let link = base.join("link-to-inner");
+        symlink(&target, &link).expect("create symlink");
+
+        let resolved = canonicalize_with_existing_ancestor(&link.join("future/wt"))
+            .expect("resolve through symlink");
+        assert_eq!(resolved, target.join("future").join("wt"));
+
+        let escaped = canonicalize_with_existing_ancestor(&link.join("../sibling"))
+            .expect("resolve parent traversal after symlink");
+        assert_eq!(escaped, base.join("real").join("sibling"));
+
+        let dangling = base.join("dangling-link");
+        symlink(target.join("not-yet"), &dangling).expect("create dangling symlink");
+        let resolved_dangling = canonicalize_with_existing_ancestor(&dangling.join("wt"))
+            .expect("resolve through dangling symlink");
+        assert_eq!(resolved_dangling, target.join("not-yet").join("wt"));
+    }
 }

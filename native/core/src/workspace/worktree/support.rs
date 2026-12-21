@@ -6,7 +6,10 @@ use crate::git::branches;
 use crate::git::worktree::WorktreeContext;
 use crate::git::worktree_manage::{self, ParsedWorktreeEntry};
 use crate::git::GitCli;
-use crate::paths::{canonicalize_existing, lexical_normalize, path_is_within, same_path};
+use crate::paths::{
+    canonicalize_existing, canonicalize_with_existing_ancestor, lexical_normalize, path_is_within,
+    same_path,
+};
 
 use super::super::failure;
 use super::{OP_CREATE, OP_REMOVE};
@@ -17,26 +20,35 @@ pub(super) fn resolve_and_validate_target_path(
     raw_target: &str,
 ) -> Result<PathBuf, CoreError> {
     let raw = Path::new(raw_target);
-    let candidate = if raw.is_absolute() {
-        lexical_normalize(raw)
+    let absolute = if raw.is_absolute() {
+        raw.to_path_buf()
     } else {
-        lexical_normalize(&ctx.root.join(raw))
+        ctx.root.join(raw)
     };
 
-    if candidate.exists() {
-        if !candidate.is_dir() {
+    let normalized_for_check = canonicalize_with_existing_ancestor(&absolute).map_err(|error| {
+        invalid_request(
+            OP_CREATE,
+            raw_target,
+            format!("无法解析目标目录路径：{error}"),
+            "请确认父目录存在权限且不包含无效的符号链接后重新选择目标路径",
+        )
+    })?;
+
+    if normalized_for_check.exists() {
+        if !normalized_for_check.is_dir() {
             return Err(invalid_request(
                 OP_CREATE,
-                candidate.display().to_string(),
+                normalized_for_check.display().to_string(),
                 "目标路径已存在且不是目录",
                 "请选择一个新的空目录路径",
             ));
         }
-        let mut dir_entries = fs::read_dir(&candidate).map_err(|error| {
+        let mut dir_entries = fs::read_dir(&normalized_for_check).map_err(|error| {
             CoreError::new(
                 ErrorKind::InvalidRequest,
                 OP_CREATE,
-                candidate.display().to_string(),
+                normalized_for_check.display().to_string(),
                 format!("无法读取目标目录内容：{error}"),
                 "确认目录权限后重新选择目标路径",
             )
@@ -44,20 +56,16 @@ pub(super) fn resolve_and_validate_target_path(
         if dir_entries.next().is_some() {
             return Err(invalid_request(
                 OP_CREATE,
-                candidate.display().to_string(),
+                normalized_for_check.display().to_string(),
                 "目标目录已存在且非空",
                 "请选择尚不存在的目录或空目录作为新工作树位置",
             ));
         }
     }
 
-    let normalized_for_check = if candidate.exists() {
-        canonicalize_existing(&candidate).unwrap_or_else(|_| candidate.clone())
-    } else {
-        candidate.clone()
-    };
-
-    if path_is_within(&ctx.git_common_dir, &normalized_for_check) {
+    if path_is_within(&ctx.git_common_dir, &normalized_for_check)
+        || path_is_within(&ctx.git_dir, &normalized_for_check)
+    {
         return Err(invalid_request(
             OP_CREATE,
             normalized_for_check.display().to_string(),
@@ -84,7 +92,7 @@ pub(super) fn resolve_and_validate_target_path(
         }
     }
 
-    Ok(candidate)
+    Ok(normalized_for_check)
 }
 
 pub(super) fn classify_remove_failure(
