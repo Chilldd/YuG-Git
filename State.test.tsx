@@ -526,3 +526,117 @@ test("提交后刷新失败再通过静默刷新或操作回写恢复时，不�
     }
   }
 });
+
+test("快速失败的仓库切换（activateRepository/overview/loadDraft）不得覆盖目标仓库已缓存草稿与选择", async () => {
+  for (const mode of ["activateFail", "overviewFail", "loadDraftFail"] as const) {
+    const repos: RepositoryEntry[] = [
+      { id: "repo-a", path: "/repos/a", pinned: true },
+      { id: "repo-b", path: "/repos/b", pinned: true },
+      { id: "repo-c", path: "/repos/c", pinned: true },
+    ];
+    const overviewA = makeOverview("main", "1".repeat(40), [makeFile("a.txt")]);
+    const overviewB = makeOverview("dev", "2".repeat(40), [makeFile("b.txt")]);
+    const overviewC = makeOverview("rel", "3".repeat(40), [makeFile("c.txt")]);
+    let failTarget = false;
+    const savedCalls: { id: string; draft: Draft }[] = [];
+
+    const { state, dispose } = createTestHarness(repos, {
+      activateRepository: async (id) => {
+        if (mode === "activateFail" && id === "repo-b" && failTarget) {
+          return failed(makeError("切换仓库", id, "目录暂不可用"));
+        }
+        return succeeded({ id, root: `/repos/${id}` });
+      },
+      overview: async (id) => {
+        if (mode === "overviewFail" && id === "repo-b" && failTarget) {
+          return failed(makeError("刷新工作树概览", id, "概览读取失败"));
+        }
+        if (id === "repo-a") return succeeded(overviewA);
+        if (id === "repo-b") return succeeded(overviewB);
+        return succeeded(overviewC);
+      },
+      loadDraft: async (id) => {
+        if (mode === "loadDraftFail" && id === "repo-c") {
+          if (failTarget) return failed(makeError("读取提交草稿", id, "草稿损坏"));
+          return succeeded({ message: "disk draft C", selectedPaths: ["c.txt"] });
+        }
+        return succeeded(null);
+      },
+      saveDraft: async (id, draft) => {
+        savedCalls.push({ id, draft: { message: draft.message, selectedPaths: [...draft.selectedPaths] } });
+        return succeeded(undefined);
+      },
+    });
+
+    try {
+      await flushMicrotasks();
+      expect(state.settledRepo()).toBe("repo-a");
+      state.submission.setSelection(["a.txt"]);
+      state.submission.setMessage("draft A");
+
+      if (mode !== "loadDraftFail") {
+        // 先正常访问 repo-b 并建立内存缓存草稿与选择
+        state.switchRepo("repo-b");
+        await flushMicrotasks();
+        expect(state.settledRepo()).toBe("repo-b");
+        state.submission.setSelection(["b.txt"]);
+        state.submission.setMessage("draft B");
+
+        // 切回 repo-a
+        state.switchRepo("repo-a");
+        await flushMicrotasks();
+        expect(state.settledRepo()).toBe("repo-a");
+        expect(state.draft()).toBe("draft A");
+        expect(state.chosen()).toEqual(["a.txt"]);
+
+        // 触发 480ms 内快速失败切回 repo-b
+        failTarget = true;
+        savedCalls.length = 0;
+        state.switchRepo("repo-b");
+        await flushMicrotasks();
+        expect(state.workspaceError()?.reason).toBeTruthy();
+        expect(state.overview()).toBeUndefined();
+        // 快速失败后界面草稿必须恢复为 repo-b 的缓存而非保留 repo-a 的草稿
+        expect(state.draft()).toBe("draft B");
+        expect(state.chosen()).toEqual(["b.txt"]);
+        // 错误态下禁止编辑草稿
+        state.submission.setMessage("corrupted");
+        expect(state.draft()).toBe("draft B");
+
+        // 再切去 repo-c，再切回恢复正常的 repo-b，缓存草稿与选择必须完好无损
+        state.switchRepo("repo-c");
+        await flushMicrotasks();
+        expect(state.settledRepo()).toBe("repo-c");
+
+        failTarget = false;
+        state.switchRepo("repo-b");
+        await flushMicrotasks();
+        expect(state.settledRepo()).toBe("repo-b");
+        expect(state.draft()).toBe("draft B");
+        expect(state.chosen()).toEqual(["b.txt"]);
+      } else {
+        // 首次切换到 repo-c 时 loadDraft 快速失败：不得泄露 repo-a 的草稿，也不得阻断后续正常加载磁盘草稿
+        failTarget = true;
+        state.switchRepo("repo-c");
+        await flushMicrotasks();
+        expect(state.workspaceError()?.reason).toContain("草稿损坏");
+        expect(state.draft()).toBe("");
+        expect(state.chosen()).toEqual([]);
+        state.submission.setMessage("should ignore");
+        expect(state.draft()).toBe("");
+
+        // 切回 repo-a 再切回恢复正常的 repo-c，应完整读回磁盘草稿
+        state.switchRepo("repo-a");
+        await flushMicrotasks();
+        failTarget = false;
+        state.switchRepo("repo-c");
+        await flushMicrotasks();
+        expect(state.settledRepo()).toBe("repo-c");
+        expect(state.draft()).toBe("disk draft C");
+        expect(state.chosen()).toEqual(["c.txt"]);
+      }
+    } finally {
+      dispose();
+    }
+  }
+});

@@ -246,7 +246,8 @@ export function createState(service: GitService) {
     options.onSuccess(result.value, id);
     return true;
   }
-  const canEditDraft = () => !loading() && !!settledRepo() && repo() === settledRepo();
+  const canEditDraft = () =>
+    !loading() && !!settledRepo() && repo() === settledRepo() && !!overview() && !workspaceError();
   const submission = createCommit(
     service,
     settledRepo,
@@ -509,6 +510,10 @@ export function createState(service: GitService) {
         prefetchedDiff = undefined;
         overview.set(undefined);
         selected.set("");
+        if (!isRefresh) {
+          draft.set(drafts.get(id) ?? "");
+          chosen.set(selections.get(id) ?? []);
+        }
         workspaceError.set(ovResult.error);
         status.set(errorMessage(ovResult.error));
         settledRepo.set(id);
@@ -525,6 +530,10 @@ export function createState(service: GitService) {
         prefetchedDiff = undefined;
         overview.set(undefined);
         selected.set("");
+        if (!isRefresh) {
+          draft.set(drafts.get(id) ?? "");
+          chosen.set(selections.get(id) ?? []);
+        }
         workspaceError.set(saved.error);
         status.set(errorMessage(saved.error));
         settledRepo.set(id);
@@ -583,7 +592,14 @@ export function createState(service: GitService) {
     const ticket = ++version;
     const epoch = epochOf(id);
     const prevSettled = settledRepo();
-    if (!loading() && prevSettled && prevSettled === repo() && selections.has(prevSettled)) {
+    if (
+      !loading() &&
+      prevSettled &&
+      prevSettled === repo() &&
+      !!overview() &&
+      !workspaceError() &&
+      selections.has(prevSettled)
+    ) {
       selections.set(prevSettled, chosen());
       drafts.set(prevSettled, draft());
     }
@@ -637,6 +653,8 @@ export function createState(service: GitService) {
         batch(() => {
           prefetchedDiff = undefined;
           selected.set("");
+          draft.set(drafts.get(id) ?? "");
+          chosen.set(selections.get(id) ?? []);
           overview.set(undefined);
           workspaceError.set(activated.error);
           status.set(errorMessage(activated.error));
