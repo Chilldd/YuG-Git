@@ -1926,6 +1926,19 @@ function createScenarioClient(): NativeGitClient {
     async startWatch(id, mode, listener) {
       await ensureScenario();
       watchModesSeen.push(mode);
+      if (scenario === "focusAutoRefresh") {
+        // 该场景模拟无实时监听时的纯窗口获焦兜底刷新（外部编辑不会发射 watch 事件）。
+        return {
+          ok: false,
+          error: makeError(
+            "repositoryUnavailable",
+            "启动文件系统监听",
+            id,
+            "模拟环境未启用实时监听",
+            "将继续使用窗口获焦自动刷新与手动刷新",
+          ),
+        };
+      }
       if (scenario === "fileWatchResilience" && id === "wt-res" && !watchScheduled) {
         watchScheduled = true;
         resilienceListener = listener;
