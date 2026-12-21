@@ -1,14 +1,12 @@
-use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
+
+use tempfile::TempPath;
 
 use crate::error::{CoreError, ErrorKind};
 
 use super::executor::GitCli;
 use super::{execute, execute_with_input, CommandOutput};
-
-static TEMP_PATHSPEC_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// 读取仓库的 `core.filemode` 配置；未显式设置时按 Git 默认语义回退（Unix 为 `true`，其他平台为 `false`）。
 pub(crate) fn read_core_filemode(
@@ -309,67 +307,44 @@ fn encode_nul_paths(paths: &[String]) -> Vec<u8> {
     bytes
 }
 
-/// RAII 临时 NUL 分隔路径文件，用于避免命令行参数超长并在退出或异常时自动清理。
+/// RAII 临时 NUL 分隔路径文件，采用仅属主可读写（Unix `0600`）的随机文件并在 Drop 时自动清理。
 struct TempPathspecFile {
-    path: PathBuf,
+    path: TempPath,
 }
 
 impl TempPathspecFile {
     fn create(content: &[u8], operation: &'static str, target: &str) -> Result<Self, CoreError> {
-        let base_dir = std::env::temp_dir();
-        let pid = std::process::id();
-        for _ in 0..64 {
-            let seq = TEMP_PATHSPEC_COUNTER.fetch_add(1, Ordering::Relaxed);
-            let candidate = base_dir.join(format!("yug-git-pathspecs-{pid}-{seq}.nul"));
-            match OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&candidate)
-            {
-                Ok(mut file) => {
-                    let guard = Self { path: candidate };
-                    file.write_all(content)
-                        .and_then(|()| file.flush())
-                        .map_err(|error| {
-                            CoreError::new(
-                                ErrorKind::GitCommandFailed,
-                                operation,
-                                target,
-                                format!("写入临时提交路径列表文件失败：{error}"),
-                                "检查系统临时目录可用空间和权限后重试",
-                            )
-                        })?;
-                    return Ok(guard);
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(error) => {
-                    return Err(CoreError::new(
-                        ErrorKind::GitCommandFailed,
-                        operation,
-                        target,
-                        format!("创建临时提交路径列表文件失败：{error}"),
-                        "检查系统临时目录可用空间和权限后重试",
-                    ));
-                }
-            }
-        }
-        Err(CoreError::new(
-            ErrorKind::GitCommandFailed,
-            operation,
-            target,
-            "无法在临时目录分配唯一的提交路径列表文件名",
-            "清理系统临时目录后重试",
-        ))
+        let mut file = tempfile::Builder::new()
+            .prefix("yug-git-pathspecs-")
+            .suffix(".nul")
+            .tempfile()
+            .map_err(|error| {
+                CoreError::new(
+                    ErrorKind::GitCommandFailed,
+                    operation,
+                    target,
+                    format!("创建临时提交路径列表文件失败：{error}"),
+                    "检查系统临时目录可用空间和权限后重试",
+                )
+            })?;
+        file.write_all(content)
+            .and_then(|()| file.flush())
+            .map_err(|error| {
+                CoreError::new(
+                    ErrorKind::GitCommandFailed,
+                    operation,
+                    target,
+                    format!("写入临时提交路径列表文件失败：{error}"),
+                    "检查系统临时目录可用空间和权限后重试",
+                )
+            })?;
+        Ok(Self {
+            path: file.into_temp_path(),
+        })
     }
 
     fn path(&self) -> &Path {
         &self.path
-    }
-}
-
-impl Drop for TempPathspecFile {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
     }
 }
 
@@ -383,9 +358,17 @@ mod tests {
         let encoded = encode_nul_paths(&paths);
         let temp_path = {
             let file = TempPathspecFile::create(&encoded, "测试", "repo").expect("create temp");
+            let second = TempPathspecFile::create(&encoded, "测试", "repo").expect("create second");
             let path = file.path().to_path_buf();
+            assert_ne!(path, second.path());
             assert!(path.exists(), "temp pathspec file must exist while alive");
-            assert_eq!(fs::read(&path).expect("read temp"), encoded);
+            assert_eq!(std::fs::read(&path).expect("read temp"), encoded);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode, 0o600, "temp pathspec file must be owner-only 0600");
+            }
             path
         };
         assert!(

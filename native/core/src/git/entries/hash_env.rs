@@ -1,10 +1,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+
+use tempfile::TempDir;
 
 use crate::error::{CoreError, ErrorKind};
-
-static TEMP_INDEX_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub(super) fn format_alternate_object_dir(path: &Path) -> String {
     let raw = path.to_string_lossy();
@@ -30,64 +29,91 @@ pub(super) fn format_alternate_object_dir(path: &Path) -> String {
     escaped
 }
 
-/// RAII 临时索引与临时对象目录，Drop 时自动清理整个目录。
+/// RAII 临时索引与临时对象目录，采用仅属主可访问（Unix `0700`）的随机目录并在 Drop 时自动清理。
 pub(super) struct TempGitIndexEnv {
-    dir: PathBuf,
+    _dir: TempDir,
     pub(super) index_file: PathBuf,
     pub(super) objects_dir: PathBuf,
 }
 
 impl TempGitIndexEnv {
     pub(super) fn create(operation: &'static str, target: &str) -> Result<Self, CoreError> {
-        let base_dir = std::env::temp_dir();
-        let pid = std::process::id();
-        for _ in 0..64 {
-            let seq = TEMP_INDEX_COUNTER.fetch_add(1, Ordering::Relaxed);
-            let dir = base_dir.join(format!("yug-git-hash-env-{pid}-{seq}"));
-            match fs::create_dir(&dir) {
-                Ok(()) => {
-                    let objects_dir = dir.join("objects");
-                    let index_file = dir.join("index");
-                    let guard = Self {
-                        dir,
-                        index_file,
-                        objects_dir,
-                    };
-                    fs::create_dir(&guard.objects_dir).map_err(|error| {
-                        CoreError::new(
-                            ErrorKind::GitCommandFailed,
-                            operation,
-                            target,
-                            format!("创建临时 Git 对象目录失败：{error}"),
-                            "检查系统临时目录可用空间和权限后重试",
-                        )
-                    })?;
-                    return Ok(guard);
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(error) => {
-                    return Err(CoreError::new(
-                        ErrorKind::GitCommandFailed,
-                        operation,
-                        target,
-                        format!("创建临时 Git 索引目录失败：{error}"),
-                        "检查系统临时目录可用空间和权限后重试",
-                    ));
-                }
-            }
+        let dir = tempfile::Builder::new()
+            .prefix("yug-git-hash-env-")
+            .tempdir()
+            .map_err(|error| {
+                CoreError::new(
+                    ErrorKind::GitCommandFailed,
+                    operation,
+                    target,
+                    format!("创建临时 Git 索引目录失败：{error}"),
+                    "检查系统临时目录可用空间和权限后重试",
+                )
+            })?;
+        let objects_dir = dir.path().join("objects");
+        let index_file = dir.path().join("index");
+
+        #[allow(unused_mut)]
+        let mut dir_builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            dir_builder.mode(0o700);
         }
-        Err(CoreError::new(
-            ErrorKind::GitCommandFailed,
-            operation,
-            target,
-            "无法在临时目录分配唯一的 Git 临时索引目录",
-            "清理系统临时目录后重试",
-        ))
+        dir_builder.create(&objects_dir).map_err(|error| {
+            CoreError::new(
+                ErrorKind::GitCommandFailed,
+                operation,
+                target,
+                format!("创建临时 Git 对象目录失败：{error}"),
+                "检查系统临时目录可用空间和权限后重试",
+            )
+        })?;
+
+        Ok(Self {
+            _dir: dir,
+            index_file,
+            objects_dir,
+        })
     }
 }
 
-impl Drop for TempGitIndexEnv {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.dir);
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn temp_git_index_env_uses_unpredictable_private_dir_and_cleans_up_on_drop() {
+        let env1 = TempGitIndexEnv::create("测试", "repo").expect("create env1");
+        let env2 = TempGitIndexEnv::create("测试", "repo").expect("create env2");
+
+        let root1 = env1
+            .objects_dir
+            .parent()
+            .expect("env1 root")
+            .to_path_buf();
+        let root2 = env2
+            .objects_dir
+            .parent()
+            .expect("env2 root")
+            .to_path_buf();
+
+        assert_ne!(root1, root2);
+        assert!(env1.objects_dir.is_dir());
+        assert!(!env1.index_file.exists());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let root_mode = fs::metadata(&root1).unwrap().permissions().mode() & 0o777;
+            let objects_mode = fs::metadata(&env1.objects_dir).unwrap().permissions().mode() & 0o777;
+            assert_eq!(root_mode, 0o700, "temp root dir must be owner-only 0700");
+            assert_eq!(objects_mode, 0o700, "temp objects dir must be owner-only 0700");
+        }
+
+        drop(env1);
+        drop(env2);
+        assert!(!root1.exists(), "env1 root must be cleaned up on drop");
+        assert!(!root2.exists(), "env2 root must be cleaned up on drop");
     }
 }
