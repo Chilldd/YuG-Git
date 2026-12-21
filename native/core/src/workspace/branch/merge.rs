@@ -1,0 +1,254 @@
+use std::path::Path;
+
+use crate::error::{CoreError, ErrorKind};
+use crate::git::branches;
+use crate::git::operations::{self, ParsedOperation};
+use crate::git::remote as git_remote;
+use crate::git::worktree::WorktreeContext;
+use crate::git::GitCli;
+
+use super::super::model::{BranchOpRefresh, MergeBranchResult, OngoingOperation};
+use super::super::overview;
+use super::classify::{classify_merge_failure, classify_target_fetch_failure};
+use super::{
+    preflight, refresh_overview, require_normal_current_branch, OP_MERGE, OP_UPDATE_AND_MERGE,
+};
+
+pub(crate) fn merge_branch(
+    git: &GitCli,
+    root: &Path,
+    branch: &str,
+) -> Result<MergeBranchResult, CoreError> {
+    if branch.trim().is_empty() {
+        return Err(CoreError::new(
+            ErrorKind::InvalidRequest,
+            OP_MERGE,
+            branch,
+            "未指定要合并的目标分支",
+            "请选择一个本地分支后再合并",
+        ));
+    }
+    let (ctx, status) = preflight(git, root, OP_MERGE)?;
+    let current_branch = require_normal_current_branch(&status.head, &ctx.root, OP_MERGE)?;
+    if current_branch == branch {
+        return Err(CoreError::new(
+            ErrorKind::InvalidRequest,
+            OP_MERGE,
+            branch,
+            format!("不能将当前分支 {branch} 合并到自身"),
+            "请选择其他本地分支进行合并",
+        ));
+    }
+
+    if branches::resolve_local_branch_commit(git, &ctx.root, branch, OP_MERGE)?.is_none() {
+        return Err(CoreError::new(
+            ErrorKind::InvalidRequest,
+            OP_MERGE,
+            branch,
+            format!("本地分支 {branch} 不存在"),
+            "请刷新分支列表后重新选择",
+        ));
+    }
+
+    execute_merge(git, &ctx, &current_branch, branch, false, OP_MERGE)
+}
+
+pub(crate) fn update_and_merge_branch(
+    git: &GitCli,
+    root: &Path,
+    branch: &str,
+) -> Result<MergeBranchResult, CoreError> {
+    if branch.trim().is_empty() {
+        return Err(CoreError::new(
+            ErrorKind::InvalidRequest,
+            OP_UPDATE_AND_MERGE,
+            branch,
+            "未指定要更新并合入的目标分支",
+            "请选择一个本地分支后再执行",
+        ));
+    }
+    let (ctx, status) = preflight(git, root, OP_UPDATE_AND_MERGE)?;
+    let current_branch =
+        require_normal_current_branch(&status.head, &ctx.root, OP_UPDATE_AND_MERGE)?;
+    if current_branch == branch {
+        return Err(CoreError::new(
+            ErrorKind::InvalidRequest,
+            OP_UPDATE_AND_MERGE,
+            branch,
+            format!("不能对当前所在分支 {branch} 执行“更新并合入”"),
+            "如需更新当前分支请直接使用拉取，或选择其他分支合入当前分支",
+        ));
+    }
+
+    let Some(before_target_commit) =
+        branches::resolve_local_branch_commit(git, &ctx.root, branch, OP_UPDATE_AND_MERGE)?
+    else {
+        return Err(CoreError::new(
+            ErrorKind::InvalidRequest,
+            OP_UPDATE_AND_MERGE,
+            branch,
+            format!("本地分支 {branch} 不存在"),
+            "请刷新分支列表后重新选择",
+        ));
+    };
+
+    let (remote, remote_ref) =
+        resolve_target_upstream(git, &ctx.root, branch, OP_UPDATE_AND_MERGE)?;
+
+    let fetch_output = git_remote::run_fetch_branch_ff_only(
+        git,
+        &ctx.root,
+        &remote,
+        &remote_ref,
+        branch,
+        OP_UPDATE_AND_MERGE,
+    )?;
+    if !fetch_output.success {
+        return Err(classify_target_fetch_failure(
+            &ctx,
+            &remote,
+            branch,
+            &fetch_output,
+        ));
+    }
+
+    let after_target_commit =
+        branches::resolve_local_branch_commit(git, &ctx.root, branch, OP_UPDATE_AND_MERGE)
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| before_target_commit.clone());
+    let updated_target = after_target_commit != before_target_commit;
+
+    execute_merge(
+        git,
+        &ctx,
+        &current_branch,
+        branch,
+        updated_target,
+        OP_UPDATE_AND_MERGE,
+    )
+}
+
+fn resolve_target_upstream(
+    git: &GitCli,
+    root: &Path,
+    branch: &str,
+    operation: &'static str,
+) -> Result<(String, String), CoreError> {
+    let remote_key = format!("branch.{branch}.remote");
+    let merge_key = format!("branch.{branch}.merge");
+    let configured_remote = branches::read_branch_config(git, root, &remote_key, operation)?;
+    let configured_merge = branches::read_branch_config(git, root, &merge_key, operation)?;
+
+    if let (Some(remote), Some(merge)) = (configured_remote, configured_merge) {
+        let remote_ref = if merge.starts_with("refs/") {
+            merge
+        } else {
+            format!("refs/heads/{merge}")
+        };
+        return Ok((remote, remote_ref));
+    }
+
+    let remotes = git_remote::list_remotes(git, root, operation)?;
+    if remotes.is_empty() {
+        return Err(CoreError::new(
+            ErrorKind::InvalidRequest,
+            operation,
+            branch,
+            format!("当前仓库尚未配置远端地址，无法更新分支 {branch}"),
+            "请先为仓库添加远端地址并为目标分支设置上游跟踪后再试",
+        ));
+    }
+
+    let hint_remote = if remotes.iter().any(|item| item == "origin") {
+        "origin".to_owned()
+    } else if remotes.len() == 1 {
+        remotes[0].clone()
+    } else {
+        remotes.join("、")
+    };
+    Err(CoreError::new(
+        ErrorKind::InvalidRequest,
+        operation,
+        branch,
+        format!("目标分支 {branch} 未配置上游跟踪分支，无法自动从远端更新"),
+        format!(
+            "请先为分支 {branch} 配置上游跟踪（如 {hint_remote}/{branch}），或直接执行普通合并"
+        ),
+    ))
+}
+
+fn execute_merge(
+    git: &GitCli,
+    ctx: &WorktreeContext,
+    current_branch: &str,
+    target_branch: &str,
+    updated_target: bool,
+    operation: &'static str,
+) -> Result<MergeBranchResult, CoreError> {
+    let output = branches::run_merge(git, &ctx.root, target_branch, operation)?;
+    if output.success {
+        let combined = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+        .to_ascii_lowercase();
+        let already_up_to_date =
+            combined.contains("already up to date") || combined.contains("already up-to-date");
+        let fast_forward = combined.contains("fast-forward");
+        let refresh = refresh_overview(git, ctx);
+        return Ok(MergeBranchResult {
+            target_branch: target_branch.to_owned(),
+            current_branch: current_branch.to_owned(),
+            conflicted: false,
+            conflicted_paths: Vec::new(),
+            already_up_to_date,
+            fast_forward,
+            updated_target,
+            refresh,
+        });
+    }
+
+    let in_merge_state = operations::detect_operation(&ctx.git_dir) == Some(ParsedOperation::Merge);
+    let refreshed = overview::read_overview_with_context(git, ctx);
+    let has_unmerged = refreshed
+        .as_ref()
+        .map(|ov| {
+            ov.operation == Some(OngoingOperation::Merge)
+                || ov.files.iter().any(|file| file.is_unmerged())
+        })
+        .unwrap_or(false);
+
+    if in_merge_state || has_unmerged {
+        let (conflicted_paths, refresh) = match refreshed {
+            Ok(ov) => {
+                let paths = ov
+                    .files
+                    .iter()
+                    .filter(|file| file.is_unmerged())
+                    .map(|file| file.path.clone())
+                    .collect();
+                (paths, BranchOpRefresh::Refreshed(ov))
+            }
+            Err(err) => (Vec::new(), BranchOpRefresh::Failed(err)),
+        };
+        return Ok(MergeBranchResult {
+            target_branch: target_branch.to_owned(),
+            current_branch: current_branch.to_owned(),
+            conflicted: true,
+            conflicted_paths,
+            already_up_to_date: false,
+            fast_forward: false,
+            updated_target,
+            refresh,
+        });
+    }
+
+    Err(classify_merge_failure(
+        ctx,
+        target_branch,
+        operation,
+        &output,
+    ))
+}

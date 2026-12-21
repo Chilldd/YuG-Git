@@ -1,0 +1,156 @@
+use super::hash::requires_single_path_hash;
+#[cfg(unix)]
+use super::hash::{hash_worktree_content, hash_worktree_contents};
+use super::head::parse_rev_list_parents_line;
+use super::index::parse_index_entries_with_flags;
+use super::parse::{chunk_paths_by_bytes, MAX_PATHSPEC_CHUNK_BYTES};
+use super::{GitFileEntry, GitIndexEntry};
+use crate::error::ErrorKind;
+#[cfg(unix)]
+use crate::git::GitCli;
+
+const OID_A: &str = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
+const OID_B: &str = "ef0493b275aa2080237f676d2ef6559246f56636";
+
+#[test]
+fn parses_multi_entry_stage_debug_z_output() {
+    let raw = format!(
+        "100644 {OID_B} 0\ta.txt\0  ctime: 1:2\n  mtime: 1:2\n  size: 7\tflags: 0\n\
+         100644 {OID_A} 0\tsub dir/中文 [1].txt\0  ctime: 0:0\r\n  size: 0\tflags: 20004000\r\n"
+    );
+    let requested = vec!["a.txt", "sub dir/中文 [1].txt", "missing.txt"];
+    let parsed =
+        parse_index_entries_with_flags(raw.as_bytes(), &requested, "测试", "repo").unwrap();
+    assert_eq!(parsed.len(), 2);
+    assert_eq!(
+        parsed["a.txt"],
+        GitIndexEntry {
+            entry: GitFileEntry {
+                mode: "100644".to_owned(),
+                object_id: OID_B.to_owned(),
+            },
+            intent_to_add: false,
+        }
+    );
+    assert_eq!(
+        parsed["sub dir/中文 [1].txt"],
+        GitIndexEntry {
+            entry: GitFileEntry {
+                mode: "100644".to_owned(),
+                object_id: OID_A.to_owned(),
+            },
+            intent_to_add: true,
+        }
+    );
+}
+
+#[test]
+fn rejects_unrequested_duplicate_and_malformed_debug_entries() {
+    let unrequested = format!("100644 {OID_A} 0\tother.txt\0  size: 0\tflags: 20004000\n");
+    let err = parse_index_entries_with_flags(unrequested.as_bytes(), &["a.txt"], "测试", "repo")
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::InvalidGitOutput);
+    assert!(err.reason().contains("未请求的索引路径"));
+
+    let duplicate = format!(
+        "100644 {OID_A} 0\ta.txt\0  size: 0\tflags: 20004000\n\
+         100644 {OID_A} 0\ta.txt\0  size: 0\tflags: 20004000\n"
+    );
+    let err = parse_index_entries_with_flags(duplicate.as_bytes(), &["a.txt"], "测试", "repo")
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::InvalidGitOutput);
+    assert!(err.reason().contains("重复路径"));
+
+    let missing_flags = format!("100644 {OID_A} 0\ta.txt\0  ctime: 0:0\n");
+    let err = parse_index_entries_with_flags(missing_flags.as_bytes(), &["a.txt"], "测试", "repo")
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::InvalidGitOutput);
+    assert!(err.reason().contains("缺少 flags"));
+}
+
+#[test]
+fn chunks_long_path_lists_strictly_under_limit() {
+    let paths: Vec<String> = (0..400)
+        .map(|i| format!("nested/directory/segment_{i:04}/file_name_{i:04}.txt"))
+        .collect();
+    let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+    let chunks = chunk_paths_by_bytes(&refs, MAX_PATHSPEC_CHUNK_BYTES);
+    assert!(
+        chunks.len() > 1,
+        "expected multiple chunks for 400 long paths"
+    );
+    let mut flattened = Vec::new();
+    for chunk in &chunks {
+        let bytes: usize = chunk.iter().map(|path| path.len() + 1).sum();
+        assert!(
+            bytes < MAX_PATHSPEC_CHUNK_BYTES,
+            "chunk byte size {bytes} must stay under {MAX_PATHSPEC_CHUNK_BYTES}"
+        );
+        flattened.extend(chunk.iter().copied());
+    }
+    assert_eq!(flattened, refs);
+}
+
+#[test]
+fn parses_rev_list_parents_for_root_normal_and_merge_commits() {
+    let (head, parents) =
+        parse_rev_list_parents_line(format!("{OID_A}\n").as_bytes(), "测试", "repo").unwrap();
+    assert_eq!(head, OID_A);
+    assert!(parents.is_empty());
+
+    let (head, parents) =
+        parse_rev_list_parents_line(format!("{OID_A} {OID_B}\r\n").as_bytes(), "测试", "repo")
+            .unwrap();
+    assert_eq!(head, OID_A);
+    assert_eq!(parents, vec![OID_B]);
+
+    let (head, parents) = parse_rev_list_parents_line(
+        format!("{OID_A} {OID_B} {OID_A}\n").as_bytes(),
+        "测试",
+        "repo",
+    )
+    .unwrap();
+    assert_eq!(head, OID_A);
+    assert_eq!(parents, vec![OID_B, OID_A]);
+
+    let err = parse_rev_list_parents_line(b"not-a-valid-oid\n", "测试", "repo").unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::InvalidGitOutput);
+}
+
+#[test]
+fn detects_paths_requiring_single_path_hash_fallback() {
+    assert!(!requires_single_path_hash("normal/path with spaces.txt"));
+    assert!(!requires_single_path_hash("中文/[bracket]/mid\"quote.txt"));
+    assert!(requires_single_path_hash("\"leading-quote.txt"));
+    assert!(requires_single_path_hash("has\nnewline.txt"));
+    assert!(requires_single_path_hash("has\rcarriage.txt"));
+}
+
+#[cfg(unix)]
+#[test]
+fn hashes_batch_and_fallback_paths_with_quotes_and_newlines() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    let init = std::process::Command::new("git")
+        .current_dir(root)
+        .args(["init", "-b", "main"])
+        .output()
+        .expect("git init");
+    assert!(init.status.success());
+
+    let normal = "normal file.txt".to_owned();
+    let quoted = "\"leading-quote.txt".to_owned();
+    let newline = "line1\nline2.txt".to_owned();
+    std::fs::write(root.join(&normal), b"normal body\n").unwrap();
+    std::fs::write(root.join(&quoted), b"quoted body\n").unwrap();
+    std::fs::write(root.join(&newline), b"newline body\n").unwrap();
+
+    let git = GitCli::new();
+    let paths = vec![normal.clone(), quoted.clone(), newline.clone()];
+    let batched = hash_worktree_contents(&git, root, &paths, "测试").expect("batched hash");
+    assert_eq!(batched.len(), 3);
+    for path in &paths {
+        let expected = hash_worktree_content(&git, root, path, "测试").expect("single hash");
+        assert_eq!(batched[path], expected, "hash mismatch for {path:?}");
+    }
+}
