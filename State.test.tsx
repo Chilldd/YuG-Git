@@ -924,3 +924,29 @@ test("CommitRowStore 增量追加保持泳道一致且复用既有行引用", ()
   expect(updated[0]!.refs).toEqual(["main", "v2.0"]);
   expect(store.getSummary(all[0]!.id)?.tags).toEqual(["v2.0"]);
 });
+
+test("chosenSet 与 chosen 同步更新并在批量刷新时保持顺序与集合查找一致", async () => {
+  const files = Array.from({ length: 120 }, (_, i) => makeFile(`src/f${i}.ts`));
+  let currentFiles = files;
+  const { state, dispose } = createTestHarness([{ id: "repo-a", path: "/repos/a", pinned: false }], {
+    overview: async () => succeeded(makeOverview("main", "1".repeat(40), currentFiles)),
+    loadDraft: async () => succeeded(null),
+  });
+  try {
+    await flushMicrotasks();
+    const picked = files.filter((_, i) => i % 2 === 0).map((f) => f.path);
+    state.submission.setSelection(picked);
+    expect(state.chosenSet().size).toBe(picked.length);
+    expect(state.chosenSet().has("src/f0.ts")).toBe(true);
+    expect(state.chosenSet().has("src/f1.ts")).toBe(false);
+
+    // 移除部分文件后刷新，应按概览顺序保留仍允许提交的已选文件。
+    currentFiles = files.filter((_, i) => i >= 20);
+    await state.refresh();
+    expect(state.chosen()).toEqual(picked.filter((p) => Number(p.slice(5, -3)) >= 20));
+    expect(state.chosenSet().has("src/f0.ts")).toBe(false);
+    expect(state.chosenSet().has("src/f20.ts")).toBe(true);
+  } finally {
+    dispose();
+  }
+});

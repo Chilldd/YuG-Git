@@ -85,6 +85,7 @@ export function createCommit(
 ) {
   const message = signal("");
   const chosen = signal<string[]>([]);
+  const chosenSet = computed(() => new Set(chosen()));
   const preview = signal<(Preview & { id: string; mode: Mode })>();
   const preparing = signal(false);
   const executing = signal(false);
@@ -269,7 +270,7 @@ export function createCommit(
   });
 
   return {
-    message, chosen, cancel, prepare, preview, preparing, executing, restore, flush,
+    message, chosen, chosenSet, cancel, prepare, preview, preparing, executing, restore, flush,
     report, blocked, execute, refreshed, clearSubmitted,
     reportPushSuccess, reportPushFailure,
     dismiss: () => show(repo()),

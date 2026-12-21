@@ -261,6 +261,7 @@ export function createState(service: GitService) {
     canEditDraft,
   );
   const chosen = submission.chosen;
+  const chosenSet = submission.chosenSet;
   const selected = signal("");
   const discardTarget = linkedSignal(() => {
     void selected();
@@ -564,8 +565,11 @@ export function createState(service: GitService) {
       prefetchedDiff = undefined;
     }
     const previous = restoring ? saved?.value?.selectedPaths : (isRefresh ? chosen() : selections.get(id));
+    const previousSet = previous
+      ? (isRefresh && !restoring ? chosenSet() : new Set(previous))
+      : undefined;
     const paths = ovResult.value.files.filter(({ path, state, eligibility }) =>
-      eligibility.allowed && (previous ? previous.includes(path) :
+      eligibility.allowed && (previousSet ? previousSet.has(path) :
         state.kind === "changed" && state.index !== "unchanged" && state.worktree === "unchanged"),
     ).map((file) => file.path);
     clearSkeletonTimer();
@@ -865,12 +869,15 @@ export function createState(service: GitService) {
         return;
       }
       const previous = restoring ? saved?.value?.selectedPaths : chosen();
+      const previousSet = previous
+        ? (restoring ? new Set(previous) : chosenSet())
+        : undefined;
       const nextChosen = nextOverview.files
         .filter(
           ({ path, state, eligibility }) =>
             eligibility.allowed &&
-            (previous
-              ? previous.includes(path)
+            (previousSet
+              ? previousSet.has(path)
               : state.kind === "changed" &&
                 state.index !== "unchanged" &&
                 state.worktree === "unchanged"),
@@ -1750,8 +1757,10 @@ export function createState(service: GitService) {
       }
       if (receipt.verification === "matched") submission.clearSubmitted(target.id);
       else {
-        const allowed = receipt.overview.files.filter(f => f.eligibility.allowed).map(f => f.path);
-        chosen.set(chosen().filter(path => allowed.includes(path)));
+        const allowed = new Set(
+          receipt.overview.files.filter((f) => f.eligibility.allowed).map((f) => f.path),
+        );
+        chosen.set(chosen().filter((path) => allowed.has(path)));
       }
       selections.set(target.id, chosen());
       drafts.set(target.id, draft());
@@ -2022,6 +2031,7 @@ export function createState(service: GitService) {
     setCommitMode,
     commitGate,
     chosen,
+    chosenSet,
     selected,
     draft,
     pref,

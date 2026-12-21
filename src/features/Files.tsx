@@ -303,7 +303,7 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
   function entry(f: FileStatus, depth = 0) {
     const display = splitGitPath(f.path);
     const status = fileStatusDisplay(f);
-    const on = () => s.chosen().includes(f.path);
+    const on = () => s.chosenSet().has(f.path);
     const active = () => isActive(f);
     const subtitle = f.originalPath ? `${f.originalPath} → ${f.path}` : display.dir || "根目录";
     const restriction = !f.eligibility.allowed
