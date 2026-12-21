@@ -218,11 +218,13 @@ impl WorkspaceService {
             &self.history_cache,
             worktree,
             "提交所选文件",
-            |ctx| {
+            |ctx, write_guard| {
                 let (committed, ctx) =
                     commit::execute_commit_in_context(&self.git, worktree.id(), ctx, request)?;
-                let refresh = CommitRefresh::from_result(overview::read_overview_with_context(
-                    &self.git, &ctx,
+                let refresh = CommitRefresh::from_result(overview::read_overview_after_write(
+                    &self.git,
+                    &ctx,
+                    write_guard,
                 ));
                 Ok(CommitResult { committed, refresh })
             },
@@ -235,10 +237,13 @@ impl WorkspaceService {
         worktree: &Worktree,
         path: &str,
     ) -> Result<DiscardResult, CoreError> {
-        run_worktree_write(worktree, "撤销文件改动", || {
+        run_worktree_write(worktree, "撤销文件改动", |write_guard| {
             let (discarded_path, ctx) = changes::discard_file(&self.git, worktree.root(), path)?;
-            let refresh =
-                DiscardRefresh::from_result(overview::read_overview_with_context(&self.git, &ctx));
+            let refresh = DiscardRefresh::from_result(overview::read_overview_after_write(
+                &self.git,
+                &ctx,
+                write_guard,
+            ));
             Ok(DiscardResult {
                 path: discarded_path,
                 refresh,
@@ -253,7 +258,7 @@ impl WorkspaceService {
             &self.history_cache,
             worktree,
             "拉取更新",
-            |_| remote::pull(&self.git, worktree.root()),
+            |_, write_guard| remote::pull(&self.git, worktree.root(), write_guard),
         )
     }
 
@@ -264,7 +269,7 @@ impl WorkspaceService {
             &self.history_cache,
             worktree,
             "推送提交",
-            |_| remote::push(&self.git, worktree.root()),
+            |_, write_guard| remote::push(&self.git, worktree.root(), write_guard),
         )
     }
 
@@ -275,7 +280,7 @@ impl WorkspaceService {
             &self.history_cache,
             worktree,
             "获取远端状态",
-            |_| remote::fetch(&self.git, worktree.root()),
+            |_, write_guard| remote::fetch(&self.git, worktree.root(), write_guard),
         )
     }
 
@@ -290,7 +295,7 @@ impl WorkspaceService {
             &self.history_cache,
             worktree,
             "切换分支",
-            |_| branch::switch_branch(&self.git, worktree.root(), branch),
+            |_, write_guard| branch::switch_branch(&self.git, worktree.root(), branch, write_guard),
         )
     }
 
@@ -305,7 +310,7 @@ impl WorkspaceService {
             &self.history_cache,
             worktree,
             "新建分支",
-            |_| branch::create_branch(&self.git, worktree.root(), name),
+            |_, write_guard| branch::create_branch(&self.git, worktree.root(), name, write_guard),
         )
     }
 
@@ -320,7 +325,7 @@ impl WorkspaceService {
             &self.history_cache,
             worktree,
             "合并分支",
-            |_| branch::merge_branch(&self.git, worktree.root(), branch),
+            |_, write_guard| branch::merge_branch(&self.git, worktree.root(), branch, write_guard),
         )
     }
 
@@ -335,7 +340,9 @@ impl WorkspaceService {
             &self.history_cache,
             worktree,
             "更新并合入分支",
-            |_| branch::update_and_merge_branch(&self.git, worktree.root(), branch),
+            |_, write_guard| {
+                branch::update_and_merge_branch(&self.git, worktree.root(), branch, write_guard)
+            },
         )
     }
 
@@ -351,7 +358,9 @@ impl WorkspaceService {
             &self.history_cache,
             worktree,
             "删除分支",
-            |ctx| branch::delete_branch_with_context(&self.git, ctx, branch, force),
+            |ctx, write_guard| {
+                branch::delete_branch_with_context(&self.git, ctx, branch, force, write_guard)
+            },
         )
     }
 
@@ -373,7 +382,7 @@ impl WorkspaceService {
             &self.history_cache,
             worktree,
             "新建工作树",
-            |ctx| worktree_ops::create_worktree(&self.git, ctx, request),
+            |ctx, _| worktree_ops::create_worktree(&self.git, ctx, request),
         )
     }
 
@@ -388,7 +397,7 @@ impl WorkspaceService {
             &self.history_cache,
             worktree,
             "移除工作树",
-            |ctx| {
+            |ctx, _| {
                 let removal = worktree_ops::remove_worktree(&self.git, ctx, request)?;
                 let removed_repository_ids = self
                     .lock_settings()
@@ -454,7 +463,7 @@ impl WorkspaceService {
             &self.history_cache,
             worktree,
             "创建暂存",
-            |ctx| stash_ops::create_stash(&self.git, ctx, request),
+            |ctx, write_guard| stash_ops::create_stash(&self.git, ctx, request, write_guard),
         )
     }
 
@@ -470,7 +479,9 @@ impl WorkspaceService {
             &self.history_cache,
             worktree,
             "应用暂存",
-            |ctx| stash_ops::apply_stash(&self.git, ctx, reference, commit_id),
+            |ctx, write_guard| {
+                stash_ops::apply_stash(&self.git, ctx, reference, commit_id, write_guard)
+            },
         )
     }
 
@@ -486,7 +497,9 @@ impl WorkspaceService {
             &self.history_cache,
             worktree,
             "弹出暂存",
-            |ctx| stash_ops::pop_stash(&self.git, ctx, reference, commit_id),
+            |ctx, write_guard| {
+                stash_ops::pop_stash(&self.git, ctx, reference, commit_id, write_guard)
+            },
         )
     }
 
@@ -502,7 +515,9 @@ impl WorkspaceService {
             &self.history_cache,
             worktree,
             "删除暂存",
-            |ctx| stash_ops::drop_stash(&self.git, ctx, reference, commit_id),
+            |ctx, write_guard| {
+                stash_ops::drop_stash(&self.git, ctx, reference, commit_id, write_guard)
+            },
         )
     }
 

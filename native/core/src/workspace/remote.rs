@@ -10,12 +10,17 @@ use crate::git::{CommandOutput, GitCli};
 
 use super::model::{FetchResult, PullResult, PushResult, RemoteSyncRefresh};
 use super::overview;
+use super::write_locks::ActiveWriteGuard;
 
 const OP_PULL: &str = "拉取更新";
 const OP_PUSH: &str = "推送提交";
 const OP_FETCH: &str = "获取远端状态";
 
-pub(crate) fn pull(git: &GitCli, root: &Path) -> Result<PullResult, CoreError> {
+pub(crate) fn pull(
+    git: &GitCli,
+    root: &Path,
+    write_guard: &ActiveWriteGuard,
+) -> Result<PullResult, CoreError> {
     let ctx = preflight(git, root, OP_PULL)?;
     let status = status::read_status_with_operation(git, &ctx.root, OP_PULL)?;
     ensure_no_conflicts(&status.files, &ctx.root, OP_PULL)?;
@@ -69,7 +74,7 @@ pub(crate) fn pull(git: &GitCli, root: &Path) -> Result<PullResult, CoreError> {
         .flatten()
         .unwrap_or_else(|| before_head.clone());
     let updated = after_head != before_head;
-    let refresh = refresh_overview(git, &ctx);
+    let refresh = refresh_overview(git, &ctx, write_guard);
     Ok(PullResult {
         branch,
         upstream,
@@ -80,7 +85,11 @@ pub(crate) fn pull(git: &GitCli, root: &Path) -> Result<PullResult, CoreError> {
     })
 }
 
-pub(crate) fn push(git: &GitCli, root: &Path) -> Result<PushResult, CoreError> {
+pub(crate) fn push(
+    git: &GitCli,
+    root: &Path,
+    write_guard: &ActiveWriteGuard,
+) -> Result<PushResult, CoreError> {
     let ctx = preflight(git, root, OP_PUSH)?;
     let status = status::read_status_with_operation(git, &ctx.root, OP_PUSH)?;
     ensure_no_conflicts(&status.files, &ctx.root, OP_PUSH)?;
@@ -131,7 +140,7 @@ pub(crate) fn push(git: &GitCli, root: &Path) -> Result<PushResult, CoreError> {
         return Err(classify_push_failure(&ctx, &output));
     }
 
-    let refresh = refresh_overview(git, &ctx);
+    let refresh = refresh_overview(git, &ctx, write_guard);
     Ok(PushResult {
         branch,
         remote,
@@ -141,7 +150,11 @@ pub(crate) fn push(git: &GitCli, root: &Path) -> Result<PushResult, CoreError> {
     })
 }
 
-pub(crate) fn fetch(git: &GitCli, root: &Path) -> Result<FetchResult, CoreError> {
+pub(crate) fn fetch(
+    git: &GitCli,
+    root: &Path,
+    write_guard: &ActiveWriteGuard,
+) -> Result<FetchResult, CoreError> {
     let ctx = preflight(git, root, OP_FETCH)?;
     let remotes = git_remote::list_remotes(git, &ctx.root, OP_FETCH)?;
     if remotes.is_empty() {
@@ -157,7 +170,7 @@ pub(crate) fn fetch(git: &GitCli, root: &Path) -> Result<FetchResult, CoreError>
     if !output.success {
         return Err(classify_common_remote_failure(&ctx, OP_FETCH, &output));
     }
-    let refresh = refresh_overview(git, &ctx);
+    let refresh = refresh_overview(git, &ctx, write_guard);
     Ok(FetchResult { refresh })
 }
 
@@ -226,8 +239,12 @@ fn select_publish_remote(branch: &str, remotes: &[String]) -> Result<String, Cor
     ))
 }
 
-fn refresh_overview(git: &GitCli, ctx: &WorktreeContext) -> RemoteSyncRefresh {
-    RemoteSyncRefresh::from_result(overview::read_overview_with_context(git, ctx))
+fn refresh_overview(
+    git: &GitCli,
+    ctx: &WorktreeContext,
+    write_guard: &ActiveWriteGuard,
+) -> RemoteSyncRefresh {
+    RemoteSyncRefresh::from_result(overview::read_overview_after_write(git, ctx, write_guard))
 }
 
 fn classify_pull_failure(ctx: &WorktreeContext, output: &CommandOutput) -> CoreError {

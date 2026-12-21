@@ -8,6 +8,7 @@ use crate::git::GitCli;
 
 use super::model::{BranchOpRefresh, DeleteBranchResult, SwitchBranchResult};
 use super::overview;
+use super::write_locks::ActiveWriteGuard;
 
 mod classify;
 mod merge;
@@ -24,6 +25,7 @@ pub(crate) fn switch_branch(
     git: &GitCli,
     root: &Path,
     branch: &str,
+    write_guard: &ActiveWriteGuard,
 ) -> Result<SwitchBranchResult, CoreError> {
     if branch.trim().is_empty() {
         return Err(CoreError::new(
@@ -62,7 +64,7 @@ pub(crate) fn switch_branch(
         return Err(classify_switch_failure(&ctx, branch, OP_SWITCH, &output));
     }
 
-    let refresh = refresh_overview(git, &ctx);
+    let refresh = refresh_overview(git, &ctx, write_guard);
     Ok(SwitchBranchResult {
         branch: branch.to_owned(),
         refresh,
@@ -73,6 +75,7 @@ pub(crate) fn create_branch(
     git: &GitCli,
     root: &Path,
     name: &str,
+    write_guard: &ActiveWriteGuard,
 ) -> Result<SwitchBranchResult, CoreError> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
@@ -130,7 +133,7 @@ pub(crate) fn create_branch(
         return Err(classify_switch_failure(&ctx, name, OP_CREATE, &output));
     }
 
-    let refresh = refresh_overview(git, &ctx);
+    let refresh = refresh_overview(git, &ctx, write_guard);
     Ok(SwitchBranchResult {
         branch: name.to_owned(),
         refresh,
@@ -142,6 +145,7 @@ pub(crate) fn delete_branch_with_context(
     ctx: &WorktreeContext,
     branch: &str,
     force: bool,
+    write_guard: &ActiveWriteGuard,
 ) -> Result<DeleteBranchResult, CoreError> {
     if branch.trim().is_empty() {
         return Err(CoreError::new(
@@ -191,7 +195,7 @@ pub(crate) fn delete_branch_with_context(
         return Err(classify_delete_failure(ctx, branch, force, &output));
     }
 
-    let refresh = refresh_overview(git, ctx);
+    let refresh = refresh_overview(git, ctx, write_guard);
     Ok(DeleteBranchResult {
         branch: branch.to_owned(),
         forced: force,
@@ -262,6 +266,10 @@ pub(super) fn require_normal_current_branch(
     }
 }
 
-pub(super) fn refresh_overview(git: &GitCli, ctx: &WorktreeContext) -> BranchOpRefresh {
-    BranchOpRefresh::from_result(overview::read_overview_with_context(git, ctx))
+pub(super) fn refresh_overview(
+    git: &GitCli,
+    ctx: &WorktreeContext,
+    write_guard: &ActiveWriteGuard,
+) -> BranchOpRefresh {
+    BranchOpRefresh::from_result(overview::read_overview_after_write(git, ctx, write_guard))
 }

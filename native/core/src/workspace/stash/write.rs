@@ -6,6 +6,7 @@ use crate::git::GitCli;
 
 use super::super::model::OverviewRefresh;
 use super::super::overview;
+use super::super::write_locks::ActiveWriteGuard;
 use super::support::{
     invalid_request, read_refresh, validate_stash_reference, validated_commit_id,
 };
@@ -18,6 +19,7 @@ pub(crate) fn create_stash(
     git: &GitCli,
     ctx: &WorktreeContext,
     request: CreateStashRequest,
+    write_guard: &ActiveWriteGuard,
 ) -> Result<StashActionResult, CoreError> {
     preflight_stash_write(ctx, OP_CREATE, true)?;
     let status = status::read_status_with_operation(git, &ctx.root, OP_CREATE)?;
@@ -78,7 +80,7 @@ pub(crate) fn create_stash(
         ));
     }
 
-    let (ov, refresh_error) = read_refresh(git, ctx).into_parts();
+    let (ov, refresh_error) = read_refresh(git, ctx, write_guard).into_parts();
     Ok(StashActionResult {
         reference: "stash@{0}".to_owned(),
         conflicted: false,
@@ -94,8 +96,9 @@ pub(crate) fn apply_stash(
     ctx: &WorktreeContext,
     reference: &str,
     commit_id: &str,
+    write_guard: &ActiveWriteGuard,
 ) -> Result<StashActionResult, CoreError> {
-    apply_or_pop_stash(git, ctx, reference, commit_id, false)
+    apply_or_pop_stash(git, ctx, reference, commit_id, false, write_guard)
 }
 
 pub(crate) fn pop_stash(
@@ -103,8 +106,9 @@ pub(crate) fn pop_stash(
     ctx: &WorktreeContext,
     reference: &str,
     commit_id: &str,
+    write_guard: &ActiveWriteGuard,
 ) -> Result<StashActionResult, CoreError> {
-    apply_or_pop_stash(git, ctx, reference, commit_id, true)
+    apply_or_pop_stash(git, ctx, reference, commit_id, true, write_guard)
 }
 
 pub(crate) fn drop_stash(
@@ -112,6 +116,7 @@ pub(crate) fn drop_stash(
     ctx: &WorktreeContext,
     reference: &str,
     commit_id: &str,
+    write_guard: &ActiveWriteGuard,
 ) -> Result<StashActionResult, CoreError> {
     validate_stash_reference(reference, OP_DROP)?;
     let expected_commit = validated_commit_id(commit_id, OP_DROP)?;
@@ -123,7 +128,7 @@ pub(crate) fn drop_stash(
         return Err(classify_stash_failure(ctx, reference, OP_DROP, &output));
     }
 
-    let (ov, refresh_error) = read_refresh(git, ctx).into_parts();
+    let (ov, refresh_error) = read_refresh(git, ctx, write_guard).into_parts();
     Ok(StashActionResult {
         reference: reference.to_owned(),
         conflicted: false,
@@ -140,6 +145,7 @@ fn apply_or_pop_stash(
     reference: &str,
     commit_id: &str,
     pop: bool,
+    write_guard: &ActiveWriteGuard,
 ) -> Result<StashActionResult, CoreError> {
     let operation = if pop { OP_POP } else { OP_APPLY };
     validate_stash_reference(reference, operation)?;
@@ -156,7 +162,7 @@ fn apply_or_pop_stash(
     };
 
     if output.success {
-        let (ov, refresh_error) = read_refresh(git, ctx).into_parts();
+        let (ov, refresh_error) = read_refresh(git, ctx, write_guard).into_parts();
         return Ok(StashActionResult {
             reference: reference.to_owned(),
             conflicted: false,
@@ -167,6 +173,7 @@ fn apply_or_pop_stash(
         });
     }
 
+    let write_snapshot = write_guard.current_seq();
     let refreshed = overview::read_overview_with_context(git, ctx);
     let conflicted_paths: Vec<String> = refreshed
         .as_ref()
@@ -180,6 +187,9 @@ fn apply_or_pop_stash(
         .unwrap_or_default();
 
     if !conflicted_paths.is_empty() {
+        if refreshed.is_ok() {
+            write_guard.mark_consumed(write_snapshot);
+        }
         let partial_warning = if pop {
             Some("应用暂存时产生冲突，该暂存记录已保留在暂存箱中，未自动删除".to_owned())
         } else {
@@ -207,6 +217,9 @@ fn apply_or_pop_stash(
     if combined_lower.contains("already exists, no checkout")
         || combined_lower.contains("could not restore untracked files")
     {
+        if refreshed.is_ok() {
+            write_guard.mark_consumed(write_snapshot);
+        }
         let stash_kept = git_stash::resolve_stash_ref(git, &ctx.root, reference, operation)
             .ok()
             .flatten()

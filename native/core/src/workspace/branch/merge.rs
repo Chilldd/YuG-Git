@@ -10,6 +10,7 @@ use crate::git::GitCli;
 
 use super::super::model::{BranchOpRefresh, MergeBranchResult, OngoingOperation};
 use super::super::overview;
+use super::super::write_locks::ActiveWriteGuard;
 use super::classify::{classify_merge_failure, classify_target_fetch_failure};
 use super::{
     preflight, refresh_overview, require_normal_current_branch, OP_MERGE, OP_UPDATE_AND_MERGE,
@@ -19,6 +20,7 @@ pub(crate) fn merge_branch(
     git: &GitCli,
     root: &Path,
     branch: &str,
+    write_guard: &ActiveWriteGuard,
 ) -> Result<MergeBranchResult, CoreError> {
     if branch.trim().is_empty() {
         return Err(CoreError::new(
@@ -51,13 +53,22 @@ pub(crate) fn merge_branch(
         ));
     }
 
-    execute_merge(git, &ctx, &current_branch, branch, false, OP_MERGE)
+    execute_merge(
+        git,
+        &ctx,
+        &current_branch,
+        branch,
+        false,
+        OP_MERGE,
+        write_guard,
+    )
 }
 
 pub(crate) fn update_and_merge_branch(
     git: &GitCli,
     root: &Path,
     branch: &str,
+    write_guard: &ActiveWriteGuard,
 ) -> Result<MergeBranchResult, CoreError> {
     if branch.trim().is_empty() {
         return Err(CoreError::new(
@@ -176,6 +187,7 @@ pub(crate) fn update_and_merge_branch(
         branch,
         updated_target,
         OP_UPDATE_AND_MERGE,
+        write_guard,
     )
 }
 
@@ -236,6 +248,7 @@ fn execute_merge(
     target_branch: &str,
     updated_target: bool,
     operation: &'static str,
+    write_guard: &ActiveWriteGuard,
 ) -> Result<MergeBranchResult, CoreError> {
     let output = branches::run_merge(git, &ctx.root, target_branch, operation)?;
     if output.success {
@@ -248,7 +261,7 @@ fn execute_merge(
         let already_up_to_date =
             combined.contains("already up to date") || combined.contains("already up-to-date");
         let fast_forward = combined.contains("fast-forward");
-        let refresh = refresh_overview(git, ctx);
+        let refresh = refresh_overview(git, ctx, write_guard);
         return Ok(MergeBranchResult {
             target_branch: target_branch.to_owned(),
             current_branch: current_branch.to_owned(),
@@ -262,6 +275,7 @@ fn execute_merge(
     }
 
     let in_merge_state = operations::detect_operation(&ctx.git_dir) == Some(ParsedOperation::Merge);
+    let write_snapshot = write_guard.current_seq();
     let refreshed = overview::read_overview_with_context(git, ctx);
     let has_unmerged = refreshed
         .as_ref()
@@ -274,6 +288,7 @@ fn execute_merge(
     if in_merge_state || has_unmerged {
         let (conflicted_paths, refresh) = match refreshed {
             Ok(ov) => {
+                write_guard.mark_consumed(write_snapshot);
                 let paths = ov
                     .files
                     .iter()

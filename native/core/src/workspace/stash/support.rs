@@ -8,6 +8,7 @@ use crate::history::map_commit_file_status;
 
 use super::super::model::OverviewRefresh;
 use super::super::overview;
+use super::super::write_locks::ActiveWriteGuard;
 use super::{StashEntry, StashFileChange, StashFileSource};
 
 pub(super) fn validate_stash_reference(
@@ -69,8 +70,12 @@ pub(super) fn map_stash_file(file: ParsedCommitFile, source: StashFileSource) ->
     }
 }
 
-pub(super) fn read_refresh(git: &GitCli, ctx: &WorktreeContext) -> OverviewRefresh {
-    OverviewRefresh::from_result(overview::read_overview_with_context(git, ctx))
+pub(super) fn read_refresh(
+    git: &GitCli,
+    ctx: &WorktreeContext,
+    write_guard: &ActiveWriteGuard,
+) -> OverviewRefresh {
+    OverviewRefresh::from_result(overview::read_overview_after_write(git, ctx, write_guard))
 }
 
 pub(super) fn invalid_request(

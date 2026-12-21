@@ -9,6 +9,16 @@ pub(crate) struct ActiveWriteGuard {
     state: Arc<WorktreeWriteState>,
 }
 
+impl ActiveWriteGuard {
+    pub(crate) fn current_seq(&self) -> u64 {
+        self.state.current_seq()
+    }
+
+    pub(crate) fn mark_consumed(&self, seq: u64) {
+        self.state.mark_consumed(seq);
+    }
+}
+
 impl Drop for ActiveWriteGuard {
     fn drop(&mut self) {
         self.state.finish_write();
@@ -16,8 +26,14 @@ impl Drop for ActiveWriteGuard {
 }
 
 pub(crate) struct RepositoryWriteGuard {
-    _worktree: ActiveWriteGuard,
+    worktree: ActiveWriteGuard,
     _common: ActiveWriteGuard,
+}
+
+impl RepositoryWriteGuard {
+    pub(crate) fn worktree_guard(&self) -> &ActiveWriteGuard {
+        &self.worktree
+    }
 }
 
 pub(crate) fn acquire_worktree_write(
@@ -56,7 +72,7 @@ pub(crate) fn acquire_repository_write(
     };
     let worktree_guard = acquire_worktree_write(&ctx.root, operation)?;
     Ok(RepositoryWriteGuard {
-        _worktree: worktree_guard,
+        worktree: worktree_guard,
         _common: common_guard,
     })
 }
