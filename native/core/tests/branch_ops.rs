@@ -586,3 +586,40 @@ fn concurrent_write_lock_rejects_branch_operation_during_commit() {
     assert!(commit_res.is_ok(), "commit failed: {commit_res:?}");
     handle.join().unwrap();
 }
+
+#[test]
+fn linked_worktree_branch_ops_detect_shared_packed_refs_lock() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "a.txt", "v1\n", "初始提交");
+    sandbox.git_ok(&repo, &["branch", "merged-branch"]);
+
+    let linked = sandbox.path("linked");
+    sandbox.git_ok(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "wt-branch",
+            linked.to_str().unwrap(),
+            "main",
+        ],
+    );
+
+    let shared_lock = repo.join(".git").join("packed-refs.lock");
+    fs::write(&shared_lock, b"").expect("create shared packed-refs.lock");
+
+    let mut service =
+        WorkspaceService::with_git(sandbox.path("settings.json"), sandbox.git_cli()).unwrap();
+    let wt = service.open_folder(&linked).unwrap();
+
+    let delete_err = service.delete_branch(&wt, "merged-branch", false).unwrap_err();
+    assert_eq!(delete_err.kind(), ErrorKind::GitLocked);
+
+    let merge_err = service.merge_branch(&wt, "merged-branch").unwrap_err();
+    assert_eq!(merge_err.kind(), ErrorKind::GitLocked);
+
+    let _ = fs::remove_file(&shared_lock);
+}

@@ -34,15 +34,8 @@ pub(super) fn classify_switch_failure(
         .with_stderr(&output.stderr);
     }
 
-    if lower.contains("unable to create") && lower.contains(".lock") {
-        return CoreError::new(
-            ErrorKind::GitLocked,
-            operation,
-            branch,
-            "Git 锁文件被占用，未能完成分支切换",
-            "等待其他 Git 操作结束后重试",
-        )
-        .with_stderr(&output.stderr);
+    if let Some(lock_error) = lock_error_from_stderr(operation, branch, &lower, &output.stderr) {
+        return lock_error;
     }
 
     CoreError::new(
@@ -93,6 +86,10 @@ pub(super) fn classify_merge_failure(
             "请确认目标分支是否正确；如确需合并无关历史请在终端处理",
         )
         .with_stderr(&output.stderr);
+    }
+
+    if let Some(lock_error) = lock_error_from_stderr(operation, branch, &lower, &output.stderr) {
+        return lock_error;
     }
 
     CoreError::new(
@@ -192,6 +189,10 @@ pub(super) fn classify_delete_failure(
         .with_stderr(&output.stderr);
     }
 
+    if let Some(lock_error) = lock_error_from_stderr(OP_DELETE, branch, &lower, &output.stderr) {
+        return lock_error;
+    }
+
     CoreError::new(
         ErrorKind::GitCommandFailed,
         OP_DELETE,
@@ -200,6 +201,28 @@ pub(super) fn classify_delete_failure(
         "展开诊断输出查看 Git 原始错误并处理后重试",
     )
     .with_stderr(&output.stderr)
+}
+
+fn lock_error_from_stderr(
+    operation: &'static str,
+    branch: &str,
+    lower_stderr: &str,
+    stderr: &[u8],
+) -> Option<CoreError> {
+    if lower_stderr.contains("unable to create") && lower_stderr.contains(".lock") {
+        Some(
+            CoreError::new(
+                ErrorKind::GitLocked,
+                operation,
+                branch,
+                format!("Git 锁文件被占用，未能完成{operation}"),
+                "等待其他 Git 操作结束后重试",
+            )
+            .with_stderr(stderr),
+        )
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -293,5 +316,17 @@ mod tests {
         );
         assert_eq!(error.kind(), ErrorKind::GitCommandFailed);
         assert!(error.reason().contains("正被其他工作树检出"));
+    }
+
+    #[test]
+    fn classifies_lock_stderr_fallback_for_switch_merge_and_delete() {
+        let ctx = context();
+        let lock_output = output("fatal: Unable to create '/repo/.git/packed-refs.lock': File exists.\n");
+        let switch_error = classify_switch_failure(&ctx, "feature", OP_SWITCH, &lock_output);
+        assert_eq!(switch_error.kind(), ErrorKind::GitLocked);
+        let merge_error = classify_merge_failure(&ctx, "feature", OP_MERGE, &lock_output);
+        assert_eq!(merge_error.kind(), ErrorKind::GitLocked);
+        let delete_error = classify_delete_failure(&ctx, "feature", false, &lock_output);
+        assert_eq!(delete_error.kind(), ErrorKind::GitLocked);
     }
 }
