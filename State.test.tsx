@@ -1,4 +1,4 @@
-import { mount, View } from "nsh";
+import { mount, Storage, View } from "nsh";
 import { expect, test } from "nsh/test";
 import type { Draft, Preview } from "./src/contracts/commit";
 import type { DiffContent } from "./src/contracts/diff";
@@ -1035,5 +1035,62 @@ test("焦点切回在监听在线且概览未变时跳过冗余 fileDiff，监�
     Date.now = realNow;
     unmountReader();
     dispose();
+  }
+});
+
+test("偏好保存在连续拖拽时防抖合并、串行落盘并在清理时刷出最终宽度", async () => {
+  const realSetItem = Storage.setItem;
+  const writes: { payload: string; deferred: Deferred<void> }[] = [];
+  let inFlight = 0;
+  let maxConcurrency = 0;
+  Storage.setItem = (_key: string, value: string) => {
+    inFlight++;
+    if (inFlight > maxConcurrency) maxConcurrency = inFlight;
+    const d = deferred<void>();
+    writes.push({ payload: value, deferred: d });
+    return d.promise.finally(() => {
+      inFlight--;
+    });
+  };
+
+  const { state, dispose } = createTestHarness([{ id: "repo-a", path: "/repos/a", pinned: false }]);
+  try {
+    await flushMicrotasks();
+    // 1. 连续高频拖拽：pref 同步更新，但 Storage.setItem 不立即风暴写入。
+    for (let width = 280; width <= 340; width += 5) {
+      state.save({ left: width });
+      expect(state.pref().left).toBe(width);
+    }
+    expect(writes.length).toBe(0);
+
+    // 等待防抖触发后仅发起 1 次写入，且携带最终宽度 340。
+    await new Promise((resolve) => setTimeout(resolve, 260));
+    expect(writes.length).toBe(1);
+    expect(JSON.parse(writes[0]!.payload).left).toBe(340);
+
+    // 2. 在第一次写入尚未完成时继续拖拽并触发第二次落盘，必须严格串行而非并发乱序。
+    state.save({ left: 380 });
+    await new Promise((resolve) => setTimeout(resolve, 260));
+    expect(writes.length).toBe(1);
+    expect(maxConcurrency).toBe(1);
+
+    writes[0]!.deferred.resolve(undefined);
+    await flushMicrotasks();
+    expect(writes.length).toBe(2);
+    expect(JSON.parse(writes[1]!.payload).left).toBe(380);
+    expect(maxConcurrency).toBe(1);
+
+    // 3. 在防抖期内卸载：cleanup 立即刷出最终值 410，不丢失最后一次拖拽结果。
+    state.save({ left: 410 });
+    dispose();
+    writes[1]!.deferred.resolve(undefined);
+    await flushMicrotasks();
+    expect(writes.length).toBe(3);
+    expect(JSON.parse(writes[2]!.payload).left).toBe(410);
+    writes[2]!.deferred.resolve(undefined);
+    await flushMicrotasks();
+    expect(maxConcurrency).toBe(1);
+  } finally {
+    Storage.setItem = realSetItem;
   }
 });

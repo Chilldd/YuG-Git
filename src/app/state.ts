@@ -87,6 +87,7 @@ function parentTail(path: string): string {
 }
 
 const FOCUS_REFRESH_COOLDOWN_MS = 1500;
+const PREF_SAVE_DEBOUNCE_MS = 200;
 
 export function createState(service: GitService) {
   const capabilities = service.capabilities;
@@ -306,9 +307,59 @@ export function createState(service: GitService) {
   const maxLog = computed(() => Math.max(140, (windowSize().height - 100) * 0.62));
   const log = computed(() => Math.round(Math.max(140, Math.min(pref().log, maxLog()))));
 
+  let prefSaveTimer: ReturnType<typeof setTimeout> | undefined;
+  let pendingPrefPayload: string | undefined;
+  let prefWriteQueue = Promise.resolve();
+  let prefWriteQueued = false;
+
+  function flushPrefSave(): Promise<void> {
+    if (prefSaveTimer !== undefined) {
+      clearTimeout(prefSaveTimer);
+      prefSaveTimer = undefined;
+    }
+    if (pendingPrefPayload === undefined || prefWriteQueued) {
+      return prefWriteQueue;
+    }
+    prefWriteQueued = true;
+    prefWriteQueue = prefWriteQueue.then(async () => {
+      try {
+        while (pendingPrefPayload !== undefined) {
+          const payload = pendingPrefPayload;
+          pendingPrefPayload = undefined;
+          try {
+            await Storage.setItem("preferences", payload);
+          } catch {
+            if (!disposed) status.set("偏好保存失败");
+          }
+        }
+      } finally {
+        prefWriteQueued = false;
+      }
+    });
+    return prefWriteQueue;
+  }
+
   function save(change: Partial<UiPreferences>) {
-    pref.set({ ...pref(), ...change });
-    Storage.setItem("preferences", JSON.stringify(pref())).catch(() => status.set("偏好保存失败"));
+    const prev = pref();
+    const next = { ...prev, ...change };
+    if (
+      next.theme === prev.theme &&
+      next.left === prev.left &&
+      next.log === prev.log &&
+      next.wrap === prev.wrap &&
+      next.split === prev.split &&
+      next.tree === prev.tree &&
+      next.historyTree === prev.historyTree
+    ) {
+      return;
+    }
+    pref.set(next);
+    pendingPrefPayload = JSON.stringify(next);
+    if (prefSaveTimer !== undefined) clearTimeout(prefSaveTimer);
+    prefSaveTimer = setTimeout(() => {
+      prefSaveTimer = undefined;
+      void flushPrefSave();
+    }, PREF_SAVE_DEBOUNCE_MS);
   }
 
   const theme = computed(() => pref().theme);
@@ -358,6 +409,7 @@ export function createState(service: GitService) {
     clearSkeletonTimer();
     clearPendingRefresh();
     watchController.dispose();
+    void flushPrefSave();
     version++;
   });
 
