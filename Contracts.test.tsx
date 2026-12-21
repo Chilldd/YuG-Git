@@ -487,6 +487,51 @@ test("模拟服务覆盖生产写操作契约且跨仓库隔离", async () => {
   const deleted = await mock.deleteBranch("yug-tender", "master", false);
   expect(deleted.ok).toBe(true);
   if (deleted.ok) expect(deleted.value.branch).toBe("master");
+  const statusBranch = await mock.createBranch("yug-git", "feature/status");
+  expect(statusBranch.ok).toBe(true);
+  if (statusBranch.ok) expect(statusBranch.value.branch).toBe("feature/status");
+});
+
+test("模拟服务校验工作树与暂存仓库注册并还原暂存文件", async () => {
+  const mock = mockService();
+  expect((await mock.initialize()).ok).toBe(true);
+  const calls = [
+    () => mock.listWorktrees("missing"),
+    () => mock.createWorktree("missing", "feat/x", "main", "D:/Repos/x"),
+    () => mock.removeWorktree("missing", "D:/Repos/x", false, false),
+    () => mock.listStashes("missing"),
+    () => mock.stashDetail("missing", "any"),
+    () => mock.stashFileDiff("missing", "any", "a.txt", null, "tracked"),
+    () => mock.createStash("missing", "msg", false),
+    () => mock.applyStash("missing", "stash@{0}", "any"),
+    () => mock.popStash("missing", "stash@{0}", "any"),
+    () => mock.dropStash("missing", "stash@{0}", "any"),
+  ];
+  for (const call of calls) {
+    const result = await call();
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.kind).toBe("repositoryNotRegistered");
+  }
+
+  const created = await mock.createStash("yug-admin", "临时保存", false);
+  expect(created.ok).toBe(true);
+  if (!created.ok) return;
+  expect(created.value.overview?.files).toHaveLength(0);
+  const listed = await mock.listStashes("yug-admin");
+  expect(listed.ok).toBe(true);
+  if (!listed.ok) return;
+  const target = listed.value.find((entry) => entry.commitId !== "f0123456789abcdef0123456789abcdef0123456");
+  expect(target).toBeTruthy();
+  if (!target) return;
+  const applied = await mock.applyStash("yug-admin", target.reference, target.commitId);
+  expect(applied.ok).toBe(true);
+  if (applied.ok) expect(applied.value.overview?.files).toHaveLength(6);
+  const popped = await mock.popStash("yug-admin", target.reference, target.commitId);
+  expect(popped.ok).toBe(true);
+  if (popped.ok) expect(popped.value.overview?.files).toHaveLength(6);
+  const remaining = await mock.listStashes("yug-admin");
+  expect(remaining.ok).toBe(true);
+  if (remaining.ok) expect(remaining.value).toHaveLength(1);
 });
 
 test("桥接调用异常转换为通信错误", async () => {
