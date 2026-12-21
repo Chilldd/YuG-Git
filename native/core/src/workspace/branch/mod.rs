@@ -13,12 +13,13 @@ use super::write_locks::ActiveWriteGuard;
 mod classify;
 mod merge;
 use classify::{classify_delete_failure, classify_switch_failure};
-pub(crate) use merge::{merge_branch, update_and_merge_branch};
+pub(crate) use merge::{abort_merge, merge_branch, update_and_merge_branch};
 
 pub(super) const OP_SWITCH: &str = "切换分支";
 pub(super) const OP_CREATE: &str = "新建分支";
 pub(super) const OP_MERGE: &str = "合并分支";
 pub(super) const OP_UPDATE_AND_MERGE: &str = "更新并合入分支";
+pub(super) const OP_ABORT_MERGE: &str = "中止合并";
 pub(super) const OP_DELETE: &str = "删除分支";
 
 pub(crate) fn switch_branch(

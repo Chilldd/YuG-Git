@@ -1,7 +1,9 @@
 //! TypeScript 可见的本机 Git 客户端：异步方法只做参数转换和后台调度。
 
 use crate::model::BridgeResult;
-use crate::model::branch::{DeleteBranchOutcome, MergeBranchOutcome, SwitchBranchOutcome};
+use crate::model::branch::{
+    AbortMergeOutcome, DeleteBranchOutcome, MergeBranchOutcome, SwitchBranchOutcome,
+};
 use crate::model::commit::{DraftResult, PreviewResult, PreviewSlot};
 use crate::model::discard::DiscardOutcome;
 use crate::model::receipt::CommitOutcome;
@@ -482,6 +484,16 @@ impl GitClient {
         let target = branch.clone();
         run_write_op(this, "更新并合入分支", target, move |shared| {
             shared.update_and_merge_branch(&id, &branch)
+        })
+        .await
+        .into()
+    }
+
+    /// 中止当前工作树正在进行的合并操作，同时使既有提交预览失效。
+    pub async fn abort_merge(this: Instance<Self>, id: String) -> AbortMergeOutcome {
+        let target = id.clone();
+        run_write_op(this, "中止合并", target, move |shared| {
+            shared.abort_merge(&id)
         })
         .await
         .into()

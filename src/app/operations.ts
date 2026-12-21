@@ -10,6 +10,7 @@ export type OperationKind =
   | "create"
   | "merge"
   | "update"
+  | "abortMerge"
   | "delete"
   | "discard"
   | "openRepo"
@@ -56,7 +57,7 @@ export interface NoticeRetry {
   run: () => void;
 }
 
-const BRANCH_OPS = new Set<OperationKind>(["switch", "create", "merge", "update", "delete"]);
+const BRANCH_OPS = new Set<OperationKind>(["switch", "create", "merge", "update", "abortMerge", "delete"]);
 
 export function isBranchOperation(kind?: OperationKind): boolean {
   return !!kind && BRANCH_OPS.has(kind);

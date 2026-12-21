@@ -11,8 +11,8 @@ mod write_locks;
 mod write_ops;
 
 pub use model::{
-    AheadBehind, BranchOpRefresh, CommitRefresh, CommitResult, DeleteBranchResult, DiscardRefresh,
-    DiscardResult, FetchResult, FileKind, FileState, FileStatus, Head, LocalBranch,
+    AbortMergeResult, AheadBehind, BranchOpRefresh, CommitRefresh, CommitResult, DeleteBranchResult,
+    DiscardRefresh, DiscardResult, FetchResult, FileKind, FileState, FileStatus, Head, LocalBranch,
     MergeBranchResult, OngoingOperation, OverviewRefresh, PullResult, PushResult,
     RemoteSyncRefresh, StatusCode, SwitchBranchResult, UpstreamTracking, WorkspaceOverview,
     Worktree,

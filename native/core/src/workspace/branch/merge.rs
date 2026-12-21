@@ -4,16 +4,17 @@ use crate::error::{CoreError, ErrorKind};
 use crate::git::branches;
 use crate::git::operations::{self, ParsedOperation};
 use crate::git::remote as git_remote;
-use crate::git::worktree::WorktreeContext;
+use crate::git::worktree::{self, WorktreeContext};
 use crate::git::worktree_manage;
 use crate::git::GitCli;
 
-use super::super::model::{BranchOpRefresh, MergeBranchResult, OngoingOperation};
+use super::super::model::{AbortMergeResult, BranchOpRefresh, MergeBranchResult, OngoingOperation};
 use super::super::overview;
 use super::super::write_locks::ActiveWriteGuard;
 use super::classify::{classify_merge_failure, classify_target_fetch_failure};
 use super::{
-    preflight, refresh_overview, require_normal_current_branch, OP_MERGE, OP_UPDATE_AND_MERGE,
+    preflight, refresh_overview, require_normal_current_branch, OP_ABORT_MERGE, OP_MERGE,
+    OP_UPDATE_AND_MERGE,
 };
 
 pub(crate) fn merge_branch(
@@ -317,4 +318,35 @@ fn execute_merge(
         operation,
         &output,
     ))
+}
+
+pub(crate) fn abort_merge(
+    git: &GitCli,
+    root: &Path,
+    write_guard: &ActiveWriteGuard,
+) -> Result<AbortMergeResult, CoreError> {
+    let ctx = worktree::validate_and_resolve_paths(git, root, OP_ABORT_MERGE)?;
+    let target = ctx.root.display().to_string();
+    if operations::detect_operation(&ctx.git_dir) != Some(ParsedOperation::Merge) {
+        return Err(CoreError::new(
+            ErrorKind::InvalidRequest,
+            OP_ABORT_MERGE,
+            target,
+            "当前工作树没有正在进行的合并操作",
+            "请刷新工作树状态后确认",
+        ));
+    }
+    let output = branches::run_merge_abort(git, &ctx.root, OP_ABORT_MERGE)?;
+    if !output.success {
+        return Err(CoreError::new(
+            ErrorKind::GitCommandFailed,
+            OP_ABORT_MERGE,
+            target,
+            format!("中止合并失败（{}）", output.exit_description()),
+            "请检查工作树状态后重试，或在命令行执行 git merge --abort",
+        )
+        .with_stderr(&output.stderr));
+    }
+    let refresh = refresh_overview(git, &ctx, write_guard);
+    Ok(AbortMergeResult { refresh })
 }

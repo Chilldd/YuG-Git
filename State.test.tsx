@@ -206,6 +206,7 @@ function createTestHarness(
         overview: defaultOverview,
         refreshError: null,
       }),
+    abortMerge: async () => succeeded({ overview: defaultOverview, refreshError: null }),
     deleteBranch: async (_id, branch, forced) =>
       succeeded({ branch, forced, overview: defaultOverview, refreshError: null }),
     listWorktrees: async () => succeeded<LinkedWorktree[]>([]),

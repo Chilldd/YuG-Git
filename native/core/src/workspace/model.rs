@@ -296,6 +296,12 @@ pub struct MergeBranchResult {
     pub refresh: BranchOpRefresh,
 }
 
+/// 中止正在进行的合并结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AbortMergeResult {
+    pub refresh: BranchOpRefresh,
+}
+
 /// 删除本地分支结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeleteBranchResult {

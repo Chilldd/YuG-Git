@@ -891,7 +891,9 @@ fn bridge_remote_sync_and_amend_roundtrip() {
 
 #[test]
 fn bridge_branch_write_operations_map_conflicts_affected_paths_and_unmerged_delete() {
-    use crate::model::branch::{DeleteBranchOutcome, MergeBranchOutcome, SwitchBranchOutcome};
+    use crate::model::branch::{
+        AbortMergeOutcome, DeleteBranchOutcome, MergeBranchOutcome, SwitchBranchOutcome,
+    };
 
     let sandbox = TempSandbox::new();
     let appdata = sandbox.path("appdata");
@@ -997,8 +999,20 @@ fn bridge_branch_write_operations_map_conflicts_affected_paths_and_unmerged_dele
             .any(|f| f.path == "shared.txt" && f.state.kind == FileStateKind::Unmerged)
     );
 
-    // 中止合并后切回 main 并显式强制删除 feature
-    sandbox.git_ok(&repo, &["merge", "--abort"]);
+    // 通过应用内中止合并接口退出冲突状态，并验证非合并态再次中止会被拒绝
+    let aborted: AbortMergeOutcome = state.abort_merge(&opened.id).into();
+    assert!(aborted.ok);
+    let aborted_ov = aborted.overview.expect("overview after abort merge");
+    assert!(aborted_ov.operation.is_none());
+    assert!(aborted_ov.files.is_empty());
+
+    let redundant_abort: AbortMergeOutcome = state.abort_merge(&opened.id).into();
+    assert!(!redundant_abort.ok);
+    assert_eq!(
+        redundant_abort.error.expect("invalid abort").kind,
+        GitErrorKind::InvalidRequest
+    );
+
     assert!(SwitchBranchOutcome::from(state.switch_branch(&opened.id, "main")).ok);
     let forced: DeleteBranchOutcome = state.delete_branch(&opened.id, "feature", true).into();
     assert!(forced.ok);

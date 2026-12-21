@@ -20,6 +20,7 @@ type BranchApi = Pick<
   | "createBranch"
   | "mergeBranch"
   | "updateAndMergeBranch"
+  | "abortMerge"
   | "deleteBranch"
 >;
 
@@ -158,6 +159,11 @@ export function branchApi(store: MockStore): BranchApi {
     },
     async updateAndMergeBranch(id, branch) {
       return mergeMockBranch(store, id, branch, true);
+    },
+    async abortMerge(id) {
+      if (!store.ready) return notInitialized("中止合并", id);
+      if (!repository(store, id)) return missingRepository("中止合并", id);
+      return succeeded({ overview: toOverview(workspace(store, id)), refreshError: null });
     },
     async deleteBranch(id, branch, force) {
       if (!store.ready) return notInitialized("删除分支", branch);

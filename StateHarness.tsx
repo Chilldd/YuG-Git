@@ -270,6 +270,9 @@ function createProbeService() {
     async updateAndMergeBranch(id) {
       return fail("更新并合入");
     },
+    async abortMerge() {
+      return fail("中止合并");
+    },
     async deleteBranch(id) {
       return fail("删除分支");
     },

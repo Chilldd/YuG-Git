@@ -72,7 +72,11 @@ export function RemoteSyncControls(props: { s: State }) {
             }}
             disabled={remoteDisabled()}
             onPress={() =>
-              kind === "fetch" ? void s.fetchRemote() : void s.syncRemote(kind)
+              kind === "fetch"
+                ? void s.fetchRemote()
+                : kind === "pull"
+                  ? void s.syncRemote("pull")
+                  : s.requestPush()
             }
           >
             <View style={{ ...row, gap: 5 }}>

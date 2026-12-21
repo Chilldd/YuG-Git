@@ -298,7 +298,7 @@ export function BranchesFlyout(props: { s: State }) {
                     main
                     disabled={!!s.busy()}
                     density="dense"
-                    onPress={() => void s.updateAndMergeBranch(b.name)}
+                    onPress={() => s.requestUpdateAndMergeBranch(b.name)}
                   />
                   <Btn
                     id={"mergeBranch-" + b.name}
@@ -308,7 +308,7 @@ export function BranchesFlyout(props: { s: State }) {
                     disabled={!!s.busy()}
                     density="dense"
                     style={{ backgroundColor: c().surface }}
-                    onPress={() => void s.mergeBranch(b.name)}
+                    onPress={() => s.requestMergeBranch(b.name)}
                   />
                   <Btn
                     icon="trash"

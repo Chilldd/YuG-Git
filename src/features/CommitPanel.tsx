@@ -47,15 +47,17 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
   const s = props.s;
   const mode = () => s.commitMode(),
     composing = signal(false),
+    panelFocused = signal(false),
     blockReasonRef = signal<ViewRef | null>(null);
+  let focusToken = 0;
   cleanup(
     keymap.bind(
       {
         "ctrl+enter": () => {
-          if (!composing()) s.submit();
+          if (panelFocused() && !composing()) s.submit();
         },
         "ctrl+shift+enter": () => {
-          if (!composing() && s.capabilities.commit && s.capabilities.remoteSync) {
+          if (panelFocused() && !composing() && s.capabilities.commit && s.capabilities.remoteSync) {
             s.submit("push");
           }
         },
@@ -113,7 +115,19 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
     return kind === "commit" || kind === "amend" || kind === "push" || s.submission.executing();
   };
   return (
-    <View style={{ padding: 10, borderTopWidth: 1, borderColor: c().line }}>
+    <View
+      onFocusIn={() => {
+        focusToken++;
+        panelFocused.set(true);
+      }}
+      onFocusOut={() => {
+        const token = ++focusToken;
+        queueMicrotask(() => {
+          if (focusToken === token) panelFocused.set(false);
+        });
+      }}
+      style={{ padding: 10, borderTopWidth: 1, borderColor: c().line }}
+    >
       {showCleanSummary() ? (
         <View
           style={{

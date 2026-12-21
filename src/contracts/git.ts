@@ -62,6 +62,11 @@ export interface MergeBranchResult {
   refreshError: GitError | null;
 }
 
+export interface AbortMergeResult {
+  overview: WorkspaceOverview | null;
+  refreshError: GitError | null;
+}
+
 export interface DeleteBranchResult {
   branch: string;
   forced: boolean;
@@ -185,6 +190,7 @@ export interface GitService {
   createBranch(id: string, name: string): Promise<ServiceResult<SwitchBranchResult>>;
   mergeBranch(id: string, branch: string): Promise<ServiceResult<MergeBranchResult>>;
   updateAndMergeBranch(id: string, branch: string): Promise<ServiceResult<MergeBranchResult>>;
+  abortMerge(id: string): Promise<ServiceResult<AbortMergeResult>>;
   deleteBranch(id: string, branch: string, force: boolean): Promise<ServiceResult<DeleteBranchResult>>;
   listWorktrees(id: string): Promise<ServiceResult<LinkedWorktree[]>>;
   createWorktree(

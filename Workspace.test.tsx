@@ -328,6 +328,7 @@ test("结果未知时跨工作树保留原目标与说明，核对前不允许�
   expect(app.shows("确认提交")).toBe(false);
   expect(app.texts().join(" ")).toContain("D:/Repos/worktree-a");
   await app.press("已人工核对");
+  await app.press("id:message");
   await app.keyboard.press("Control+Enter");
   await app.waitFor("确认提交");
   await app.waitFor("通信中断");
@@ -522,6 +523,8 @@ test("拉取与推送同步领先落后计数，分叉失败展示原因与可�
   expect(app.texts().join(" ")).not.toContain("拉取 2");
 
   await app.press("id:push");
+  await app.waitFor("id:confirmAction");
+  await app.press("id:confirmAction");
   await app.waitUntil(() => app.texts().some((t) => t.includes("推送成功")));
   expect(app.texts().join(" ")).not.toContain("推送 1");
 
@@ -618,12 +621,14 @@ test("更新并合入、合并冲突横幅复制路径与未合并分支显式�
   const app = await openScenario("branchOps");
   await app.waitFor("feature");
 
-  // 打开分支弹层，悬停 main 行并执行“更新并合入”，当前分支保持 feature
+  // 打开分支弹层，悬停 main 行并执行“更新并合入”（需二次确认），当前分支保持 feature
   await app.press("id:branch");
   await app.waitFor("id:branch-main");
   await app.hover("id:branch-main");
   await app.waitFor("id:updateBranch-main");
   await app.press("id:updateBranch-main");
+  await app.waitFor("id:confirmAction");
+  await app.press("id:confirmAction");
   await app.waitFor("已更新 main 并合入 feature");
 
   // 删除未合并分支：先弹出普通删除确认，被拒绝后弹出显式强制删除二次确认并删除成功
@@ -639,18 +644,25 @@ test("更新并合入、合并冲突横幅复制路径与未合并分支显式�
   await app.press("id:confirmAction");
   await app.waitFor("已强制删除分支 unmerged");
 
-  // 合并产生冲突：展示工作区冲突横幅与差异区冲突横幅，并支持复制路径
+  // 合并产生冲突（需二次确认）：展示工作区冲突横幅与差异区冲突横幅，支持复制路径与确认后中止合并
   await app.press("id:branch");
   await app.waitFor("id:branch-conflict-branch");
   await app.hover("id:branch-conflict-branch");
   await app.waitFor("id:mergeBranch-conflict-branch");
   await app.press("id:mergeBranch-conflict-branch");
+  await app.waitFor("id:confirmAction");
+  await app.press("id:confirmAction");
   await app.waitUntil(() =>
     app.texts().some((t) => t.includes("合并 (Merge)产生冲突 · 共 1 个冲突文件")),
   );
   await app.waitFor("此文件存在合并冲突，请在编辑器中解决。");
   await app.press("id:copyConflictPath");
   await app.waitFor("已复制 · src/conflict.ts");
+  await app.waitFor("id:abortMerge");
+  await app.press("id:abortMerge");
+  await app.waitFor("确定中止当前正在进行的合并操作吗？");
+  await app.press("id:confirmAction");
+  await app.waitFor("已中止合并并恢复到合并前状态");
 });
 
 test("窗口获焦静默刷新同步当前文件差异与文件列表，保留草稿且遵守冷却、防打扰与失败降级", async () => {
@@ -849,6 +861,8 @@ test("首绘不被慢差异预取阻塞，跳过启动重复刷新与推送后�
 
   // 2. Push 成功后不重复触发 fileDiff 拉取
   await app.press("id:push");
+  await app.waitFor("id:confirmAction");
+  await app.press("id:confirmAction");
   await app.waitUntil(() => app.texts().some((t) => t.includes("推送成功")));
   await app.wait(260);
   expect(app.texts().join("\n")).toContain("slow-ok repos=1 diffs=1");

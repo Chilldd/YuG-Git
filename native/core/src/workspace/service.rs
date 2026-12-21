@@ -15,8 +15,9 @@ use crate::watch::{WatchConfig, WatchEvent, WatchMode, WorktreeWatcher};
 
 use super::branch;
 use super::model::{
-    CommitRefresh, CommitResult, DeleteBranchResult, DiscardRefresh, DiscardResult, FetchResult,
-    MergeBranchResult, PullResult, PushResult, SwitchBranchResult, WorkspaceOverview, Worktree,
+    AbortMergeResult, CommitRefresh, CommitResult, DeleteBranchResult, DiscardRefresh,
+    DiscardResult, FetchResult, MergeBranchResult, PullResult, PushResult, SwitchBranchResult,
+    WorkspaceOverview, Worktree,
 };
 use super::overview;
 use super::remote;
@@ -344,6 +345,17 @@ impl WorkspaceService {
             |_, write_guard| {
                 branch::update_and_merge_branch(&self.git, worktree.root(), branch, write_guard)
             },
+        )
+    }
+
+    /// 中止当前工作树正在进行的合并操作并恢复合并前状态。
+    pub fn abort_merge(&self, worktree: &Worktree) -> Result<AbortMergeResult, CoreError> {
+        run_repository_write(
+            &self.git,
+            &self.history_cache,
+            worktree,
+            "中止合并",
+            |_, write_guard| branch::abort_merge(&self.git, worktree.root(), write_guard),
         )
     }
 

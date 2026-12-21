@@ -264,6 +264,15 @@ pub(crate) fn run_merge(
     )
 }
 
+pub(crate) fn run_merge_abort(
+    git: &GitCli,
+    root: &Path,
+    operation: &'static str,
+) -> Result<CommandOutput, CoreError> {
+    let target = root.display().to_string();
+    execute(git, root, &["merge", "--abort"], operation, &target)
+}
+
 pub(crate) fn run_delete(
     git: &GitCli,
     root: &Path,

@@ -270,6 +270,20 @@ function fakeClient(samples: ContractSamples): NativeGitClient {
         error: null,
       };
     },
+    async abortMerge() {
+      return {
+        ok: true,
+        overview: {
+          head: { kind: "branch", branch: "main", commit: "2".repeat(40), upstream: null },
+          branches: [{ name: "main", commit: "2".repeat(40), isCurrent: true, upstream: null }],
+          operation: null,
+          files: [],
+          isClean: true,
+        },
+        refreshError: null,
+        error: null,
+      };
+    },
     async deleteBranch(_id, branch, force) {
       if (!force) {
         return {
@@ -567,6 +581,7 @@ test("桥接调用异常转换为通信错误", async () => {
     createBranch: () => Promise.reject(new Error("桥接断开")),
     mergeBranch: () => Promise.reject(new Error("桥接断开")),
     updateAndMergeBranch: () => Promise.reject(new Error("桥接断开")),
+    abortMerge: () => Promise.reject(new Error("桥接断开")),
     deleteBranch: () => Promise.reject(new Error("桥接断开")),
     fileDiff: unexpected,
     startWatch: () => Promise.reject(new Error("桥接断开")),

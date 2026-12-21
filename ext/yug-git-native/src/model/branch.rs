@@ -1,5 +1,5 @@
 use nsh_core::prelude::JsObject;
-use yug_git_core::{DeleteBranchResult, MergeBranchResult, SwitchBranchResult};
+use yug_git_core::{AbortMergeResult, DeleteBranchResult, MergeBranchResult, SwitchBranchResult};
 
 use super::overview::split_refresh;
 use super::{BridgeResult, GitError, WorkspaceOverviewDto};
@@ -98,6 +98,41 @@ impl From<BridgeResult<MergeBranchResult>> for MergeBranchOutcome {
                 already_up_to_date: false,
                 fast_forward: false,
                 updated_target: false,
+                overview: None,
+                refresh_error: None,
+                error: Some(*err),
+            },
+        }
+    }
+}
+
+/// 中止合并的执行结果。
+#[derive(Clone, Debug, PartialEq, JsObject)]
+pub struct AbortMergeOutcome {
+    /// 中止是否成功。
+    pub ok: bool,
+    /// 操作完成后的最新工作树概览。
+    pub overview: Option<WorkspaceOverviewDto>,
+    /// 操作成功后重新读取概览失败时的错误详情。
+    pub refresh_error: Option<GitError>,
+    /// 操作失败时的结构化错误。
+    pub error: Option<GitError>,
+}
+
+impl From<BridgeResult<AbortMergeResult>> for AbortMergeOutcome {
+    fn from(result: BridgeResult<AbortMergeResult>) -> Self {
+        match result {
+            Ok(aborted) => {
+                let (overview, refresh_error) = split_refresh(aborted.refresh);
+                Self {
+                    ok: true,
+                    overview,
+                    refresh_error,
+                    error: None,
+                }
+            }
+            Err(err) => Self {
+                ok: false,
                 overview: None,
                 refresh_error: None,
                 error: Some(*err),

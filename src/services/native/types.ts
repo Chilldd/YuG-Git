@@ -4,7 +4,7 @@ export type NativeGitClient = Pick<
   GitClient,
   | "commit" | "loadDraft" | "saveDraft" | "clearDraft" | "previewCommit" | "cancelPreview"
   | "discardFile" | "pull" | "push" | "fetch"
-  | "switchBranch" | "createBranch" | "mergeBranch" | "updateAndMergeBranch" | "deleteBranch"
+  | "switchBranch" | "createBranch" | "mergeBranch" | "updateAndMergeBranch" | "abortMerge" | "deleteBranch"
   | "listWorktrees" | "createWorktree" | "removeWorktree"
   | "listStashes" | "stashDetail" | "stashFileDiff"
   | "createStash" | "applyStash" | "popStash" | "dropStash"

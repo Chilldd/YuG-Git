@@ -227,6 +227,14 @@ export function createNativeService(client: NativeGitClient): GitService {
         (result) => mapMergeOutcome(result, id),
       );
     },
+    abortMerge(id) {
+      return call(
+        "中止合并",
+        id,
+        () => client.abortMerge(id),
+        (result) => mapRefresh(result, id),
+      );
+    },
     deleteBranch(id, branch, force) {
       return call(
         "删除分支",

@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use yug_git_core::{
-    CreateStashRequest, CreateWorktreeRequest, DeleteBranchResult, DiffContent, DiscardResult,
-    FetchResult, GitCli, LinkedWorktree, MergeBranchResult, PullResult, PushResult,
+    AbortMergeResult, CreateStashRequest, CreateWorktreeRequest, DeleteBranchResult, DiffContent,
+    DiscardResult, FetchResult, GitCli, LinkedWorktree, MergeBranchResult, PullResult, PushResult,
     RemoveWorktreeRequest, RemoveWorktreeResult, RepositoryId, StashActionResult, StashDetail,
     StashEntry, StashFileSource, SwitchBranchResult, WatchEvent, WatchMode, WorkspaceService,
     Worktree, WorktreeWatcher,
@@ -325,6 +325,11 @@ impl BridgeState {
         self.with_tree(id, "更新并合入分支", |service, tree| {
             service.update_and_merge_branch(tree, branch)
         })
+    }
+
+    /// 中止正在进行的合并操作。
+    pub(crate) fn abort_merge(&self, id: &str) -> BridgeResult<AbortMergeResult> {
+        self.with_tree(id, "中止合并", |service, tree| service.abort_merge(tree))
     }
 
     /// 删除指定非当前本地分支。

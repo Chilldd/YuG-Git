@@ -1326,6 +1326,31 @@ function createScenarioClient(): NativeGitClient {
         error: null,
       };
     },
+    async abortMerge(id) {
+      await ensureScenario();
+      const current = overviews.get(id);
+      if (!current || current.operation !== "merge") {
+        return {
+          ok: false,
+          overview: null,
+          refreshError: null,
+          error: makeError("invalidRequest", "中止合并", id, "当前工作树没有正在进行的合并操作", "刷新工作树状态后确认"),
+        };
+      }
+      const nextOverview: WorkspaceOverviewDto = {
+        ...current,
+        operation: null,
+        files: [],
+        isClean: true,
+      };
+      overviews.set(id, nextOverview);
+      return {
+        ok: true,
+        overview: nextOverview,
+        refreshError: null,
+        error: null,
+      };
+    },
     async deleteBranch(id, branch, force) {
       await ensureScenario();
       const current = overviews.get(id);

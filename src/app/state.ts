@@ -55,14 +55,38 @@ export interface UiPreferences {
 }
 
 export type ConfirmDialog =
-  | { kind: "removeRepo"; id: string; message: string }
+  | { kind: "removeRepo"; id: string; title: string; message: string; detail?: string; confirmLabel?: string }
   | {
       kind: "deleteBranch";
       branch: string;
       force: boolean;
+      title: string;
       message: string;
       detail?: string;
       confirmLabel?: string;
+    }
+  | {
+      kind: "mergeBranch";
+      branch: string;
+      updateFirst: boolean;
+      title: string;
+      message: string;
+      detail?: string;
+      confirmLabel: string;
+    }
+  | {
+      kind: "push";
+      title: string;
+      message: string;
+      detail?: string;
+      confirmLabel: string;
+    }
+  | {
+      kind: "abortMerge";
+      title: string;
+      message: string;
+      detail?: string;
+      confirmLabel: string;
     };
 
 function pickUiPreferences(raw: unknown): Partial<UiPreferences> {
@@ -1265,6 +1289,7 @@ export function createState(service: GitService) {
     confirm.set({
       kind: "removeRepo",
       id,
+      title: "移除仓库记录",
       message: `确定从仓库列表移除「${displayName(entry)}」吗？\n${entry.path}\n仅移除记录并清理该工作树的提交草稿，不会删除磁盘文件。`,
     });
   }
@@ -1601,6 +1626,101 @@ export function createState(service: GitService) {
     return runMergeBranch(branch, true);
   }
 
+  function requestMergeBranch(branch: string) {
+    if (!capabilities.branchWrite || !branch || busy() || loading() || refreshing()) return;
+    const currentBranch = overview()?.head.branch ?? "当前分支";
+    popup.set("");
+    confirm.set({
+      kind: "mergeBranch",
+      branch,
+      updateFirst: false,
+      title: "确认合并分支",
+      message: `确定将本地分支 ${branch} 合并到当前分支 ${currentBranch} 吗？`,
+      detail: "合并会修改当前分支历史或工作树；若产生冲突，可在顶部横幅中止合并或在编辑器中解决。",
+      confirmLabel: "确认合并",
+    });
+  }
+
+  function requestUpdateAndMergeBranch(branch: string) {
+    if (!capabilities.branchWrite || !branch || busy() || loading() || refreshing()) return;
+    const currentBranch = overview()?.head.branch ?? "当前分支";
+    popup.set("");
+    confirm.set({
+      kind: "mergeBranch",
+      branch,
+      updateFirst: true,
+      title: "确认更新并合入分支",
+      message: `确定先更新本地分支 ${branch}，再合入当前分支 ${currentBranch} 吗？`,
+      detail: "将仅快进更新目标分支引用并执行合并，不会切换当前分支。",
+      confirmLabel: "确认更新并合入",
+    });
+  }
+
+  function requestAbortMerge() {
+    if (!capabilities.branchWrite || busy() || loading() || refreshing()) return;
+    if (overview()?.operation !== "merge") return;
+    popup.set("");
+    confirm.set({
+      kind: "abortMerge",
+      title: "确认中止合并",
+      message: "确定中止当前正在进行的合并操作吗？",
+      detail: "将执行 git merge --abort，清除冲突状态并恢复到合并前工作树。",
+      confirmLabel: "确认中止合并",
+    });
+  }
+
+  async function abortMerge() {
+    if (!capabilities.branchWrite || busy() || loading() || refreshing()) return;
+    await runRepoOperation({
+      kind: "abortMerge",
+      label: "正在中止合并…",
+      prepare: () => {
+        popup.set("");
+        confirm.set(undefined);
+        discardTarget.set("");
+        submission.cancel();
+        dismissNotice();
+      },
+      execute: (id) => service.abortMerge(id),
+      onError: (error) => {
+        setNotice(error, { label: "重试中止合并", run: () => void abortMerge() });
+        status.set(errorMessage(error));
+      },
+      onSuccess: ({ overview: nextOverview, refreshError }, id) => {
+        if (nextOverview) applyWorkspaceOverview(id, nextOverview);
+        if (refreshError) setNotice(refreshError, { label: "重新读取", run: () => void refresh() });
+        const summary = refreshError
+          ? "已中止合并（状态刷新失败，请手动刷新）"
+          : "已中止合并并恢复到合并前状态";
+        setOperationReport(id, { tone: refreshError ? "warn" : "success", title: summary, refresh: !!refreshError });
+        status.set(summary);
+      },
+    });
+  }
+
+  function requestPush() {
+    if (!capabilities.remoteSync || busy() || loading() || refreshing() || !overview()) return;
+    const head = overview()?.head;
+    const branch = head?.branch ?? "当前分支";
+    const unpublished = head?.kind === "branch" && !head.upstream;
+    const upstream = head?.upstream?.name ?? "远端";
+    const ahead = head?.upstream?.aheadBehind?.ahead ?? 0;
+    popup.set("");
+    confirm.set({
+      kind: "push",
+      title: unpublished ? "确认发布分支" : "确认推送提交",
+      message: unpublished
+        ? `确定将本地分支 ${branch} 发布到远端吗？`
+        : `确定将分支 ${branch} 的提交推送到 ${upstream} 吗？`,
+      detail: unpublished
+        ? "发布后将在远端创建同名分支并建立上游跟踪。"
+        : ahead > 0
+          ? `当前领先远端 ${ahead} 个提交，推送后将更新共享远端分支。`
+          : "推送将把当前分支最新提交同步至共享远端。",
+      confirmLabel: unpublished ? "确认发布" : "确认推送",
+    });
+  }
+
   function requestDeleteBranch(branch: string) {
     if (!capabilities.branchWrite || !branch || busy() || loading() || refreshing()) return;
     popup.set("");
@@ -1608,6 +1728,7 @@ export function createState(service: GitService) {
       kind: "deleteBranch",
       branch,
       force: false,
+      title: "确认删除分支",
       message: `确定删除本地分支 ${branch} 吗？`,
       detail: "若该分支包含尚未合并的提交，普通删除将被阻止并提示确认。",
       confirmLabel: "删除分支",
@@ -1636,6 +1757,7 @@ export function createState(service: GitService) {
             kind: "deleteBranch",
             branch,
             force: true,
+            title: "确认强制删除分支",
             message: `分支 ${branch} 包含尚未合并的提交，确定要强制删除吗？`,
             detail: "强制删除会丢弃该分支独有的提交记录，此操作无法撤销。",
             confirmLabel: "强制删除",
@@ -1905,7 +2027,11 @@ export function createState(service: GitService) {
   function confirmDialogAction() {
     const current = confirm();
     if (!current) return;
+    confirm.set(undefined);
     if (current.kind === "deleteBranch") void deleteBranch(current.branch, current.force);
+    else if (current.kind === "mergeBranch") void runMergeBranch(current.branch, current.updateFirst);
+    else if (current.kind === "push") void syncRemote("push");
+    else if (current.kind === "abortMerge") void abortMerge();
     else void removeRepository(current.id);
   }
 
@@ -2129,6 +2255,11 @@ export function createState(service: GitService) {
     createBranch,
     mergeBranch,
     updateAndMergeBranch,
+    requestMergeBranch,
+    requestUpdateAndMergeBranch,
+    requestAbortMerge,
+    abortMerge,
+    requestPush,
     requestDeleteBranch,
     deleteBranch,
     syncRemote,

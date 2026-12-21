@@ -584,10 +584,11 @@ export function Shell(props: { service: GitService }) {
         <ModalDialog
           testID="confirmDialog"
           role="alertdialog"
-          title={s.confirm()?.message ?? "确认操作"}
+          title={s.confirm()?.title ?? "确认操作"}
           description={(() => {
             const dialog = s.confirm();
-            return dialog?.kind === "deleteBranch" ? dialog.detail : undefined;
+            if (!dialog) return undefined;
+            return dialog.detail ? `${dialog.message} ${dialog.detail}` : dialog.message;
           })()}
           hideHeading
           open={!!s.confirm()}
@@ -603,12 +604,9 @@ export function Shell(props: { service: GitService }) {
             <SectionHeading level={2} style={{ ...font(14, c().ink), lineHeight: 22, fontWeight: 500 }}>
               {s.confirm()?.message ?? ""}
             </SectionHeading>
-            {(() => {
-              const dialog = s.confirm();
-              return dialog?.kind === "deleteBranch" && dialog.detail ? (
-                <Text style={{ ...font(12.5, c().ink2), lineHeight: 19 }}>{dialog.detail}</Text>
-              ) : null;
-            })()}
+            {s.confirm()?.detail ? (
+              <Text style={{ ...font(12.5, c().ink2), lineHeight: 19 }}>{s.confirm()!.detail}</Text>
+            ) : null}
           </View>
           <View style={{ ...row, justifyContent: "flex-end", gap: 8 }}>
             <Btn
@@ -620,11 +618,9 @@ export function Shell(props: { service: GitService }) {
             />
             {(() => {
               const dialog = s.confirm();
-              const destructive = dialog?.kind === "deleteBranch" && dialog.force;
-              const label =
-                dialog?.kind === "deleteBranch" && dialog.confirmLabel
-                  ? dialog.confirmLabel
-                  : t("confirm");
+              const destructive =
+                (dialog?.kind === "deleteBranch" && dialog.force) || dialog?.kind === "abortMerge";
+              const label = dialog?.confirmLabel ?? t("confirm");
               return (
                 <Btn
                   id="confirmAction"

@@ -160,6 +160,19 @@ export function WorkspaceBannerSlot(props: { s: State }) {
                 : "工作树存在合并冲突"}
               {" · "}共 {conflicts.length} 个冲突文件，请在编辑器中解决后点击刷新
             </Text>
+            {ongoing === "merge" && s.capabilities.branchWrite ? (
+              <Btn
+                id="abortMerge"
+                label="中止合并"
+                size={12}
+                framed
+                color={c().delInk}
+                disabled={!!s.busy() || s.refreshing()}
+                density="sm"
+                style={{ backgroundColor: c().delBg, borderColor: c().delBar }}
+                onPress={() => s.requestAbortMerge()}
+              />
+            ) : null}
             <Btn
               id="refreshConflict"
               label="刷新状态"
@@ -209,6 +222,19 @@ export function WorkspaceBannerSlot(props: { s: State }) {
             <Text style={{ ...fill, ...font(12.5, c().warnInk), fontWeight: 500 }}>
               正在进行 {operationLabel[ongoing]}，当前工作树只读
             </Text>
+            {ongoing === "merge" && s.capabilities.branchWrite ? (
+              <Btn
+                id="abortMerge"
+                label="中止合并"
+                size={12}
+                framed
+                color={c().delInk}
+                disabled={!!s.busy() || s.refreshing()}
+                density="sm"
+                style={{ backgroundColor: c().delBg, borderColor: c().delBar }}
+                onPress={() => s.requestAbortMerge()}
+              />
+            ) : null}
             {overflow}
           </Banner>
         ),
