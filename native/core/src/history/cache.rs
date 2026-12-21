@@ -5,13 +5,15 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::git::history::ParsedRefs;
+use crate::git::history::{ParsedCommitFile, ParsedRefs};
 use crate::paths::path_key;
 
 const MAX_TOPO_CACHE_ENTRIES: usize = 16;
 pub(crate) const MAX_TOPO_OIDS_PER_ENTRY: usize = 100_000;
 const MAX_TOTAL_CACHED_OIDS: usize = 500_000;
 const MAX_REFS_CACHE_ENTRIES: usize = 16;
+const MAX_COMMIT_FILES_CACHE_ENTRIES: usize = 32;
+const MAX_TOTAL_CACHED_COMMIT_FILES: usize = 50_000;
 const LOOSE_REF_CONTENT_THRESHOLD: usize = 64;
 const PACKED_REFS_HASH_LIMIT_BYTES: u64 = 256 * 1024;
 const RECENT_MTIME_WINDOW: Duration = Duration::from_secs(2);
@@ -28,6 +30,8 @@ struct HistoryCacheInner {
     topo_entries: VecDeque<TopoCacheEntry>,
     total_cached_oids: usize,
     refs_entries: VecDeque<RefsCacheEntry>,
+    commit_files_entries: VecDeque<CommitFilesCacheEntry>,
+    total_cached_commit_files: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -60,6 +64,15 @@ struct RefsCacheEntry {
     git_common_dir_key: String,
     fingerprint: RefsFingerprint,
     refs: Arc<ParsedRefs>,
+}
+
+#[derive(Debug)]
+struct CommitFilesCacheEntry {
+    worktree_key: String,
+    git_common_dir_key: String,
+    commit_oid: String,
+    base_oid: String,
+    files: Arc<Vec<ParsedCommitFile>>,
 }
 
 /// 共享元数据目录中 `refs/heads` / `refs/tags` / `packed-refs` 的轻量指纹，用于检测内外引用变更。
@@ -204,6 +217,80 @@ impl HistoryCache {
             git_common_dir_key: common_key,
             fingerprint,
             refs,
+        });
+    }
+
+    pub(crate) fn get_commit_files(
+        &self,
+        root: &Path,
+        git_common_dir: &Path,
+        commit_oid: &str,
+        base_oid: &str,
+    ) -> Option<Arc<Vec<ParsedCommitFile>>> {
+        let worktree_key = path_key(root);
+        let common_key = path_key(git_common_dir);
+        let mut inner = self.lock();
+        let pos = inner.commit_files_entries.iter().position(|entry| {
+            entry.worktree_key == worktree_key
+                && entry.git_common_dir_key == common_key
+                && entry.commit_oid == commit_oid
+                && entry.base_oid == base_oid
+        })?;
+        let entry = inner.commit_files_entries.remove(pos)?;
+        let files = Arc::clone(&entry.files);
+        inner.commit_files_entries.push_back(entry);
+        Some(files)
+    }
+
+    pub(crate) fn put_commit_files(
+        &self,
+        root: &Path,
+        git_common_dir: &Path,
+        commit_oid: String,
+        base_oid: String,
+        files: Arc<Vec<ParsedCommitFile>>,
+    ) {
+        if files.len() > MAX_TOTAL_CACHED_COMMIT_FILES {
+            return;
+        }
+        let worktree_key = path_key(root);
+        let common_key = path_key(git_common_dir);
+        let mut inner = self.lock();
+
+        if let Some(pos) = inner.commit_files_entries.iter().position(|entry| {
+            entry.worktree_key == worktree_key
+                && entry.git_common_dir_key == common_key
+                && entry.commit_oid == commit_oid
+                && entry.base_oid == base_oid
+        }) {
+            if let Some(removed) = inner.commit_files_entries.remove(pos) {
+                inner.total_cached_commit_files = inner
+                    .total_cached_commit_files
+                    .saturating_sub(removed.files.len());
+            }
+        }
+
+        while inner.commit_files_entries.len() >= MAX_COMMIT_FILES_CACHE_ENTRIES
+            || inner
+                .total_cached_commit_files
+                .saturating_add(files.len())
+                > MAX_TOTAL_CACHED_COMMIT_FILES
+        {
+            let Some(evicted) = inner.commit_files_entries.pop_front() else {
+                break;
+            };
+            inner.total_cached_commit_files = inner
+                .total_cached_commit_files
+                .saturating_sub(evicted.files.len());
+        }
+
+        inner.total_cached_commit_files = inner.total_cached_commit_files.saturating_add(files.len());
+        inner.commit_files_entries.push_back(CommitFilesCacheEntry {
+            worktree_key,
+            git_common_dir_key: common_key,
+            commit_oid,
+            base_oid,
+            files,
         });
     }
 
@@ -438,5 +525,35 @@ mod tests {
         assert!(cache.get_refs(&common_dir, &fp_after_ref).is_none());
 
         let _ = fs::remove_dir_all(&common_dir);
+    }
+
+    #[test]
+    fn commit_files_cache_hits_and_evicts_lru_entries() {
+        use crate::git::history::ParsedCommitStatus;
+
+        let cache = HistoryCache::default();
+        let root = Path::new("repo-files");
+        let common = Path::new("repo-files/.git");
+        let base = "1".repeat(40);
+
+        for idx in 0..=MAX_COMMIT_FILES_CACHE_ENTRIES {
+            let commit = format!("{idx:040x}");
+            let files = Arc::new(vec![ParsedCommitFile {
+                path: format!("f{idx}.txt"),
+                original_path: None,
+                status: ParsedCommitStatus::Modified,
+            }]);
+            cache.put_commit_files(root, common, commit, base.clone(), files);
+            // 访问第 0 项使其保持较新，从而淘汰第 1 项。
+            if idx == 1 {
+                let first = format!("{:040x}", 0);
+                assert!(cache.get_commit_files(root, common, &first, &base).is_some());
+            }
+        }
+
+        let zero = format!("{:040x}", 0);
+        let one = format!("{:040x}", 1);
+        assert!(cache.get_commit_files(root, common, &zero, &base).is_some());
+        assert!(cache.get_commit_files(root, common, &one, &base).is_none());
     }
 }

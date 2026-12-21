@@ -1098,3 +1098,82 @@ fn commit_file_diff_full_context_expands_omitted_lines() {
         other => panic!("expected text diffs, got {other:?}"),
     }
 }
+
+#[test]
+fn commit_file_diff_reuses_cached_changed_files_from_commit_detail_without_rescanning_renames() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("history-commit-files-cache");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "alpha.txt", "a1\na2\na3\n", "base alpha");
+    sandbox.commit_file(&repo, "old-name.txt", "rename-body-1\nrename-body-2\n", "base rename");
+
+    fs::write(repo.join("alpha.txt"), "a1\na2-edited\na3\n").unwrap();
+    sandbox.git_ok(&repo, &["mv", "old-name.txt", "new-name.txt"]);
+    fs::write(repo.join("new-name.txt"), "rename-body-1\nrename-body-2\nextra\n").unwrap();
+    sandbox.git_ok(&repo, &["add", "--", "alpha.txt", "new-name.txt"]);
+    sandbox.git_ok(&repo, &["commit", "-m", "edit and rename"]);
+    let commit_id = head_id(&sandbox, &repo);
+
+    let log_file = sandbox.path("commit-diff-cache-spawns.log");
+    let wrapper = if cfg!(windows) {
+        let path = sandbox.path("history-diff-wrapper.cmd");
+        let script = format!(
+            "@echo off\r\n:retry\r\n(echo %*)>>\"{}\" 2>nul || goto retry\r\ngit %*\r\n",
+            log_file.display()
+        );
+        fs::write(&path, script).unwrap();
+        path
+    } else {
+        let path = sandbox.path("history-diff-wrapper.sh");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"{}\"\nexec git \"$@\"\n",
+            log_file.display()
+        );
+        fs::write(&path, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = fs::metadata(&path).unwrap().permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(&path, perms).unwrap();
+        }
+        path
+    };
+
+    let service = WorkspaceService::with_git(
+        sandbox.path("settings.json"),
+        sandbox.git_cli_with_program(&wrapper),
+    )
+    .expect("load service");
+    let wt = service.open_folder(&repo).expect("open");
+
+    // 首次读取提交详情，填充提交变更文件缓存。
+    let detail = service
+        .commit_detail(&wt, &commit_id, None)
+        .expect("commit detail");
+    assert_eq!(detail.files.len(), 2);
+
+    // 清空日志后连续查看多个文件差异（含重命名文件），不得再次执行 --name-status 全提交扫描。
+    fs::write(&log_file, b"").unwrap();
+    let alpha_diff = service
+        .commit_file_diff(&wt, &commit_id, None, "alpha.txt", false)
+        .expect("alpha diff");
+    let rename_diff = service
+        .commit_file_diff(&wt, &commit_id, None, "new-name.txt", false)
+        .expect("rename diff");
+    assert_eq!(rename_diff.original_path.as_deref(), Some("old-name.txt"));
+    match &alpha_diff.content {
+        DiffContent::Text { patch, .. } => assert!(patch.contains("+a2-edited")),
+        other => panic!("expected text diff for alpha.txt, got {other:?}"),
+    }
+    match &rename_diff.content {
+        DiffContent::Text { patch, .. } => assert!(patch.contains("+extra")),
+        other => panic!("expected text diff for new-name.txt, got {other:?}"),
+    }
+
+    let log_text = fs::read_to_string(&log_file).expect("read diff spawn log");
+    assert!(
+        !log_text.contains("--name-status"),
+        "commit_file_diff must reuse cached changed files without re-running --name-status:\n{log_text}"
+    );
+}

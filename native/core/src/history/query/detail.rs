@@ -5,7 +5,7 @@ use crate::changes;
 use crate::error::CoreError;
 use crate::git::diff::{self, DiffMode};
 use crate::git::history::{self, ParsedCommitFile};
-use crate::git::worktree;
+use crate::git::worktree::{self, WorktreeContext};
 use crate::git::GitCli;
 
 use super::super::cache::{HistoryCache, RefsFingerprint};
@@ -65,11 +65,8 @@ pub(crate) fn read_commit_detail(
 
     let base = select_base(parent_id, &parsed.parent_ids, OPERATION_DETAIL)?;
     let base_oid = base_object_id(git, &ctx.root, &base, OPERATION_DETAIL)?;
-    let files =
-        history::read_changed_files(git, &ctx.root, &base_oid, &commit_id, OPERATION_DETAIL)?
-            .into_iter()
-            .map(map_file_change)
-            .collect();
+    let parsed_files = load_changed_files(git, cache, &ctx, &base_oid, &commit_id, OPERATION_DETAIL)?;
+    let files = parsed_files.iter().map(map_file_change).collect();
     Ok(CommitDetail {
         commit: map_summary(parsed, &refs),
         base,
@@ -79,6 +76,7 @@ pub(crate) fn read_commit_detail(
 
 pub(crate) fn read_commit_file_diff(
     git: &GitCli,
+    cache: &HistoryCache,
     root: &Path,
     commit_id: &str,
     parent_id: Option<&str>,
@@ -109,9 +107,9 @@ pub(crate) fn read_commit_file_diff(
     let parsed = parsed_res?;
     let base = select_base(parent_id, &parsed.parent_ids, OPERATION_DIFF)?;
     let base_oid = base_object_id(git, &ctx.root, &base, OPERATION_DIFF)?;
-    let files = history::read_changed_files(git, &ctx.root, &base_oid, &commit_id, OPERATION_DIFF)?;
+    let files = load_changed_files(git, cache, &ctx, &base_oid, &commit_id, OPERATION_DIFF)?;
     let file = files
-        .into_iter()
+        .iter()
         .find(|file| file.path == path)
         .ok_or_else(|| {
             invalid_request(
@@ -144,16 +142,41 @@ pub(crate) fn read_commit_file_diff(
     Ok(CommitFileDiff {
         commit_id,
         base,
-        path: file.path,
-        original_path: file.original_path,
+        path: file.path.clone(),
+        original_path: file.original_path.clone(),
         content,
     })
 }
 
-fn map_file_change(file: ParsedCommitFile) -> CommitFileChange {
+fn load_changed_files(
+    git: &GitCli,
+    cache: &HistoryCache,
+    ctx: &WorktreeContext,
+    base_oid: &str,
+    commit_id: &str,
+    operation: &'static str,
+) -> Result<Arc<Vec<ParsedCommitFile>>, CoreError> {
+    if let Some(cached) = cache.get_commit_files(&ctx.root, &ctx.git_common_dir, commit_id, base_oid)
+    {
+        return Ok(cached);
+    }
+    let files = Arc::new(history::read_changed_files(
+        git, &ctx.root, base_oid, commit_id, operation,
+    )?);
+    cache.put_commit_files(
+        &ctx.root,
+        &ctx.git_common_dir,
+        commit_id.to_owned(),
+        base_oid.to_owned(),
+        Arc::clone(&files),
+    );
+    Ok(files)
+}
+
+fn map_file_change(file: &ParsedCommitFile) -> CommitFileChange {
     CommitFileChange {
-        path: file.path,
-        original_path: file.original_path,
+        path: file.path.clone(),
+        original_path: file.original_path.clone(),
         status: crate::history::map_commit_file_status(file.status),
     }
 }

@@ -190,6 +190,7 @@ impl WorkspaceService {
     ) -> Result<CommitFileDiff, CoreError> {
         history::read_commit_file_diff(
             &self.git,
+            &self.history_cache,
             worktree.root(),
             commit_id,
             parent_id,
