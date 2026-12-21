@@ -10,8 +10,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use yug_git_core::{
-    DeleteBranchResult, DiscardResult, FetchResult, GitCli, MergeBranchResult, PullResult,
-    PushResult, RepositoryId, SwitchBranchResult, WatchEvent, WatchMode, WorkspaceService,
+    CreateStashRequest, CreateWorktreeRequest, DeleteBranchResult, DiffContent, DiscardResult,
+    FetchResult, GitCli, LinkedWorktree, MergeBranchResult, PullResult, PushResult,
+    RemoveWorktreeRequest, RemoveWorktreeResult, RepositoryId, StashActionResult, StashDetail,
+    StashEntry, StashFileSource, SwitchBranchResult, WatchEvent, WatchMode, WorkspaceService,
     Worktree, WorktreeWatcher,
 };
 
@@ -334,6 +336,121 @@ impl BridgeState {
     ) -> BridgeResult<DeleteBranchResult> {
         self.with_tree(id, "删除分支", |service, tree| {
             service.delete_branch(tree, branch, force)
+        })
+    }
+
+    /// 列出同一仓库的全部关联工作树。
+    pub(crate) fn list_worktrees(&self, id: &str) -> BridgeResult<Vec<LinkedWorktree>> {
+        self.with_tree(id, "读取工作树列表", |service, tree| {
+            service.list_worktrees(tree)
+        })
+    }
+
+    /// 基于指定引用在目标路径新建关联工作树与新分支。
+    pub(crate) fn create_worktree(
+        &self,
+        id: &str,
+        request: CreateWorktreeRequest,
+    ) -> BridgeResult<LinkedWorktree> {
+        self.with_tree(id, "新建工作树", |service, tree| {
+            service.create_worktree(tree, request)
+        })
+    }
+
+    /// 移除或清理指定关联工作树，并同步清理 `catalog` 中已移除的仓库条目。
+    pub(crate) fn remove_worktree(
+        &self,
+        id: &str,
+        request: RemoveWorktreeRequest,
+    ) -> BridgeResult<RemoveWorktreeResult> {
+        let removed = self.with_tree(id, "移除工作树", |service, tree| {
+            service.remove_worktree(tree, request)
+        })?;
+        if !removed.removed_repository_ids.is_empty() {
+            let mut catalog = self.catalog();
+            for repo_id in &removed.removed_repository_ids {
+                let key = repo_id.as_str();
+                catalog.ids.remove(key);
+                catalog.opened.remove(key);
+                catalog.generations.remove(key);
+            }
+        }
+        Ok(removed)
+    }
+
+    /// 列出仓库当前的全部 Stash 记录。
+    pub(crate) fn list_stashes(&self, id: &str) -> BridgeResult<Vec<StashEntry>> {
+        self.with_tree(id, "读取暂存列表", |service, tree| {
+            service.list_stashes(tree)
+        })
+    }
+
+    /// 读取指定 Stash 记录的元信息与改动文件清单。
+    pub(crate) fn stash_detail(&self, id: &str, commit_id: &str) -> BridgeResult<StashDetail> {
+        self.with_tree(id, "读取暂存详情", |service, tree| {
+            service.stash_detail(tree, commit_id)
+        })
+    }
+
+    /// 读取指定 Stash 中单个文件的统一差异。
+    pub(crate) fn stash_file_diff(
+        &self,
+        id: &str,
+        commit_id: &str,
+        path: &str,
+        original_path: Option<&str>,
+        source: StashFileSource,
+        full_context: bool,
+    ) -> BridgeResult<DiffContent> {
+        self.with_tree(id, "读取暂存文件差异", |service, tree| {
+            service.stash_file_diff(tree, commit_id, path, original_path, source, full_context)
+        })
+    }
+
+    /// 创建新的 Stash 记录。
+    pub(crate) fn create_stash(
+        &self,
+        id: &str,
+        request: CreateStashRequest,
+    ) -> BridgeResult<StashActionResult> {
+        self.with_tree(id, "创建暂存", |service, tree| {
+            service.create_stash(tree, request)
+        })
+    }
+
+    /// 应用指定 Stash 记录。
+    pub(crate) fn apply_stash(
+        &self,
+        id: &str,
+        reference: &str,
+        commit_id: &str,
+    ) -> BridgeResult<StashActionResult> {
+        self.with_tree(id, "应用暂存", |service, tree| {
+            service.apply_stash(tree, reference, commit_id)
+        })
+    }
+
+    /// 弹出指定 Stash 记录。
+    pub(crate) fn pop_stash(
+        &self,
+        id: &str,
+        reference: &str,
+        commit_id: &str,
+    ) -> BridgeResult<StashActionResult> {
+        self.with_tree(id, "弹出暂存", |service, tree| {
+            service.pop_stash(tree, reference, commit_id)
+        })
+    }
+
+    /// 删除指定 Stash 记录。
+    pub(crate) fn drop_stash(
+        &self,
+        id: &str,
+        reference: &str,
+        commit_id: &str,
+    ) -> BridgeResult<StashActionResult> {
+        self.with_tree(id, "删除暂存", |service, tree| {
+            service.drop_stash(tree, reference, commit_id)
         })
     }
 

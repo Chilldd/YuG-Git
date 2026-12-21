@@ -168,35 +168,29 @@ fn parses_branches_lightweight_and_annotated_tags_with_sorted_names() {
     );
     assert_eq!(refs.tags.get(&oid('a')).unwrap(), &vec!["附注".to_owned()]);
     assert_eq!(refs.tags.get(&oid('b')).unwrap(), &vec!["轻量".to_owned()]);
-    assert_eq!(refs.branches.get(&oid('c')).unwrap(), &vec!["同名".to_owned()]);
+    assert_eq!(
+        refs.branches.get(&oid('c')).unwrap(),
+        &vec!["同名".to_owned()]
+    );
     assert_eq!(refs.tags.get(&oid('c')).unwrap(), &vec!["同名".to_owned()]);
     assert!(!refs.tags.contains_key(&oid('d')));
 
     assert_eq!(parse_refs_output(b"").unwrap(), ParsedRefs::default());
     assert!(parse_refs_output(b"refs/heads/main\0commit\n").is_err());
-    assert!(parse_refs_output(
-        format!("refs/heads/main\0commit\0{}\0\n", oid('a')).as_bytes()
-    )
-    .is_err());
-    assert!(parse_refs_output(
-        format!(
-            "refs/remotes/origin/main\0commit\0{}\0\0\n",
-            oid('a')
-        )
-        .as_bytes()
-    )
-    .is_err());
     assert!(
-        parse_refs_output(format!("refs/tags/x\0tag\0{}\0\0\n", oid('a')).as_bytes()).is_err()
+        parse_refs_output(format!("refs/heads/main\0commit\0{}\0\n", oid('a')).as_bytes()).is_err()
     );
     assert!(parse_refs_output(
-        format!("refs/heads/main\0blob\0{}\0\0\n", oid('a')).as_bytes()
+        format!("refs/remotes/origin/main\0commit\0{}\0\0\n", oid('a')).as_bytes()
     )
     .is_err());
-    assert!(parse_refs_output(
-        format!("refs/heads/\0commit\0{}\0\0\n", oid('a')).as_bytes()
-    )
-    .is_err());
+    assert!(parse_refs_output(format!("refs/tags/x\0tag\0{}\0\0\n", oid('a')).as_bytes()).is_err());
+    assert!(
+        parse_refs_output(format!("refs/heads/main\0blob\0{}\0\0\n", oid('a')).as_bytes()).is_err()
+    );
+    assert!(
+        parse_refs_output(format!("refs/heads/\0commit\0{}\0\0\n", oid('a')).as_bytes()).is_err()
+    );
 }
 
 #[test]

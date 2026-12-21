@@ -101,13 +101,7 @@ pub(crate) fn validate_preview(
             endpoints.iter().cloned().collect(),
         ));
     }
-    check_head_bound(
-        &status.head,
-        preview,
-        canonical_root,
-        &endpoints,
-        operation,
-    )?;
+    check_head_bound(&status.head, preview, canonical_root, &endpoints, operation)?;
 
     let eligibilities = eligibility::evaluate_status_files(&status, ongoing);
     let mut affected = BTreeSet::new();
@@ -281,12 +275,7 @@ pub(crate) fn validate_preview(
                     .join("；")
             )
         };
-        return Err(version_changed(
-            operation,
-            canonical_root,
-            detail,
-            affected,
-        ));
+        return Err(version_changed(operation, canonical_root, detail, affected));
     }
     let mut untracked_paths = Vec::new();
     for (preview_file, mapping) in preview.files.iter().zip(mapped_files) {

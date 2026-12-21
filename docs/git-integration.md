@@ -20,8 +20,11 @@ yug-git 采用 NSH 官方 TSX + Rust 混合模式（Mixed），通过 `nsh.json`
 | 初始化与环境 | `initialize` / `gitVersion` / `pickFolder` | `initialize` / `git_version` / `pick_folder` | Git 不可用与配置读取失败分别返回结构化错误；空列表时引导打开文件夹 |
 | 仓库管理 | `repositories` / `openFolder` / `activateRepository` | `repositories` / `open_folder` / `activate_repository` | 支持子目录进入，按工作树根目录去重并更新最近打开顺序 |
 | 仓库维护 | `setPinned` / `removeRepository` / `relocateRepository` | `set_pinned` / `remove_repository` / `relocate_repository` | 移除只清列表与草稿不删磁盘文件；重新定位保留 ID、置顶与草稿 |
-| 工作区与差异 | `overview` / `fileDiff` | `overview` / `file_diff` | 概览一次返回 `HEAD`、分支、上游、进行中操作与带资格的文件列表；差异按需读取，直接复用概览资格 |
-| 历史与详情 | `history` / `commitDetail` / `commitFileDiff` | `history` / `commit_detail` / `commit_file_diff` | 首次分页固定 `startCommit`，翻页沿用 `startCommit` 与 `nextOffset`；详情与差异只接受完整提交 ID |
+| 工作区与差异 | `overview` / `fileDiff` | `overview` / `file_diff` | 概览一次返回 `HEAD`、分支、上游、进行中操作与带资格的文件列表；`fileDiff` 支持可选 `fullContext` 按需展开完整上下文 |
+| 历史与详情 | `history` / `commitDetail` / `commitFileDiff` | `history` / `commit_detail` / `commit_file_diff` | `history` 支持 `scope`（`currentHead` / `allBranches` / `branch`）、`branch` 与全仓库 `query` 并返回 `scanTruncated`；`commitDetail` 支持可选 `parent` 切换合并提交对比父提交；`commitFileDiff` 支持可选 `fullContext` |
+| Worktree 管理 | `listWorktrees` / `createWorktree` / `removeWorktree` | `list_worktrees` / `create_worktree` / `remove_worktree` | 列出关联工作树状态与已合并标记；新建与移除均受仓库级共享写锁保护，移除返回 `removedRepositoryIds` 供前端同步清理仓库列表与状态 |
+| 暂存箱（Stash） | `listStashes` / `stashDetail` / `stashFileDiff` / `createStash` / `applyStash` / `popStash` / `dropStash` | `list_stashes` / `stash_detail` / `stash_file_diff` / `create_stash` / `apply_stash` / `pop_stash` / `drop_stash` | 详情区分 `tracked` / `untracked` 文件来源；应用/弹出/删除前复核 `commitId` 防漂移，返回冲突清单、`partialWarning` 与刷新后概览 |
+| 文件系统监听 | `startWatch` / `setWatchMode` / `stopWatch` / `stopWatchAndWait` | `start_watch` / `set_watch_mode` / `stop_watch` / `stop_watch_and_wait` | 单槽位监听器按窗口三态切档，支持异步停止与移除/重定位前等待 OS 句柄释放 |
 | 草稿管理 | `loadDraft` / `saveDraft` / `clearDraft` | `load_draft` / `save_draft` / `clear_draft` | 按工作树独立保存说明与已选路径；提交接口本身不自动清理草稿 |
 | 预览与提交 | `previewCommit` / `commit` / `cancelPreview` | `preview_commit` / `commit` / `cancel_preview` | 支持普通提交与 `amend` 模式；Rust 持有完整预览快照并返回一次性预览令牌，确认时消费并复核版本 |
 | 单文件撤销 | `discardFile` | `discard_file` | 撤销指定文件并返回刷新后的概览（刷新失败时单独保留刷新错误） |
@@ -66,6 +69,9 @@ yug-git 采用 NSH 官方 TSX + Rust 混合模式（Mixed），通过 `nsh.json`
 | 提交成功但内容不一致或核对不可用 | 展示实际差异路径或无法核对的原因，保留现场信息，不改写历史 |
 | `versionChanged` | 高亮受影响文件，刷新概览并要求用户重新预览确认 |
 | `branchNotMerged` | 提示目标分支尚未合并，引导用户二次确认后选择强制删除 |
+| `worktreeDirty` | 非强制清理关联工作树时检测到未提交改动或未跟踪文件，引导用户二次确认后执行强制清理 |
+| `worktreeLocked` | 目标工作树已锁定，禁用清理并展示 `lockReason`，不自动解锁或强制删除 |
+| `localChangesBlocked` | 切分支、合并或拉取因本地改动受阻时，在 `NoticeBanner` 展示受影响文件并提供「打开暂存箱」快捷按钮 |
 | 合并发生冲突 | 保留冲突状态与最新概览，在界面内联展示冲突文件列表与可折叠诊断 |
 | `gitLocked` / `missingIdentity` / `commitInProgress` | 展示原因与下一步建议，不删除锁文件，不重复执行 |
 | `gitCommandFailed` | 保留草稿与现场，展示脱敏诊断与可能遗留的路径 |

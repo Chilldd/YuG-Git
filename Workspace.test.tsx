@@ -912,3 +912,120 @@ test("历史视图加载骨架屏、视图感知切仓骨架屏、提交卡片�
   await app.waitFor("仓库B提交");
   expect(app.texts()).not.toContain("合并主题");
 });
+
+test("Worktree 管理：列表状态、锁定禁用、一键清理与脏工作树强制清理、新建关联工作树", async () => {
+  const app = await openScenario("worktreeManage");
+  await app.waitFor("main");
+
+  // 1. 切换到工作树页签并查看列表
+  await app.press("id:tabWorktrees");
+  await app.waitFor("id:worktreeList");
+  await app.waitFor("id:worktreeItem-demo-merged");
+  expect(app.texts()).toContain("已合并 · 可清理");
+
+  // 2. 选中锁定工作树时展示锁定说明，清理按钮保持禁用
+  await app.press("id:worktreeItem-demo-locked");
+  await app.waitFor("正在构建发布包");
+
+  // 3. 选中已合并工作树，执行一键清理并安全删除分支
+  await app.press("id:worktreeItem-demo-merged");
+  await app.waitFor("D:/Repos/demo-merged");
+  await app.press("id:removeWorktreeBtn");
+  await app.waitFor("id:confirmRemoveWorktree");
+  await app.press("id:confirmRemoveWorktree");
+  await app.waitFor("已清理工作树；已安全删除分支 feat/done");
+  expect(app.shows("id:worktreeItem-demo-merged")).toBe(false);
+
+  // 4. 选中脏工作树，首次清理返回 worktreeDirty 后触发二次确认强制清理
+  await app.press("id:worktreeItem-demo-dirty");
+  await app.waitFor("D:/Repos/demo-dirty");
+  await app.press("id:removeWorktreeBtn");
+  await app.waitFor("id:confirmRemoveWorktree");
+  await app.press("id:confirmRemoveWorktree");
+  await app.waitFor("id:forceRemoveWorktree");
+  await app.press("id:forceRemoveWorktree");
+  await app.waitFor("已清理工作树；已安全删除分支 feat/wip");
+  expect(app.shows("id:worktreeItem-demo-dirty")).toBe(false);
+
+  // 5. 新建工作树：通过 Select 选基分支、填写分支名后创建并打开
+  await app.press("id:newWorktreeBtn");
+  await app.waitFor("id:createWorktreeForm");
+  await app.press("id:worktreeBaseSelect");
+  await app.press("develop");
+  await app.type("id:worktreeBranchInput", "feat/new-wt");
+  await app.waitFor("id:createWorktreeSubmit");
+  await app.press("id:createWorktreeSubmit");
+  await app.waitFor("feat/new-wt");
+});
+
+test("暂存箱与受阻引导：切分支触发 localChangesBlocked 打开暂存箱、创建、预览、应用与内联确认删除", async () => {
+  const app = await openScenario("stashAndBlocked");
+  await app.waitFor("id:overviewFile-src/app.ts");
+  await app.waitFor("id:stashTrigger");
+
+  // 1. 切换分支触发 localChangesBlocked，NoticeBanner 展示「打开暂存箱」快捷入口
+  await app.press("id:branch");
+  await app.waitFor("id:branch-blocked-branch");
+  await app.press("id:branch-blocked-branch");
+  await app.waitFor("id:openStashFromNotice");
+
+  // 2. 点击「打开暂存箱」进入 StashDialog 并预览既有 Stash 的文件与未跟踪标记
+  await app.press("id:openStashFromNotice");
+  await app.waitFor("id:stashDialog");
+  await app.waitFor("既有暂存记录");
+  await app.waitFor("id:stashFile-stashed.ts");
+  await app.waitFor("id:stashFile-notes.txt");
+  expect(app.texts()).toContain("未跟踪");
+
+  // 3. 创建新 Stash
+  await app.type("id:stashMessageInput", "临时保存改动");
+  await app.press("id:createStashBtn");
+  await app.waitFor("已创建暂存 stash@{0}");
+  await app.waitFor("临时保存改动");
+
+  // 4. 应用 Stash 展示 partialWarning
+  await app.press("id:applyStash-0");
+  await app.waitFor("未跟踪文件 notes.txt 已存在，已跳过覆盖");
+
+  // 5. 删除 Stash 展示内联二次确认条并确认删除
+  await app.press("id:dropStash-0");
+  await app.waitFor("id:confirmDropStash");
+  await app.press("id:confirmDropStash");
+  await app.waitFor("已删除暂存 stash@{0}");
+});
+
+test("历史与差异阅读增强：范围 Select、防抖搜索与扫描上限、合并提交多父切换、Diff 完整上下文展开与收起", async () => {
+  const app = await openScenario("historyAndDiffV02");
+  await app.waitFor("id:overviewFile-src/context.ts");
+
+  // 1. 工作区 Diff 展开完整上下文，触发超限截断 Banner 后支持一键收起上下文
+  await app.waitFor("id:toggleFullContext");
+  await app.press("id:toggleFullContext");
+  await app.waitFor("id:collapseFullContext");
+  expect(app.texts()).toContain("完整上下文超过 128 KiB 预览上限，可能未包含文件后部改动");
+  await app.press("id:collapseFullContext");
+  await app.wait(60);
+  expect(app.shows("id:collapseFullContext")).toBe(false);
+
+  // 2. 进入历史视图，合并提交展示多父提交切换条并同步刷新文件清单
+  await app.press("id:tabHistory");
+  await app.waitFor("合并主题");
+  await app.waitFor("id:mergeParentBar");
+  await app.waitFor("id:file-from-parent-1.ts");
+  await app.press("id:mergeParent-1");
+  await app.waitFor("id:file-from-parent-2.ts");
+
+  // 3. 历史范围 Select 切换为「全部分支」和指定分支「feature-x」
+  await app.press("id:historyScopeSelect");
+  await app.press("全部分支");
+  await app.waitFor("功能分支专属提交");
+  await app.press("id:historyScopeSelect");
+  await app.press("feature-x");
+  await app.waitFor("功能分支专属提交");
+  expect(app.texts()).not.toContain("合并主题");
+
+  // 4. 历史后端全仓库搜索（防抖 220ms）及扫描上限提示
+  await app.type("id:historySearch", "truncated");
+  await app.wait(320);
+  await app.waitFor("id:historyScanTruncated");
+});

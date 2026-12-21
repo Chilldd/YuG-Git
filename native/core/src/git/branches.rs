@@ -74,7 +74,10 @@ pub(crate) fn resolve_local_branch_commit(
         crate::error::ErrorKind::GitCommandFailed,
         operation,
         target,
-        format!("检查本地分支 {branch} 失败（{}）", output.exit_description()),
+        format!(
+            "检查本地分支 {branch} 失败（{}）",
+            output.exit_description()
+        ),
         "确认仓库状态后重试",
     )
     .with_stderr(&output.stderr))
@@ -177,7 +180,13 @@ pub(crate) fn run_delete(
 ) -> Result<CommandOutput, CoreError> {
     let target = root.display().to_string();
     let flag = if force { "-D" } else { "-d" };
-    execute(git, root, &["branch", flag, "--", branch], operation, &target)
+    execute(
+        git,
+        root,
+        &["branch", flag, "--", branch],
+        operation,
+        &target,
+    )
 }
 
 /// 从 Git stderr 中解析受本地改动或未跟踪文件覆盖阻断的相对路径列表。
@@ -206,9 +215,7 @@ pub(crate) fn parse_affected_paths_from_stderr(stderr: &[u8]) -> Vec<String> {
                 in_path_block = false;
                 continue;
             }
-            let normalized = trimmed
-                .trim_matches('"')
-                .replace('\\', "/");
+            let normalized = trimmed.trim_matches('"').replace('\\', "/");
             if !normalized.is_empty() && !paths.contains(&normalized) {
                 paths.push(normalized);
             }
@@ -396,10 +403,9 @@ mod tests {
             format!("refs/heads/main\0{}\0\0garbage\n", oid('a')).as_bytes()
         )
         .is_err());
-        assert!(parse_branch_output(
-            format!("refs/heads/\0{}\0\0\n", oid('a')).as_bytes()
-        )
-        .is_err());
+        assert!(
+            parse_branch_output(format!("refs/heads/\0{}\0\0\n", oid('a')).as_bytes()).is_err()
+        );
         assert!(parse_branch_output(
             format!("refs/heads/foo\0{}\0refs/unknown/foo\0\n", oid('a')).as_bytes()
         )

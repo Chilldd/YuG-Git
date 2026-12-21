@@ -1,6 +1,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fmt;
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -247,6 +248,123 @@ impl GitCli {
             stdout_truncated,
         })
     }
+
+    /// 以 NUL (`\0`) 分隔流式读取标准输出记录；使用独立线程排空 stderr 防止管道死锁，
+    /// 当回调返回 `ControlFlow::Break(())` 时立即终止子进程并回收句柄。
+    pub(crate) fn stream_nul_records<S, F>(
+        &self,
+        cwd: &Path,
+        args: &[S],
+        mut on_record: F,
+    ) -> Result<StreamCommandOutput, ExecutorError>
+    where
+        S: AsRef<OsStr>,
+        F: FnMut(&[u8]) -> ControlFlow<()>,
+    {
+        let mut command = self.build_command(cwd, args, false, &[])?;
+
+        let mut child = command.spawn().map_err(|source| ExecutorError::Spawn {
+            program: self.program.clone(),
+            source,
+        })?;
+
+        let stdout = child
+            .stdout
+            .take()
+            .expect("piped stdout must be available on spawned child");
+        let mut stderr = child
+            .stderr
+            .take()
+            .expect("piped stderr must be available on spawned child");
+
+        let stderr_reader = std::thread::spawn(move || -> io::Result<Vec<u8>> {
+            let mut captured = Vec::new();
+            stderr
+                .by_ref()
+                .take(MAX_CAPTURED_STDERR_BYTES)
+                .read_to_end(&mut captured)?;
+            let _ = io::copy(&mut stderr, &mut io::sink());
+            Ok(captured)
+        });
+
+        let mut reader = BufReader::new(stdout);
+        let mut buf = Vec::new();
+        let mut stopped_early = false;
+
+        loop {
+            buf.clear();
+            match reader.read_until(0, &mut buf) {
+                Ok(0) => break,
+                Ok(_) => {
+                    let record = buf.strip_suffix(&[0]).unwrap_or(&buf);
+                    if let ControlFlow::Break(()) = on_record(record) {
+                        stopped_early = true;
+                        break;
+                    }
+                }
+                Err(source) => {
+                    drop(reader);
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = stderr_reader.join();
+                    return Err(ExecutorError::Stdout { source });
+                }
+            }
+        }
+
+        drop(reader);
+
+        if stopped_early {
+            if let Err(source) = child.kill() {
+                if source.kind() != io::ErrorKind::InvalidInput {
+                    let _ = child.wait();
+                    let _ = stderr_reader.join();
+                    return Err(ExecutorError::Kill { source });
+                }
+            }
+        }
+
+        let status = match child.wait() {
+            Ok(status) => status,
+            Err(source) => {
+                let _ = stderr_reader.join();
+                return Err(ExecutorError::Wait { source });
+            }
+        };
+
+        let stderr_join = stderr_reader
+            .join()
+            .map_err(|_| ExecutorError::StderrReaderPanicked)?;
+        let stderr_bytes = if stopped_early {
+            stderr_join.unwrap_or_default()
+        } else {
+            stderr_join.map_err(|source| ExecutorError::Stderr { source })?
+        };
+
+        Ok(StreamCommandOutput {
+            success: status.success(),
+            exit_code: status.code(),
+            stderr: stderr_bytes,
+            stopped_early,
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct StreamCommandOutput {
+    pub success: bool,
+    pub exit_code: Option<i32>,
+    pub stderr: Vec<u8>,
+    pub stopped_early: bool,
+}
+
+impl StreamCommandOutput {
+    pub fn exit_description(&self) -> String {
+        match self.exit_code {
+            Some(code) => format!("退出码 {code}"),
+            None => "进程被信号终止".to_owned(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -358,7 +476,10 @@ mod tests {
         assert!(noisy_stderr.success);
         assert!(!noisy_stderr.stdout_truncated);
         assert_eq!(noisy_stderr.stdout, b"ok");
-        assert_eq!(noisy_stderr.stderr.len(), MAX_CAPTURED_STDERR_BYTES as usize);
+        assert_eq!(
+            noisy_stderr.stderr.len(),
+            MAX_CAPTURED_STDERR_BYTES as usize
+        );
     }
 }
 

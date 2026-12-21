@@ -1,0 +1,208 @@
+import { batch, cleanup, computed, effect, signal } from "nsh";
+import type {
+  GitError,
+  GitService,
+  LinkedWorktree,
+  RemoveWorktreeResult,
+} from "../contracts/git";
+import { errorMessage } from "../contracts/result";
+
+export interface WorktreeStateOptions {
+  service: GitService;
+  repo: () => string;
+  visible: () => boolean;
+  refsRefreshSeq: () => number;
+  onOpenPath: (path: string) => Promise<void>;
+  onRemoved: (result: RemoveWorktreeResult) => Promise<void>;
+  onStatus: (text: string) => void;
+}
+
+export function createWorktrees(options: WorktreeStateOptions) {
+  const { service, repo, visible, refsRefreshSeq } = options;
+  const items = signal<LinkedWorktree[]>([]);
+  const loading = signal(false);
+  const error = signal<GitError | undefined>(undefined);
+  const selectedPath = signal("");
+  const creating = signal(false);
+  const busy = signal(false);
+  const actionError = signal<GitError | undefined>(undefined);
+  const actionNotice = signal<string | undefined>(undefined);
+  const dirtyConfirm = signal<{ path: string; deleteBranch: boolean } | undefined>(undefined);
+
+  let requestSeq = 0;
+
+  const selected = computed(() => {
+    const list = items();
+    if (!list.length) return undefined;
+    const picked = selectedPath();
+    return list.find((item) => item.path === picked) ?? list.find((item) => item.isCurrent) ?? list[0];
+  });
+
+  async function refresh() {
+    const id = repo();
+    if (!id || !service.capabilities.worktreeManage) {
+      batch(() => {
+        items.set([]);
+        loading.set(false);
+        error.set(undefined);
+      });
+      return;
+    }
+    const ticket = ++requestSeq;
+    loading.set(true);
+    error.set(undefined);
+    const result = await service.listWorktrees(id);
+    if (ticket !== requestSeq || repo() !== id) return;
+    if (!result.ok) {
+      batch(() => {
+        loading.set(false);
+        error.set(result.error);
+      });
+      return;
+    }
+    batch(() => {
+      loading.set(false);
+      error.set(undefined);
+      items.set(result.value);
+      const currentPicked = selectedPath();
+      if (!result.value.some((item) => item.path === currentPicked)) {
+        selectedPath.set(
+          result.value.find((item) => item.isCurrent)?.path ?? result.value[0]?.path ?? "",
+        );
+      }
+    });
+  }
+
+  effect(() => {
+    const id = repo();
+    const isVisible = visible();
+    void refsRefreshSeq();
+    if (!isVisible || !id || !service.capabilities.worktreeManage) return;
+    batch(() => {
+      actionError.set(undefined);
+      dirtyConfirm.set(undefined);
+    });
+    void refresh();
+    cleanup(() => {
+      requestSeq++;
+    });
+  });
+
+  effect(() => {
+    void repo();
+    batch(() => {
+      creating.set(false);
+      actionError.set(undefined);
+      actionNotice.set(undefined);
+      dirtyConfirm.set(undefined);
+      selectedPath.set("");
+    });
+  });
+
+  function select(path: string) {
+    batch(() => {
+      selectedPath.set(path);
+      creating.set(false);
+      actionError.set(undefined);
+      actionNotice.set(undefined);
+      dirtyConfirm.set(undefined);
+    });
+  }
+
+  function startCreate() {
+    batch(() => {
+      creating.set(true);
+      actionError.set(undefined);
+      actionNotice.set(undefined);
+      dirtyConfirm.set(undefined);
+    });
+  }
+
+  function cancelCreate() {
+    batch(() => {
+      creating.set(false);
+      actionError.set(undefined);
+    });
+  }
+
+  async function create(branchName: string, baseRef: string, targetPath: string): Promise<boolean> {
+    const id = repo();
+    if (!id || busy() || !service.capabilities.worktreeManage) return false;
+    busy.set(true);
+    actionError.set(undefined);
+    actionNotice.set(undefined);
+    const result = await service.createWorktree(id, branchName.trim(), baseRef.trim(), targetPath.trim());
+    busy.set(false);
+    if (repo() !== id) return false;
+    if (!result.ok) {
+      actionError.set(result.error);
+      options.onStatus(errorMessage(result.error));
+      return false;
+    }
+    creating.set(false);
+    selectedPath.set(result.value.path);
+    options.onStatus(`已创建工作树 · ${branchName.trim()}`);
+    await refresh();
+    await options.onOpenPath(result.value.path);
+    return true;
+  }
+
+  async function remove(path: string, force: boolean, deleteBranch: boolean): Promise<boolean> {
+    const id = repo();
+    if (!id || busy() || !service.capabilities.worktreeManage) return false;
+    busy.set(true);
+    actionError.set(undefined);
+    actionNotice.set(undefined);
+    const result = await service.removeWorktree(id, path, force, deleteBranch);
+    busy.set(false);
+    if (repo() !== id) return false;
+    if (!result.ok) {
+      if (result.error.kind === "worktreeDirty" && !force) {
+        dirtyConfirm.set({ path, deleteBranch });
+      }
+      actionError.set(result.error);
+      options.onStatus(errorMessage(result.error));
+      return false;
+    }
+    dirtyConfirm.set(undefined);
+    const summaryParts: string[] = [result.value.pruned ? "已清理残留工作树记录" : "已清理工作树"];
+    if (result.value.removedBranch) {
+      summaryParts.push(`已安全删除分支 ${result.value.removedBranch}`);
+    } else if (result.value.branchDeleteSkippedReason) {
+      summaryParts.push(`未删除分支：${result.value.branchDeleteSkippedReason}`);
+    }
+    const summary = summaryParts.join("；");
+    actionNotice.set(summary);
+    options.onStatus(summary);
+    await options.onRemoved(result.value);
+    await refresh();
+    return true;
+  }
+
+  async function switchTo(path: string) {
+    if (!path || busy()) return;
+    await options.onOpenPath(path);
+  }
+
+  return {
+    items,
+    loading,
+    error,
+    selected,
+    selectedPath,
+    creating,
+    busy,
+    actionError,
+    actionNotice,
+    dirtyConfirm,
+    refresh,
+    select,
+    startCreate,
+    cancelCreate,
+    create,
+    remove,
+    switchTo,
+  };
+}
+
+export type WorktreeState = ReturnType<typeof createWorktrees>;

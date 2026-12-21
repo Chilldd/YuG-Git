@@ -40,6 +40,12 @@ pub enum GitErrorKind {
     SettingsWriteFailed,
     /// 目标本地分支包含尚未合并的提交，普通删除被拒绝。
     BranchNotMerged,
+    /// 非强制移除工作树时检测到未提交改动或未跟踪文件。
+    WorktreeDirty,
+    /// 目标工作树处于锁定状态，拒绝移除。
+    WorktreeLocked,
+    /// 切换分支、合并或拉取因本地未提交改动或未跟踪文件将被覆盖而受阻。
+    LocalChangesBlocked,
     /// 调用前尚未完成服务初始化。
     NotInitialized,
     /// 未归类的内部错误。
@@ -103,6 +109,9 @@ impl GitError {
             ErrorKind::SettingsReadFailed => GitErrorKind::SettingsReadFailed,
             ErrorKind::SettingsWriteFailed => GitErrorKind::SettingsWriteFailed,
             ErrorKind::BranchNotMerged => GitErrorKind::BranchNotMerged,
+            ErrorKind::WorktreeDirty => GitErrorKind::WorktreeDirty,
+            ErrorKind::WorktreeLocked => GitErrorKind::WorktreeLocked,
+            ErrorKind::LocalChangesBlocked => GitErrorKind::LocalChangesBlocked,
             _ => GitErrorKind::Unknown,
         };
         Self {

@@ -23,13 +23,16 @@ pub use error::{CoreError, ErrorKind};
 pub use git::GitCli;
 pub use history::{
     CommitBase, CommitDetail, CommitFileChange, CommitFileDiff, CommitFileStatus, CommitSummary,
-    HistoryPage, HistoryRequest,
+    HistoryPage, HistoryRequest, HistoryScope,
 };
 pub use settings::{CommitDraft, RepositoryEntry, RepositoryId, SettingsStore};
 pub use watch::{WatchConfig, WatchEvent, WatchMode, WorktreeWatcher, MAX_TOUCHED_PATHS};
 pub use workspace::{
-    AheadBehind, BranchOpRefresh, CommitRefresh, CommitResult, DeleteBranchResult, DiscardRefresh,
-    DiscardResult, FetchResult, FileKind, FileState, FileStatus, Head, LocalBranch,
-    MergeBranchResult, OngoingOperation, PullResult, PushResult, RemoteSyncRefresh, StatusCode,
-    SwitchBranchResult, UpstreamTracking, WorkspaceOverview, WorkspaceService, Worktree,
+    AheadBehind, BranchOpRefresh, CommitRefresh, CommitResult, CreateStashRequest,
+    CreateWorktreeRequest, DeleteBranchResult, DiscardRefresh, DiscardResult, FetchResult,
+    FileKind, FileState, FileStatus, Head, LinkedWorktree, LocalBranch, MergeBranchResult,
+    OngoingOperation, PullResult, PushResult, RemoteSyncRefresh, RemoveWorktreeRequest,
+    RemoveWorktreeResult, StashActionResult, StashDetail, StashEntry, StashFileChange,
+    StashFileSource, StatusCode, SwitchBranchResult, UpstreamTracking, WorkspaceOverview,
+    WorkspaceService, Worktree,
 };

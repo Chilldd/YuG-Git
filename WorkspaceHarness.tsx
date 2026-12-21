@@ -2,7 +2,10 @@ import { setLocale } from "nsh/i18n";
 import { mount, Storage } from "nsh";
 import type {
   GitError,
+  LinkedWorktreeDto,
   RepositoryDto,
+  StashEntryDto,
+  StashFileChangeDto,
   WatchEventDto,
   WatchModeDto,
   WorkspaceOverviewDto,
@@ -78,6 +81,9 @@ function createScenarioClient(): NativeGitClient {
   const overviews = new Map<string, WorkspaceOverviewDto>();
   const invalidIds = new Set<string>();
   const delays = new Map<string, number>();
+  let worktrees: LinkedWorktreeDto[] = [];
+  let stashes: { entry: StashEntryDto; files: (StashFileChangeDto & { patch: string })[] }[] = [];
+  let stashSeq = 1;
 
   function ensureScenario() {
     if (scenarioPromise) return scenarioPromise;
@@ -624,6 +630,154 @@ function createScenarioClient(): NativeGitClient {
           files: [],
           isClean: true,
         });
+      } else if (scenario === "worktreeManage") {
+        repos = [
+          { id: "wt-main", path: "D:/Repos/demo", pinned: true },
+          { id: "wt-merged", path: "D:/Repos/demo-merged", pinned: false },
+        ];
+        overviews.set("wt-main", {
+          head: { kind: "branch", branch: "main", commit: "1".repeat(40), upstream: null },
+          branches: [
+            { name: "main", commit: "1".repeat(40), isCurrent: true, upstream: null },
+            { name: "develop", commit: "2".repeat(40), isCurrent: false, upstream: null },
+          ],
+          operation: null,
+          files: [],
+          isClean: true,
+        });
+        overviews.set("wt-merged", {
+          head: { kind: "branch", branch: "feat/done", commit: "2".repeat(40), upstream: null },
+          branches: [{ name: "feat/done", commit: "2".repeat(40), isCurrent: true, upstream: null }],
+          operation: null,
+          files: [],
+          isClean: true,
+        });
+        worktrees = [
+          {
+            path: "D:/Repos/demo",
+            isMain: true,
+            isCurrent: true,
+            headCommit: "1".repeat(40),
+            branch: "main",
+            detached: false,
+            locked: false,
+            lockReason: null,
+            prunable: false,
+            prunableReason: null,
+            dirty: false,
+            mergedIntoBase: null,
+          },
+          {
+            path: "D:/Repos/demo-merged",
+            isMain: false,
+            isCurrent: false,
+            headCommit: "2".repeat(40),
+            branch: "feat/done",
+            detached: false,
+            locked: false,
+            lockReason: null,
+            prunable: false,
+            prunableReason: null,
+            dirty: false,
+            mergedIntoBase: true,
+          },
+          {
+            path: "D:/Repos/demo-dirty",
+            isMain: false,
+            isCurrent: false,
+            headCommit: "3".repeat(40),
+            branch: "feat/wip",
+            detached: false,
+            locked: false,
+            lockReason: null,
+            prunable: false,
+            prunableReason: null,
+            dirty: true,
+            mergedIntoBase: false,
+          },
+          {
+            path: "D:/Repos/demo-locked",
+            isMain: false,
+            isCurrent: false,
+            headCommit: "4".repeat(40),
+            branch: "feat/locked",
+            detached: false,
+            locked: true,
+            lockReason: "正在构建发布包",
+            prunable: false,
+            prunableReason: null,
+            dirty: false,
+            mergedIntoBase: false,
+          },
+        ];
+      } else if (scenario === "stashAndBlocked") {
+        repos = [{ id: "wt-stash", path: "D:/Repos/stash-demo", pinned: true }];
+        overviews.set("wt-stash", {
+          head: { kind: "branch", branch: "main", commit: "1".repeat(40), upstream: null },
+          branches: [
+            { name: "main", commit: "1".repeat(40), isCurrent: true, upstream: null },
+            { name: "blocked-branch", commit: "2".repeat(40), isCurrent: false, upstream: null },
+          ],
+          operation: null,
+          files: [
+            {
+              path: "src/app.ts",
+              originalPath: null,
+              state: { kind: "changed", index: "unchanged", worktree: "modified" },
+              kind: "regular",
+              eligibility: { allowed: true, blockReason: null, reasonMessage: null },
+            },
+          ],
+          isClean: false,
+        });
+        stashes = [
+          {
+            entry: {
+              index: 0,
+              reference: "stash@{0}",
+              commitId: "a".repeat(40),
+              branch: "main",
+              message: "既有暂存记录",
+              createdAt: 1700000100,
+            },
+            files: [
+              {
+                path: "src/stashed.ts",
+                originalPath: null,
+                status: "M",
+                source: "tracked",
+                patch: "@@ -1,2 +1,2 @@\n-oldStash\n+newStash\n",
+              },
+              {
+                path: "notes.txt",
+                originalPath: null,
+                status: "A",
+                source: "untracked",
+                patch: "@@ -0,0 +1,1 @@\n+untracked note\n",
+              },
+            ],
+          },
+        ];
+      } else if (scenario === "historyAndDiffV02") {
+        repos = [{ id: "wt-v02", path: "D:/Repos/v02-demo", pinned: true }];
+        overviews.set("wt-v02", {
+          head: { kind: "branch", branch: "main", commit: "1".repeat(40), upstream: null },
+          branches: [
+            { name: "main", commit: "1".repeat(40), isCurrent: true, upstream: null },
+            { name: "feature-x", commit: "f".repeat(40), isCurrent: false, upstream: null },
+          ],
+          operation: null,
+          files: [
+            {
+              path: "src/context.ts",
+              originalPath: null,
+              state: { kind: "changed", index: "unchanged", worktree: "modified" },
+              kind: "regular",
+              eligibility: { allowed: true, blockReason: null, reasonMessage: null },
+            },
+          ],
+          isClean: false,
+        });
       }
     })();
     return scenarioPromise;
@@ -679,7 +833,8 @@ function createScenarioClient(): NativeGitClient {
     async openFolder(folder: string) {
       await ensureScenario();
       if (scenario === "rapidSwitchAndRelocateRace") await delay(250);
-      const root = folder.startsWith("D:/Repos/demo") ? "D:/Repos/demo" : folder;
+      const root =
+        folder === "D:/Repos/demo" || folder.startsWith("D:/Repos/demo/") ? "D:/Repos/demo" : folder;
       const existing = repos.find((r) => r.path === root);
       if (existing) return { ok: true, worktree: { id: existing.id, root: existing.path }, error: null };
       const id = root === "D:/Repos/demo" ? "repo-demo" : "repo-" + (repos.length + 1);
@@ -999,11 +1154,11 @@ function createScenarioClient(): NativeGitClient {
           refreshError: null,
           error: {
             ...makeError(
-              "gitCommandFailed",
+              scenario === "stashAndBlocked" ? "localChangesBlocked" : "gitCommandFailed",
               "切换分支",
               branch,
               "本地未提交改动或未跟踪文件会被切换操作覆盖，已中止切换",
-              "请先提交或撤销受影响文件的改动后再切换分支",
+              "请先提交、暂存或撤销受影响文件的改动后再切换分支",
             ),
             affectedPaths: ["src/dirty.ts", "src/extra.ts"],
             diagnostics:
@@ -1210,8 +1365,46 @@ function createScenarioClient(): NativeGitClient {
       overviews.set(id, nextOverview);
       return { ok: true, branch, forced: force, overview: nextOverview, refreshError: null, error: null };
     },
-    async history(repoId, start, offset) {
-      if (scenario === "firstLaunch") return { ok: true, page: { commits: [] }, error: null };
+    async history(repoId, start, offset, _limit, scope, branch, query) {
+      if (scenario === "firstLaunch") {
+        return { ok: true, page: { commits: [], scanTruncated: false }, error: null };
+      }
+      if (scenario === "historyAndDiffV02") {
+        const featureCommit = {
+          id: "f".repeat(40),
+          parentIds: ["3".repeat(40)],
+          message: "功能分支专属提交",
+          authorName: "王五",
+          authorEmail: "w@example.com",
+          authorTime: 1700000500,
+          branches: ["feature-x"],
+          tags: [],
+        };
+        let list =
+          scope === "allBranches"
+            ? [featureCommit, ...commits]
+            : scope === "branch" && branch === "feature-x"
+              ? [featureCommit]
+              : commits;
+        let scanTruncated = false;
+        if (query?.trim()) {
+          const needle = query.trim().toLowerCase();
+          list = list.filter((c) =>
+            [c.message, c.authorName, c.id].some((v) => v.toLowerCase().includes(needle)),
+          );
+          if (needle === "truncated") scanTruncated = true;
+        }
+        return {
+          ok: true,
+          page: {
+            startCommit: list[0]?.id ?? null,
+            nextOffset: null,
+            commits: list,
+            scanTruncated,
+          },
+          error: null,
+        };
+      }
       if (scenario === "startupAndHistoryCache") {
         perfHistoryCalls++;
         return {
@@ -1220,6 +1413,7 @@ function createScenarioClient(): NativeGitClient {
             startCommit: commits[0].id,
             nextOffset: offset ? null : 2,
             commits: offset ? commits.slice(2) : commits.slice(0, 2),
+            scanTruncated: false,
           },
           error: null,
         };
@@ -1229,7 +1423,7 @@ function createScenarioClient(): NativeGitClient {
           await delay(120);
           return {
             ok: true,
-            page: { startCommit: commits[0].id, nextOffset: null, commits },
+            page: { startCommit: commits[0].id, nextOffset: null, commits, scanTruncated: false },
             error: null,
           };
         }
@@ -1255,7 +1449,12 @@ function createScenarioClient(): NativeGitClient {
           ];
           return {
             ok: true,
-            page: { startCommit: repoBCommits[0].id, nextOffset: null, commits: repoBCommits },
+            page: {
+              startCommit: repoBCommits[0].id,
+              nextOffset: null,
+              commits: repoBCommits,
+              scanTruncated: false,
+            },
             error: null,
           };
         }
@@ -1266,7 +1465,7 @@ function createScenarioClient(): NativeGitClient {
         );
         return {
           ok: true,
-          page: { startCommit: watchCommits[0].id, nextOffset: null, commits: watchCommits },
+          page: { startCommit: watchCommits[0].id, nextOffset: null, commits: watchCommits, scanTruncated: false },
           error: null,
         };
       }
@@ -1288,7 +1487,25 @@ function createScenarioClient(): NativeGitClient {
           : commits;
         return {
           ok: true,
-          page: { startCommit: focusCommits[0].id, nextOffset: null, commits: focusCommits },
+          page: { startCommit: focusCommits[0].id, nextOffset: null, commits: focusCommits, scanTruncated: false },
+          error: null,
+        };
+      }
+      if (query?.trim()) {
+        const needle = query.trim().toLowerCase();
+        const matched = commits.filter((c) =>
+          [c.message, c.authorName, c.authorEmail, c.id, ...c.branches, ...c.tags].some((v) =>
+            v.toLowerCase().includes(needle),
+          ),
+        );
+        return {
+          ok: true,
+          page: {
+            startCommit: matched[0]?.id ?? null,
+            nextOffset: null,
+            commits: matched,
+            scanTruncated: false,
+          },
           error: null,
         };
       }
@@ -1301,10 +1518,26 @@ function createScenarioClient(): NativeGitClient {
           },
         };
       }
-      return { ok: true, page: { startCommit: commits[0].id, nextOffset: offset ? null : 2,
-        commits: offset ? commits.slice(2) : commits.slice(0, 2) }, error: null };
+      return {
+        ok: true,
+        page: {
+          startCommit: commits[0].id,
+          nextOffset: offset ? null : 2,
+          commits: offset ? commits.slice(2) : commits.slice(0, 2),
+          scanTruncated: false,
+        },
+        error: null,
+      };
     },
-    async commitDetail(repoId, id) {
+    async commitDetail(repoId, id, parent) {
+      if (scenario === "historyAndDiffV02" && id === commits[0].id) {
+        const chosenParent = parent ?? commits[0].parentIds[0];
+        const files =
+          chosenParent === commits[0].parentIds[1]
+            ? [{ path: "from-parent-2.ts", status: "M" }]
+            : [{ path: "from-parent-1.ts", status: "M" }];
+        return { ok: true, detail: { commit: commits[0], parentId: chosenParent, files }, error: null };
+      }
       if (scenario === "startupAndHistoryCache") perfDetailCalls++;
       if (scenario === "historySkeletonsAndErrors") {
         if (repoId === "wt-hist-a" && id === commits[1].id) {
@@ -1365,7 +1598,20 @@ function createScenarioClient(): NativeGitClient {
       return { ok: true, detail: { commit, parentId: commit.parentIds[0],
         files: [{ path: commit.message + ".txt", status: "A" }] }, error: null };
     },
-    async commitFileDiff(_id, id, parent, path) {
+    async commitFileDiff(_id, id, parent, path, fullContext) {
+      if (scenario === "historyAndDiffV02") {
+        return {
+          ok: true,
+          content: {
+            kind: "text",
+            text: fullContext
+              ? `@@ -1,4 +1,4 @@\n ctx-top\n-old-${path}\n+new-${path}-${parent?.slice(0, 7) ?? "root"}\n ctx-bottom\n`
+              : `@@ -2,2 +2,2 @@\n-old-${path}\n+new-${path}-${parent?.slice(0, 7) ?? "root"}\n`,
+            truncated: !!fullContext,
+          },
+          error: null,
+        };
+      }
       if (scenario === "startupAndHistoryCache") {
         perfCommitDiffCalls++;
         const text = `h=${perfHistoryCalls} d=${perfDetailCalls} cd=${perfCommitDiffCalls} → ${path}`;
@@ -1417,7 +1663,20 @@ function createScenarioClient(): NativeGitClient {
         error: null,
       };
     },
-    async fileDiff(_id, path, comparison) {
+    async fileDiff(_id, path, comparison, fullContext) {
+      if (scenario === "historyAndDiffV02" && path === "src/context.ts") {
+        return {
+          ok: true,
+          content: {
+            kind: "text",
+            text: fullContext
+              ? "@@ -1,5 +1,5 @@\n line1-full-context\n line2\n-oldLine\n+newLine\n line5\n"
+              : "@@ -3,2 +3,2 @@\n-oldLine\n+newLine\n",
+            truncated: !!fullContext,
+          },
+          error: null,
+        };
+      }
       if (scenario === "startupAndHistoryCache" && path === "src/slow.ts") {
         perfDiffCalls++;
         await delay(220);
@@ -1780,6 +2039,257 @@ function createScenarioClient(): NativeGitClient {
         }, 1600);
       }
       return { ok: true, error: null };
+    },
+    async listWorktrees() {
+      await ensureScenario();
+      return { ok: true, worktrees: worktrees.map((w) => ({ ...w })), error: null };
+    },
+    async createWorktree(_id, branchName, _baseRef, targetPath) {
+      await ensureScenario();
+      const created: LinkedWorktreeDto = {
+        path: targetPath,
+        isMain: false,
+        isCurrent: false,
+        headCommit: "1".repeat(40),
+        branch: branchName,
+        detached: false,
+        locked: false,
+        lockReason: null,
+        prunable: false,
+        prunableReason: null,
+        dirty: false,
+        mergedIntoBase: false,
+      };
+      worktrees.push(created);
+      const repoId = "wt-new-" + branchName.replace(/[^a-zA-Z0-9_-]/g, "-");
+      repos.push({ id: repoId, path: targetPath, pinned: false });
+      overviews.set(repoId, {
+        head: { kind: "branch", branch: branchName, commit: "1".repeat(40), upstream: null },
+        branches: [{ name: branchName, commit: "1".repeat(40), isCurrent: true, upstream: null }],
+        operation: null,
+        files: [],
+        isClean: true,
+      });
+      return { ok: true, worktree: created, error: null };
+    },
+    async removeWorktree(_id, path, force, deleteBranch) {
+      await ensureScenario();
+      const idx = worktrees.findIndex((w) => w.path === path);
+      if (idx < 0) {
+        return {
+          ok: false,
+          path: null,
+          removedBranch: null,
+          branchDeleteSkippedReason: null,
+          pruned: false,
+          removedRepositoryIds: [],
+          error: makeError("invalidRequest", "清理关联工作树", path, "工作树不存在", "刷新列表"),
+        };
+      }
+      const target = worktrees[idx]!;
+      if (target.locked) {
+        return {
+          ok: false,
+          path: null,
+          removedBranch: null,
+          branchDeleteSkippedReason: null,
+          pruned: false,
+          removedRepositoryIds: [],
+          error: makeError("worktreeLocked", "清理关联工作树", path, target.lockReason ?? "工作树已锁定", "请先解锁"),
+        };
+      }
+      if (target.dirty && !force) {
+        return {
+          ok: false,
+          path: null,
+          removedBranch: null,
+          branchDeleteSkippedReason: null,
+          pruned: false,
+          removedRepositoryIds: [],
+          error: makeError("worktreeDirty", "清理关联工作树", path, "存在未提交改动或未跟踪文件", "确认后强制清理"),
+        };
+      }
+      worktrees.splice(idx, 1);
+      const removedIds: string[] = [];
+      const rIdx = repos.findIndex((r) => r.path === path);
+      if (rIdx >= 0) {
+        removedIds.push(repos[rIdx]!.id);
+        repos.splice(rIdx, 1);
+      }
+      return {
+        ok: true,
+        path,
+        removedBranch: deleteBranch ? (target.branch ?? null) : null,
+        branchDeleteSkippedReason: null,
+        pruned: target.prunable,
+        removedRepositoryIds: removedIds,
+        error: null,
+      };
+    },
+    async listStashes() {
+      await ensureScenario();
+      return { ok: true, stashes: stashes.map((s) => ({ ...s.entry })), error: null };
+    },
+    async stashDetail(_id, commitId) {
+      await ensureScenario();
+      const found = stashes.find((s) => s.entry.commitId === commitId);
+      if (!found) {
+        return {
+          ok: false,
+          detail: null,
+          error: makeError("invalidRequest", "读取暂存详情", commitId, "暂存记录不存在", "刷新列表"),
+        };
+      }
+      return {
+        ok: true,
+        detail: {
+          entry: { ...found.entry },
+          files: found.files.map(({ path, originalPath, status, source }) => ({
+            path,
+            originalPath,
+            status,
+            source,
+          })),
+        },
+        error: null,
+      };
+    },
+    async stashFileDiff(_id, commitId, path) {
+      await ensureScenario();
+      const file = stashes.find((s) => s.entry.commitId === commitId)?.files.find((f) => f.path === path);
+      if (!file) {
+        return {
+          ok: false,
+          content: null,
+          error: makeError("invalidRequest", "读取暂存差异", path, "文件不存在", "刷新详情"),
+        };
+      }
+      return { ok: true, content: { kind: "text", text: file.patch, truncated: false }, error: null };
+    },
+    async createStash(id, message) {
+      await ensureScenario();
+      const current = overviews.get(id);
+      const commitId = String(stashSeq++).padStart(40, "e");
+      stashes.unshift({
+        entry: {
+          index: 0,
+          reference: "stash@{0}",
+          commitId,
+          branch: current?.head.branch ?? "main",
+          message: message?.trim() || "WIP on main",
+          createdAt: 1700000900,
+        },
+        files: [
+          {
+            path: "src/app.ts",
+            originalPath: null,
+            status: "M",
+            source: "tracked",
+            patch: "@@ -1,1 +1,1 @@\n-beforeStash\n+afterStash\n",
+          },
+        ],
+      });
+      stashes.forEach((item, idx) => {
+        item.entry = { ...item.entry, index: idx, reference: `stash@{${idx}}` };
+      });
+      const nextOverview = current ? { ...current, files: [], isClean: true } : null;
+      if (nextOverview) overviews.set(id, nextOverview);
+      return {
+        ok: true,
+        reference: "stash@{0}",
+        conflicted: false,
+        conflictedPaths: [],
+        partialWarning: null,
+        overview: nextOverview,
+        refreshError: null,
+        error: null,
+      };
+    },
+    async applyStash(id, reference, commitId) {
+      await ensureScenario();
+      const found = stashes.find((s) => s.entry.reference === reference && s.entry.commitId === commitId);
+      if (!found) {
+        return {
+          ok: false,
+          reference: null,
+          conflicted: false,
+          conflictedPaths: [],
+          partialWarning: null,
+          overview: null,
+          refreshError: null,
+          error: makeError("versionChanged", "应用暂存", reference, "暂存列表已变化", "刷新暂存箱"),
+        };
+      }
+      return {
+        ok: true,
+        reference,
+        conflicted: false,
+        conflictedPaths: [],
+        partialWarning: "未跟踪文件 notes.txt 已存在，已跳过覆盖",
+        overview: overviews.get(id) ?? null,
+        refreshError: null,
+        error: null,
+      };
+    },
+    async popStash(id, reference, commitId) {
+      await ensureScenario();
+      const idx = stashes.findIndex((s) => s.entry.reference === reference && s.entry.commitId === commitId);
+      if (idx < 0) {
+        return {
+          ok: false,
+          reference: null,
+          conflicted: false,
+          conflictedPaths: [],
+          partialWarning: null,
+          overview: null,
+          refreshError: null,
+          error: makeError("versionChanged", "弹出暂存", reference, "暂存列表已变化", "刷新暂存箱"),
+        };
+      }
+      stashes.splice(idx, 1);
+      stashes.forEach((item, i) => {
+        item.entry = { ...item.entry, index: i, reference: `stash@{${i}}` };
+      });
+      return {
+        ok: true,
+        reference,
+        conflicted: false,
+        conflictedPaths: [],
+        partialWarning: null,
+        overview: overviews.get(id) ?? null,
+        refreshError: null,
+        error: null,
+      };
+    },
+    async dropStash(id, reference, commitId) {
+      await ensureScenario();
+      const idx = stashes.findIndex((s) => s.entry.reference === reference && s.entry.commitId === commitId);
+      if (idx < 0) {
+        return {
+          ok: false,
+          reference: null,
+          conflicted: false,
+          conflictedPaths: [],
+          partialWarning: null,
+          overview: null,
+          refreshError: null,
+          error: makeError("versionChanged", "删除暂存", reference, "暂存列表已变化", "刷新暂存箱"),
+        };
+      }
+      stashes.splice(idx, 1);
+      stashes.forEach((item, i) => {
+        item.entry = { ...item.entry, index: i, reference: `stash@{${i}}` };
+      });
+      return {
+        ok: true,
+        reference,
+        conflicted: false,
+        conflictedPaths: [],
+        partialWarning: null,
+        overview: overviews.get(id) ?? null,
+        refreshError: null,
+        error: null,
+      };
     },
     setWatchMode(_id, mode) {
       watchModesSeen.push(mode);

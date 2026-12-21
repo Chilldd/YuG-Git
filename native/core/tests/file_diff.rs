@@ -70,7 +70,7 @@ fn reads_on_demand_diffs_with_literal_paths_and_keeps_index_unchanged() {
         .any(|file| file.path == "新[名] 空格.txt"));
 
     let ordinary = service
-        .file_diff(&worktree, "普通.txt", DiffComparison::HeadToWorktree)
+        .file_diff(&worktree, "普通.txt", DiffComparison::HeadToWorktree, false)
         .expect("ordinary diff");
     assert_eq!(ordinary.path, "普通.txt");
     assert_eq!(ordinary.original_path, None);
@@ -78,44 +78,79 @@ fn reads_on_demand_diffs_with_literal_paths_and_keeps_index_unchanged() {
     assert!(text(&ordinary.content).contains("+changed line"));
     assert!(!text_state(&ordinary.content).1);
     let ordinary_staged = service
-        .file_diff(&worktree, "普通.txt", DiffComparison::HeadToIndex)
+        .file_diff(&worktree, "普通.txt", DiffComparison::HeadToIndex, false)
         .expect("ordinary staged diff");
     assert_eq!(text(&ordinary_staged.content), "");
     let ordinary_worktree = service
-        .file_diff(&worktree, "普通.txt", DiffComparison::IndexToWorktree)
+        .file_diff(
+            &worktree,
+            "普通.txt",
+            DiffComparison::IndexToWorktree,
+            false,
+        )
         .expect("ordinary index diff");
     assert!(text(&ordinary_worktree.content).contains("+changed line"));
 
     let deleted = service
-        .file_diff(&worktree, "待删除.txt", DiffComparison::HeadToWorktree)
+        .file_diff(
+            &worktree,
+            "待删除.txt",
+            DiffComparison::HeadToWorktree,
+            false,
+        )
         .expect("deleted diff");
     assert!(text(&deleted.content).contains("-original content"));
     assert!(!text(&deleted.content).contains("+original content"));
     let deleted_staged = service
-        .file_diff(&worktree, "待删除.txt", DiffComparison::HeadToIndex)
+        .file_diff(&worktree, "待删除.txt", DiffComparison::HeadToIndex, false)
         .expect("deleted staged diff");
     assert_eq!(text(&deleted_staged.content), "");
     let deleted_worktree = service
-        .file_diff(&worktree, "待删除.txt", DiffComparison::IndexToWorktree)
+        .file_diff(
+            &worktree,
+            "待删除.txt",
+            DiffComparison::IndexToWorktree,
+            false,
+        )
         .expect("deleted index diff");
     assert!(text(&deleted_worktree.content).contains("-original content"));
 
     let untracked = service
-        .file_diff(&worktree, "未跟踪 新.txt", DiffComparison::HeadToWorktree)
+        .file_diff(
+            &worktree,
+            "未跟踪 新.txt",
+            DiffComparison::HeadToWorktree,
+            false,
+        )
         .expect("untracked diff");
     assert!(text(&untracked.content).contains("+new content line1"));
     assert!(text(&untracked.content).contains("+line2"));
     let untracked_staged = service
-        .file_diff(&worktree, "未跟踪 新.txt", DiffComparison::HeadToIndex)
+        .file_diff(
+            &worktree,
+            "未跟踪 新.txt",
+            DiffComparison::HeadToIndex,
+            false,
+        )
         .expect("untracked staged diff");
     assert_eq!(text(&untracked_staged.content), "");
     let untracked_worktree = service
-        .file_diff(&worktree, "未跟踪 新.txt", DiffComparison::IndexToWorktree)
+        .file_diff(
+            &worktree,
+            "未跟踪 新.txt",
+            DiffComparison::IndexToWorktree,
+            false,
+        )
         .expect("untracked index diff");
     assert!(text(&untracked_worktree.content).contains("+new content line1"));
 
     let renamed = service
-        .file_diff(&worktree, "新[名] 空格.txt", DiffComparison::HeadToIndex)
+        .file_diff(
+            &worktree,
+            "新[名] 空格.txt",
+            DiffComparison::HeadToIndex,
+            false,
+        )
         .expect("rename diff");
     assert_eq!(renamed.original_path.as_deref(), Some("旧[名] 空格.txt"));
     let renamed_patch = text(&renamed.content);
@@ -124,12 +159,17 @@ fn reads_on_demand_diffs_with_literal_paths_and_keeps_index_unchanged() {
     assert!(renamed_patch.contains("旧[名] 空格.txt"));
     assert!(renamed_patch.contains("新[名] 空格.txt"));
     let old_path_error = service
-        .file_diff(&worktree, "旧[名] 空格.txt", DiffComparison::HeadToIndex)
+        .file_diff(
+            &worktree,
+            "旧[名] 空格.txt",
+            DiffComparison::HeadToIndex,
+            false,
+        )
         .expect_err("stale rename path rejected");
     assert_eq!(old_path_error.kind(), ErrorKind::InvalidRequest);
 
     let bracket = service
-        .file_diff(&worktree, "a[1].txt", DiffComparison::HeadToWorktree)
+        .file_diff(&worktree, "a[1].txt", DiffComparison::HeadToWorktree, false)
         .expect("bracket diff");
     let bracket_patch = text(&bracket.content);
     assert!(bracket_patch.contains("a[1].txt"));
@@ -138,12 +178,22 @@ fn reads_on_demand_diffs_with_literal_paths_and_keeps_index_unchanged() {
     assert!(!bracket_patch.contains("plain changed"));
 
     let option_like = service
-        .file_diff(&worktree, "-选项.txt", DiffComparison::HeadToWorktree)
+        .file_diff(
+            &worktree,
+            "-选项.txt",
+            DiffComparison::HeadToWorktree,
+            false,
+        )
         .expect("option-like path diff");
     assert!(text(&option_like.content).contains("+option changed"));
 
     let long_diff = service
-        .file_diff(&worktree, &long_relative, DiffComparison::HeadToWorktree)
+        .file_diff(
+            &worktree,
+            &long_relative,
+            DiffComparison::HeadToWorktree,
+            false,
+        )
         .expect("long path diff");
     assert!(text(&long_diff.content).contains("+long changed"));
 
@@ -186,20 +236,25 @@ fn keeps_both_layers_visible_even_when_worktree_reverts_to_head() {
     );
 
     let head_to_index = service
-        .file_diff(&worktree, "两层.txt", DiffComparison::HeadToIndex)
+        .file_diff(&worktree, "两层.txt", DiffComparison::HeadToIndex, false)
         .expect("head to index");
     let head_to_index_patch = text(&head_to_index.content);
     assert!(head_to_index_patch.contains("-base"));
     assert!(head_to_index_patch.contains("+staged"));
     assert!(!head_to_index_patch.contains("+worktree"));
     let index_to_worktree = service
-        .file_diff(&worktree, "两层.txt", DiffComparison::IndexToWorktree)
+        .file_diff(
+            &worktree,
+            "两层.txt",
+            DiffComparison::IndexToWorktree,
+            false,
+        )
         .expect("index to worktree");
     let index_patch = text(&index_to_worktree.content);
     assert!(index_patch.contains("-staged"));
     assert!(index_patch.contains("+worktree"));
     let head_to_worktree = service
-        .file_diff(&worktree, "两层.txt", DiffComparison::HeadToWorktree)
+        .file_diff(&worktree, "两层.txt", DiffComparison::HeadToWorktree, false)
         .expect("head to worktree");
     let combined_patch = text(&head_to_worktree.content);
     assert!(combined_patch.contains("-base"));
@@ -224,16 +279,21 @@ fn keeps_both_layers_visible_even_when_worktree_reverts_to_head() {
         FileCommitEligibility::Blocked(CommitBlockReason::TwoLayerChanges)
     );
     let staged_after_revert = service
-        .file_diff(&worktree, "两层.txt", DiffComparison::HeadToIndex)
+        .file_diff(&worktree, "两层.txt", DiffComparison::HeadToIndex, false)
         .expect("staged diff after revert");
     assert!(text(&staged_after_revert.content).contains("+staged"));
     let reverse_diff = service
-        .file_diff(&worktree, "两层.txt", DiffComparison::IndexToWorktree)
+        .file_diff(
+            &worktree,
+            "两层.txt",
+            DiffComparison::IndexToWorktree,
+            false,
+        )
         .expect("reverse diff after revert");
     assert!(text(&reverse_diff.content).contains("-staged"));
     assert!(text(&reverse_diff.content).contains("+base"));
     let combined_after_revert = service
-        .file_diff(&worktree, "两层.txt", DiffComparison::HeadToWorktree)
+        .file_diff(&worktree, "两层.txt", DiffComparison::HeadToWorktree, false)
         .expect("head to worktree after revert");
     assert_eq!(text(&combined_after_revert.content), "");
 
@@ -258,15 +318,30 @@ fn keeps_both_layers_visible_even_when_worktree_reverts_to_head() {
         FileCommitEligibility::Blocked(CommitBlockReason::TwoLayerChanges)
     );
     let staged_delete = service
-        .file_diff(&worktree, "删除同名.txt", DiffComparison::HeadToIndex)
+        .file_diff(
+            &worktree,
+            "删除同名.txt",
+            DiffComparison::HeadToIndex,
+            false,
+        )
         .expect("staged delete diff");
     assert!(text(&staged_delete.content).contains("-old deleted"));
     let added_worktree = service
-        .file_diff(&worktree, "删除同名.txt", DiffComparison::IndexToWorktree)
+        .file_diff(
+            &worktree,
+            "删除同名.txt",
+            DiffComparison::IndexToWorktree,
+            false,
+        )
         .expect("replacement addition diff");
     assert!(text(&added_worktree.content).contains("+new replacement"));
     let combined_limited = service
-        .file_diff(&worktree, "删除同名.txt", DiffComparison::HeadToWorktree)
+        .file_diff(
+            &worktree,
+            "删除同名.txt",
+            DiffComparison::HeadToWorktree,
+            false,
+        )
         .expect("combined limited");
     match combined_limited.content {
         DiffContent::Limited { reason } => {
@@ -301,16 +376,21 @@ fn previews_initial_commit_from_empty_directory_without_touching_index() {
     assert_eq!(item.eligibility, FileCommitEligibility::Allowed);
 
     let initial_diff = service
-        .file_diff(&worktree, "首次.txt", DiffComparison::HeadToWorktree)
+        .file_diff(&worktree, "首次.txt", DiffComparison::HeadToWorktree, false)
         .expect("initial head to worktree diff");
     assert!(text(&initial_diff.content).contains("+first line"));
     assert!(text(&initial_diff.content).contains("+second line"));
     let staged_empty = service
-        .file_diff(&worktree, "首次.txt", DiffComparison::HeadToIndex)
+        .file_diff(&worktree, "首次.txt", DiffComparison::HeadToIndex, false)
         .expect("untracked head to index");
     assert_eq!(text(&staged_empty.content), "");
     let worktree_from_index = service
-        .file_diff(&worktree, "首次.txt", DiffComparison::IndexToWorktree)
+        .file_diff(
+            &worktree,
+            "首次.txt",
+            DiffComparison::IndexToWorktree,
+            false,
+        )
         .expect("untracked index to worktree");
     assert!(text(&worktree_from_index.content).contains("+first line"));
 
@@ -331,17 +411,22 @@ fn previews_initial_commit_from_empty_directory_without_touching_index() {
     );
     assert_eq!(staged_item.eligibility, FileCommitEligibility::Allowed);
     let initial_staged = service
-        .file_diff(&worktree, "首次.txt", DiffComparison::HeadToIndex)
+        .file_diff(&worktree, "首次.txt", DiffComparison::HeadToIndex, false)
         .expect("initial head to index diff");
     assert!(text(&initial_staged.content).contains("+first line"));
     assert!(text(&initial_staged.content).contains("+second line"));
     let initial_worktree = service
-        .file_diff(&worktree, "首次.txt", DiffComparison::HeadToWorktree)
+        .file_diff(&worktree, "首次.txt", DiffComparison::HeadToWorktree, false)
         .expect("initial head to worktree staged diff");
     assert!(text(&initial_worktree.content).contains("+first line"));
     assert!(text(&initial_worktree.content).contains("+second line"));
     let index_clean = service
-        .file_diff(&worktree, "首次.txt", DiffComparison::IndexToWorktree)
+        .file_diff(
+            &worktree,
+            "首次.txt",
+            DiffComparison::IndexToWorktree,
+            false,
+        )
         .expect("index to worktree clean");
     assert_eq!(text(&index_clean.content), "");
 
@@ -368,16 +453,21 @@ fn previews_initial_commit_from_empty_directory_without_touching_index() {
         FileCommitEligibility::Blocked(CommitBlockReason::TwoLayerChanges)
     );
     let staged_layer = service
-        .file_diff(&worktree, "首次.txt", DiffComparison::HeadToIndex)
+        .file_diff(&worktree, "首次.txt", DiffComparison::HeadToIndex, false)
         .expect("staged layer");
     assert!(text(&staged_layer.content).contains("+second line"));
     assert!(!text(&staged_layer.content).contains("+third line"));
     let worktree_layer = service
-        .file_diff(&worktree, "首次.txt", DiffComparison::IndexToWorktree)
+        .file_diff(
+            &worktree,
+            "首次.txt",
+            DiffComparison::IndexToWorktree,
+            false,
+        )
         .expect("worktree layer");
     assert!(text(&worktree_layer.content).contains("+third line"));
     let combined = service
-        .file_diff(&worktree, "首次.txt", DiffComparison::HeadToWorktree)
+        .file_diff(&worktree, "首次.txt", DiffComparison::HeadToWorktree, false)
         .expect("combined initial diff");
     assert!(text(&combined.content).contains("+first line"));
     assert!(text(&combined.content).contains("+third line"));
@@ -416,14 +506,24 @@ fn reports_binary_and_truncated_large_file_previews() {
     assert_eq!(binary_item.eligibility, FileCommitEligibility::Allowed);
 
     let binary_diff = service
-        .file_diff(&worktree, "二进制.bin", DiffComparison::HeadToWorktree)
+        .file_diff(
+            &worktree,
+            "二进制.bin",
+            DiffComparison::HeadToWorktree,
+            false,
+        )
         .expect("binary diff");
     match binary_diff.content {
         DiffContent::Binary { summary } => assert!(summary.contains("二进制")),
         other => panic!("expected binary diff, got {other:?}"),
     }
     let binary_untracked = service
-        .file_diff(&worktree, "新增二进制.bin", DiffComparison::HeadToWorktree)
+        .file_diff(
+            &worktree,
+            "新增二进制.bin",
+            DiffComparison::HeadToWorktree,
+            false,
+        )
         .expect("untracked binary diff");
     assert!(matches!(
         binary_untracked.content,
@@ -431,7 +531,12 @@ fn reports_binary_and_truncated_large_file_previews() {
     ));
 
     let large_diff = service
-        .file_diff(&worktree, "大文件.txt", DiffComparison::HeadToWorktree)
+        .file_diff(
+            &worktree,
+            "大文件.txt",
+            DiffComparison::HeadToWorktree,
+            false,
+        )
         .expect("large diff");
     match large_diff.content {
         DiffContent::Text { patch, truncated } => {
@@ -446,7 +551,7 @@ fn reports_binary_and_truncated_large_file_previews() {
     sandbox.git_ok(&repo, &["add", "--", "二进制.bin"]);
     let index_before = fs::read(repo.join(".git/index")).expect("read index");
     let staged_binary = service
-        .file_diff(&worktree, "二进制.bin", DiffComparison::HeadToIndex)
+        .file_diff(&worktree, "二进制.bin", DiffComparison::HeadToIndex, false)
         .expect("staged binary diff");
     assert!(matches!(staged_binary.content, DiffContent::Binary { .. }));
     assert_eq!(
@@ -476,9 +581,12 @@ fn large_tracked_and_untracked_diffs_truncate_at_preview_limit() {
     let mut service = service_and_settings(&sandbox);
     let worktree = service.open_folder(&repo).expect("open repo");
 
-    for comparison in [DiffComparison::HeadToWorktree, DiffComparison::IndexToWorktree] {
+    for comparison in [
+        DiffComparison::HeadToWorktree,
+        DiffComparison::IndexToWorktree,
+    ] {
         let diff = service
-            .file_diff(&worktree, "tracked.txt", comparison)
+            .file_diff(&worktree, "tracked.txt", comparison, false)
             .expect("large tracked diff");
         let (patch, truncated) = text_state(&diff.content);
         assert!(truncated);
@@ -487,7 +595,7 @@ fn large_tracked_and_untracked_diffs_truncate_at_preview_limit() {
         assert!(!patch.contains("TRACKED_TAIL_SENTINEL"));
 
         let untracked = service
-            .file_diff(&worktree, "untracked.txt", comparison)
+            .file_diff(&worktree, "untracked.txt", comparison, false)
             .expect("large untracked diff");
         let (untracked_patch, untracked_truncated) = text_state(&untracked.content);
         assert!(untracked_truncated);
@@ -498,7 +606,7 @@ fn large_tracked_and_untracked_diffs_truncate_at_preview_limit() {
 
     sandbox.git_ok(&repo, &["add", "--", "tracked.txt"]);
     let staged = service
-        .file_diff(&worktree, "tracked.txt", DiffComparison::HeadToIndex)
+        .file_diff(&worktree, "tracked.txt", DiffComparison::HeadToIndex, false)
         .expect("large staged tracked diff");
     let (staged_patch, staged_truncated) = text_state(&staged.content);
     assert!(staged_truncated);
@@ -520,17 +628,30 @@ fn handles_exact_limit_plus_one_and_split_utf8_boundaries() {
     // Measure exact diff header + hunk wrapper overhead for a single-line replacement.
     fs::write(repo.join("boundary.txt"), "x\n").expect("write probe");
     let probe = service
-        .file_diff(&worktree, "boundary.txt", DiffComparison::HeadToWorktree)
+        .file_diff(
+            &worktree,
+            "boundary.txt",
+            DiffComparison::HeadToWorktree,
+            false,
+        )
         .expect("probe tracked diff");
     let (probe_patch, probe_truncated) = text_state(&probe.content);
     assert!(!probe_truncated);
     let tracked_overhead = probe_patch.len() - 1;
 
     // Exact DIFF_PREVIEW_LIMIT_BYTES: must NOT be truncated.
-    let exact_payload = format!("{}\n", "x".repeat(DIFF_PREVIEW_LIMIT_BYTES - tracked_overhead));
+    let exact_payload = format!(
+        "{}\n",
+        "x".repeat(DIFF_PREVIEW_LIMIT_BYTES - tracked_overhead)
+    );
     fs::write(repo.join("boundary.txt"), &exact_payload).expect("write exact tracked");
     let exact = service
-        .file_diff(&worktree, "boundary.txt", DiffComparison::HeadToWorktree)
+        .file_diff(
+            &worktree,
+            "boundary.txt",
+            DiffComparison::HeadToWorktree,
+            false,
+        )
         .expect("exact tracked diff");
     let (exact_patch, exact_truncated) = text_state(&exact.content);
     assert!(!exact_truncated);
@@ -543,7 +664,12 @@ fn handles_exact_limit_plus_one_and_split_utf8_boundaries() {
     );
     fs::write(repo.join("boundary.txt"), &plus_one_payload).expect("write plus-one tracked");
     let plus_one = service
-        .file_diff(&worktree, "boundary.txt", DiffComparison::HeadToWorktree)
+        .file_diff(
+            &worktree,
+            "boundary.txt",
+            DiffComparison::HeadToWorktree,
+            false,
+        )
         .expect("plus-one tracked diff");
     let (plus_one_patch, plus_one_truncated) = text_state(&plus_one.content);
     assert!(plus_one_truncated);
@@ -559,7 +685,12 @@ fn handles_exact_limit_plus_one_and_split_utf8_boundaries() {
     );
     fs::write(repo.join("boundary.txt"), &split_utf8_payload).expect("write split utf8 tracked");
     let split_utf8 = service
-        .file_diff(&worktree, "boundary.txt", DiffComparison::HeadToWorktree)
+        .file_diff(
+            &worktree,
+            "boundary.txt",
+            DiffComparison::HeadToWorktree,
+            false,
+        )
         .expect("split utf8 tracked diff");
     let (split_patch, split_truncated) = text_state(&split_utf8.content);
     assert!(split_truncated);
@@ -574,6 +705,7 @@ fn handles_exact_limit_plus_one_and_split_utf8_boundaries() {
             &worktree,
             "untracked_boundary.txt",
             DiffComparison::HeadToWorktree,
+            false,
         )
         .expect("probe untracked diff");
     let (untracked_probe_patch, _) = text_state(&untracked_probe.content);
@@ -592,6 +724,7 @@ fn handles_exact_limit_plus_one_and_split_utf8_boundaries() {
             &worktree,
             "untracked_boundary.txt",
             DiffComparison::HeadToWorktree,
+            false,
         )
         .expect("exact untracked diff");
     let (untracked_exact_patch, untracked_exact_truncated) = text_state(&untracked_exact.content);
@@ -611,6 +744,7 @@ fn handles_exact_limit_plus_one_and_split_utf8_boundaries() {
             &worktree,
             "untracked_boundary.txt",
             DiffComparison::HeadToWorktree,
+            false,
         )
         .expect("plus-one untracked diff");
     let (untracked_plus_one_patch, untracked_plus_one_truncated) =
@@ -631,6 +765,7 @@ fn handles_exact_limit_plus_one_and_split_utf8_boundaries() {
             &worktree,
             "untracked_boundary.txt",
             DiffComparison::HeadToWorktree,
+            false,
         )
         .expect("split utf8 untracked diff");
     let (untracked_split_patch, untracked_split_truncated) = text_state(&untracked_split.content);
@@ -681,11 +816,81 @@ fn reports_git_command_failed_with_stderr_when_bounded_diff_fails() {
     let worktree = service.open_folder(&repo).expect("open repo");
 
     let error = service
-        .file_diff(&worktree, "file.txt", DiffComparison::HeadToWorktree)
+        .file_diff(&worktree, "file.txt", DiffComparison::HeadToWorktree, false)
         .expect_err("non-zero git diff must fail");
     assert_eq!(error.kind(), ErrorKind::GitCommandFailed);
     assert!(error
         .diagnostics()
         .unwrap_or_default()
         .contains("synthetic diff failure"));
+}
+
+#[test]
+fn file_diff_full_context_expands_lines_and_respects_128kib_truncation_limit() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("full-ctx-diff");
+    sandbox.init_repo(&repo);
+
+    let mut lines: Vec<String> = (1..=40).map(|i| format!("row-{i:02}")).collect();
+    sandbox.commit_file(&repo, "ctx.txt", &format!("{}\n", lines.join("\n")), "init");
+    lines[20] = "row-21-edited".to_owned();
+    fs::write(repo.join("ctx.txt"), format!("{}\n", lines.join("\n"))).unwrap();
+
+    let mut big_lines: Vec<String> = (0..2200)
+        .map(|i| format!("payload-{i:04}-{}", "x".repeat(64)))
+        .collect();
+    sandbox.commit_file(
+        &repo,
+        "large.txt",
+        &format!("{}\n", big_lines.join("\n")),
+        "init large",
+    );
+    big_lines[10] = "payload-0010-edited".to_owned();
+    fs::write(
+        repo.join("large.txt"),
+        format!("{}\n", big_lines.join("\n")),
+    )
+    .unwrap();
+
+    let service = WorkspaceService::with_git(sandbox.path("settings.json"), sandbox.git_cli())
+        .expect("load service");
+    let wt = service.open_folder(&repo).expect("open");
+
+    let compact = service
+        .file_diff(&wt, "ctx.txt", DiffComparison::HeadToWorktree, false)
+        .expect("compact diff");
+    let full = service
+        .file_diff(&wt, "ctx.txt", DiffComparison::HeadToWorktree, true)
+        .expect("full diff");
+
+    match (&compact.content, &full.content) {
+        (
+            DiffContent::Text {
+                patch: compact_patch,
+                ..
+            },
+            DiffContent::Text {
+                patch: full_patch,
+                truncated,
+            },
+        ) => {
+            assert!(!truncated);
+            assert!(!compact_patch.contains("row-01"));
+            assert!(full_patch.contains("row-01"));
+            assert!(full_patch.contains("row-40"));
+            assert!(full_patch.contains("+row-21-edited"));
+        }
+        other => panic!("expected text diffs, got {other:?}"),
+    }
+
+    let large_full = service
+        .file_diff(&wt, "large.txt", DiffComparison::HeadToWorktree, true)
+        .expect("large full diff");
+    match large_full.content {
+        DiffContent::Text { patch, truncated } => {
+            assert!(truncated, "full context exceeding 128 KiB must truncate");
+            assert!(patch.len() <= DIFF_PREVIEW_LIMIT_BYTES);
+        }
+        other => panic!("expected truncated text diff, got {other:?}"),
+    }
 }

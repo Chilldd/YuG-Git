@@ -37,10 +37,19 @@ pub(crate) struct CachedTopoOids {
     pub(crate) complete: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TopoCacheKey {
+    SingleCommit(String),
+    AllBranches {
+        refs_fingerprint: RefsFingerprint,
+        head_commit: Option<String>,
+    },
+}
+
 #[derive(Debug)]
 struct TopoCacheEntry {
     worktree_key: String,
-    start_commit: String,
+    key: TopoCacheKey,
     git_common_dir_key: String,
     oids: Arc<Vec<String>>,
     complete: bool,
@@ -73,14 +82,14 @@ impl HistoryCache {
         &self,
         root: &Path,
         git_common_dir: &Path,
-        start_commit: &str,
+        key: &TopoCacheKey,
     ) -> Option<CachedTopoOids> {
         let worktree_key = path_key(root);
         let common_key = path_key(git_common_dir);
         let mut inner = self.lock();
         let pos = inner.topo_entries.iter().position(|entry| {
             entry.worktree_key == worktree_key
-                && entry.start_commit == start_commit
+                && entry.key == *key
                 && entry.git_common_dir_key == common_key
         })?;
         let entry = inner.topo_entries.remove(pos)?;
@@ -96,7 +105,7 @@ impl HistoryCache {
         &self,
         root: &Path,
         git_common_dir: &Path,
-        start_commit: String,
+        key: TopoCacheKey,
         oids: Arc<Vec<String>>,
         complete: bool,
     ) {
@@ -107,11 +116,14 @@ impl HistoryCache {
         let common_key = path_key(git_common_dir);
         let mut inner = self.lock();
 
-        if let Some(pos) = inner.topo_entries.iter().position(|entry| {
-            entry.worktree_key == worktree_key && entry.start_commit == start_commit
-        }) {
+        if let Some(pos) = inner
+            .topo_entries
+            .iter()
+            .position(|entry| entry.worktree_key == worktree_key && entry.key == key)
+        {
             if let Some(removed) = inner.topo_entries.remove(pos) {
-                inner.total_cached_oids = inner.total_cached_oids.saturating_sub(removed.oids.len());
+                inner.total_cached_oids =
+                    inner.total_cached_oids.saturating_sub(removed.oids.len());
             }
         }
 
@@ -127,21 +139,24 @@ impl HistoryCache {
         inner.total_cached_oids = inner.total_cached_oids.saturating_add(oids.len());
         inner.topo_entries.push_back(TopoCacheEntry {
             worktree_key,
-            start_commit,
+            key,
             git_common_dir_key: common_key,
             oids,
             complete,
         });
     }
 
-    pub(crate) fn remove_topo_oids(&self, root: &Path, start_commit: &str) {
+    pub(crate) fn remove_topo_oids(&self, root: &Path, key: &TopoCacheKey) {
         let worktree_key = path_key(root);
         let mut inner = self.lock();
-        if let Some(pos) = inner.topo_entries.iter().position(|entry| {
-            entry.worktree_key == worktree_key && entry.start_commit == start_commit
-        }) {
+        if let Some(pos) = inner
+            .topo_entries
+            .iter()
+            .position(|entry| entry.worktree_key == worktree_key && entry.key == *key)
+        {
             if let Some(removed) = inner.topo_entries.remove(pos) {
-                inner.total_cached_oids = inner.total_cached_oids.saturating_sub(removed.oids.len());
+                inner.total_cached_oids =
+                    inner.total_cached_oids.saturating_sub(removed.oids.len());
             }
         }
     }
@@ -192,10 +207,20 @@ impl HistoryCache {
         });
     }
 
-    /// 写入操作完成后清理所有 ref 快照缓存，确保后续读取立即反映最新分支与标签状态。
+    /// 写入操作完成后清理所有 ref 快照与全分支拓扑缓存，确保后续读取立即反映最新分支与标签状态。
     pub(crate) fn invalidate_refs(&self) {
         let mut inner = self.lock();
         inner.refs_entries.clear();
+        let mut removed_oids = 0usize;
+        inner.topo_entries.retain(|entry| {
+            if matches!(entry.key, TopoCacheKey::AllBranches { .. }) {
+                removed_oids = removed_oids.saturating_add(entry.oids.len());
+                false
+            } else {
+                true
+            }
+        });
+        inner.total_cached_oids = inner.total_cached_oids.saturating_sub(removed_oids);
     }
 }
 
@@ -278,11 +303,7 @@ struct LooseRefMeta {
     modified: Option<SystemTime>,
 }
 
-fn collect_loose_refs(
-    dir: &Path,
-    prefix: &str,
-    out: &mut Vec<LooseRefMeta>,
-) -> Option<()> {
+fn collect_loose_refs(dir: &Path, prefix: &str, out: &mut Vec<LooseRefMeta>) -> Option<()> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(err) if err.kind() == IoErrorKind::NotFound => return Some(()),
@@ -370,10 +391,11 @@ mod tests {
         let root = Path::new("repo-a");
         let common = Path::new("repo-a/.git");
         let oids = Arc::new(vec!["a".repeat(40), "b".repeat(40)]);
-        cache.put_topo_oids(root, common, "a".repeat(40), Arc::clone(&oids), false);
+        let key = TopoCacheKey::SingleCommit("a".repeat(40));
+        cache.put_topo_oids(root, common, key.clone(), Arc::clone(&oids), false);
 
         let hit = cache
-            .get_topo_oids(root, common, &"a".repeat(40))
+            .get_topo_oids(root, common, &key)
             .expect("prefix entry should be cached");
         assert!(!hit.complete);
         assert_eq!(hit.oids.len(), 2);

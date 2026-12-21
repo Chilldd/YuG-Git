@@ -74,7 +74,10 @@ fn fast_forward_pull_and_fetch_with_bare_remote() {
         .expect("ahead_behind after pull");
     assert_eq!(ab.behind, 0);
     assert_eq!(ab.ahead, 0);
-    assert_eq!(fs::read_to_string(local.join("b.txt")).unwrap(), "from peer\n");
+    assert_eq!(
+        fs::read_to_string(local.join("b.txt")).unwrap(),
+        "from peer\n"
+    );
 
     // 再次拉取已是最新
     let second = service.pull(&wt).unwrap();
@@ -102,7 +105,10 @@ fn pull_rejects_diverged_branches_with_diagnostics() {
         err.reason()
     );
     assert!(err.diagnostics().is_some(), "expected raw git diagnostics");
-    assert_eq!(sandbox.rev_parse_head(&local).as_deref(), Some(local_head.as_str()));
+    assert_eq!(
+        sandbox.rev_parse_head(&local).as_deref(),
+        Some(local_head.as_str())
+    );
 }
 
 #[test]
@@ -118,7 +124,12 @@ fn pull_rejects_when_local_changes_would_be_overwritten() {
     fs::write(local.join("a.txt"), "local dirty edit\n").unwrap();
 
     let err = service.pull(&wt).unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::GitCommandFailed);
+    assert_eq!(err.kind(), ErrorKind::LocalChangesBlocked);
+    assert!(
+        err.affected_paths().iter().any(|p| p == "a.txt"),
+        "expected a.txt in affected_paths, got {:?}",
+        err.affected_paths()
+    );
     assert!(
         err.reason().contains("覆盖"),
         "unexpected reason: {}",
@@ -174,9 +185,19 @@ fn push_updates_tracked_branch_and_auto_publishes_untracked_branch() {
     let RemoteSyncRefresh::Refreshed(ov) = pushed.refresh else {
         panic!("expected refreshed overview");
     };
-    assert_eq!(ov.head.upstream().and_then(|u| u.ahead_behind).unwrap().ahead, 0);
+    assert_eq!(
+        ov.head
+            .upstream()
+            .and_then(|u| u.ahead_behind)
+            .unwrap()
+            .ahead,
+        0
+    );
     sandbox.git_ok(&peer, &["pull", "--ff-only"]);
-    assert_eq!(sandbox.rev_parse_head(&peer).as_deref(), Some(new_head.as_str()));
+    assert_eq!(
+        sandbox.rev_parse_head(&peer).as_deref(),
+        Some(new_head.as_str())
+    );
 
     // 无上游的新分支自动发布并建立上游跟踪
     sandbox.git_ok(&local, &["checkout", "-b", "feat/sync"]);
@@ -190,7 +211,9 @@ fn push_updates_tracked_branch_and_auto_publishes_untracked_branch() {
         panic!("expected refreshed overview");
     };
     match ov2.head {
-        Head::Branch { upstream: Some(up), .. } => assert_eq!(up.name, "origin/feat/sync"),
+        Head::Branch {
+            upstream: Some(up), ..
+        } => assert_eq!(up.name, "origin/feat/sync"),
         other => panic!("expected upstream to be configured, got {other:?}"),
     }
 }
@@ -217,7 +240,9 @@ fn push_rejects_non_fast_forward_without_force() {
     assert!(err.diagnostics().is_some());
     // 远端未被强推覆盖
     assert_eq!(
-        sandbox.git_ok(&bare, &["rev-parse", "refs/heads/main"]).trim(),
+        sandbox
+            .git_ok(&bare, &["rev-parse", "refs/heads/main"])
+            .trim(),
         remote_head
     );
 }
@@ -245,11 +270,21 @@ fn push_rejects_when_no_remote_or_ambiguous_remotes() {
     sandbox.git_ok(&r2, &["init", "--bare", "-b", "main"]);
     sandbox.git_ok(
         &repo,
-        &["remote", "add", "upstream", &r1.to_string_lossy().replace('\\', "/")],
+        &[
+            "remote",
+            "add",
+            "upstream",
+            &r1.to_string_lossy().replace('\\', "/"),
+        ],
     );
     sandbox.git_ok(
         &repo,
-        &["remote", "add", "mirror", &r2.to_string_lossy().replace('\\', "/")],
+        &[
+            "remote",
+            "add",
+            "mirror",
+            &r2.to_string_lossy().replace('\\', "/"),
+        ],
     );
 
     let err = service.push(&wt).unwrap_err();

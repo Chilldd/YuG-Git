@@ -4,7 +4,17 @@ import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import type { Commit } from "../contracts/git";
 import { border, dim, fill, font, monoFont, palette as c, row, tabular } from "../design/theme";
-import { Badge, Banner, Btn, PanelHeader, Segmented, Search, Skeleton, SlidingActiveBar } from "../ui/controls";
+import {
+  Badge,
+  Banner,
+  Btn,
+  PanelHeader,
+  Search,
+  Select,
+  Skeleton,
+  SlidingActiveBar,
+  type SelectItem,
+} from "../ui/controls";
 
 const VIRTUALIZE_MIN_ITEMS = 50;
 const VIRTUALIZE_OVERSCAN = 10;
@@ -352,18 +362,41 @@ export function History(props: { s: State; h: State["logState"] }) {
     const current = h.current();
     return current ? h.commits().indexOf(current) : -1;
   });
+  const scopeItems = computed<SelectItem[]>(() => {
+    const branchNames = s.capabilities.demoControls
+      ? (s.data()?.branches ?? [])
+      : (s.overview()?.branches.map((b) => b.name) ?? []);
+    return [
+      { value: "scope:currentHead", title: "当前分支" },
+      { value: "scope:allBranches", title: "全部分支" },
+      ...branchNames.map((name) => ({ value: `branch:${name}`, title: name, group: "本地分支" })),
+    ];
+  });
+  const scopeValue = computed(() => {
+    if (h.scope() === "allBranches") return "scope:allBranches";
+    if (h.scope() === "branch" && h.branch()) return `branch:${h.branch()}`;
+    return "scope:currentHead";
+  });
   return (
     <View style={{ ...fill, backgroundColor: c().chrome }}>
-      <PanelHeader style={{ paddingHorizontal: 14, gap: 12 }}>
+      <PanelHeader style={{ paddingHorizontal: 14, gap: 10 }}>
+        <Select
+          id="historyScopeSelect"
+          accessibilityLabel="历史范围"
+          items={scopeItems()}
+          value={scopeValue()}
+          width={132}
+          density="md"
+          disabled={!s.capabilities.historyFilter && !s.capabilities.demoControls}
+          onChange={(val) => {
+            if (val === "scope:allBranches") h.setScope("allBranches", null);
+            else if (val.startsWith("branch:")) h.setScope("branch", val.slice("branch:".length));
+            else h.setScope("currentHead", null);
+          }}
+        />
         <View style={{ ...fill, maxWidth: 340 }}>
-          <Search value={h.query} id="historySearch" hint={s.capabilities.demoControls ? t("historySearch") : "搜索已加载的提交"} />
+          <Search value={h.query} id="historySearch" hint="搜索提交说明、作者或 SHA" />
         </View>
-        <View style={{ flex: 1 }} />
-        {s.capabilities.demoControls ? <Segmented
-          options={["当前分支", "全部"]}
-          active={h.all() ? 1 : 0}
-          onSelect={(i) => h.all.set(i === 1)}
-        /> : <Text style={{ ...monoFont(11.5, c().ink3), fontWeight: 500 }}>当前 HEAD</Text>}
       </PanelHeader>
       {h.pending() && !h.commits().length && !h.query() ? (
         <View testID="historyListSkeleton" style={fill}>
@@ -402,7 +435,10 @@ export function History(props: { s: State; h: State["logState"] }) {
                 const index = win().start + offset;
                 const active = () => h.current() === item;
                 const lane = () => graphLayout().lanes[index] ?? item.lane;
-                const isHead = () => s.capabilities.demoControls ? item === s.data()?.commits[0] : item.fullSha === h.start();
+                const isHead = () =>
+                  s.capabilities.demoControls
+                    ? item === s.data()?.commits[0]
+                    : !!s.overview()?.head.commit && item.fullSha === s.overview()!.head.commit;
                 const refLabel = () =>
                   isHead()
                     ? s.capabilities.demoControls
@@ -538,6 +574,14 @@ export function History(props: { s: State; h: State["logState"] }) {
                 </View>
               </Collapse>
             </Banner>
+          ) : null}
+          {!h.pending() && !h.pageError() && h.scanTruncated() ? (
+            <Text
+              testID="historyScanTruncated"
+              style={{ ...font(11.5, c().ink3), paddingHorizontal: 14, paddingVertical: 8 }}
+            >
+              已达到 50,000 条提交扫描上限，请缩小搜索范围或按分支筛选
+            </Text>
           ) : null}
           {!h.pending() && !h.pageError() && h.next() != null ? (
             <Btn label="加载更多提交" onPress={h.more} />

@@ -14,6 +14,8 @@ export interface Commit {
   files: Change[];
 }
 
+export type HistoryScope = "currentHead" | "allBranches" | "branch";
+
 export interface Summary {
   id: string;
   parentIds: string[];
@@ -28,6 +30,7 @@ export interface HistoryPage {
   startCommit?: string | null;
   commits: Summary[];
   nextOffset?: number | null;
+  scanTruncated: boolean;
 }
 export interface Detail {
   commit: Summary;

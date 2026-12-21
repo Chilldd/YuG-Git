@@ -206,7 +206,12 @@ fn reports_dual_columns_and_commit_eligibility_for_regular_changes() {
         .expect_err("empty path rejected");
     assert_eq!(empty.kind(), ErrorKind::InvalidRequest);
     let unknown_diff = service
-        .file_diff(&worktree, "不存在.txt", DiffComparison::HeadToWorktree)
+        .file_diff(
+            &worktree,
+            "不存在.txt",
+            DiffComparison::HeadToWorktree,
+            false,
+        )
         .expect_err("unknown diff path rejected");
     assert_eq!(unknown_diff.kind(), ErrorKind::InvalidRequest);
 
@@ -309,7 +314,7 @@ fn blocks_submodule_type_change_and_overlapping_paths() {
     assert!(submodule.is_submodule());
     blocked(submodule, CommitBlockReason::Submodule);
     let diff = service
-        .file_diff(&worktree, "子模块", DiffComparison::HeadToWorktree)
+        .file_diff(&worktree, "子模块", DiffComparison::HeadToWorktree, false)
         .expect("submodule diff limited");
     match diff.content {
         yug_git_core::DiffContent::Limited { reason } => assert!(reason.contains("子模块")),
@@ -393,11 +398,21 @@ fn shows_unrecognized_rename_as_separate_delete_and_untracked_items() {
     assert_eq!(overview.files.len(), 2);
 
     let deleted_diff = service
-        .file_diff(&worktree, "未识别旧.txt", DiffComparison::HeadToWorktree)
+        .file_diff(
+            &worktree,
+            "未识别旧.txt",
+            DiffComparison::HeadToWorktree,
+            false,
+        )
         .expect("deleted diff");
     assert!(text_patch(&deleted_diff.content).contains("-rename unique"));
     let added_diff = service
-        .file_diff(&worktree, "未识别新.txt", DiffComparison::HeadToWorktree)
+        .file_diff(
+            &worktree,
+            "未识别新.txt",
+            DiffComparison::HeadToWorktree,
+            false,
+        )
         .expect("added diff");
     assert!(text_patch(&added_diff.content).contains("+rename unique"));
 }
@@ -456,7 +471,7 @@ fn blocks_untracked_nested_repository_directory_from_selection_and_diff() {
         DiffComparison::IndexToWorktree,
     ] {
         let diff = service
-            .file_diff(&worktree, "嵌套仓库/", comparison)
+            .file_diff(&worktree, "嵌套仓库/", comparison, false)
             .expect("directory diff is limited");
         match diff.content {
             DiffContent::Limited { reason } => {
@@ -469,7 +484,7 @@ fn blocks_untracked_nested_repository_directory_from_selection_and_diff() {
         }
     }
     let missing_slash = service
-        .file_diff(&worktree, "嵌套仓库", DiffComparison::HeadToWorktree)
+        .file_diff(&worktree, "嵌套仓库", DiffComparison::HeadToWorktree, false)
         .expect_err("directory path must match status path");
     assert_eq!(missing_slash.kind(), ErrorKind::InvalidRequest);
     let nested_file_diff = service
@@ -477,6 +492,7 @@ fn blocks_untracked_nested_repository_directory_from_selection_and_diff() {
             &worktree,
             "嵌套仓库/子文件.txt",
             DiffComparison::HeadToWorktree,
+            false,
         )
         .expect_err("nested repo content must not be read as parent file diff");
     assert_eq!(nested_file_diff.kind(), ErrorKind::InvalidRequest);

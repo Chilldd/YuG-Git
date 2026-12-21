@@ -3,21 +3,25 @@ use std::sync::Arc;
 
 use crate::changes;
 use crate::error::{CoreError, ErrorKind};
+use crate::git::branches;
 use crate::git::diff::{self, DiffMode};
 use crate::git::history::{self, ParsedCommit, ParsedCommitStatus, ParsedRefs};
 use crate::git::status::validate_oid;
 use crate::git::worktree::{self, WorktreeContext};
 use crate::git::GitCli;
 
-use super::cache::{CachedTopoOids, HistoryCache, RefsFingerprint, MAX_TOPO_OIDS_PER_ENTRY};
+use super::cache::{
+    CachedTopoOids, HistoryCache, RefsFingerprint, TopoCacheKey, MAX_TOPO_OIDS_PER_ENTRY,
+};
 use super::model::{
     CommitBase, CommitDetail, CommitFileChange, CommitFileDiff, CommitFileStatus, CommitSummary,
-    HistoryPage, HistoryRequest,
+    HistoryPage, HistoryRequest, HistoryScope,
 };
 
 const OPERATION_HISTORY: &str = "读取本地历史";
 const OPERATION_DETAIL: &str = "读取提交详情";
 const OPERATION_DIFF: &str = "读取文件历史差异";
+pub(crate) const MAX_HISTORY_SEARCH_SCAN: usize = 50_000;
 
 pub(crate) fn read_history(
     git: &GitCli,
@@ -28,6 +32,8 @@ pub(crate) fn read_history(
     let ctx = worktree::validate_and_resolve_paths(git, root, OPERATION_HISTORY)?;
     let HistoryRequest {
         start_commit,
+        scope,
+        query,
         offset,
         limit,
     } = request;
@@ -56,30 +62,341 @@ pub(crate) fn read_history(
         ));
     }
 
-    let (start_commit, cached_oids) = match start_commit.as_deref() {
-        Some(raw) => {
-            let commit_id = validated_commit_id(raw, OPERATION_HISTORY)?;
-            if let Some(oids) = cache.get_topo_oids(&ctx.root, &ctx.git_common_dir, &commit_id) {
-                (Some(commit_id), Some(oids))
-            } else {
-                history::ensure_commit(git, &ctx.root, &commit_id, OPERATION_HISTORY)?;
-                (Some(commit_id), None)
-            }
+    let trimmed_query = query
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty());
+
+    match scope {
+        HistoryScope::AllBranches => {
+            read_all_branches_history(git, cache, &ctx, trimmed_query, offset, limit, next_offset)
         }
-        None => {
-            let head = history::resolve_head_commit(git, &ctx.root, OPERATION_HISTORY)?;
-            let cached = head.as_deref().and_then(|commit_id| {
-                cache.get_topo_oids(&ctx.root, &ctx.git_common_dir, commit_id)
+        HistoryScope::Branch(branch_name) => {
+            let trimmed_branch = branch_name.trim();
+            if trimmed_branch.is_empty() {
+                return Err(invalid_request(
+                    OPERATION_HISTORY,
+                    branch_name,
+                    "未指定要查询历史的本地分支名称",
+                    "请选择一个有效的本地分支",
+                ));
+            }
+            let fixed_start = match start_commit.as_deref() {
+                Some(raw) => {
+                    let oid = validated_commit_id(raw, OPERATION_HISTORY)?;
+                    Some(oid)
+                }
+                None => {
+                    let oid = branches::resolve_local_branch_commit(
+                        git,
+                        &ctx.root,
+                        trimmed_branch,
+                        OPERATION_HISTORY,
+                    )?;
+                    match oid {
+                        Some(commit_id) => Some(commit_id),
+                        None => {
+                            return Err(invalid_request(
+                                OPERATION_HISTORY,
+                                trimmed_branch,
+                                format!("本地分支 {trimmed_branch} 不存在"),
+                                "请刷新分支列表后重新选择",
+                            ));
+                        }
+                    }
+                }
+            };
+            read_single_start_history(
+                git,
+                cache,
+                &ctx,
+                fixed_start,
+                start_commit.is_some(),
+                trimmed_query,
+                offset,
+                limit,
+                next_offset,
+            )
+        }
+        HistoryScope::CurrentHead => {
+            let fixed_start = match start_commit.as_deref() {
+                Some(raw) => Some(validated_commit_id(raw, OPERATION_HISTORY)?),
+                None => history::resolve_head_commit(git, &ctx.root, OPERATION_HISTORY)?,
+            };
+            read_single_start_history(
+                git,
+                cache,
+                &ctx,
+                fixed_start,
+                start_commit.is_some(),
+                trimmed_query,
+                offset,
+                limit,
+                next_offset,
+            )
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn read_all_branches_history(
+    git: &GitCli,
+    cache: &HistoryCache,
+    ctx: &WorktreeContext,
+    query: Option<&str>,
+    offset: usize,
+    limit: usize,
+    next_offset: usize,
+) -> Result<HistoryPage, CoreError> {
+    let head = history::resolve_head_commit(git, &ctx.root, OPERATION_HISTORY)?;
+    if head.is_none() {
+        let local_branches = branches::read_local_branches(git, &ctx.root)?;
+        if local_branches.is_empty() {
+            return Ok(HistoryPage {
+                start_commit: None,
+                commits: Vec::new(),
+                next_offset: None,
+                scan_truncated: false,
             });
-            (head, cached)
+        }
+    }
+
+    if let Some(search_query) = query {
+        let mut scope_args = vec!["--branches"];
+        if let Some(head_oid) = head.as_deref() {
+            scope_args.push(head_oid);
+        }
+        let (page_oids, has_more, scan_truncated) = history::search_history_oids(
+            git,
+            &ctx.root,
+            &scope_args,
+            search_query,
+            offset,
+            limit,
+            MAX_HISTORY_SEARCH_SCAN,
+            OPERATION_HISTORY,
+        )?;
+        if page_oids.is_empty() {
+            return Ok(HistoryPage {
+                start_commit: head,
+                commits: Vec::new(),
+                next_offset: None,
+                scan_truncated,
+            });
+        }
+        let (parsed, refs) = read_page_commits_and_refs(git, cache, ctx, &page_oids)?;
+        let commits = parsed
+            .into_iter()
+            .map(|commit| map_summary(commit, &refs))
+            .collect();
+        return Ok(HistoryPage {
+            start_commit: head,
+            commits,
+            next_offset: has_more.then_some(next_offset),
+            scan_truncated,
+        });
+    }
+
+    let fingerprint = RefsFingerprint::capture(&ctx.git_common_dir);
+    let cache_key = fingerprint.map(|refs_fingerprint| TopoCacheKey::AllBranches {
+        refs_fingerprint,
+        head_commit: head.clone(),
+    });
+    let cached_oids = cache_key
+        .as_ref()
+        .and_then(|key| cache.get_topo_oids(&ctx.root, &ctx.git_common_dir, key));
+
+    let (topo, from_cache) = match cached_oids {
+        Some(cached) => (cached, true),
+        None => {
+            let (raw_oids, complete) = history::read_all_branches_topo_commit_ids(
+                git,
+                &ctx.root,
+                head.as_deref(),
+                MAX_TOPO_OIDS_PER_ENTRY,
+                OPERATION_HISTORY,
+            )?;
+            let fresh = Arc::new(raw_oids);
+            if let Some(key) = cache_key.clone() {
+                cache.put_topo_oids(
+                    &ctx.root,
+                    &ctx.git_common_dir,
+                    key,
+                    Arc::clone(&fresh),
+                    complete,
+                );
+            }
+            (
+                CachedTopoOids {
+                    oids: fresh,
+                    complete,
+                },
+                false,
+            )
         }
     };
+
+    if !topo.complete && next_offset > topo.oids.len() {
+        let (mut parsed, refs) = read_all_branches_window_commits_and_refs(
+            git,
+            cache,
+            ctx,
+            head.as_deref(),
+            offset,
+            limit + 1,
+        )?;
+        let has_more = parsed.len() > limit;
+        if has_more {
+            parsed.truncate(limit);
+        }
+        let commits = parsed
+            .into_iter()
+            .map(|commit| map_summary(commit, &refs))
+            .collect();
+        return Ok(HistoryPage {
+            start_commit: head,
+            commits,
+            next_offset: has_more.then_some(next_offset),
+            scan_truncated: false,
+        });
+    }
+
+    let (page_oids, has_more) = slice_oids(&topo.oids, offset, limit, topo.complete);
+    if page_oids.is_empty() {
+        return Ok(HistoryPage {
+            start_commit: head,
+            commits: Vec::new(),
+            next_offset: None,
+            scan_truncated: false,
+        });
+    }
+
+    let (parsed, refs) = match read_page_commits_and_refs(git, cache, ctx, page_oids) {
+        Ok(result) => result,
+        Err(_) if from_cache => {
+            if let Some(key) = &cache_key {
+                cache.remove_topo_oids(&ctx.root, key);
+            }
+            let (raw_oids, complete) = history::read_all_branches_topo_commit_ids(
+                git,
+                &ctx.root,
+                head.as_deref(),
+                MAX_TOPO_OIDS_PER_ENTRY,
+                OPERATION_HISTORY,
+            )?;
+            let fresh = Arc::new(raw_oids);
+            if let Some(key) = cache_key {
+                cache.put_topo_oids(
+                    &ctx.root,
+                    &ctx.git_common_dir,
+                    key,
+                    Arc::clone(&fresh),
+                    complete,
+                );
+            }
+            let (retry_oids, retry_has_more) = slice_oids(&fresh, offset, limit, complete);
+            if retry_oids.is_empty() {
+                return Ok(HistoryPage {
+                    start_commit: head,
+                    commits: Vec::new(),
+                    next_offset: None,
+                    scan_truncated: false,
+                });
+            }
+            let (retry_parsed, retry_refs) =
+                read_page_commits_and_refs(git, cache, ctx, retry_oids)?;
+            let commits = retry_parsed
+                .into_iter()
+                .map(|commit| map_summary(commit, &retry_refs))
+                .collect();
+            return Ok(HistoryPage {
+                start_commit: head,
+                commits,
+                next_offset: retry_has_more.then_some(next_offset),
+                scan_truncated: false,
+            });
+        }
+        Err(err) => return Err(err),
+    };
+
+    let commits = parsed
+        .into_iter()
+        .map(|commit| map_summary(commit, &refs))
+        .collect();
+    Ok(HistoryPage {
+        start_commit: head,
+        commits,
+        next_offset: has_more.then_some(next_offset),
+        scan_truncated: false,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn read_single_start_history(
+    git: &GitCli,
+    cache: &HistoryCache,
+    ctx: &WorktreeContext,
+    start_commit: Option<String>,
+    caller_supplied_start: bool,
+    query: Option<&str>,
+    offset: usize,
+    limit: usize,
+    next_offset: usize,
+) -> Result<HistoryPage, CoreError> {
     let Some(start_commit) = start_commit else {
         return Ok(HistoryPage {
             start_commit: None,
             commits: Vec::new(),
             next_offset: None,
+            scan_truncated: false,
         });
+    };
+
+    if let Some(search_query) = query {
+        if caller_supplied_start {
+            history::ensure_commit(git, &ctx.root, &start_commit, OPERATION_HISTORY)?;
+        }
+        let (page_oids, has_more, scan_truncated) = history::search_history_oids(
+            git,
+            &ctx.root,
+            &[start_commit.as_str()],
+            search_query,
+            offset,
+            limit,
+            MAX_HISTORY_SEARCH_SCAN,
+            OPERATION_HISTORY,
+        )?;
+        if page_oids.is_empty() {
+            return Ok(HistoryPage {
+                start_commit: Some(start_commit),
+                commits: Vec::new(),
+                next_offset: None,
+                scan_truncated,
+            });
+        }
+        let (parsed, refs) = read_page_commits_and_refs(git, cache, ctx, &page_oids)?;
+        let commits = parsed
+            .into_iter()
+            .map(|commit| map_summary(commit, &refs))
+            .collect();
+        return Ok(HistoryPage {
+            start_commit: Some(start_commit),
+            commits,
+            next_offset: has_more.then_some(next_offset),
+            scan_truncated,
+        });
+    }
+
+    let cache_key = TopoCacheKey::SingleCommit(start_commit.clone());
+    let cached_oids = if caller_supplied_start {
+        if let Some(oids) = cache.get_topo_oids(&ctx.root, &ctx.git_common_dir, &cache_key) {
+            Some(oids)
+        } else {
+            history::ensure_commit(git, &ctx.root, &start_commit, OPERATION_HISTORY)?;
+            None
+        }
+    } else {
+        cache.get_topo_oids(&ctx.root, &ctx.git_common_dir, &cache_key)
     };
 
     let (topo, from_cache) = match cached_oids {
@@ -96,7 +413,7 @@ pub(crate) fn read_history(
             cache.put_topo_oids(
                 &ctx.root,
                 &ctx.git_common_dir,
-                start_commit.clone(),
+                cache_key.clone(),
                 Arc::clone(&fresh),
                 complete,
             );
@@ -112,14 +429,8 @@ pub(crate) fn read_history(
 
     // 超大仓库超过有界前缀上限的深分页，回退到 --skip / --max-count 直接读取该页。
     if !topo.complete && next_offset > topo.oids.len() {
-        let (mut parsed, refs) = read_window_commits_and_refs(
-            git,
-            cache,
-            &ctx,
-            &start_commit,
-            offset,
-            limit + 1,
-        )?;
+        let (mut parsed, refs) =
+            read_window_commits_and_refs(git, cache, ctx, &start_commit, offset, limit + 1)?;
         let has_more = parsed.len() > limit;
         if has_more {
             parsed.truncate(limit);
@@ -132,6 +443,7 @@ pub(crate) fn read_history(
             start_commit: Some(start_commit),
             commits,
             next_offset: has_more.then_some(next_offset),
+            scan_truncated: false,
         });
     }
 
@@ -141,14 +453,15 @@ pub(crate) fn read_history(
             start_commit: Some(start_commit),
             commits: Vec::new(),
             next_offset: None,
+            scan_truncated: false,
         });
     }
 
-    let (parsed, refs) = match read_page_commits_and_refs(git, cache, &ctx, page_oids) {
+    let (parsed, refs) = match read_page_commits_and_refs(git, cache, ctx, page_oids) {
         Ok(result) => result,
         Err(_) if from_cache => {
             // 若缓存中的提交因外部 GC/重写失效，清除该条缓存并重新读取权威历史。
-            cache.remove_topo_oids(&ctx.root, &start_commit);
+            cache.remove_topo_oids(&ctx.root, &cache_key);
             history::ensure_commit(git, &ctx.root, &start_commit, OPERATION_HISTORY)?;
             let (raw_oids, complete) = history::read_topo_commit_ids(
                 git,
@@ -161,7 +474,7 @@ pub(crate) fn read_history(
             cache.put_topo_oids(
                 &ctx.root,
                 &ctx.git_common_dir,
-                start_commit.clone(),
+                cache_key,
                 Arc::clone(&fresh),
                 complete,
             );
@@ -169,7 +482,7 @@ pub(crate) fn read_history(
                 let (mut retry_parsed, retry_refs) = read_window_commits_and_refs(
                     git,
                     cache,
-                    &ctx,
+                    ctx,
                     &start_commit,
                     offset,
                     limit + 1,
@@ -186,6 +499,7 @@ pub(crate) fn read_history(
                     start_commit: Some(start_commit),
                     commits,
                     next_offset: retry_has_more.then_some(next_offset),
+                    scan_truncated: false,
                 });
             }
             let (retry_oids, retry_has_more) = slice_oids(&fresh, offset, limit, complete);
@@ -194,10 +508,11 @@ pub(crate) fn read_history(
                     start_commit: Some(start_commit),
                     commits: Vec::new(),
                     next_offset: None,
+                    scan_truncated: false,
                 });
             }
             let (retry_parsed, retry_refs) =
-                read_page_commits_and_refs(git, cache, &ctx, retry_oids)?;
+                read_page_commits_and_refs(git, cache, ctx, retry_oids)?;
             let commits = retry_parsed
                 .into_iter()
                 .map(|commit| map_summary(commit, &retry_refs))
@@ -206,6 +521,7 @@ pub(crate) fn read_history(
                 start_commit: Some(start_commit),
                 commits,
                 next_offset: retry_has_more.then_some(next_offset),
+                scan_truncated: false,
             });
         }
         Err(err) => return Err(err),
@@ -219,6 +535,7 @@ pub(crate) fn read_history(
         start_commit: Some(start_commit),
         commits,
         next_offset: has_more.then_some(next_offset),
+        scan_truncated: false,
     })
 }
 
@@ -278,6 +595,54 @@ fn read_window_commits_and_refs(
     Ok((parsed, refs))
 }
 
+fn read_all_branches_window_commits_and_refs(
+    git: &GitCli,
+    cache: &HistoryCache,
+    ctx: &WorktreeContext,
+    head_commit: Option<&str>,
+    offset: usize,
+    max_count: usize,
+) -> Result<(Vec<ParsedCommit>, Arc<ParsedRefs>), CoreError> {
+    let fingerprint = RefsFingerprint::capture(&ctx.git_common_dir);
+    if let Some(cached_refs) = fingerprint
+        .as_ref()
+        .and_then(|fp| cache.get_refs(&ctx.git_common_dir, fp))
+    {
+        let parsed = history::read_all_branches_commits_window(
+            git,
+            &ctx.root,
+            head_commit,
+            offset,
+            max_count,
+            OPERATION_HISTORY,
+        )?;
+        return Ok((parsed, cached_refs));
+    }
+
+    let (commits_res, refs_res) = std::thread::scope(|scope| {
+        let refs_handle = scope.spawn(|| history::read_refs(git, &ctx.root, OPERATION_HISTORY));
+        let commits_res = history::read_all_branches_commits_window(
+            git,
+            &ctx.root,
+            head_commit,
+            offset,
+            max_count,
+            OPERATION_HISTORY,
+        );
+        let refs_res = match refs_handle.join() {
+            Ok(res) => res,
+            Err(payload) => std::panic::resume_unwind(payload),
+        };
+        (commits_res, refs_res)
+    });
+    let parsed = commits_res?;
+    let refs = Arc::new(refs_res?);
+    if let Some(fp) = fingerprint {
+        cache.put_refs(&ctx.git_common_dir, fp, Arc::clone(&refs));
+    }
+    Ok((parsed, refs))
+}
+
 fn read_page_commits_and_refs(
     git: &GitCli,
     cache: &HistoryCache,
@@ -294,8 +659,7 @@ fn read_page_commits_and_refs(
     }
 
     let (commits_res, refs_res) = std::thread::scope(|scope| {
-        let refs_handle =
-            scope.spawn(|| history::read_refs(git, &ctx.root, OPERATION_HISTORY));
+        let refs_handle = scope.spawn(|| history::read_refs(git, &ctx.root, OPERATION_HISTORY));
         let commits_res =
             history::read_commits_by_oids(git, &ctx.root, page_oids, OPERATION_HISTORY);
         let refs_res = match refs_handle.join() {
@@ -317,6 +681,7 @@ pub(crate) fn read_commit_detail(
     cache: &HistoryCache,
     root: &Path,
     commit_id: &str,
+    parent_id: Option<&str>,
 ) -> Result<CommitDetail, CoreError> {
     let ctx = worktree::validate_and_resolve_paths(git, root, OPERATION_DETAIL)?;
     let commit_id = validated_commit_id(commit_id, OPERATION_DETAIL)?;
@@ -327,8 +692,8 @@ pub(crate) fn read_commit_detail(
         .and_then(|fp| cache.get_refs(&ctx.git_common_dir, fp));
 
     let (ensure_res, parsed_res, fresh_refs_res) = std::thread::scope(|scope| {
-        let single_handle =
-            scope.spawn(|| history::read_single_commit(git, &ctx.root, &commit_id, OPERATION_DETAIL));
+        let single_handle = scope
+            .spawn(|| history::read_single_commit(git, &ctx.root, &commit_id, OPERATION_DETAIL));
         let refs_handle = if cached_refs.is_none() {
             Some(scope.spawn(|| history::read_refs(git, &ctx.root, OPERATION_DETAIL)))
         } else {
@@ -351,10 +716,7 @@ pub(crate) fn read_commit_detail(
     let refs = match cached_refs {
         Some(refs) => refs,
         None => {
-            let fresh = Arc::new(
-                fresh_refs_res
-                    .expect("refs handle spawned on cache miss")?,
-            );
+            let fresh = Arc::new(fresh_refs_res.expect("refs handle spawned on cache miss")?);
             if let Some(fp) = fingerprint {
                 cache.put_refs(&ctx.git_common_dir, fp, Arc::clone(&fresh));
             }
@@ -362,7 +724,7 @@ pub(crate) fn read_commit_detail(
         }
     };
 
-    let base = select_base(None, &parsed.parent_ids, OPERATION_DETAIL)?;
+    let base = select_base(parent_id, &parsed.parent_ids, OPERATION_DETAIL)?;
     let base_oid = base_object_id(git, &ctx.root, &base, OPERATION_DETAIL)?;
     let files =
         history::read_changed_files(git, &ctx.root, &base_oid, &commit_id, OPERATION_DETAIL)?
@@ -382,6 +744,7 @@ pub(crate) fn read_commit_file_diff(
     commit_id: &str,
     parent_id: Option<&str>,
     path: &str,
+    full_context: bool,
 ) -> Result<CommitFileDiff, CoreError> {
     let ctx = worktree::validate_and_resolve_paths(git, root, OPERATION_DIFF)?;
     if path.is_empty() {
@@ -407,8 +770,7 @@ pub(crate) fn read_commit_file_diff(
     let parsed = parsed_res?;
     let base = select_base(parent_id, &parsed.parent_ids, OPERATION_DIFF)?;
     let base_oid = base_object_id(git, &ctx.root, &base, OPERATION_DIFF)?;
-    let files =
-        history::read_changed_files(git, &ctx.root, &base_oid, &commit_id, OPERATION_DIFF)?;
+    let files = history::read_changed_files(git, &ctx.root, &base_oid, &commit_id, OPERATION_DIFF)?;
     let file = files
         .into_iter()
         .find(|file| file.path == path)
@@ -435,6 +797,7 @@ pub(crate) fn read_commit_file_diff(
         &ctx.root,
         &mode,
         &paths,
+        full_context,
         changes::DIFF_PREVIEW_LIMIT_BYTES,
         OPERATION_DIFF,
     )?;

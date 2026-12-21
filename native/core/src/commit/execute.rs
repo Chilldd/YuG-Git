@@ -26,7 +26,7 @@ pub(crate) fn execute_commit_with_context(
     let preview = request.into_preview();
     let ctx = worktree::validate_and_resolve_paths(git, root, OPERATION)?;
     let prepared = validate::validate_preview(git, worktree_id, &ctx, &preview, OPERATION)?;
-    if let Some(lock) = git_commit::find_lock_file_in_git_dir(&ctx.git_dir) {
+    if let Some(lock) = git_commit::find_lock_file_in_context(&ctx) {
         return Err(git_commit::locked_error(OPERATION, &ctx.root, &lock));
     }
     git_commit::ensure_identity(git, &ctx.root, OPERATION)?;
@@ -36,7 +36,7 @@ pub(crate) fn execute_commit_with_context(
     } else {
         prepare_untracked_files(git, &ctx, &preview, &prepared.untracked_paths)?
     };
-    if let Some(lock) = git_commit::find_lock_file_in_git_dir(&ctx.git_dir) {
+    if let Some(lock) = git_commit::find_lock_file_in_context(&ctx) {
         let kept = rollback_registrations(git, &ctx.root, &registrations, OPERATION);
         return Err(append_paths_to_error(
             git_commit::locked_error(OPERATION, &ctx.root, &lock),
@@ -70,7 +70,7 @@ fn prepare_untracked_files(
 ) -> Result<Vec<IntentRegistration>, CoreError> {
     let output = git_commit::intent_add(git, &ctx.root, untracked_paths, OPERATION)?;
     if !output.success {
-        if let Some(lock) = git_commit::find_lock_file_in_git_dir(&ctx.git_dir) {
+        if let Some(lock) = git_commit::find_lock_file_in_context(ctx) {
             return Err(git_commit::locked_error(OPERATION, &ctx.root, &lock));
         }
         return Err(CoreError::new(
@@ -142,7 +142,8 @@ fn finish_success(
             }
         };
     let expected_parents = &preview.expected_parents;
-    if actual_branch.as_deref() != Some(preview.branch.as_str()) || parent_ids != *expected_parents {
+    if actual_branch.as_deref() != Some(preview.branch.as_str()) || parent_ids != *expected_parents
+    {
         let actual_branch_text = actual_branch.as_deref().unwrap_or("(分离 HEAD)");
         let expected_parents_text = if expected_parents.is_empty() {
             "(无父提交)".to_owned()
@@ -227,24 +228,24 @@ fn handle_failure(
         );
     }
 
-    if let Some(lock) = git_commit::find_lock_file_in_git_dir(&ctx.git_dir) {
+    if let Some(lock) = git_commit::find_lock_file_in_context(ctx) {
         let kept = rollback_registrations(git, &ctx.root, registrations, OPERATION);
         return append_paths_to_error(git_commit::locked_error(OPERATION, &ctx.root, &lock), kept);
     }
 
-    let failure = if let Err(identity_error) = git_commit::ensure_identity(git, &ctx.root, OPERATION)
-    {
-        identity_error
-    } else {
-        CoreError::new(
-            ErrorKind::GitCommandFailed,
-            OPERATION,
-            ctx.root.display().to_string(),
-            format!("Git 提交命令失败（{}）", output.exit_description()),
-            "查看诊断信息并确认仓库状态后重试；不会自动重试",
-        )
-        .with_stderr(&output.stderr)
-    };
+    let failure =
+        if let Err(identity_error) = git_commit::ensure_identity(git, &ctx.root, OPERATION) {
+            identity_error
+        } else {
+            CoreError::new(
+                ErrorKind::GitCommandFailed,
+                OPERATION,
+                ctx.root.display().to_string(),
+                format!("Git 提交命令失败（{}）", output.exit_description()),
+                "查看诊断信息并确认仓库状态后重试；不会自动重试",
+            )
+            .with_stderr(&output.stderr)
+        };
     let kept = rollback_registrations(git, &ctx.root, registrations, OPERATION);
     append_paths_to_error(failure, kept)
 }

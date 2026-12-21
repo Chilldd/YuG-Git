@@ -12,18 +12,31 @@ import {
   type ViewStyle,
   type Signal,
 } from "nsh";
-import { Button, Checkbox, Input, Popover } from "nsh/base";
+import {
+  Button,
+  Checkbox,
+  DiffView,
+  Input,
+  Popover,
+  Select as BaseSelect,
+  type DiffSeparator,
+  type DiffStats,
+  type SelectItem,
+} from "nsh/base";
 import {
   border,
   controlSize,
   dim,
   fill,
   font,
+  mono,
   monoFont,
   palette as c,
   row,
   tabular,
 } from "../design/theme";
+
+export type { DiffSeparator, DiffStats, SelectItem };
 
 const paths = {
   down: "m6 9 6 6 6-6",
@@ -45,6 +58,11 @@ const paths = {
   info: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 16v-4M12 8h.01",
   success: "M22 11.08V12a10 10 0 1 1-5.93-9.14M22 4 12 14.01l-3-3",
   blocked: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M4.93 4.93l14.14 14.14",
+  worktree: "M4 5h6v5H4zM14 5h6v5h-6zM14 14h6v5h-6zM7 10v7h7M10 7.5h4",
+  stash: "M3 7h18v3H3zM5 10v9a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-9M10 14h4",
+  copy: "M9 9h10v10H9zM5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1",
+  lock: "M7 11V8a5 5 0 0 1 10 0v3M5 11h14v9H5z",
+  expand: "m7 9 5-5 5 5M7 15l5 5 5-5",
 };
 
 type IconName = keyof typeof paths;
@@ -302,6 +320,222 @@ export function Search(p: {
         />
       ) : null}
     </View>
+  );
+}
+
+export function TextField(p: {
+  value: Signal<string>;
+  hint?: string;
+  id?: string;
+  accessibilityLabel?: string;
+  disabled?: boolean;
+  mono?: boolean;
+  focus?: boolean;
+  submit?: () => void;
+  style?: ViewStyle;
+}) {
+  return (
+    <View
+      style={{
+        ...row,
+        ...border(dim.radiusMd),
+        height: controlSize.lg.height,
+        borderColor: c().line,
+        paddingHorizontal: 10,
+        backgroundColor: p.disabled ? c().surface : c().canvas,
+        opacity: p.disabled ? 0.6 : 1,
+        ...feedback("field", "border-color, background-color"),
+        ...p.style,
+      }}
+      focusWithinStyle={
+        p.disabled
+          ? undefined
+          : {
+              borderColor: c().accent,
+            }
+      }
+    >
+      <Input
+        testID={p.id}
+        accessibilityLabel={p.accessibilityLabel ?? p.hint}
+        value={p.value()}
+        disabled={p.disabled}
+        autoFocus={p.focus}
+        placeholder={p.hint}
+        onSubmit={p.submit}
+        onChange={(e) => p.value.set(e.value)}
+        style={{
+          ...fill,
+          ...(p.mono ? monoFont(12.5, c().ink) : font(12.5, c().ink)),
+          lineHeight: 16,
+          textAlignVertical: "center",
+          placeholderColor: c().ink3,
+          caretColor: c().accent,
+          height: "100%",
+          padding: 0,
+          borderWidth: 0,
+          backgroundColor: "transparent",
+          outlineWidth: 0,
+        }}
+        focusVisibleStyle={{ outlineWidth: 0 }}
+      />
+    </View>
+  );
+}
+
+export function Select(p: {
+  id?: string;
+  items: SelectItem[];
+  value: string | null;
+  onChange: (value: string) => void;
+  placeholder?: string;
+  disabled?: boolean;
+  accessibilityLabel?: string;
+  density?: "sm" | "md" | "lg";
+  width?: number;
+  style?: ViewStyle;
+}) {
+  const density = () => controlSize[p.density ?? "md"];
+  const selectedItem = computed(() => p.items.find((item) => item.value === p.value));
+  const label = () => selectedItem()?.title ?? p.placeholder ?? "请选择";
+  const enterFrom = () =>
+    reduceMotion()
+      ? {}
+      : {
+          opacity: 0,
+          clipPath: `inset(0 0 10% 0 round ${dim.radiusOverlay}px)`,
+        };
+  const exitTo = () =>
+    reduceMotion()
+      ? {}
+      : {
+          opacity: 0,
+          clipPath: `inset(0 0 8% 0 round ${dim.radiusOverlay}px)`,
+          ...feedback("popupExit", "opacity, clip-path"),
+        };
+  return (
+    <BaseSelect
+      testID={p.id}
+      items={p.items}
+      value={p.value}
+      disabled={p.disabled}
+      placeholder={p.placeholder}
+      accessibilityLabel={p.accessibilityLabel ?? p.placeholder}
+      onChange={(e) => {
+        if (e.value !== null) p.onChange(e.value);
+      }}
+      placement="bottom"
+      align="start"
+      offset={6}
+      margin={dim.overlayMargin}
+      cover={false}
+      popupStartingStyle={enterFrom()}
+      popupEndingStyle={exitTo()}
+      popupStyle={{
+        ...border(dim.radiusOverlay),
+        borderColor: c().lineStrong,
+        backgroundColor: c().overlayBg,
+        boxShadow: c().overlayShadow,
+        padding: 4,
+        minWidth: p.width ?? 140,
+        maxWidth: Math.max(220, windowSize().width - dim.overlayMargin * 2),
+        overflow: "hidden",
+        opacity: 1,
+        clipPath: `inset(0 0 0 0 round ${dim.radiusOverlay}px)`,
+        ...feedback("popup", "opacity, clip-path"),
+      }}
+      listStyle={{
+        maxHeight: Math.min(280, Math.max(120, windowSize().height - dim.overlayMargin * 2 - 120)),
+      }}
+      itemClass="group rounded-[6px] focus:bg-muted selected:bg-muted/70 disabled:opacity-45"
+      itemStyle={{
+        ...row,
+        height: 30,
+        paddingHorizontal: 10,
+        ...font(12.5, c().ink),
+        lineHeight: 16,
+      }}
+      groupStyle={{
+        paddingHorizontal: 10,
+        paddingTop: 6,
+        paddingBottom: 3,
+      }}
+      trigger={
+        <View
+          style={{
+            ...row,
+            ...border(density().radius),
+            height: density().height,
+            paddingHorizontal: density().paddingHorizontal,
+            gap: 6,
+            borderColor: c().line,
+            backgroundColor: p.disabled ? c().surface : c().canvas,
+            opacity: p.disabled ? 0.55 : 1,
+            cursor: p.disabled ? "not-allowed" : "pointer",
+            ...(p.width !== undefined ? { width: p.width } : {}),
+            ...feedback("field", "border-color, background-color"),
+            ...p.style,
+          }}
+          hoverStyle={p.disabled ? undefined : { borderColor: c().lineStrong, backgroundColor: c().hover }}
+          focusVisibleStyle={{ outlineWidth: 1.5, outlineOffset: 1, outlineColor: c().accentBorder }}
+        >
+          <Text
+            style={{
+              ...fill,
+              ...font(12.5, selectedItem() ? c().ink : c().ink3),
+              lineHeight: 16,
+              fontWeight: 500,
+              numberOfLines: 1,
+            }}
+          >
+            {label()}
+          </Text>
+          <Icon name="down" size={12} color={c().ink3} />
+        </View>
+      }
+    />
+  );
+}
+
+export function CodeDiffView(p: {
+  patch: string;
+  language?: string;
+  layout?: "split" | "unified";
+  softWrap?: boolean;
+  onStatsChange?: (stats: DiffStats) => void;
+  renderSeparator?: (sep: DiffSeparator) => JSX.Element;
+  style?: ViewStyle;
+}) {
+  return (
+    <DiffView
+      style={{ ...fill, ...p.style }}
+      patch={p.patch}
+      language={p.language}
+      layout={p.layout ?? "unified"}
+      softWrap={p.softWrap ?? false}
+      indicators="classic"
+      fontFamily={mono}
+      fontSize={dim.code}
+      lineHeight={dim.line}
+      onStatsChange={p.onStatsChange ? (e) => p.onStatsChange!(e.stats) : undefined}
+      renderSeparator={p.renderSeparator}
+      styles={{
+        side: { color: c().ink, backgroundColor: c().canvas },
+        gutter: { backgroundColor: c().chrome, borderRightWidth: 1, borderColor: c().lineSoft },
+        lineNumber: { color: c().ink3, fontSize: 11.5 },
+        lineNumberAdded: { color: c().addInk },
+        lineNumberDeleted: { color: c().delInk },
+        content: { paddingHorizontal: 10 },
+        lineAdded: { backgroundColor: c().addBg },
+        lineDeleted: { backgroundColor: c().delBg },
+        wordAdded: { backgroundColor: c().addHi, borderRadius: 3 },
+        wordDeleted: { backgroundColor: c().delHi, borderRadius: 3 },
+        indicatorAdded: { color: c().addInk },
+        indicatorDeleted: { color: c().delInk },
+        separator: { color: c().ink3, backgroundColor: c().surface },
+        filler: { backgroundColor: c().chrome },
+      }}
+    />
   );
 }
 

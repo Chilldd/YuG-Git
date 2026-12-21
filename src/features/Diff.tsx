@@ -2,12 +2,11 @@ import { Collapse, Motion, delayedLoading, feedback } from "../ui/motion";
 import { hasTextPatch, type DiffContent } from "../contracts/diff";
 import { splitGitPath, type ServiceResult } from "../contracts/git";
 import { computed, Scroll, Text, View, signal, effect } from "nsh";
-import { DiffView } from "nsh/base";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import { pathOf, type Change, type Commit, type FileStatus } from "../contracts/git";
-import { palette as c, border, font, monoFont, mono, dim, row, fill } from "../design/theme";
-import { Badge, Banner, Btn, DiffStat, Icon, PanelHeader, Segmented } from "../ui/controls";
+import { palette as c, border, font, monoFont, dim, row, fill } from "../design/theme";
+import { Badge, Banner, Btn, CodeDiffView, DiffStat, Icon, PanelHeader, Segmented } from "../ui/controls";
 
 function splitCommitMessage(message: string): { subject: string; body: string } {
   const lines = message.trim().split(/\r?\n/);
@@ -142,6 +141,9 @@ export function Diff(p: {
   labels?: string[];
   readOnly?: boolean;
   switching?: boolean;
+  fullContext?: boolean;
+  canExpandContext?: boolean;
+  onToggleFullContext?: () => void;
   comparisonTabs?: {
     options: readonly string[];
     active: number;
@@ -149,7 +151,7 @@ export function Diff(p: {
   };
 }) {
   const s = p.s,
-    expanded = signal(false),
+    localExpanded = signal(false),
     stats = signal({ added: 0, deleted: 0 });
   const hasFile = computed(() => !!p.file);
   const showLoading = delayedLoading(() => !!p.switching);
@@ -165,28 +167,36 @@ export function Diff(p: {
   const discardBlocked = computed(() => s.discardBlockReason(p.fileStatus));
   const supportsSplit = computed(() => !!p.file && p.file.status !== "A" && p.file.status !== "D");
   const split = computed(() => supportsSplit() && s.pref().split);
+  const isExpanded = computed(() => (p.onToggleFullContext ? !!p.fullContext : localExpanded()));
+  const canExpand = computed(() =>
+    p.onToggleFullContext ? !!p.canExpandContext : !!p.file?.expandedPatch && supportsSplit(),
+  );
+  function toggleExpand() {
+    if (p.onToggleFullContext) p.onToggleFullContext();
+    else localExpanded.set(!localExpanded());
+  }
   const diffBodyKey = computed(
     () =>
-      `${fileKey()}:${split() ? "s" : "u"}:${p.labels?.join("|") ?? ""}:${p.commit?.fullSha ?? ""}:${expanded() ? "e" : "c"}`,
+      `${fileKey()}:${split() ? "s" : "u"}:${p.labels?.join("|") ?? ""}:${p.commit?.fullSha ?? ""}:${isExpanded() ? "e" : "c"}`,
   );
   effect(() => {
     fileKey();
     void p.commit?.fullSha;
-    expanded.set(false);
+    localExpanded.set(false);
   });
 
   function content() {
     const f = () => p.file!;
-    const currentPatch = () => (expanded() && f().expandedPatch ? f().expandedPatch! : f().patch);
+    const currentPatch = () =>
+      !p.onToggleFullContext && localExpanded() && f().expandedPatch ? f().expandedPatch! : f().patch;
     // 切换文件时重建原生差异视图，避免沿用上一份补丁的高亮状态。
     function renderPatch(path: string) {
       if (!path) return null;
       // 同一份补丁的所有分隔行共享标题，避免逐行扫描整个文件。
       const headers = computed(() => currentPatch().match(/^@@.*$/gm));
       return (
-        <DiffView
-          onStatsChange={(e) => stats.set(e.stats)}
-          style={fill}
+        <CodeDiffView
+          onStatsChange={(next) => stats.set(next)}
           patch={currentPatch()}
           renderSeparator={(sep) => (
             <View
@@ -204,12 +214,12 @@ export function Diff(p: {
               <Text style={{ ...fill, ...monoFont(11.5, c().ink3), numberOfLines: 1 }}>
                 {headers()?.[sep.gap] ?? sep.header}
               </Text>
-              {f().expandedPatch && !expanded() && sep.gap > 0 ? (
+              {canExpand() && !isExpanded() && (p.onToggleFullContext || sep.gap > 0) ? (
                 <Btn
                   label="展开省略的上下文"
                   size={11.5}
                   style={{ height: 21, paddingHorizontal: 8, borderRadius: 5 }}
-                  onPress={() => expanded.set(true)}
+                  onPress={toggleExpand}
                 />
               ) : null}
             </View>
@@ -217,26 +227,6 @@ export function Diff(p: {
           language={path}
           layout={split() ? "split" : "unified"}
           softWrap={s.pref().wrap}
-          indicators="classic"
-          fontFamily={mono}
-          fontSize={dim.code}
-          lineHeight={dim.line}
-          styles={{
-            side: { color: c().ink, backgroundColor: c().canvas },
-            gutter: { backgroundColor: c().chrome, borderRightWidth: 1, borderColor: c().lineSoft },
-            lineNumber: { color: c().ink3, fontSize: 11.5 },
-            lineNumberAdded: { color: c().addInk },
-            lineNumberDeleted: { color: c().delInk },
-            content: { paddingHorizontal: 10 },
-            lineAdded: { backgroundColor: c().addBg },
-            lineDeleted: { backgroundColor: c().delBg },
-            wordAdded: { backgroundColor: c().addHi, borderRadius: 3 },
-            wordDeleted: { backgroundColor: c().delHi, borderRadius: 3 },
-            indicatorAdded: { color: c().addInk },
-            indicatorDeleted: { color: c().delInk },
-            separator: { color: c().ink3, backgroundColor: c().surface },
-            filler: { backgroundColor: c().chrome },
-          }}
         />
       );
     }
@@ -290,6 +280,17 @@ export function Diff(p: {
               options={[t("split"), t("unified")]}
               active={split() ? 0 : 1}
               onSelect={(i) => s.save({ split: i === 0 })}
+            />
+          ) : null}
+          {canExpand() ? (
+            <Btn
+              id="toggleFullContext"
+              icon="expand"
+              label={isExpanded() ? "默认上下文" : "完整上下文"}
+              size={12}
+              selected={isExpanded()}
+              style={{ height: 26, paddingHorizontal: 9 }}
+              onPress={toggleExpand}
             />
           ) : null}
           <Btn
@@ -502,6 +503,8 @@ export function Patch(p: {
   labels: string[];
   emptyHint?: EmptyPatchHint;
   status?: Change["status"];
+  fullContext?: boolean;
+  onToggleFullContext?: () => void;
   comparisonTabs?: {
     options: readonly string[];
     active: number;
@@ -517,6 +520,14 @@ export function Patch(p: {
   const content = computed(() => p.result?.ok ? p.result.value : undefined);
   const diffError = computed(() => (p.result && !p.result.ok ? p.result.error : undefined));
   const status = () => p.status ?? statusFallback(p.fileStatus);
+  const canExpandContext = computed(
+    () =>
+      p.s.capabilities.diffContextExpand &&
+      !!p.onToggleFullContext &&
+      content()?.kind === "text" &&
+      status() !== "A" &&
+      status() !== "D",
+  );
   const patch = computed(() => {
     const value = content();
     if (!value || !hasTextPatch(value)) return undefined;
@@ -536,7 +547,24 @@ export function Patch(p: {
   return (
     <View style={fill}>
       {content()?.truncated ? (
-        <Banner><Text style={font(12, c().warnInk)}>差异过长，仅显示前 128 KiB，统计仅包含预览部分</Text></Banner>
+        p.fullContext && p.onToggleFullContext ? (
+          <Banner style={{ ...row, gap: 10 }}>
+            <Text style={{ ...fill, ...font(12, c().warnInk) }}>
+              完整上下文超过 128 KiB 预览上限，可能未包含文件后部改动
+            </Text>
+            <Btn
+              id="collapseFullContext"
+              label="收起上下文"
+              size={12}
+              framed
+              density="sm"
+              style={{ backgroundColor: c().surface }}
+              onPress={p.onToggleFullContext}
+            />
+          </Banner>
+        ) : (
+          <Banner><Text style={font(12, c().warnInk)}>差异过长，仅显示前 128 KiB，统计仅包含预览部分</Text></Banner>
+        )
       ) : null}
       {hasPatch() ? (
         <Diff
@@ -546,6 +574,9 @@ export function Patch(p: {
           fileStatus={p.fileStatus}
           labels={p.labels}
           readOnly={isReadOnly()}
+          fullContext={p.fullContext}
+          canExpandContext={canExpandContext()}
+          onToggleFullContext={p.onToggleFullContext}
           comparisonTabs={p.comparisonTabs}
         />
       ) : (
@@ -679,11 +710,17 @@ export function OverviewDetail(p: { s: State; file?: FileStatus }) {
           <Patch
             s={s}
             path={displayedFile()?.path ?? ""}
-            switching={displayedFile()?.path !== p.file?.path || displayedMode() !== reader.comparison()}
+            switching={
+              displayedFile()?.path !== p.file?.path ||
+              displayedMode() !== reader.comparison() ||
+              (reader.result()?.fullContext ?? false) !== reader.fullContext()
+            }
             fileStatus={displayedFile()}
             status={displayedStatus()}
             readOnly={false}
             labels={labels()}
+            fullContext={reader.fullContext()}
+            onToggleFullContext={reader.toggleFullContext}
             comparisonTabs={
               layered()
                 ? {
@@ -843,13 +880,54 @@ export function HistoryDetail(p: { s: State }) {
         </Banner>
       ) : !hasInfo() ? <Text style={{ ...font(12, c().ink3), padding: 16 }}>正在读取提交详情…</Text> : (
         <View style={fill}>
+          {(h.info()?.commit.parentIds.length ?? 0) > 1 ? (
+            <View
+              testID="mergeParentBar"
+              style={{
+                ...row,
+                height: 34,
+                paddingHorizontal: dim.pad,
+                gap: 8,
+                backgroundColor: c().chrome,
+                borderBottomWidth: 1,
+                borderColor: c().line,
+              }}
+            >
+              <Text style={{ ...font(11.5, c().ink3), fontWeight: 500, numberOfLines: 1 }}>
+                合并提交对比基准
+              </Text>
+              <View style={{ ...row, gap: 4 }}>
+                {h.info()!.commit.parentIds.map((parentId, idx) => {
+                  const active = () => h.info()?.parentId === parentId;
+                  return (
+                    <Btn
+                      id={"mergeParent-" + idx}
+                      label={`父提交 #${idx + 1} (${parentId.slice(0, 7)})`}
+                      size={11.5}
+                      density="xs"
+                      framed={!active()}
+                      selected={active()}
+                      style={{ backgroundColor: active() ? c().selected : c().canvas }}
+                      onPress={() => h.selectParent(parentId)}
+                    />
+                  );
+                })}
+              </View>
+            </View>
+          ) : null}
           {hasFile() ? (
             <Patch
               s={p.s}
               path={displayedFile() ? pathOf(displayedFile()!) : ""}
-              switching={displayedFile() !== h.file()}
+              switching={
+                displayedFile() !== h.file() ||
+                (h.patch()?.fullContext ?? false) !== h.fullContext() ||
+                (h.patch()?.parentId ?? null) !== (h.info()?.parentId ?? null)
+              }
               status={displayedFile()?.status}
               readOnly
+              fullContext={h.fullContext()}
+              onToggleFullContext={h.toggleFullContext}
               result={h.patch()?.response}
               retry={h.retryPatch}
               labels={["修改前 · " + base(), "修改后 · 当前提交"]}

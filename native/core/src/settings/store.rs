@@ -66,6 +66,30 @@ impl SettingsStore {
         })
     }
 
+    /// 批量移除路径匹配指定列表的仓库条目及其草稿，返回实际被移除的仓库 ID。
+    pub(crate) fn remove_repositories_by_paths(
+        &mut self,
+        paths: &[PathBuf],
+    ) -> Result<Vec<RepositoryId>, CoreError> {
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.mutate(|data| {
+            let mut removed_ids = Vec::new();
+            data.repositories.retain(|repo| {
+                let matched = paths.iter().any(|target| same_path(&repo.path, target));
+                if matched {
+                    removed_ids.push(repo.id.clone());
+                }
+                !matched
+            });
+            for id in &removed_ids {
+                data.drafts.remove(id.as_str());
+            }
+            Ok(removed_ids)
+        })
+    }
+
     pub fn load_draft(&self, id: &RepositoryId) -> Option<CommitDraft> {
         self.data.drafts.get(id.as_str()).cloned()
     }

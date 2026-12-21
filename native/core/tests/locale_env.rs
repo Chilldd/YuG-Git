@@ -58,7 +58,7 @@ fn branch_errors_and_merge_flags_parse_under_simplified_chinese_locale() {
     let wt = service.open_folder(&repo).expect("open repo");
 
     let switch_err = service.switch_branch(&wt, "feature").unwrap_err();
-    assert_eq!(switch_err.kind(), ErrorKind::GitCommandFailed);
+    assert_eq!(switch_err.kind(), ErrorKind::LocalChangesBlocked);
     assert!(
         switch_err
             .affected_paths()
@@ -165,7 +165,7 @@ fn utf8_chinese_paths_remain_intact_under_simplified_chinese_locale() {
     );
 
     let switch_err = service.switch_branch(&wt, "feature").unwrap_err();
-    assert_eq!(switch_err.kind(), ErrorKind::GitCommandFailed);
+    assert_eq!(switch_err.kind(), ErrorKind::LocalChangesBlocked);
     assert!(
         switch_err.affected_paths().iter().any(|item| item == path),
         "expected {path} in affected_paths, got {:?}",

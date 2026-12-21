@@ -6,10 +6,8 @@ use super::executor::GitCli;
 use super::{execute, execute_with_env, CommandOutput};
 
 /// 非交互远程调用所需的环境变量：禁止终端阻塞等待输入，同时保留用户已配置的凭据管理器、SSH 密钥和代理。
-const REMOTE_NON_INTERACTIVE_ENV: &[(&str, &str)] = &[
-    ("GIT_TERMINAL_PROMPT", "0"),
-    ("GCM_INTERACTIVE", "never"),
-];
+const REMOTE_NON_INTERACTIVE_ENV: &[(&str, &str)] =
+    &[("GIT_TERMINAL_PROMPT", "0"), ("GCM_INTERACTIVE", "never")];
 
 pub(crate) fn list_remotes(
     git: &GitCli,
@@ -17,7 +15,13 @@ pub(crate) fn list_remotes(
     operation: &'static str,
 ) -> Result<Vec<String>, CoreError> {
     let target = root.display().to_string();
-    let output = execute(git, root, &["--no-optional-locks", "remote"], operation, &target)?;
+    let output = execute(
+        git,
+        root,
+        &["--no-optional-locks", "remote"],
+        operation,
+        &target,
+    )?;
     if !output.success {
         return Err(CoreError::new(
             ErrorKind::GitCommandFailed,

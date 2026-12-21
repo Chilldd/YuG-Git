@@ -729,7 +729,10 @@ fn initial_root_commit_verification_matches_and_detects_hook_mismatch() {
         .expect("initial commit with hook rewrite succeeds");
     let commit_id = result.commit_id().to_owned();
     let actual_oid = sandbox
-        .git_ok(&repo_hook, &["rev-parse", &format!("{commit_id}:first.txt")])
+        .git_ok(
+            &repo_hook,
+            &["rev-parse", &format!("{commit_id}:first.txt")],
+        )
         .trim()
         .to_owned();
     match &result.committed.verification {
@@ -824,7 +827,10 @@ fn pre_commit_hook_edits_unselected_and_reverts_selected_files_in_sorted_order()
     let commit_id = result.commit_id().to_owned();
 
     let actual_a_oid = sandbox
-        .git_ok(&repo, &["rev-parse", &format!("{commit_id}:a-unselected.txt")])
+        .git_ok(
+            &repo,
+            &["rev-parse", &format!("{commit_id}:a-unselected.txt")],
+        )
         .trim()
         .to_owned();
     let actual_b_oid = sandbox
@@ -832,7 +838,10 @@ fn pre_commit_hook_edits_unselected_and_reverts_selected_files_in_sorted_order()
         .trim()
         .to_owned();
     let actual_z_oid = sandbox
-        .git_ok(&repo, &["rev-parse", &format!("{commit_id}:z-selected.txt")])
+        .git_ok(
+            &repo,
+            &["rev-parse", &format!("{commit_id}:z-selected.txt")],
+        )
         .trim()
         .to_owned();
 

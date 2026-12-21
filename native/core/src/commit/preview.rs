@@ -63,11 +63,12 @@ pub(crate) fn build_preview(
             "请先完成或中止当前 Git 操作后再提交",
         ));
     }
-    if status
-        .files
-        .iter()
-        .any(|file| matches!(file.state, crate::git::status::ParsedFileState::Unmerged { .. }))
-    {
+    if status.files.iter().any(|file| {
+        matches!(
+            file.state,
+            crate::git::status::ParsedFileState::Unmerged { .. }
+        )
+    }) {
         return Err(invalid_request(
             OPERATION,
             canonical_root.display().to_string(),
@@ -169,8 +170,11 @@ pub(crate) fn build_preview(
                     "先在外部整理该路径，再刷新并重新生成预览",
                 ));
             }
-            let action =
-                path_action(base_entries.contains_key(path), worktree_mode.is_some(), path)?;
+            let action = path_action(
+                base_entries.contains_key(path),
+                worktree_mode.is_some(),
+                path,
+            )?;
             if worktree_mode.is_some() {
                 paths_to_hash.push(path.clone());
             }
@@ -329,7 +333,11 @@ fn head_binding(
                     .as_ref()
                     .and_then(|up| up.ahead_behind)
                     .is_some_and(|(ahead, _behind)| ahead == 0);
-            Ok((name.clone(), Some(commit.clone()), rewrite_published_warning))
+            Ok((
+                name.clone(),
+                Some(commit.clone()),
+                rewrite_published_warning,
+            ))
         }
         ParsedHead::Detached { .. } => Err(invalid_request(
             OPERATION,

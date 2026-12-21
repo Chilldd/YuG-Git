@@ -85,8 +85,23 @@ impl WorktreeWriteState {
 
 pub(crate) fn write_state_for(root: &Path) -> Arc<WorktreeWriteState> {
     static STATES: OnceLock<Mutex<HashMap<String, Weak<WorktreeWriteState>>>> = OnceLock::new();
-    let key = path_key(root);
-    let mut map = STATES
+    state_from_map(&STATES, root)
+}
+
+/// 同一仓库共享元数据目录（`git_common_dir`）维度的写保护状态，用于串行化
+/// `refs/stash`、工作树注册表与分支删除等跨工作树共享写操作。
+pub(crate) fn common_write_state_for(git_common_dir: &Path) -> Arc<WorktreeWriteState> {
+    static COMMON_STATES: OnceLock<Mutex<HashMap<String, Weak<WorktreeWriteState>>>> =
+        OnceLock::new();
+    state_from_map(&COMMON_STATES, git_common_dir)
+}
+
+fn state_from_map(
+    store: &OnceLock<Mutex<HashMap<String, Weak<WorktreeWriteState>>>>,
+    path: &Path,
+) -> Arc<WorktreeWriteState> {
+    let key = path_key(path);
+    let mut map = store
         .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());

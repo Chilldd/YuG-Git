@@ -145,9 +145,10 @@ fn same_name_branch_and_tag_keep_overview_switch_merge_and_delete_working() {
     let BranchOpRefresh::Refreshed(ov_after_delete) = deleted.refresh else {
         panic!("expected refreshed overview");
     };
-    assert!(!ov_after_delete.branches.iter().any(|branch| {
-        branch.name == "release" || branch.name == "heads/release"
-    }));
+    assert!(!ov_after_delete
+        .branches
+        .iter()
+        .any(|branch| { branch.name == "release" || branch.name == "heads/release" }));
     assert_eq!(
         sandbox
             .git_ok(&repo, &["rev-parse", "refs/tags/release"])
@@ -174,7 +175,7 @@ fn switch_branch_blocked_by_local_changes_reports_affected_paths() {
     let wt = service.open_folder(&repo).unwrap();
 
     let err = service.switch_branch(&wt, "feature").unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::GitCommandFailed);
+    assert_eq!(err.kind(), ErrorKind::LocalChangesBlocked);
     assert!(
         err.affected_paths().iter().any(|p| p == "shared.txt"),
         "expected shared.txt in affected_paths, got {:?}",
@@ -212,7 +213,10 @@ fn create_branch_validates_name_duplicates_and_unborn() {
         panic!("expected refreshed overview");
     };
     assert_eq!(ov.current_branch(), Some("feat/login"));
-    assert!(ov.branches.iter().any(|b| b.name == "feat/login" && b.is_current));
+    assert!(ov
+        .branches
+        .iter()
+        .any(|b| b.name == "feat/login" && b.is_current));
 
     // 空名、非法名与重名均被拒绝
     assert_eq!(
@@ -220,15 +224,24 @@ fn create_branch_validates_name_duplicates_and_unborn() {
         ErrorKind::InvalidRequest
     );
     assert_eq!(
-        service.create_branch(&unborn_wt, "bad name").unwrap_err().kind(),
+        service
+            .create_branch(&unborn_wt, "bad name")
+            .unwrap_err()
+            .kind(),
         ErrorKind::InvalidRequest
     );
     assert_eq!(
-        service.create_branch(&unborn_wt, "bad..name").unwrap_err().kind(),
+        service
+            .create_branch(&unborn_wt, "bad..name")
+            .unwrap_err()
+            .kind(),
         ErrorKind::InvalidRequest
     );
     assert_eq!(
-        service.create_branch(&unborn_wt, "-leading-dash").unwrap_err().kind(),
+        service
+            .create_branch(&unborn_wt, "-leading-dash")
+            .unwrap_err()
+            .kind(),
         ErrorKind::InvalidRequest
     );
     let dup_err = service.create_branch(&unborn_wt, "feat/login").unwrap_err();
@@ -266,7 +279,7 @@ fn merge_branch_handles_fast_forward_three_way_conflict_and_dirty_blocker() {
     fs::write(repo.join("side.txt"), "untracked local\n").unwrap();
 
     let blocked = service.merge_branch(&wt, "side-clean").unwrap_err();
-    assert_eq!(blocked.kind(), ErrorKind::GitCommandFailed);
+    assert_eq!(blocked.kind(), ErrorKind::LocalChangesBlocked);
     assert!(
         blocked.affected_paths().iter().any(|p| p == "side.txt"),
         "expected side.txt in affected_paths, got {:?}",
@@ -284,7 +297,12 @@ fn merge_branch_handles_fast_forward_three_way_conflict_and_dirty_blocker() {
 
     // 3. 合并产生冲突 -> 返回结构化冲突结果与最新概览
     sandbox.git_ok(&repo, &["switch", "-c", "conflict-src"]);
-    sandbox.commit_file(&repo, "base.txt", "conflict from branch\n", "分支改 base.txt");
+    sandbox.commit_file(
+        &repo,
+        "base.txt",
+        "conflict from branch\n",
+        "分支改 base.txt",
+    );
     sandbox.git_ok(&repo, &["switch", "main"]);
     sandbox.commit_file(&repo, "base.txt", "conflict from main\n", "主干改 base.txt");
 
@@ -295,7 +313,10 @@ fn merge_branch_handles_fast_forward_three_way_conflict_and_dirty_blocker() {
         panic!("expected refreshed overview on merge conflict");
     };
     assert_eq!(ov.operation, Some(OngoingOperation::Merge));
-    assert!(ov.files.iter().any(|f| f.path == "base.txt" && f.is_unmerged()));
+    assert!(ov
+        .files
+        .iter()
+        .any(|f| f.path == "base.txt" && f.is_unmerged()));
 }
 
 #[test]
@@ -311,7 +332,8 @@ fn update_and_merge_branch_updates_target_without_switching_and_handles_conflict
     sandbox.commit_file(&local, "feature.txt", "feat\n", "功能开发");
 
     // peer 在远端 main 推送新提交
-    let remote_main_head = sandbox.commit_file(&peer, "main-new.txt", "from remote main\n", "远端主干提交");
+    let remote_main_head =
+        sandbox.commit_file(&peer, "main-new.txt", "from remote main\n", "远端主干提交");
     sandbox.git_ok(&peer, &["push"]);
 
     // 在 feature 分支不切分支的情况下，更新 main 并合入 feature
@@ -333,7 +355,9 @@ fn update_and_merge_branch_updates_target_without_switching_and_handles_conflict
 
     // 无上游的本地分支应被拒绝
     sandbox.git_ok(&local, &["branch", "local-only"]);
-    let no_upstream = service.update_and_merge_branch(&wt, "local-only").unwrap_err();
+    let no_upstream = service
+        .update_and_merge_branch(&wt, "local-only")
+        .unwrap_err();
     assert_eq!(no_upstream.kind(), ErrorKind::InvalidRequest);
     assert!(no_upstream.reason().contains("上游"));
 
@@ -351,7 +375,12 @@ fn update_and_merge_branch_updates_target_without_switching_and_handles_conflict
     let ov_after_err = service.overview(&wt).unwrap();
     assert_eq!(ov_after_err.current_branch(), Some("feature"));
     assert_eq!(
-        ov_after_err.branches.iter().find(|b| b.name == "main").unwrap().commit,
+        ov_after_err
+            .branches
+            .iter()
+            .find(|b| b.name == "main")
+            .unwrap()
+            .commit,
         diverged_main
     );
 
@@ -374,7 +403,10 @@ fn update_and_merge_branch_updates_target_without_switching_and_handles_conflict
         panic!("expected refreshed overview");
     };
     assert_eq!(ov_conflict.operation, Some(OngoingOperation::Merge));
-    assert!(ov_conflict.files.iter().any(|f| f.path == "a.txt" && f.is_unmerged()));
+    assert!(ov_conflict
+        .files
+        .iter()
+        .any(|f| f.path == "a.txt" && f.is_unmerged()));
 }
 
 #[test]
@@ -461,7 +493,9 @@ fn delete_branch_protects_current_and_unmerged_branches_and_allows_explicit_forc
     assert!(!ov.branches.iter().any(|b| b.name == "merged-branch"));
 
     // 普通删除未合并分支返回 BranchNotMerged，分支仍保留
-    let unmerged_err = service.delete_branch(&wt, "unmerged-branch", false).unwrap_err();
+    let unmerged_err = service
+        .delete_branch(&wt, "unmerged-branch", false)
+        .unwrap_err();
     assert_eq!(unmerged_err.kind(), ErrorKind::BranchNotMerged);
     assert!(unmerged_err.diagnostics().is_some());
     assert!(service
@@ -478,7 +512,10 @@ fn delete_branch_protects_current_and_unmerged_branches_and_allows_explicit_forc
     let BranchOpRefresh::Refreshed(ov_after) = forced.refresh else {
         panic!("expected refreshed overview");
     };
-    assert!(!ov_after.branches.iter().any(|b| b.name == "unmerged-branch"));
+    assert!(!ov_after
+        .branches
+        .iter()
+        .any(|b| b.name == "unmerged-branch"));
 }
 
 #[test]

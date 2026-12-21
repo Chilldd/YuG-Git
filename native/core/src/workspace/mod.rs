@@ -3,6 +3,8 @@ mod model;
 mod overview;
 mod remote;
 mod service;
+mod stash;
+mod worktree;
 pub(crate) mod write_state;
 
 pub use model::{
@@ -12,3 +14,10 @@ pub use model::{
     SwitchBranchResult, UpstreamTracking, WorkspaceOverview, Worktree,
 };
 pub use service::WorkspaceService;
+pub use stash::{
+    CreateStashRequest, StashActionResult, StashDetail, StashEntry, StashFileChange,
+    StashFileSource,
+};
+pub use worktree::{
+    CreateWorktreeRequest, LinkedWorktree, RemoveWorktreeRequest, RemoveWorktreeResult,
+};

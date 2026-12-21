@@ -62,14 +62,23 @@ fn discard_tracked_modifications_and_deletions() {
     let mut svc = service(&sandbox);
     let tree = svc.open_folder(&repo).expect("open repo");
 
-    for path in ["wt.txt", "staged.txt", "both.txt", "del-wt.txt", "del-staged.txt"] {
+    for path in [
+        "wt.txt",
+        "staged.txt",
+        "both.txt",
+        "del-wt.txt",
+        "del-staged.txt",
+    ] {
         let res = svc.discard_file(&tree, path).expect("discard tracked file");
         assert_eq!(res.path, path);
         let ov = unwrap_overview(res.refresh);
         assert!(ov.files.iter().all(|f| f.path != path));
     }
 
-    assert_eq!(fs::read_to_string(repo.join("wt.txt")).unwrap(), "base-wt\n");
+    assert_eq!(
+        fs::read_to_string(repo.join("wt.txt")).unwrap(),
+        "base-wt\n"
+    );
     assert_eq!(
         fs::read_to_string(repo.join("staged.txt")).unwrap(),
         "base-staged\n"
@@ -116,7 +125,12 @@ fn discard_untracked_and_staged_new_files() {
     let mut svc = service(&sandbox);
     let tree = svc.open_folder(&repo).expect("open repo");
 
-    for path in ["untracked.txt", "staged-new.txt", "staged-mod.txt", "staged-del.txt"] {
+    for path in [
+        "untracked.txt",
+        "staged-new.txt",
+        "staged-mod.txt",
+        "staged-del.txt",
+    ] {
         let res = svc.discard_file(&tree, path).expect("discard new file");
         assert_eq!(res.path, path);
         assert!(!repo.join(path).exists());
@@ -140,13 +154,17 @@ fn discard_new_files_on_unborn_branch() {
     let mut svc = service(&sandbox);
     let tree = svc.open_folder(&repo).expect("open repo");
 
-    let res1 = svc.discard_file(&tree, "untracked.txt").expect("discard untracked");
+    let res1 = svc
+        .discard_file(&tree, "untracked.txt")
+        .expect("discard untracked");
     let ov1 = unwrap_overview(res1.refresh);
     assert_eq!(ov1.files.len(), 1);
     assert_eq!(ov1.files[0].path, "staged.txt");
     assert!(!repo.join("untracked.txt").exists());
 
-    let res2 = svc.discard_file(&tree, "staged.txt").expect("discard staged");
+    let res2 = svc
+        .discard_file(&tree, "staged.txt")
+        .expect("discard staged");
     let ov2 = unwrap_overview(res2.refresh);
     assert!(ov2.is_clean());
     assert!(!repo.join("staged.txt").exists());
@@ -204,8 +222,12 @@ fn discard_handles_chinese_spaces_and_brackets_in_path() {
     let mut svc = service(&sandbox);
     let tree = svc.open_folder(&repo).expect("open repo");
 
-    svc.discard_file(&tree, tracked).expect("discard tracked unicode");
-    assert_eq!(fs::read_to_string(repo.join(tracked)).unwrap(), "原始内容\n");
+    svc.discard_file(&tree, tracked)
+        .expect("discard tracked unicode");
+    assert_eq!(
+        fs::read_to_string(repo.join(tracked)).unwrap(),
+        "原始内容\n"
+    );
 
     let res = svc
         .discard_file(&tree, untracked)
@@ -261,7 +283,15 @@ fn discard_rejects_invalid_paths_missing_files_directories_and_lock() {
     let mut svc = service(&sandbox);
     let tree = svc.open_folder(&repo).expect("open repo");
 
-    for bad in ["", "../outside.txt", "a/../tracked.txt", "/tracked.txt", "tracked.txt", "missing.txt", "nested/"] {
+    for bad in [
+        "",
+        "../outside.txt",
+        "a/../tracked.txt",
+        "/tracked.txt",
+        "tracked.txt",
+        "missing.txt",
+        "nested/",
+    ] {
         let err = svc
             .discard_file(&tree, bad)
             .expect_err(&format!("path {bad:?} must be rejected"));
@@ -316,7 +346,8 @@ fn concurrent_discard_is_rejected_while_commit_holds_write_lock() {
     let svc1 = Arc::new(svc1);
     let commit_svc = Arc::clone(&svc1);
     let commit_tree = tree1.clone();
-    let handle = thread::spawn(move || commit_svc.commit(&commit_tree, CommitRequest::new(preview)));
+    let handle =
+        thread::spawn(move || commit_svc.commit(&commit_tree, CommitRequest::new(preview)));
 
     let marker = repo.join(".git").join("hook-marker");
     let deadline = Instant::now() + Duration::from_secs(15);

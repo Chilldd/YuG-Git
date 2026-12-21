@@ -1,0 +1,258 @@
+mod common;
+
+use std::fs;
+
+use common::TestSandbox;
+use yug_git_core::{
+    CommitFileStatus, CreateStashRequest, DiffContent, ErrorKind, StashFileSource, WorkspaceService,
+};
+
+fn make_service(sandbox: &TestSandbox) -> WorkspaceService {
+    WorkspaceService::with_git(sandbox.path("settings.json"), sandbox.git_cli()).expect("service")
+}
+
+#[test]
+fn stash_create_list_detail_diff_apply_pop_drop_and_drift_protection() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo");
+    sandbox.init_repo(&repo);
+
+    let service = make_service(&sandbox);
+    let wt = service.open_folder(&repo).expect("open");
+
+    // 1. unborn HEAD 禁止创建 stash
+    fs::write(repo.join("first.txt"), "hello\n").unwrap();
+    let unborn_err = service
+        .create_stash(
+            &wt,
+            CreateStashRequest {
+                message: Some("unborn".to_owned()),
+                include_untracked: true,
+            },
+        )
+        .expect_err("unborn HEAD cannot stash");
+    assert_eq!(unborn_err.kind(), ErrorKind::InvalidRequest);
+    fs::remove_file(repo.join("first.txt")).unwrap();
+
+    // 创建初始提交
+    sandbox.commit_file(&repo, "tracked.txt", "line1\nline2\nline3\n", "初始提交");
+    sandbox.commit_file(&repo, "old-name.txt", "rename content\n", "准备重命名文件");
+
+    // 2. 干净工作区禁止创建空 stash
+    let empty_err = service
+        .create_stash(
+            &wt,
+            CreateStashRequest {
+                message: Some("empty".to_owned()),
+                include_untracked: true,
+            },
+        )
+        .expect_err("empty worktree cannot create stash");
+    assert_eq!(empty_err.kind(), ErrorKind::InvalidRequest);
+
+    // 仅存在未跟踪文件但 include_untracked = false -> 报错且不创建空 stash
+    fs::write(repo.join("untracked.txt"), "new untracked\n").unwrap();
+    let untracked_only_err = service
+        .create_stash(
+            &wt,
+            CreateStashRequest {
+                message: Some("no untracked".to_owned()),
+                include_untracked: false,
+            },
+        )
+        .expect_err("untracked only without flag must fail");
+    assert_eq!(untracked_only_err.kind(), ErrorKind::InvalidRequest);
+
+    // 3. 修改已跟踪文件 + 暂存重命名 + 未跟踪文件，并用 `-` 开头说明测试 `--message=` 安全
+    fs::write(repo.join("tracked.txt"), "line1\nline2-edited\nline3\n").unwrap();
+    sandbox.git_ok(&repo, &["mv", "old-name.txt", "new-name.txt"]);
+
+    let created = service
+        .create_stash(
+            &wt,
+            CreateStashRequest {
+                message: Some("-leading-dash 暂存测试".to_owned()),
+                include_untracked: true,
+            },
+        )
+        .expect("create stash with tracked, rename and untracked");
+    assert_eq!(created.reference, "stash@{0}");
+    assert!(!created.conflicted);
+    assert!(created.overview.as_ref().is_some_and(|ov| ov.is_clean()));
+
+    // 4. list_stashes 与 stash_detail（拆分 Tracked 与 Untracked）
+    let stashes = service.list_stashes(&wt).expect("list stashes");
+    assert_eq!(stashes.len(), 1);
+    assert_eq!(stashes[0].reference, "stash@{0}");
+    assert_eq!(stashes[0].branch.as_deref(), Some("main"));
+    assert_eq!(stashes[0].message, "-leading-dash 暂存测试");
+
+    let stash_oid = stashes[0].commit_id.clone();
+    let detail = service.stash_detail(&wt, &stash_oid).expect("stash detail");
+    assert_eq!(detail.entry.commit_id, stash_oid);
+
+    let tracked_file = detail
+        .files
+        .iter()
+        .find(|f| f.path == "tracked.txt" && f.source == StashFileSource::Tracked)
+        .expect("tracked.txt in detail");
+    assert_eq!(tracked_file.status, CommitFileStatus::Modified);
+
+    let renamed_file = detail
+        .files
+        .iter()
+        .find(|f| f.path == "new-name.txt" && f.source == StashFileSource::Tracked)
+        .expect("new-name.txt in detail");
+    assert_eq!(renamed_file.status, CommitFileStatus::Renamed);
+    assert_eq!(renamed_file.original_path.as_deref(), Some("old-name.txt"));
+
+    let untracked_file = detail
+        .files
+        .iter()
+        .find(|f| f.path == "untracked.txt" && f.source == StashFileSource::Untracked)
+        .expect("untracked.txt in detail");
+    assert_eq!(untracked_file.status, CommitFileStatus::Added);
+
+    // 5. stash_file_diff：分别读取 Tracked、重命名、Untracked 差异
+    let tracked_diff = service
+        .stash_file_diff(
+            &wt,
+            &stash_oid,
+            "tracked.txt",
+            None,
+            StashFileSource::Tracked,
+            false,
+        )
+        .expect("tracked stash diff");
+    match tracked_diff {
+        DiffContent::Text { patch, truncated } => {
+            assert!(!truncated);
+            assert!(patch.contains("-line2"));
+            assert!(patch.contains("+line2-edited"));
+        }
+        other => panic!("expected text diff, got {other:?}"),
+    }
+
+    let untracked_diff = service
+        .stash_file_diff(
+            &wt,
+            &stash_oid,
+            "untracked.txt",
+            None,
+            StashFileSource::Untracked,
+            false,
+        )
+        .expect("untracked stash diff");
+    match untracked_diff {
+        DiffContent::Text { patch, truncated } => {
+            assert!(!truncated);
+            assert!(patch.contains("@@"));
+            assert!(patch.contains("+new untracked"));
+        }
+        other => panic!("expected text diff for untracked, got {other:?}"),
+    }
+
+    // 6. 防漂移校验：传入错误的 commit_id 必须返回 VersionChanged
+    let fake_oid = "1".repeat(40);
+    let drift_err = service
+        .apply_stash(&wt, "stash@{0}", &fake_oid)
+        .expect_err("mismatched commit_id must fail");
+    assert_eq!(drift_err.kind(), ErrorKind::VersionChanged);
+
+    // 7. Apply 后恢复改动且保留 stash
+    let applied = service
+        .apply_stash(&wt, "stash@{0}", &stash_oid)
+        .expect("apply stash");
+    assert!(!applied.conflicted);
+    assert_eq!(
+        fs::read_to_string(repo.join("untracked.txt")).unwrap(),
+        "new untracked\n"
+    );
+    assert_eq!(service.list_stashes(&wt).unwrap().len(), 1);
+
+    // 8. Drop 移除 stash
+    let dropped = service
+        .drop_stash(&wt, "stash@{0}", &stash_oid)
+        .expect("drop stash");
+    assert!(!dropped.conflicted);
+    assert!(service.list_stashes(&wt).unwrap().is_empty());
+}
+
+#[test]
+fn stash_pop_conflict_partial_warning_and_stash_lock_file() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "conflict.txt", "base\n", "init");
+
+    let service = make_service(&sandbox);
+    let wt = service.open_folder(&repo).expect("open");
+
+    // 创建包含 conflict.txt 修改的 stash
+    fs::write(repo.join("conflict.txt"), "stash version\n").unwrap();
+    service
+        .create_stash(
+            &wt,
+            CreateStashRequest {
+                message: Some("conflict stash".to_owned()),
+                include_untracked: false,
+            },
+        )
+        .expect("create conflict stash");
+    let conflict_stash = service.list_stashes(&wt).unwrap().remove(0);
+
+    // 在 main 上修改同一行并提交，使 pop 产生冲突
+    sandbox.commit_file(&repo, "conflict.txt", "main version\n", "main edit");
+
+    let pop_conflict = service
+        .pop_stash(&wt, &conflict_stash.reference, &conflict_stash.commit_id)
+        .expect("pop conflict returns structured result");
+    assert!(pop_conflict.conflicted);
+    assert!(pop_conflict
+        .conflicted_paths
+        .iter()
+        .any(|p| p == "conflict.txt"));
+    assert!(pop_conflict.partial_warning.is_some());
+    // 冲突时 stash 保留在暂存箱中
+    assert_eq!(service.list_stashes(&wt).unwrap().len(), 1);
+
+    // 恢复工作区并删除该 stash
+    sandbox.git_ok(&repo, &["reset", "--hard", "HEAD"]);
+    service
+        .drop_stash(&wt, &conflict_stash.reference, &conflict_stash.commit_id)
+        .expect("drop conflict stash");
+
+    // 测试半成功态：包含 tracked + untracked，pop 时同名 untracked 已存在
+    fs::write(repo.join("conflict.txt"), "tracked edit\n").unwrap();
+    fs::write(repo.join("extra.txt"), "stashed untracked\n").unwrap();
+    service
+        .create_stash(
+            &wt,
+            CreateStashRequest {
+                message: Some("partial pop".to_owned()),
+                include_untracked: true,
+            },
+        )
+        .expect("create partial stash");
+    let partial_stash = service.list_stashes(&wt).unwrap().remove(0);
+
+    // 放一个同名未跟踪文件阻断 ^3 恢复
+    fs::write(repo.join("extra.txt"), "existing untracked\n").unwrap();
+    let partial = service
+        .pop_stash(&wt, &partial_stash.reference, &partial_stash.commit_id)
+        .expect("partial pop should return warning");
+    assert!(!partial.conflicted);
+    assert!(partial.partial_warning.is_some());
+    // stash 仍保留
+    assert_eq!(service.list_stashes(&wt).unwrap().len(), 1);
+
+    // 测试 refs/stash.lock 阻断写操作
+    let stash_lock = repo.join(".git").join("refs").join("stash.lock");
+    fs::create_dir_all(stash_lock.parent().unwrap()).unwrap();
+    fs::write(&stash_lock, b"").unwrap();
+    let lock_err = service
+        .drop_stash(&wt, &partial_stash.reference, &partial_stash.commit_id)
+        .expect_err("refs/stash.lock must block drop_stash");
+    assert_eq!(lock_err.kind(), ErrorKind::GitLocked);
+    fs::remove_file(&stash_lock).unwrap();
+}

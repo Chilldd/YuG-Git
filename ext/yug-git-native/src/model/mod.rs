@@ -23,12 +23,14 @@ mod diff;
 pub use diff::{Comparison, DiffResult};
 
 mod history;
-pub use history::{DetailResult, PageResult};
+pub use history::{DetailResult, HistoryScopeDto, PageResult};
 
 pub(crate) mod branch;
 pub(crate) mod commit;
 pub(crate) mod discard;
 pub(crate) mod receipt;
 pub(crate) mod remote;
+pub(crate) mod stash;
 mod watch;
 pub use watch::{WatchEventDto, WatchModeDto, WatchStartResult};
+pub(crate) mod worktree;

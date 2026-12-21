@@ -1,12 +1,14 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use crate::changes::{self, DiffComparison, FileDiff};
+use crate::changes::{self, DiffComparison, DiffContent, FileDiff};
 use crate::commit::{self, CommitPreview, CommitRequest, CommitSelection, FileCommitEligibility};
 use crate::error::{CoreError, ErrorKind};
 use crate::git::worktree;
 use crate::git::GitCli;
-use crate::history::{self, CommitDetail, CommitFileDiff, HistoryCache, HistoryPage, HistoryRequest};
+use crate::history::{
+    self, CommitDetail, CommitFileDiff, HistoryCache, HistoryPage, HistoryRequest,
+};
 use crate::paths::same_path;
 use crate::settings::{CommitDraft, RepositoryEntry, RepositoryId, SettingsStore};
 use crate::watch::{WatchConfig, WatchEvent, WatchMode, WatchPaths, WorktreeWatcher};
@@ -18,7 +20,15 @@ use super::model::{
 };
 use super::overview;
 use super::remote;
-use super::write_state::{write_state_for, WorktreeWriteState};
+use super::stash::{
+    self as stash_ops, CreateStashRequest, StashActionResult, StashDetail, StashEntry,
+    StashFileSource,
+};
+use super::worktree::{
+    self as worktree_ops, CreateWorktreeRequest, LinkedWorktree, RemoveWorktreeRequest,
+    RemoveWorktreeResult,
+};
+use super::write_state::{common_write_state_for, write_state_for, WorktreeWriteState};
 
 /// 本机 Git 读取操作入口，显式绑定设置文件和 Git 执行器。
 #[derive(Debug)]
@@ -117,8 +127,9 @@ impl WorkspaceService {
         worktree: &Worktree,
         path: &str,
         comparison: DiffComparison,
+        full_context: bool,
     ) -> Result<FileDiff, CoreError> {
-        changes::read_file_diff(&self.git, worktree.root(), path, comparison)
+        changes::read_file_diff(&self.git, worktree.root(), path, comparison, full_context)
     }
 
     /// 重新核对当前状态并返回指定文件的提交资格与阻止原因。
@@ -149,13 +160,20 @@ impl WorkspaceService {
         history::read_history(&self.git, &self.history_cache, worktree.root(), request)
     }
 
-    /// 读取单个提交的元数据、默认比较基准和改动文件列表。
+    /// 读取单个提交的元数据、比较基准和改动文件列表；`parent_id` 为 `None` 时使用第一父提交。
     pub fn commit_detail(
         &self,
         worktree: &Worktree,
         commit_id: &str,
+        parent_id: Option<&str>,
     ) -> Result<CommitDetail, CoreError> {
-        history::read_commit_detail(&self.git, &self.history_cache, worktree.root(), commit_id)
+        history::read_commit_detail(
+            &self.git,
+            &self.history_cache,
+            worktree.root(),
+            commit_id,
+            parent_id,
+        )
     }
 
     /// 按提交、可选比较父提交和路径读取历史文件差异。
@@ -167,8 +185,16 @@ impl WorkspaceService {
         commit_id: &str,
         parent_id: Option<&str>,
         path: &str,
+        full_context: bool,
     ) -> Result<CommitFileDiff, CoreError> {
-        history::read_commit_file_diff(&self.git, worktree.root(), commit_id, parent_id, path)
+        history::read_commit_file_diff(
+            &self.git,
+            worktree.root(),
+            commit_id,
+            parent_id,
+            path,
+            full_context,
+        )
     }
 
     /// 根据选择生成提交预览，记录分支、HEAD、暂存条目和工作区内容摘要，不修改仓库。
@@ -298,8 +324,152 @@ impl WorkspaceService {
         branch: &str,
         force: bool,
     ) -> Result<DeleteBranchResult, CoreError> {
-        let _guard = self.acquire_write(worktree.root(), "删除分支")?;
-        let result = branch::delete_branch(&self.git, worktree.root(), branch, force);
+        const OPERATION: &str = "删除分支";
+        let ctx = worktree::validate_and_resolve_paths(&self.git, worktree.root(), OPERATION)?;
+        let _guard =
+            self.acquire_common_and_worktree_write(&ctx.git_common_dir, &ctx.root, OPERATION)?;
+        let result = branch::delete_branch_with_context(&self.git, &ctx, branch, force);
+        self.history_cache.invalidate_refs();
+        result
+    }
+
+    /// 列出同一仓库的全部关联工作树及其状态。
+    pub fn list_worktrees(&self, worktree: &Worktree) -> Result<Vec<LinkedWorktree>, CoreError> {
+        let ctx =
+            worktree::validate_and_resolve_paths(&self.git, worktree.root(), "读取工作树列表")?;
+        worktree_ops::list_worktrees(&self.git, &ctx)
+    }
+
+    /// 基于指定引用在目标路径新建关联工作树与新分支。
+    pub fn create_worktree(
+        &self,
+        worktree: &Worktree,
+        request: CreateWorktreeRequest,
+    ) -> Result<LinkedWorktree, CoreError> {
+        const OPERATION: &str = "新建工作树";
+        let ctx = worktree::validate_and_resolve_paths(&self.git, worktree.root(), OPERATION)?;
+        let _guard =
+            self.acquire_common_and_worktree_write(&ctx.git_common_dir, &ctx.root, OPERATION)?;
+        let result = worktree_ops::create_worktree(&self.git, &ctx, request);
+        self.history_cache.invalidate_refs();
+        result
+    }
+
+    /// 移除或清理指定关联工作树，并同步清理本地仓库设置中的关联条目。
+    pub fn remove_worktree(
+        &self,
+        worktree: &Worktree,
+        request: RemoveWorktreeRequest,
+    ) -> Result<RemoveWorktreeResult, CoreError> {
+        const OPERATION: &str = "移除工作树";
+        let ctx = worktree::validate_and_resolve_paths(&self.git, worktree.root(), OPERATION)?;
+        let _guard =
+            self.acquire_common_and_worktree_write(&ctx.git_common_dir, &ctx.root, OPERATION)?;
+        let mut settings = self.lock_settings();
+        let result = worktree_ops::remove_worktree(&self.git, &ctx, &mut settings, request);
+        drop(settings);
+        self.history_cache.invalidate_refs();
+        result
+    }
+
+    /// 列出仓库当前的全部 Stash 记录。
+    pub fn list_stashes(&self, worktree: &Worktree) -> Result<Vec<StashEntry>, CoreError> {
+        let ctx = worktree::validate_and_resolve_paths(&self.git, worktree.root(), "读取暂存列表")?;
+        stash_ops::list_stashes(&self.git, &ctx)
+    }
+
+    /// 读取指定 Stash 记录的元信息与改动文件清单（拆分跟踪与未跟踪来源）。
+    pub fn stash_detail(
+        &self,
+        worktree: &Worktree,
+        commit_id: &str,
+    ) -> Result<StashDetail, CoreError> {
+        let ctx = worktree::validate_and_resolve_paths(&self.git, worktree.root(), "读取暂存详情")?;
+        stash_ops::stash_detail(&self.git, &ctx, commit_id)
+    }
+
+    /// 读取指定 Stash 中单个文件的统一差异（支持完整上下文展开与 128 KiB 截断保护）。
+    pub fn stash_file_diff(
+        &self,
+        worktree: &Worktree,
+        commit_id: &str,
+        path: &str,
+        original_path: Option<&str>,
+        source: StashFileSource,
+        full_context: bool,
+    ) -> Result<DiffContent, CoreError> {
+        let ctx =
+            worktree::validate_and_resolve_paths(&self.git, worktree.root(), "读取暂存文件差异")?;
+        stash_ops::stash_file_diff(
+            &self.git,
+            &ctx,
+            commit_id,
+            path,
+            original_path,
+            source,
+            full_context,
+        )
+    }
+
+    /// 创建新的 Stash 记录（获取仓库级与工作树写锁）。
+    pub fn create_stash(
+        &self,
+        worktree: &Worktree,
+        request: CreateStashRequest,
+    ) -> Result<StashActionResult, CoreError> {
+        const OPERATION: &str = "创建暂存";
+        let ctx = worktree::validate_and_resolve_paths(&self.git, worktree.root(), OPERATION)?;
+        let _guard =
+            self.acquire_common_and_worktree_write(&ctx.git_common_dir, &ctx.root, OPERATION)?;
+        let result = stash_ops::create_stash(&self.git, &ctx, request);
+        self.history_cache.invalidate_refs();
+        result
+    }
+
+    /// 应用指定 Stash 记录（执行前核对 `commit_id` 防漂移）。
+    pub fn apply_stash(
+        &self,
+        worktree: &Worktree,
+        reference: &str,
+        commit_id: &str,
+    ) -> Result<StashActionResult, CoreError> {
+        const OPERATION: &str = "应用暂存";
+        let ctx = worktree::validate_and_resolve_paths(&self.git, worktree.root(), OPERATION)?;
+        let _guard =
+            self.acquire_common_and_worktree_write(&ctx.git_common_dir, &ctx.root, OPERATION)?;
+        let result = stash_ops::apply_stash(&self.git, &ctx, reference, commit_id);
+        self.history_cache.invalidate_refs();
+        result
+    }
+
+    /// 弹出指定 Stash 记录（执行前核对 `commit_id` 防漂移）。
+    pub fn pop_stash(
+        &self,
+        worktree: &Worktree,
+        reference: &str,
+        commit_id: &str,
+    ) -> Result<StashActionResult, CoreError> {
+        const OPERATION: &str = "弹出暂存";
+        let ctx = worktree::validate_and_resolve_paths(&self.git, worktree.root(), OPERATION)?;
+        let _guard =
+            self.acquire_common_and_worktree_write(&ctx.git_common_dir, &ctx.root, OPERATION)?;
+        let result = stash_ops::pop_stash(&self.git, &ctx, reference, commit_id);
+        self.history_cache.invalidate_refs();
+        result
+    }
+
+    /// 删除指定 Stash 记录（执行前核对 `commit_id` 防漂移）。
+    pub fn drop_stash(
+        &self,
+        worktree: &Worktree,
+        reference: &str,
+        commit_id: &str,
+    ) -> Result<StashActionResult, CoreError> {
+        const OPERATION: &str = "删除暂存";
+        let ctx = worktree::validate_and_resolve_paths(&self.git, worktree.root(), OPERATION)?;
+        let _guard =
+            self.acquire_common_and_worktree_write(&ctx.git_common_dir, &ctx.root, OPERATION)?;
+        let result = stash_ops::drop_stash(&self.git, &ctx, reference, commit_id);
         self.history_cache.invalidate_refs();
         result
     }
@@ -370,6 +540,36 @@ impl WorkspaceService {
         }
         Ok(ActiveWriteGuard { state })
     }
+    fn acquire_common_and_worktree_write(
+        &self,
+        git_common_dir: &Path,
+        root: &Path,
+        operation: &'static str,
+    ) -> Result<DualWriteGuard, CoreError> {
+        let common_state = common_write_state_for(git_common_dir);
+        if !common_state.begin_write() {
+            return Err(CoreError::new(
+                ErrorKind::CommitInProgress,
+                operation,
+                root.display().to_string(),
+                "同一仓库已有另一个共享元数据写入操作正在执行",
+                "等待当前写入操作完成并刷新状态后再重试；不会并发执行",
+            ));
+        }
+        let common_guard = ActiveWriteGuard {
+            state: common_state,
+        };
+        let worktree_guard = self.acquire_write(root, operation)?;
+        Ok(DualWriteGuard {
+            _worktree: worktree_guard,
+            _common: common_guard,
+        })
+    }
+}
+
+struct DualWriteGuard {
+    _worktree: ActiveWriteGuard,
+    _common: ActiveWriteGuard,
 }
 
 struct ActiveWriteGuard {

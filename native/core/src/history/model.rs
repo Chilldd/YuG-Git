@@ -1,13 +1,29 @@
 use crate::changes::DiffContent;
 
+/// 本地历史查询范围。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum HistoryScope {
+    /// 从当前 HEAD 可达的提交历史（默认）。
+    #[default]
+    CurrentHead,
+    /// 全部分支（及当前 HEAD，如存在）的联合拓扑历史。
+    AllBranches,
+    /// 指定本地分支可达的提交历史。
+    Branch(String),
+}
+
 /// 历史分页请求。
 ///
 /// 从当前 HEAD 开始查询时 `start_commit` 为 `None`；继续翻页时必须传入
 /// 上一页返回的 `start_commit`，使所有页固定在同一份历史起点上。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HistoryRequest {
-    /// 固定的起始提交 ID；`None` 表示在本次请求开始时读取当前 HEAD。
+    /// 固定的起始提交 ID；`None` 表示在本次请求开始时按 `scope` 确定起点。
     pub start_commit: Option<String>,
+    /// 查询范围（当前 HEAD、全部分支或指定本地分支）。
+    pub scope: HistoryScope,
+    /// 可选的全仓库搜索关键词（匹配 SHA 前缀、作者名、作者邮箱或首行主题）。
+    pub query: Option<String>,
     /// 从起始提交的历史中跳过的提交数量。
     pub offset: usize,
     /// 本页最多返回的提交数量，必须大于 0。
@@ -17,12 +33,14 @@ pub struct HistoryRequest {
 /// 一次历史分页查询的结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HistoryPage {
-    /// 本次查询固定的起始提交 ID；仓库尚无提交时为 `None`。
+    /// 本次查询固定的起始提交 ID；仓库尚无提交或全分支查询时为 `None`。
     pub start_commit: Option<String>,
     /// 按 Git 拓扑顺序从新到旧排列的提交摘要。
     pub commits: Vec<CommitSummary>,
     /// 还有更多提交时，下一页请求应使用的 `offset`；没有更多提交时为 `None`。
     pub next_offset: Option<usize>,
+    /// 全仓库搜索在达到扫描上限（50,000 条）时提前截断且未满当前页时为 `true`。
+    pub scan_truncated: bool,
 }
 
 /// 历史列表中的提交摘要。

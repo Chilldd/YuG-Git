@@ -15,6 +15,7 @@ pub(crate) fn read_file_diff(
     root: &Path,
     path: &str,
     comparison: DiffComparison,
+    full_context: bool,
 ) -> Result<FileDiff, CoreError> {
     let canonical_root = worktree::validate_worktree_root(git, root, OPERATION)?;
     if path.is_empty() {
@@ -28,7 +29,14 @@ pub(crate) fn read_file_diff(
         .cloned()
         .ok_or_else(|| invalid_request(path, "当前工作树状态中没有该文件"))?;
     reconcile_staged_rename(git, &canonical_root, &status.head, &mut file)?;
-    let content = build_content(git, &canonical_root, &status, &file, comparison)?;
+    let content = build_content(
+        git,
+        &canonical_root,
+        &status,
+        &file,
+        comparison,
+        full_context,
+    )?;
     Ok(FileDiff {
         path: file.path,
         original_path: file.original_path,
@@ -101,6 +109,7 @@ fn build_content(
     status: &ParsedStatus,
     file: &ParsedFile,
     comparison: DiffComparison,
+    full_context: bool,
 ) -> Result<DiffContent, CoreError> {
     if file.submodule {
         return Ok(DiffContent::Limited {
@@ -119,7 +128,7 @@ fn build_content(
         ParsedFileState::Untracked => match comparison {
             DiffComparison::HeadToIndex => Ok(empty_text()),
             DiffComparison::HeadToWorktree | DiffComparison::IndexToWorktree => {
-                added_file_content(git, root, file)
+                added_file_content(git, root, file, full_context)
             }
         },
         ParsedFileState::Changed {
@@ -132,8 +141,9 @@ fn build_content(
                     root,
                     file,
                     &DiffMode::HeadToIndex,
+                    full_context,
                 ),
-                DiffComparison::IndexToWorktree => added_file_content(git, root, file),
+                DiffComparison::IndexToWorktree => added_file_content(git, root, file, full_context),
                 DiffComparison::HeadToWorktree => Ok(DiffContent::Limited {
                     reason: "该路径在暂存区已删除、工作区又出现同名未跟踪文件，请分别查看 HEAD 到暂存区和暂存区到工作区的差异".to_owned(),
                 }),
@@ -141,10 +151,10 @@ fn build_content(
         }
         ParsedFileState::Changed { .. } => match comparison {
             DiffComparison::HeadToIndex => {
-                tracked_diff_content(git, root, file, &DiffMode::HeadToIndex)
+                tracked_diff_content(git, root, file, &DiffMode::HeadToIndex, full_context)
             }
             DiffComparison::IndexToWorktree => {
-                tracked_diff_content(git, root, file, &DiffMode::IndexToWorktree)
+                tracked_diff_content(git, root, file, &DiffMode::IndexToWorktree, full_context)
             }
             DiffComparison::HeadToWorktree => {
                 let mode = match &status.head {
@@ -157,7 +167,7 @@ fn build_content(
                         }
                     }
                 };
-                tracked_diff_content(git, root, file, &mode)
+                tracked_diff_content(git, root, file, &mode, full_context)
             }
         },
     }
@@ -168,9 +178,18 @@ fn tracked_diff_content(
     root: &Path,
     file: &ParsedFile,
     mode: &DiffMode,
+    full_context: bool,
 ) -> Result<DiffContent, CoreError> {
     let paths = diff_paths(file);
-    let raw = diff::diff_tracked(git, root, mode, &paths, DIFF_PREVIEW_LIMIT_BYTES, OPERATION)?;
+    let raw = diff::diff_tracked(
+        git,
+        root,
+        mode,
+        &paths,
+        full_context,
+        DIFF_PREVIEW_LIMIT_BYTES,
+        OPERATION,
+    )?;
     Ok(raw_to_content(raw, file.original_path.is_some()))
 }
 
@@ -178,11 +197,13 @@ fn added_file_content(
     git: &GitCli,
     root: &Path,
     file: &ParsedFile,
+    full_context: bool,
 ) -> Result<DiffContent, CoreError> {
     let raw = diff::diff_added_file(
         git,
         root,
         &file.path,
+        full_context,
         DIFF_PREVIEW_LIMIT_BYTES,
         OPERATION,
     )?;

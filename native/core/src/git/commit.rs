@@ -4,8 +4,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::error::{CoreError, ErrorKind};
+use crate::paths::same_path;
 
 use super::executor::GitCli;
+use super::worktree::WorktreeContext;
 use super::{execute, execute_with_input, CommandOutput};
 
 const LOCK_FILES: &[&str] = &["index.lock", "HEAD.lock", "packed-refs.lock"];
@@ -18,6 +20,31 @@ pub(crate) fn find_lock_file_in_git_dir(git_dir: &Path) -> Option<PathBuf> {
         if candidate.exists() {
             return Some(candidate);
         }
+    }
+    None
+}
+
+/// 同时检查当前工作树的 `git_dir` 与仓库共享的 `git_common_dir` 中的常见 Git 写锁。
+pub(crate) fn find_lock_file_in_context(ctx: &WorktreeContext) -> Option<PathBuf> {
+    if let Some(lock) = find_lock_file_in_git_dir(&ctx.git_dir) {
+        return Some(lock);
+    }
+    if !same_path(&ctx.git_dir, &ctx.git_common_dir) {
+        if let Some(lock) = find_lock_file_in_git_dir(&ctx.git_common_dir) {
+            return Some(lock);
+        }
+    }
+    None
+}
+
+/// 检查 Stash 写操作相关的所有锁文件：包含工作树与公共锁以及 `refs/stash.lock`。
+pub(crate) fn find_stash_lock_file(ctx: &WorktreeContext) -> Option<PathBuf> {
+    if let Some(lock) = find_lock_file_in_context(ctx) {
+        return Some(lock);
+    }
+    let stash_lock = ctx.git_common_dir.join("refs").join("stash.lock");
+    if stash_lock.exists() {
+        return Some(stash_lock);
     }
     None
 }
@@ -253,15 +280,17 @@ impl TempPathspecFile {
             {
                 Ok(mut file) => {
                     let guard = Self { path: candidate };
-                    file.write_all(content).and_then(|()| file.flush()).map_err(|error| {
-                        CoreError::new(
-                            ErrorKind::GitCommandFailed,
-                            operation,
-                            target,
-                            format!("写入临时提交路径列表文件失败：{error}"),
-                            "检查系统临时目录可用空间和权限后重试",
-                        )
-                    })?;
+                    file.write_all(content)
+                        .and_then(|()| file.flush())
+                        .map_err(|error| {
+                            CoreError::new(
+                                ErrorKind::GitCommandFailed,
+                                operation,
+                                target,
+                                format!("写入临时提交路径列表文件失败：{error}"),
+                                "检查系统临时目录可用空间和权限后重试",
+                            )
+                        })?;
                     return Ok(guard);
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,

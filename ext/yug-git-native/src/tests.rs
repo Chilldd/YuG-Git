@@ -529,6 +529,7 @@ fn slow_repo_a_command_and_settings_write_do_not_block_repo_b_overview() {
                 tree,
                 "README.md",
                 yug_git_core::DiffComparison::HeadToWorktree,
+                false,
             )
         })
         .expect("仓库 B file_diff 不应被阻塞");
@@ -543,6 +544,8 @@ fn slow_repo_a_command_and_settings_write_do_not_block_repo_b_overview() {
                 tree,
                 HistoryRequest {
                     start_commit: None,
+                    scope: yug_git_core::HistoryScope::CurrentHead,
+                    query: None,
                     offset: 0,
                     limit: 5,
                 },

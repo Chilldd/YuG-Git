@@ -1,10 +1,18 @@
 import type { Draft, Preview, Receipt } from "./commit";
-import type { HistoryPage, Detail } from "./history";
+import type { HistoryPage, HistoryScope, Detail } from "./history";
 import type { Comparison, DiffContent } from "./diff";
 import type { WorkspaceOverview } from "./overview";
 import type { RepositoryEntry, WorktreeInfo } from "./repository";
 import type { GitError, ServiceResult } from "./result";
+import type {
+  StashActionResult,
+  StashDetail,
+  StashEntry,
+  StashFileChange,
+  StashFileSource,
+} from "./stash";
 import type { WatchEvent, WatchMode } from "./watch";
+import type { LinkedWorktree, RemoveWorktreeResult } from "./worktree";
 import type { Action, Workspace } from "./workspace";
 
 export interface DiscardResult {
@@ -64,7 +72,7 @@ export interface DeleteBranchResult {
 
 export { pathOf } from "./diff";
 export type { Change } from "./diff";
-export type { Commit } from "./history";
+export type { Commit, HistoryScope } from "./history";
 export type { Mode } from "./commit";
 export { repoName, splitGitPath } from "./overview";
 export type {
@@ -88,6 +96,15 @@ export type { RepositoryEntry, WorktreeInfo } from "./repository";
 export type { GitError, GitErrorKind, ServiceResult } from "./result";
 export { MAX_WATCH_TOUCHED_PATHS, mergeWatchEvents } from "./watch";
 export type { WatchEvent, WatchMode } from "./watch";
+export type { LinkedWorktree, RemoveWorktreeResult } from "./worktree";
+export { stashFileKey } from "./stash";
+export type {
+  StashActionResult,
+  StashDetail,
+  StashEntry,
+  StashFileChange,
+  StashFileSource,
+} from "./stash";
 
 export interface GitCapabilities {
   demoControls: boolean;
@@ -97,6 +114,10 @@ export interface GitCapabilities {
   commit: boolean;
   history: boolean;
   fileWatch: boolean;
+  worktreeManage: boolean;
+  stash: boolean;
+  historyFilter: boolean;
+  diffContextExpand: boolean;
 }
 
 export interface GitService {
@@ -111,10 +132,29 @@ export interface GitService {
   removeRepository(id: string): Promise<ServiceResult<void>>;
   relocateRepository(id: string, folder: string): Promise<ServiceResult<WorktreeInfo>>;
   overview(id: string): Promise<ServiceResult<WorkspaceOverview>>;
-  fileDiff(id: string, path: string, comparison: Comparison): Promise<ServiceResult<DiffContent>>;
-  history(id: string, start: string | null, offset: number, limit: number): Promise<ServiceResult<HistoryPage>>;
-  commitDetail(id: string, commit: string): Promise<ServiceResult<Detail>>;
-  commitFileDiff(id: string, commit: string, parent: string | null, path: string): Promise<ServiceResult<DiffContent>>;
+  fileDiff(
+    id: string,
+    path: string,
+    comparison: Comparison,
+    fullContext?: boolean,
+  ): Promise<ServiceResult<DiffContent>>;
+  history(
+    id: string,
+    start: string | null,
+    offset: number,
+    limit: number,
+    scope?: HistoryScope,
+    branch?: string | null,
+    query?: string | null,
+  ): Promise<ServiceResult<HistoryPage>>;
+  commitDetail(id: string, commit: string, parent?: string | null): Promise<ServiceResult<Detail>>;
+  commitFileDiff(
+    id: string,
+    commit: string,
+    parent: string | null,
+    path: string,
+    fullContext?: boolean,
+  ): Promise<ServiceResult<DiffContent>>;
   loadDraft(id: string): Promise<ServiceResult<Draft | null>>;
   saveDraft(id: string, draft: Draft): Promise<ServiceResult<void>>;
   clearDraft(id: string): Promise<ServiceResult<void>>;
@@ -130,6 +170,37 @@ export interface GitService {
   mergeBranch(id: string, branch: string): Promise<ServiceResult<MergeBranchResult>>;
   updateAndMergeBranch(id: string, branch: string): Promise<ServiceResult<MergeBranchResult>>;
   deleteBranch(id: string, branch: string, force: boolean): Promise<ServiceResult<DeleteBranchResult>>;
+  listWorktrees(id: string): Promise<ServiceResult<LinkedWorktree[]>>;
+  createWorktree(
+    id: string,
+    branchName: string,
+    baseRef: string,
+    targetPath: string,
+  ): Promise<ServiceResult<LinkedWorktree>>;
+  removeWorktree(
+    id: string,
+    path: string,
+    force: boolean,
+    deleteBranch: boolean,
+  ): Promise<ServiceResult<RemoveWorktreeResult>>;
+  listStashes(id: string): Promise<ServiceResult<StashEntry[]>>;
+  stashDetail(id: string, commitId: string): Promise<ServiceResult<StashDetail>>;
+  stashFileDiff(
+    id: string,
+    commitId: string,
+    path: string,
+    originalPath: string | null,
+    source: StashFileSource,
+    fullContext?: boolean,
+  ): Promise<ServiceResult<DiffContent>>;
+  createStash(
+    id: string,
+    message: string | null,
+    includeUntracked: boolean,
+  ): Promise<ServiceResult<StashActionResult>>;
+  applyStash(id: string, reference: string, commitId: string): Promise<ServiceResult<StashActionResult>>;
+  popStash(id: string, reference: string, commitId: string): Promise<ServiceResult<StashActionResult>>;
+  dropStash(id: string, reference: string, commitId: string): Promise<ServiceResult<StashActionResult>>;
   startWatch(
     id: string,
     mode: WatchMode,

@@ -328,6 +328,7 @@ type FileListProps<T> = {
   loading?: boolean;
   scope: string;
   revision?: string;
+  headerExtra?: JSX.Element | null;
   footer?: JSX.Element | null;
 };
 
@@ -420,6 +421,7 @@ function FileList<T>(p: {
           </Motion>
         </View>
         <View style={{ ...row, gap: 2 }}>
+          {!model.readOnly ? (model.headerExtra ?? null) : null}
           <Btn
             tip="切换目录树 / 扁平列表"
             icon="tree"

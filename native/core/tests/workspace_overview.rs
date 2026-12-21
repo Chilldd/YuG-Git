@@ -368,7 +368,12 @@ fn rejects_nested_repository_after_metadata_is_moved_instead_of_reading_parent()
     assert_eq!(eligibility_error.kind(), ErrorKind::RepositoryUnavailable);
 
     let diff_error = service
-        .file_diff(&nested_tree, "子文件.txt", DiffComparison::HeadToWorktree)
+        .file_diff(
+            &nested_tree,
+            "子文件.txt",
+            DiffComparison::HeadToWorktree,
+            false,
+        )
         .expect_err("diff must validate root before reading parent");
     assert_eq!(diff_error.kind(), ErrorKind::RepositoryUnavailable);
 

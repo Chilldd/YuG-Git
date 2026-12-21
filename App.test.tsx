@@ -55,7 +55,8 @@ test("过滤不改变勾选，提交后历史和领先数同步", async () => {
   await app.press("历史");
   await app.waitFor("当前分支");
   expect(app.texts()).toContain("调整提交校验");
-  await app.press("全部");
+  await app.press("id:historyScopeSelect");
+  await app.press("全部分支");
   await app.type("id:historySearch", "林远");
   expect(app.texts()).toContain("优化评标专家抽取超时重试逻辑");
 });

@@ -343,7 +343,10 @@ fn amend_verification_detects_hook_edits_and_selected_reverts() {
         "#!/bin/sh\nprintf 'v1\\n' > target.txt\ngit add -- target.txt\nexit 0\n",
     );
     let hooks_revert_arg = hooks_dir_revert.to_string_lossy().replace('\\', "/");
-    sandbox.git_ok(&repo_revert, &["config", "core.hooksPath", &hooks_revert_arg]);
+    sandbox.git_ok(
+        &repo_revert,
+        &["config", "core.hooksPath", &hooks_revert_arg],
+    );
 
     let wt_revert = service.open_folder(&repo_revert).unwrap();
     fs::write(repo_revert.join("target.txt"), "v2 previewed\n").unwrap();

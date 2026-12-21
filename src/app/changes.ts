@@ -80,12 +80,20 @@ export function createPatchReader(
   refreshSeq?: () => number,
 ) {
   const selection = signal<{ path: string; comparison: Comparison }>();
+  const fullContextSelection = signal<{ repoId: string; path: string; comparison: Comparison; full: boolean }>();
   const comparison = computed(() => {
     const selected = selection();
     const current = file();
     return selected && current && selected.path === current.path && isLayeredFile(current)
       ? selected.comparison
       : "headToWorktree";
+  });
+  const fullContext = computed(() => {
+    const current = file();
+    const id = repo();
+    const mode = comparison();
+    const sel = fullContextSelection();
+    return !!sel && !!current && sel.repoId === id && sel.path === current.path && sel.comparison === mode && sel.full;
   });
   const status = computed<Change["status"]>(() => {
     const current = file();
@@ -97,6 +105,7 @@ export function createPatchReader(
     file: FileStatus;
     comparison: Comparison;
     status: Change["status"];
+    fullContext: boolean;
     response: ServiceResult<DiffContent>;
   }>();
   const retry = signal(0);
@@ -105,6 +114,7 @@ export function createPatchReader(
     const target = file();
     const id = repo();
     const mode = comparison();
+    const full = fullContext();
     const retryCount = retry();
     if (refreshSeq) refreshSeq();
     if (!target || !id) {
@@ -114,9 +124,13 @@ export function createPatchReader(
     const isRetry = retryCount !== lastRetry;
     lastRetry = retryCount;
     const prev = untracked(result);
-    const isSameTarget = prev?.repoId === id && prev.file.path === target.path && prev.comparison === mode;
+    const isSameTarget =
+      prev?.repoId === id &&
+      prev.file.path === target.path &&
+      prev.comparison === mode &&
+      prev.fullContext === full;
     const prefetched =
-      !isRetry && !isSameTarget && takePrefetched
+      !isRetry && !isSameTarget && !full && takePrefetched
         ? takePrefetched(id, target.path, mode)
         : undefined;
     if (prefetched?.ready) {
@@ -125,6 +139,7 @@ export function createPatchReader(
         file: target,
         comparison: mode,
         status: fileDiffStatus(target, mode),
+        fullContext: false,
         response: prefetched.result,
       });
       return;
@@ -137,7 +152,9 @@ export function createPatchReader(
     cleanup(() => {
       current = false;
     });
-    const request = prefetched ? prefetched.promise : service.fileDiff(id, target.path, mode);
+    const request = prefetched
+      ? prefetched.promise
+      : service.fileDiff(id, target.path, mode, full);
     void request.then((response) => {
       if (!current) return;
       if (
@@ -152,15 +169,36 @@ export function createPatchReader(
         file: target,
         comparison: mode,
         status: fileDiffStatus(target, mode),
+        fullContext: full,
         response,
       });
     });
   });
   return {
-    result, comparison, status,
+    result,
+    comparison,
+    status,
+    fullContext,
     select(mode: Comparison) {
       const target = file();
       if (target) selection.set({ path: target.path, comparison: mode });
+    },
+    setFullContext(full: boolean) {
+      const target = file();
+      const id = repo();
+      if (!target || !id) return;
+      fullContextSelection.set({ repoId: id, path: target.path, comparison: comparison(), full });
+    },
+    toggleFullContext() {
+      const target = file();
+      const id = repo();
+      if (!target || !id) return;
+      fullContextSelection.set({
+        repoId: id,
+        path: target.path,
+        comparison: comparison(),
+        full: !fullContext(),
+      });
     },
     retry: () => retry.update((n) => n + 1),
   };

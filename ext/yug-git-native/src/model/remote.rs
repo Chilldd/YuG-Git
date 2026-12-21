@@ -3,9 +3,7 @@ use yug_git_core::{FetchResult, PullResult, PushResult, RemoteSyncRefresh};
 
 use super::{BridgeResult, GitError, WorkspaceOverviewDto};
 
-fn split_refresh(
-    refresh: RemoteSyncRefresh,
-) -> (Option<WorkspaceOverviewDto>, Option<GitError>) {
+fn split_refresh(refresh: RemoteSyncRefresh) -> (Option<WorkspaceOverviewDto>, Option<GitError>) {
     match refresh {
         RemoteSyncRefresh::Refreshed(ov) => (Some(WorkspaceOverviewDto::from_overview(&ov)), None),
         RemoteSyncRefresh::Failed(err) => (None, Some(GitError::from_core(&err))),

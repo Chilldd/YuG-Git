@@ -20,6 +20,8 @@ fn first_page(service: &WorkspaceService, worktree: &Worktree, limit: usize) -> 
             worktree,
             HistoryRequest {
                 start_commit: None,
+                scope: yug_git_core::HistoryScope::CurrentHead,
+                query: None,
                 offset: 0,
                 limit,
             },
@@ -38,6 +40,8 @@ fn next_page(
             worktree,
             HistoryRequest {
                 start_commit: page.start_commit.clone(),
+                scope: yug_git_core::HistoryScope::CurrentHead,
+                query: None,
                 offset: page.next_offset.expect("next offset"),
                 limit,
             },
@@ -158,6 +162,8 @@ fn paginates_from_fixed_start_with_real_parents_refs_and_new_head_restart() {
             &worktree,
             HistoryRequest {
                 start_commit: Some(merge.clone()),
+                scope: yug_git_core::HistoryScope::CurrentHead,
+                query: None,
                 offset: 100,
                 limit: 5,
             },
@@ -174,6 +180,8 @@ fn paginates_from_fixed_start_with_real_parents_refs_and_new_head_restart() {
             &worktree,
             HistoryRequest {
                 start_commit: Some(merge.clone()),
+                scope: yug_git_core::HistoryScope::CurrentHead,
+                query: None,
                 offset: 2,
                 limit: 10,
             },
@@ -228,6 +236,8 @@ fn unborn_repository_returns_empty_history_and_rejects_zero_limit() {
             &worktree,
             HistoryRequest {
                 start_commit: None,
+                scope: yug_git_core::HistoryScope::CurrentHead,
+                query: None,
                 offset: 0,
                 limit: 0,
             },
@@ -270,7 +280,7 @@ fn same_name_branch_and_tag_render_plain_names_in_history_and_detail() {
     assert!(summary.tags.iter().all(|name| !name.starts_with("tags/")));
 
     let detail = service
-        .commit_detail(&worktree, &c1)
+        .commit_detail(&worktree, &c1, None)
         .expect("commit detail");
     assert_eq!(
         detail.commit.branches,
@@ -317,6 +327,8 @@ fn validates_full_commit_ids_and_rejects_arbitrary_revisions_and_non_commit_obje
                 &worktree,
                 HistoryRequest {
                     start_commit: Some(invalid.clone()),
+                    scope: yug_git_core::HistoryScope::CurrentHead,
+                    query: None,
                     offset: 0,
                     limit: 5,
                 },
@@ -328,7 +340,7 @@ fn validates_full_commit_ids_and_rejects_arbitrary_revisions_and_non_commit_obje
             "id={invalid}"
         );
         let detail_error = service
-            .commit_detail(&worktree, &invalid)
+            .commit_detail(&worktree, &invalid, None)
             .expect_err("invalid detail commit rejected");
         assert_eq!(
             detail_error.kind(),
@@ -336,7 +348,7 @@ fn validates_full_commit_ids_and_rejects_arbitrary_revisions_and_non_commit_obje
             "id={invalid}"
         );
         let diff_error = service
-            .commit_file_diff(&worktree, &invalid, None, "一.txt")
+            .commit_file_diff(&worktree, &invalid, None, "一.txt", false)
             .expect_err("invalid diff commit rejected");
         assert_eq!(diff_error.kind(), ErrorKind::InvalidRequest, "id={invalid}");
     }
@@ -347,6 +359,8 @@ fn validates_full_commit_ids_and_rejects_arbitrary_revisions_and_non_commit_obje
             &worktree,
             HistoryRequest {
                 start_commit: Some(upper),
+                scope: yug_git_core::HistoryScope::CurrentHead,
+                query: None,
                 offset: 0,
                 limit: 1,
             },
@@ -356,28 +370,28 @@ fn validates_full_commit_ids_and_rejects_arbitrary_revisions_and_non_commit_obje
     assert_eq!(normalized.commits[0].id, c2);
 
     let root_with_parent = service
-        .commit_file_diff(&worktree, &c1, Some(&c2), "一.txt")
+        .commit_file_diff(&worktree, &c1, Some(&c2), "一.txt", false)
         .expect_err("root commit has no parent");
     assert_eq!(root_with_parent.kind(), ErrorKind::InvalidRequest);
     let wrong_parent = service
-        .commit_file_diff(&worktree, &c2, Some(&c2), "二.txt")
+        .commit_file_diff(&worktree, &c2, Some(&c2), "二.txt", false)
         .expect_err("parent must belong to commit");
     assert_eq!(wrong_parent.kind(), ErrorKind::InvalidRequest);
     let revision_parent = service
-        .commit_file_diff(&worktree, &c2, Some("HEAD~1"), "二.txt")
+        .commit_file_diff(&worktree, &c2, Some("HEAD~1"), "二.txt", false)
         .expect_err("parent revision rejected");
     assert_eq!(revision_parent.kind(), ErrorKind::InvalidRequest);
     let unknown_path = service
-        .commit_file_diff(&worktree, &c2, None, "不存在.txt")
+        .commit_file_diff(&worktree, &c2, None, "不存在.txt", false)
         .expect_err("path not changed rejected");
     assert_eq!(unknown_path.kind(), ErrorKind::InvalidRequest);
     let empty_path = service
-        .commit_file_diff(&worktree, &c2, None, "")
+        .commit_file_diff(&worktree, &c2, None, "", false)
         .expect_err("empty path rejected");
     assert_eq!(empty_path.kind(), ErrorKind::InvalidRequest);
 
     let valid_parent = service
-        .commit_file_diff(&worktree, &c2, Some(&c1), "二.txt")
+        .commit_file_diff(&worktree, &c2, Some(&c1), "二.txt", false)
         .expect("explicit valid parent");
     assert_eq!(
         valid_parent.base,
@@ -420,7 +434,7 @@ fn reads_commit_details_changed_files_and_diffs_for_initial_rename_and_merge() {
     let worktree = service.open_folder(&repo).expect("open repo");
 
     let initial = service
-        .commit_detail(&worktree, &c1)
+        .commit_detail(&worktree, &c1, None)
         .expect("initial detail");
     assert_eq!(initial.commit.id, c1);
     assert!(initial.commit.parent_ids.is_empty());
@@ -433,12 +447,14 @@ fn reads_commit_details_changed_files_and_diffs_for_initial_rename_and_merge() {
     assert_eq!(initial_file.status, CommitFileStatus::Added);
     assert_eq!(initial_file.original_path, None);
     let initial_diff = service
-        .commit_file_diff(&worktree, &c1, None, "旧 名[1].txt")
+        .commit_file_diff(&worktree, &c1, None, "旧 名[1].txt", false)
         .expect("initial diff");
     assert_eq!(initial_diff.base, CommitBase::EmptyTree);
     assert!(text_patch(&initial_diff).contains("+rename unique line"));
 
-    let added = service.commit_detail(&worktree, &c2).expect("add detail");
+    let added = service
+        .commit_detail(&worktree, &c2, None)
+        .expect("add detail");
     assert_eq!(
         added.base,
         CommitBase::Parent {
@@ -450,12 +466,12 @@ fn reads_commit_details_changed_files_and_diffs_for_initial_rename_and_merge() {
         CommitFileStatus::Added
     );
     let added_diff = service
-        .commit_file_diff(&worktree, &c2, None, "中文 目录/文件.txt")
+        .commit_file_diff(&worktree, &c2, None, "中文 目录/文件.txt", false)
         .expect("added diff");
     assert!(text_patch(&added_diff).contains("+中文 base"));
 
     let renamed = service
-        .commit_detail(&worktree, &rename_commit)
+        .commit_detail(&worktree, &rename_commit, None)
         .expect("rename detail");
     assert_eq!(
         renamed.base,
@@ -468,21 +484,21 @@ fn reads_commit_details_changed_files_and_diffs_for_initial_rename_and_merge() {
     assert_eq!(renamed_file.status, CommitFileStatus::Renamed);
     assert_eq!(renamed_file.original_path.as_deref(), Some("旧 名[1].txt"));
     let rename_diff = service
-        .commit_file_diff(&worktree, &rename_commit, None, "新 名[1].txt")
+        .commit_file_diff(&worktree, &rename_commit, None, "新 名[1].txt", false)
         .expect("rename diff");
     let rename_patch = text_patch(&rename_diff);
     assert!(rename_patch.contains("rename from 旧 名[1].txt"));
     assert!(rename_patch.contains("rename to 新 名[1].txt"));
     assert_eq!(
         service
-            .commit_file_diff(&worktree, &rename_commit, None, "旧 名[1].txt")
+            .commit_file_diff(&worktree, &rename_commit, None, "旧 名[1].txt", false)
             .expect_err("old path not in changed list")
             .kind(),
         ErrorKind::InvalidRequest
     );
 
     let feature_detail = service
-        .commit_detail(&worktree, &feature_commit)
+        .commit_detail(&worktree, &feature_commit, None)
         .expect("feature detail");
     assert_eq!(
         feature_detail.base,
@@ -496,7 +512,7 @@ fn reads_commit_details_changed_files_and_diffs_for_initial_rename_and_merge() {
     );
 
     let main_detail = service
-        .commit_detail(&worktree, &main_commit)
+        .commit_detail(&worktree, &main_commit, None)
         .expect("main detail");
     assert_eq!(main_detail.files.len(), 1);
     assert_eq!(
@@ -504,12 +520,12 @@ fn reads_commit_details_changed_files_and_diffs_for_initial_rename_and_merge() {
         CommitFileStatus::Added
     );
     let option_diff = service
-        .commit_file_diff(&worktree, &main_commit, None, "-历史 选项.txt")
+        .commit_file_diff(&worktree, &main_commit, None, "-历史 选项.txt", false)
         .expect("option-like path diff");
     assert!(text_patch(&option_diff).contains("+主分支新增"));
 
     let merge_detail = service
-        .commit_detail(&worktree, &merge)
+        .commit_detail(&worktree, &merge, None)
         .expect("merge detail");
     assert_eq!(
         merge_detail.commit.parent_ids,
@@ -528,7 +544,7 @@ fn reads_commit_details_changed_files_and_diffs_for_initial_rename_and_merge() {
         CommitFileStatus::Modified
     );
     let merge_first_parent_diff = service
-        .commit_file_diff(&worktree, &merge, None, "中文 目录/文件.txt")
+        .commit_file_diff(&worktree, &merge, None, "中文 目录/文件.txt", false)
         .expect("merge default first parent diff");
     assert_eq!(merge_first_parent_diff.base, merge_detail.base);
     let merge_patch = text_patch(&merge_first_parent_diff);
@@ -536,14 +552,26 @@ fn reads_commit_details_changed_files_and_diffs_for_initial_rename_and_merge() {
     assert!(merge_patch.contains("+功能 修改"));
     assert_eq!(
         service
-            .commit_file_diff(&worktree, &merge, Some(&main_commit), "-历史 选项.txt")
+            .commit_file_diff(
+                &worktree,
+                &merge,
+                Some(&main_commit),
+                "-历史 选项.txt",
+                false
+            )
             .expect_err("main-side file absent from first-parent diff")
             .kind(),
         ErrorKind::InvalidRequest
     );
 
     let second_parent_diff = service
-        .commit_file_diff(&worktree, &merge, Some(&feature_commit), "-历史 选项.txt")
+        .commit_file_diff(
+            &worktree,
+            &merge,
+            Some(&feature_commit),
+            "-历史 选项.txt",
+            false,
+        )
         .expect("merge against second parent");
     assert_eq!(
         second_parent_diff.base,
@@ -558,7 +586,8 @@ fn reads_commit_details_changed_files_and_diffs_for_initial_rename_and_merge() {
                 &worktree,
                 &merge,
                 Some(&feature_commit),
-                "中文 目录/文件.txt"
+                "中文 目录/文件.txt",
+                false
             )
             .expect_err("feature-side file absent from second-parent diff")
             .kind(),
@@ -589,6 +618,8 @@ fn history_operations_reject_repository_whose_root_belongs_to_parent() {
             &nested_tree,
             HistoryRequest {
                 start_commit: None,
+                scope: yug_git_core::HistoryScope::CurrentHead,
+                query: None,
                 offset: 0,
                 limit: 5,
             },
@@ -596,11 +627,11 @@ fn history_operations_reject_repository_whose_root_belongs_to_parent() {
         .expect_err("history rejects changed root");
     assert_eq!(history_error.kind(), ErrorKind::RepositoryUnavailable);
     let detail_error = service
-        .commit_detail(&nested_tree, &child_commit)
+        .commit_detail(&nested_tree, &child_commit, None)
         .expect_err("detail rejects changed root");
     assert_eq!(detail_error.kind(), ErrorKind::RepositoryUnavailable);
     let diff_error = service
-        .commit_file_diff(&nested_tree, &child_commit, None, "子.txt")
+        .commit_file_diff(&nested_tree, &child_commit, None, "子.txt", false)
         .expect_err("diff rejects changed root");
     assert_eq!(diff_error.kind(), ErrorKind::RepositoryUnavailable);
 }
@@ -620,14 +651,14 @@ fn history_keeps_index_unchanged_for_renames_and_option_like_paths() {
     let index_path = repo.join(".git").join("index");
     let index_before = fs::read(&index_path).expect("read index");
     let detail = service
-        .commit_detail(&worktree, &rename_commit)
+        .commit_detail(&worktree, &rename_commit, None)
         .expect("rename detail");
     assert_eq!(
         find_file(&detail, "新[文件].txt").status,
         CommitFileStatus::Renamed
     );
     let diff = service
-        .commit_file_diff(&worktree, &rename_commit, None, "新[文件].txt")
+        .commit_file_diff(&worktree, &rename_commit, None, "新[文件].txt", false)
         .expect("rename diff");
     assert!(text_patch(&diff).contains("rename from 旧[文件].txt"));
     assert_eq!(
@@ -653,7 +684,7 @@ fn truncates_large_commit_diffs_and_handles_boundaries_and_split_utf8() {
     let worktree = service.open_folder(&repo).expect("open repo");
 
     let large_diff = service
-        .commit_file_diff(&worktree, &large_commit, None, "big.txt")
+        .commit_file_diff(&worktree, &large_commit, None, "big.txt", false)
         .expect("large commit diff");
     match &large_diff.content {
         DiffContent::Text { patch, truncated } => {
@@ -669,7 +700,13 @@ fn truncates_large_commit_diffs_and_handles_boundaries_and_split_utf8() {
     let probe_base = sandbox.commit_file(&repo, "exact.txt", "a\n", "基准");
     let probe_commit = sandbox.commit_file(&repo, "exact.txt", "x\n", "探测");
     let probe_diff = service
-        .commit_file_diff(&worktree, &probe_commit, Some(&probe_base), "exact.txt")
+        .commit_file_diff(
+            &worktree,
+            &probe_commit,
+            Some(&probe_base),
+            "exact.txt",
+            false,
+        )
         .expect("probe commit diff");
     let overhead = text_patch(&probe_diff).len() - 1;
 
@@ -682,7 +719,13 @@ fn truncates_large_commit_diffs_and_handles_boundaries_and_split_utf8() {
         "精确上限",
     );
     let exact_diff = service
-        .commit_file_diff(&worktree, &exact_commit, Some(&exact_base), "exact.txt")
+        .commit_file_diff(
+            &worktree,
+            &exact_commit,
+            Some(&exact_base),
+            "exact.txt",
+            false,
+        )
         .expect("exact commit diff");
     match exact_diff.content {
         DiffContent::Text { patch, truncated } => {
@@ -706,6 +749,7 @@ fn truncates_large_commit_diffs_and_handles_boundaries_and_split_utf8() {
             &plus_one_commit,
             Some(&plus_one_base),
             "exact.txt",
+            false,
         )
         .expect("plus-one commit diff");
     match plus_one_diff.content {
@@ -728,7 +772,13 @@ fn truncates_large_commit_diffs_and_handles_boundaries_and_split_utf8() {
         "多字节UTF-8边界",
     );
     let utf8_diff = service
-        .commit_file_diff(&worktree, &utf8_commit, Some(&utf8_base), "exact.txt")
+        .commit_file_diff(
+            &worktree,
+            &utf8_commit,
+            Some(&utf8_base),
+            "exact.txt",
+            false,
+        )
         .expect("split utf8 commit diff");
     match utf8_diff.content {
         DiffContent::Text { patch, truncated } => {
@@ -841,7 +891,7 @@ fn history_cache_hits_on_pagination_invalidates_on_head_and_ref_changes_and_pres
     // 外部新增标签：refs 指纹变化后自动失效，commit_detail 立即看到新标签。
     sandbox.git_ok(&repo, &["tag", "v-side-a", &a1]);
     let detail_after_tag = service
-        .commit_detail(&worktree, &a1)
+        .commit_detail(&worktree, &a1, None)
         .expect("detail after external tag");
     assert_eq!(detail_after_tag.commit.tags, vec!["v-side-a".to_owned()]);
 
@@ -852,4 +902,199 @@ fn history_cache_hits_on_pagination_invalidates_on_head_and_ref_changes_and_pres
     assert_eq!(refreshed.commits[0].id, head2);
     assert_eq!(refreshed.commits[1].id, head1);
     assert_eq!(refreshed.commits[0].branches, vec!["main".to_owned()]);
+}
+
+#[test]
+fn history_scope_all_branches_branch_filter_search_and_merge_parent_switch() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("history-v02");
+    sandbox.init_repo(&repo);
+    let service = WorkspaceService::with_git(sandbox.path("settings.json"), sandbox.git_cli())
+        .expect("load service");
+    let wt = service.open_folder(&repo).expect("open repo");
+
+    // 空仓库 AllBranches 返回空页且不报错
+    let empty_all = service
+        .history(
+            &wt,
+            HistoryRequest {
+                start_commit: None,
+                scope: yug_git_core::HistoryScope::AllBranches,
+                query: None,
+                offset: 0,
+                limit: 10,
+            },
+        )
+        .expect("empty all branches");
+    assert_eq!(empty_all.start_commit, None);
+    assert!(empty_all.commits.is_empty());
+    assert!(!empty_all.scan_truncated);
+
+    // 构造多分支 + 合并提交
+    let c1 = sandbox.commit_file(&repo, "base.txt", "base\n", "初始提交 alpha");
+    sandbox.git_ok(&repo, &["switch", "-c", "feature"]);
+    let feat_c = sandbox.commit_file(&repo, "feat.txt", "feat\n", "特性实现 beta");
+    sandbox.git_ok(&repo, &["switch", "main"]);
+    let main_c = sandbox.commit_file(&repo, "main.txt", "main\n", "主线更新 gamma");
+
+    // 仅 Branch("feature") 包含 feat_c 与 c1，不包含 main_c
+    let feat_page = service
+        .history(
+            &wt,
+            HistoryRequest {
+                start_commit: None,
+                scope: yug_git_core::HistoryScope::Branch("feature".to_owned()),
+                query: None,
+                offset: 0,
+                limit: 10,
+            },
+        )
+        .expect("branch history");
+    let feat_ids: Vec<&str> = feat_page.commits.iter().map(|c| c.id.as_str()).collect();
+    assert!(feat_ids.contains(&feat_c.as_str()));
+    assert!(feat_ids.contains(&c1.as_str()));
+    assert!(!feat_ids.contains(&main_c.as_str()));
+
+    // 不存在的分支返回 InvalidRequest
+    let missing_branch = service
+        .history(
+            &wt,
+            HistoryRequest {
+                start_commit: None,
+                scope: yug_git_core::HistoryScope::Branch("no-such-branch".to_owned()),
+                query: None,
+                offset: 0,
+                limit: 10,
+            },
+        )
+        .expect_err("missing branch must fail");
+    assert_eq!(missing_branch.kind(), ErrorKind::InvalidRequest);
+
+    // AllBranches 同时包含 main_c 与 feat_c
+    let all_page = service
+        .history(
+            &wt,
+            HistoryRequest {
+                start_commit: None,
+                scope: yug_git_core::HistoryScope::AllBranches,
+                query: None,
+                offset: 0,
+                limit: 10,
+            },
+        )
+        .expect("all branches history");
+    let all_ids: Vec<&str> = all_page.commits.iter().map(|c| c.id.as_str()).collect();
+    assert!(all_ids.contains(&main_c.as_str()));
+    assert!(all_ids.contains(&feat_c.as_str()));
+    assert!(all_ids.contains(&c1.as_str()));
+
+    // 流式搜索：按主题（大小写不敏感）、SHA 前缀、作者名匹配并支持分页
+    let by_subject = service
+        .history(
+            &wt,
+            HistoryRequest {
+                start_commit: None,
+                scope: yug_git_core::HistoryScope::AllBranches,
+                query: Some("BETA".to_owned()),
+                offset: 0,
+                limit: 10,
+            },
+        )
+        .expect("search by subject");
+    assert_eq!(by_subject.commits.len(), 1);
+    assert_eq!(by_subject.commits[0].id, feat_c);
+    assert!(!by_subject.scan_truncated);
+
+    let sha_prefix = &main_c[..8];
+    let by_sha = service
+        .history(
+            &wt,
+            HistoryRequest {
+                start_commit: None,
+                scope: yug_git_core::HistoryScope::AllBranches,
+                query: Some(sha_prefix.to_owned()),
+                offset: 0,
+                limit: 10,
+            },
+        )
+        .expect("search by sha prefix");
+    assert_eq!(by_sha.commits.len(), 1);
+    assert_eq!(by_sha.commits[0].id, main_c);
+
+    let by_author_page1 = service
+        .history(
+            &wt,
+            HistoryRequest {
+                start_commit: None,
+                scope: yug_git_core::HistoryScope::AllBranches,
+                query: Some("test@example.com".to_owned()),
+                offset: 0,
+                limit: 2,
+            },
+        )
+        .expect("search by author email page 1");
+    assert_eq!(by_author_page1.commits.len(), 2);
+    assert_eq!(by_author_page1.next_offset, Some(2));
+
+    // 合并 feature 到 main，验证 commit_detail 切换 parent_id 返回对应父提交的改动文件清单
+    sandbox.git_ok(&repo, &["merge", "--no-edit", "feature"]);
+    let merge_id = sandbox.rev_parse_head(&repo).expect("merge commit");
+
+    let detail_p1 = service
+        .commit_detail(&wt, &merge_id, Some(&main_c))
+        .expect("detail vs first parent");
+    assert_eq!(detail_p1.base.parent_id(), Some(main_c.as_str()));
+    assert!(detail_p1.files.iter().any(|f| f.path == "feat.txt"));
+    assert!(!detail_p1.files.iter().any(|f| f.path == "main.txt"));
+
+    let detail_p2 = service
+        .commit_detail(&wt, &merge_id, Some(&feat_c))
+        .expect("detail vs second parent");
+    assert_eq!(detail_p2.base.parent_id(), Some(feat_c.as_str()));
+    assert!(detail_p2.files.iter().any(|f| f.path == "main.txt"));
+    assert!(!detail_p2.files.iter().any(|f| f.path == "feat.txt"));
+}
+
+#[test]
+fn commit_file_diff_full_context_expands_omitted_lines() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("history-full-ctx");
+    sandbox.init_repo(&repo);
+    let mut lines: Vec<String> = (1..=30).map(|i| format!("line-{i:02}")).collect();
+    let base_text = format!("{}\n", lines.join("\n"));
+    let _c1 = sandbox.commit_file(&repo, "long.txt", &base_text, "init long");
+    lines[15] = "line-16-changed".to_owned();
+    let edited_text = format!("{}\n", lines.join("\n"));
+    let c2 = sandbox.commit_file(&repo, "long.txt", &edited_text, "edit middle");
+
+    let service = WorkspaceService::with_git(sandbox.path("settings.json"), sandbox.git_cli())
+        .expect("load service");
+    let wt = service.open_folder(&repo).expect("open");
+
+    let compact = service
+        .commit_file_diff(&wt, &c2, None, "long.txt", false)
+        .expect("compact diff");
+    let full = service
+        .commit_file_diff(&wt, &c2, None, "long.txt", true)
+        .expect("full context diff");
+
+    match (&compact.content, &full.content) {
+        (
+            DiffContent::Text {
+                patch: compact_patch,
+                ..
+            },
+            DiffContent::Text {
+                patch: full_patch,
+                truncated,
+            },
+        ) => {
+            assert!(!truncated);
+            assert!(!compact_patch.contains("line-01"));
+            assert!(full_patch.contains("line-01"));
+            assert!(full_patch.contains("line-30"));
+            assert!(full_patch.contains("+line-16-changed"));
+        }
+        other => panic!("expected text diffs, got {other:?}"),
+    }
 }

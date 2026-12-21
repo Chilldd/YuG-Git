@@ -27,10 +27,11 @@ pub(crate) fn diff_tracked(
     root: &Path,
     mode: &DiffMode,
     paths: &[String],
+    full_context: bool,
     max_bytes: usize,
     operation: &'static str,
 ) -> Result<RawDiff, CoreError> {
-    let patch_args = build_args(mode, paths);
+    let patch_args = build_args(mode, paths, full_context);
     let patch = run_diff_command_with_limit(git, root, &patch_args, false, max_bytes, operation)?;
     if !patch.stdout_truncated && is_binary_patch(&patch.stdout) {
         return Ok(RawDiff {
@@ -50,10 +51,11 @@ pub(crate) fn diff_added_file(
     git: &GitCli,
     root: &Path,
     relative_path: &str,
+    full_context: bool,
     max_bytes: usize,
     operation: &'static str,
 ) -> Result<RawDiff, CoreError> {
-    let patch_args = build_no_index_args(relative_path);
+    let patch_args = build_no_index_args(relative_path, full_context);
     let patch = run_diff_command_with_limit(git, root, &patch_args, true, max_bytes, operation)?;
     if !patch.stdout_truncated && is_binary_patch(&patch.stdout) {
         return Ok(RawDiff {
@@ -137,8 +139,8 @@ pub(crate) fn empty_tree_oid(
     Ok(oid.to_owned())
 }
 
-fn build_args(mode: &DiffMode, paths: &[String]) -> Vec<String> {
-    let mut args = base_args();
+fn build_args(mode: &DiffMode, paths: &[String], full_context: bool) -> Vec<String> {
+    let mut args = base_args(full_context);
     match mode {
         DiffMode::HeadToIndex => args.push("--cached".to_owned()),
         DiffMode::IndexToWorktree => {}
@@ -153,8 +155,8 @@ fn build_args(mode: &DiffMode, paths: &[String]) -> Vec<String> {
     args
 }
 
-fn build_no_index_args(relative_path: &str) -> Vec<String> {
-    let mut args = base_args();
+fn build_no_index_args(relative_path: &str, full_context: bool) -> Vec<String> {
+    let mut args = base_args(full_context);
     args.push("--no-index".to_owned());
     args.push("--".to_owned());
     args.push("/dev/null".to_owned());
@@ -162,8 +164,8 @@ fn build_no_index_args(relative_path: &str) -> Vec<String> {
     args
 }
 
-fn base_args() -> Vec<String> {
-    vec![
+fn base_args(full_context: bool) -> Vec<String> {
+    let mut args = vec![
         "-c".to_owned(),
         "core.quotePath=false".to_owned(),
         "--no-optional-locks".to_owned(),
@@ -173,7 +175,11 @@ fn base_args() -> Vec<String> {
         "--no-textconv".to_owned(),
         "--no-color".to_owned(),
         "--find-renames".to_owned(),
-    ]
+    ];
+    if full_context {
+        args.push("-U999999".to_owned());
+    }
+    args
 }
 
 fn run_diff_command_with_limit(

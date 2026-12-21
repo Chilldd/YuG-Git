@@ -253,9 +253,9 @@ pub(crate) fn update_and_merge_branch(
     )
 }
 
-pub(crate) fn delete_branch(
+pub(crate) fn delete_branch_with_context(
     git: &GitCli,
-    root: &Path,
+    ctx: &WorktreeContext,
     branch: &str,
     force: bool,
 ) -> Result<DeleteBranchResult, CoreError> {
@@ -268,9 +268,11 @@ pub(crate) fn delete_branch(
             "请选择一个非当前分支后再删除",
         ));
     }
-    let (ctx, status) = preflight(git, root, OP_DELETE)?;
+    let status = preflight_with_context(git, ctx, OP_DELETE)?;
     let current_branch = match &status.head {
-        ParsedHead::Branch { name, .. } | ParsedHead::Unborn { branch: name } => Some(name.as_str()),
+        ParsedHead::Branch { name, .. } | ParsedHead::Unborn { branch: name } => {
+            Some(name.as_str())
+        }
         ParsedHead::Detached { .. } => None,
     };
     if current_branch == Some(branch) {
@@ -295,10 +297,10 @@ pub(crate) fn delete_branch(
 
     let output = branches::run_delete(git, &ctx.root, branch, force, OP_DELETE)?;
     if !output.success {
-        return Err(classify_delete_failure(&ctx, branch, force, &output));
+        return Err(classify_delete_failure(ctx, branch, force, &output));
     }
 
-    let refresh = refresh_overview(git, &ctx);
+    let refresh = refresh_overview(git, ctx);
     Ok(DeleteBranchResult {
         branch: branch.to_owned(),
         forced: force,
@@ -312,16 +314,29 @@ fn preflight(
     operation: &'static str,
 ) -> Result<(WorktreeContext, ParsedStatus), CoreError> {
     let ctx = worktree::validate_and_resolve_paths(git, root, operation)?;
+    let status = preflight_with_context(git, &ctx, operation)?;
+    Ok((ctx, status))
+}
+
+fn preflight_with_context(
+    git: &GitCli,
+    ctx: &WorktreeContext,
+    operation: &'static str,
+) -> Result<ParsedStatus, CoreError> {
     if let Some(op) = operations::detect_operation(&ctx.git_dir) {
         return Err(CoreError::new(
             ErrorKind::InvalidRequest,
             operation,
             ctx.root.display().to_string(),
-            format!("仓库正在进行{}操作，暂不允许{}", operation_name(op), operation),
+            format!(
+                "仓库正在进行{}操作，暂不允许{}",
+                operation_name(op),
+                operation
+            ),
             "请先完成或中止当前 Git 操作后再执行分支操作",
         ));
     }
-    if let Some(lock_path) = git_commit::find_lock_file_in_git_dir(&ctx.git_dir) {
+    if let Some(lock_path) = git_commit::find_lock_file_in_context(ctx) {
         return Err(git_commit::locked_error(operation, &ctx.root, &lock_path));
     }
     let status = status::read_status_with_operation(git, &ctx.root, operation)?;
@@ -338,7 +353,7 @@ fn preflight(
             "请先在编辑器中解决所有冲突并完成当前操作后再试",
         ));
     }
-    Ok((ctx, status))
+    Ok(status)
 }
 
 fn require_normal_current_branch(
@@ -408,7 +423,9 @@ fn resolve_target_upstream(
         operation,
         branch,
         format!("目标分支 {branch} 未配置上游跟踪分支，无法自动从远端更新"),
-        format!("请先为分支 {branch} 配置上游跟踪（如 {hint_remote}/{branch}），或直接执行普通合并"),
+        format!(
+            "请先为分支 {branch} 配置上游跟踪（如 {hint_remote}/{branch}），或直接执行普通合并"
+        ),
     ))
 }
 
@@ -493,7 +510,7 @@ fn classify_switch_failure(
     operation: &'static str,
     output: &CommandOutput,
 ) -> CoreError {
-    if let Some(lock) = git_commit::find_lock_file_in_git_dir(&ctx.git_dir) {
+    if let Some(lock) = git_commit::find_lock_file_in_context(ctx) {
         return git_commit::locked_error(operation, &ctx.root, &lock).with_stderr(&output.stderr);
     }
     let paths = parse_affected_paths_from_stderr(&output.stderr);
@@ -505,11 +522,11 @@ fn classify_switch_failure(
         || lower.contains("untracked working tree files would be overwritten")
     {
         return CoreError::new(
-            ErrorKind::GitCommandFailed,
+            ErrorKind::LocalChangesBlocked,
             operation,
             branch,
             "本地未提交改动或未跟踪文件会被切换操作覆盖，已中止切换",
-            "请先提交或撤销受影响文件的改动后再切换分支",
+            "请先提交、暂存或撤销受影响文件的改动后再切换分支",
         )
         .with_paths(paths)
         .with_stderr(&output.stderr);
@@ -543,7 +560,7 @@ fn classify_merge_failure(
     operation: &'static str,
     output: &CommandOutput,
 ) -> CoreError {
-    if let Some(lock) = git_commit::find_lock_file_in_git_dir(&ctx.git_dir) {
+    if let Some(lock) = git_commit::find_lock_file_in_context(ctx) {
         return git_commit::locked_error(operation, &ctx.root, &lock).with_stderr(&output.stderr);
     }
     let paths = parse_affected_paths_from_stderr(&output.stderr);
@@ -555,11 +572,11 @@ fn classify_merge_failure(
         || lower.contains("untracked working tree files would be overwritten")
     {
         return CoreError::new(
-            ErrorKind::GitCommandFailed,
+            ErrorKind::LocalChangesBlocked,
             operation,
             branch,
             "本地未提交改动或未跟踪文件会被合并操作覆盖，已中止合并",
-            "请先提交或撤销受影响文件的改动后再执行合并",
+            "请先提交、暂存或撤销受影响文件的改动后再执行合并",
         )
         .with_paths(paths)
         .with_stderr(&output.stderr);
@@ -593,7 +610,7 @@ fn classify_target_fetch_failure(
     branch: &str,
     output: &CommandOutput,
 ) -> CoreError {
-    if let Some(lock) = git_commit::find_lock_file_in_git_dir(&ctx.git_dir) {
+    if let Some(lock) = git_commit::find_lock_file_in_context(ctx) {
         return git_commit::locked_error(OP_UPDATE_AND_MERGE, &ctx.root, &lock)
             .with_stderr(&output.stderr);
     }
@@ -638,7 +655,7 @@ fn classify_target_fetch_failure(
         .with_stderr(&output.stderr);
     }
 
-    classify_common_remote_failure(&ctx.root, &ctx.git_dir, OP_UPDATE_AND_MERGE, output)
+    classify_common_remote_failure(ctx, OP_UPDATE_AND_MERGE, output)
 }
 
 fn classify_delete_failure(
@@ -647,7 +664,7 @@ fn classify_delete_failure(
     force: bool,
     output: &CommandOutput,
 ) -> CoreError {
-    if let Some(lock) = git_commit::find_lock_file_in_git_dir(&ctx.git_dir) {
+    if let Some(lock) = git_commit::find_lock_file_in_context(ctx) {
         return git_commit::locked_error(OP_DELETE, &ctx.root, &lock).with_stderr(&output.stderr);
     }
     let lower = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();

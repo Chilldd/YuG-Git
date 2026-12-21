@@ -27,7 +27,7 @@ pub(crate) fn discard_file(git: &GitCli, root: &Path, path: &str) -> Result<Stri
         ));
     }
 
-    if let Some(lock_path) = git_commit::find_lock_file_in_git_dir(&ctx.git_dir) {
+    if let Some(lock_path) = git_commit::find_lock_file_in_context(&ctx) {
         return Err(git_discard::locked_for_discard(OPERATION, &lock_path));
     }
 
@@ -78,7 +78,9 @@ pub(crate) fn discard_file(git: &GitCli, root: &Path, path: &str) -> Result<Stri
     }
 
     let head_entries = match head_commit {
-        Some(commit) => entries::read_tree_entries(git, &ctx.root, commit, &check_paths, OPERATION)?,
+        Some(commit) => {
+            entries::read_tree_entries(git, &ctx.root, commit, &check_paths, OPERATION)?
+        }
         None => Default::default(),
     };
 
@@ -237,9 +239,9 @@ fn safe_remove_worktree_file(root: &Path, relative_path: &str) -> Result<(), Cor
         }
     };
 
-    let parent = target.parent().ok_or_else(|| {
-        invalid_request(relative_path, "目标文件路径缺少父目录")
-    })?;
+    let parent = target
+        .parent()
+        .ok_or_else(|| invalid_request(relative_path, "目标文件路径缺少父目录"))?;
     let canonical_parent = canonicalize_existing(parent).map_err(|error| {
         CoreError::new(
             ErrorKind::GitCommandFailed,

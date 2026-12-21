@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use crate::error::{CoreError, ErrorKind};
+use crate::git::branches::parse_affected_paths_from_stderr;
 use crate::git::commit as git_commit;
 use crate::git::history;
 use crate::git::operations::{self, ParsedOperation};
@@ -156,12 +157,7 @@ pub(crate) fn fetch(git: &GitCli, root: &Path) -> Result<FetchResult, CoreError>
     }
     let output = git_remote::run_fetch(git, &ctx.root, OP_FETCH)?;
     if !output.success {
-        return Err(classify_common_remote_failure(
-            &ctx.root,
-            &ctx.git_dir,
-            OP_FETCH,
-            &output,
-        ));
+        return Err(classify_common_remote_failure(&ctx, OP_FETCH, &output));
     }
     let refresh = refresh_overview(git, &ctx);
     Ok(FetchResult { refresh })
@@ -178,11 +174,15 @@ fn preflight(
             ErrorKind::InvalidRequest,
             operation,
             ctx.root.display().to_string(),
-            format!("仓库正在进行{}操作，暂不允许{}", operation_name(op), operation),
+            format!(
+                "仓库正在进行{}操作，暂不允许{}",
+                operation_name(op),
+                operation
+            ),
             "请先完成或中止当前 Git 操作后再执行远程同步",
         ));
     }
-    if let Some(lock_path) = git_commit::find_lock_file_in_git_dir(&ctx.git_dir) {
+    if let Some(lock_path) = git_commit::find_lock_file_in_context(&ctx) {
         return Err(git_commit::locked_error(operation, &ctx.root, &lock_path));
     }
     Ok(ctx)
@@ -244,9 +244,10 @@ fn refresh_overview(git: &GitCli, ctx: &WorktreeContext) -> RemoteSyncRefresh {
 }
 
 fn classify_pull_failure(ctx: &WorktreeContext, output: &CommandOutput) -> CoreError {
-    if let Some(lock) = git_commit::find_lock_file_in_git_dir(&ctx.git_dir) {
+    if let Some(lock) = git_commit::find_lock_file_in_context(ctx) {
         return git_commit::locked_error(OP_PULL, &ctx.root, &lock).with_stderr(&output.stderr);
     }
+    let paths = parse_affected_paths_from_stderr(&output.stderr);
     let lower = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
     let target = ctx.root.display().to_string();
 
@@ -265,26 +266,28 @@ fn classify_pull_failure(ctx: &WorktreeContext, output: &CommandOutput) -> CoreE
         .with_stderr(&output.stderr);
     }
 
-    if lower.contains("would be overwritten by merge")
+    if !paths.is_empty()
+        || lower.contains("would be overwritten by merge")
         || lower.contains("would be overwritten by checkout")
         || lower.contains("local changes to the following files")
         || lower.contains("untracked working tree files would be overwritten")
     {
         return CoreError::new(
-            ErrorKind::GitCommandFailed,
+            ErrorKind::LocalChangesBlocked,
             OP_PULL,
             target,
             "本地未提交改动会被远端更新覆盖，已中止拉取",
-            "请先提交或撤销受影响的本地改动后再拉取",
+            "请先提交、暂存或撤销受影响的本地改动后再拉取",
         )
+        .with_paths(paths)
         .with_stderr(&output.stderr);
     }
 
-    classify_common_remote_failure(&ctx.root, &ctx.git_dir, OP_PULL, output)
+    classify_common_remote_failure(ctx, OP_PULL, output)
 }
 
 fn classify_push_failure(ctx: &WorktreeContext, output: &CommandOutput) -> CoreError {
-    if let Some(lock) = git_commit::find_lock_file_in_git_dir(&ctx.git_dir) {
+    if let Some(lock) = git_commit::find_lock_file_in_context(ctx) {
         return git_commit::locked_error(OP_PUSH, &ctx.root, &lock).with_stderr(&output.stderr);
     }
     let lower = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
@@ -320,20 +323,19 @@ fn classify_push_failure(ctx: &WorktreeContext, output: &CommandOutput) -> CoreE
         .with_stderr(&output.stderr);
     }
 
-    classify_common_remote_failure(&ctx.root, &ctx.git_dir, OP_PUSH, output)
+    classify_common_remote_failure(ctx, OP_PUSH, output)
 }
 
 pub(crate) fn classify_common_remote_failure(
-    root: &Path,
-    git_dir: &Path,
+    ctx: &WorktreeContext,
     operation: &'static str,
     output: &CommandOutput,
 ) -> CoreError {
-    if let Some(lock) = git_commit::find_lock_file_in_git_dir(git_dir) {
-        return git_commit::locked_error(operation, root, &lock).with_stderr(&output.stderr);
+    if let Some(lock) = git_commit::find_lock_file_in_context(ctx) {
+        return git_commit::locked_error(operation, &ctx.root, &lock).with_stderr(&output.stderr);
     }
     let lower = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
-    let target = root.display().to_string();
+    let target = ctx.root.display().to_string();
 
     if lower.contains("unable to create") && lower.contains(".lock") {
         return CoreError::new(

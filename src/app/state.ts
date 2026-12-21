@@ -1,6 +1,8 @@
 import { createCommit } from "./commit";
 import { createHistory } from "./history";
 import { createPatchReader, type PrefetchedDiff } from "./changes";
+import { createStash } from "./stash";
+import { createWorktrees } from "./worktrees";
 import {
   createOperation,
   isBranchOperation,
@@ -18,6 +20,7 @@ import {
   type WindowVisibilityMode,
 } from "./refresh";
 import { batch, signal, computed, cleanup, effect, Storage, setColorScheme, windowSize, Clipboard } from "nsh";
+import { titleBar } from "nsh/desktop";
 import type { Comparison, DiffContent } from "../contracts/diff";
 import {
   pathOf,
@@ -37,6 +40,8 @@ import { errorMessage } from "../contracts/result";
 import { dim } from "../design/theme";
 
 type Appearance = "system" | "dark" | "light";
+export type WorkspaceTab = "changes" | "history" | "worktrees";
+const TAB_ORDER: readonly WorkspaceTab[] = ["changes", "history", "worktrees"];
 
 export interface UiPreferences {
   theme: Appearance;
@@ -98,7 +103,9 @@ export function createState(service: GitService) {
   const overview = signal<WorkspaceOverview | undefined>(undefined);
   let prefetchedDiff: { repoId: string; path: string; comparison: Comparison; entry: PrefetchedDiff } | undefined;
   const data = signal<Workspace | undefined>(undefined);
-  const history = signal(false);
+  const tab = signal<WorkspaceTab>("changes");
+  const history = computed(() => tab() === "history");
+  const worktreesTab = computed(() => tab() === "worktrees");
   const gitVersion = signal("");
   const gitError = signal<GitError | undefined>(undefined);
   const initError = signal<GitError | undefined>(undefined);
@@ -151,6 +158,7 @@ export function createState(service: GitService) {
   const conflict = signal(false);
   const raw = signal(false);
   const popup = signal("");
+  const stashOpen = signal(false);
   const confirm = signal<ConfirmDialog | undefined>(undefined);
   const discardTarget = signal("");
   const commitMode = signal<Mode>("commit");
@@ -234,8 +242,9 @@ export function createState(service: GitService) {
   });
   const dragged = signal<number>();
   const measured = signal<number>();
-  const maxLeft = computed(() => Math.max(230, Math.min(520, windowSize().width * 0.45)));
-  const left = computed(() => Math.round(Math.max(230, Math.min(dragged() ?? pref().left, maxLeft()))));
+  const minLeft = computed(() => 260 + Math.max(0, titleBar().left));
+  const maxLeft = computed(() => Math.max(minLeft(), Math.min(520, windowSize().width * 0.45)));
+  const left = computed(() => Math.round(Math.max(minLeft(), Math.min(dragged() ?? pref().left, maxLeft()))));
   const maxLog = computed(() => Math.max(140, (windowSize().height - 100) * 0.62));
   const log = computed(() => Math.round(Math.max(140, Math.min(pref().log, maxLog()))));
 
@@ -322,14 +331,20 @@ export function createState(service: GitService) {
     popup.set("");
   }
 
-  function setHistory(next: boolean) {
-    if (next && !capabilities.history) return;
+  function setTab(next: WorkspaceTab) {
+    if (next === "history" && !capabilities.history) return;
+    if (next === "worktrees" && !capabilities.worktreeManage) return;
     submission.cancel();
     discardTarget.set("");
-    if (next !== history()) {
-      transitionDirection.set(next ? 1 : -1);
+    const prev = tab();
+    if (next !== prev) {
+      transitionDirection.set(TAB_ORDER.indexOf(next) > TAB_ORDER.indexOf(prev) ? 1 : -1);
     }
-    history.set(next);
+    tab.set(next);
+  }
+
+  function setHistory(next: boolean) {
+    setTab(next ? "history" : "changes");
   }
 
   function setCommitMode(mode: Mode) {
@@ -676,7 +691,8 @@ export function createState(service: GitService) {
       !submission.preview() &&
       !submission.preparing() &&
       !discardTarget() &&
-      !popup()
+      !popup() &&
+      !stashOpen()
     );
   }
 
@@ -732,6 +748,7 @@ export function createState(service: GitService) {
       submission.preparing() ||
       !!discardTarget() ||
       !!popup() ||
+      stashOpen() ||
       !repo();
     if (!blockedNow && pendingRefresh) {
       queueMicrotask(() => scheduleDrain());
@@ -791,7 +808,8 @@ export function createState(service: GitService) {
         !!submission.preview() ||
         !!submission.preparing() ||
         !!discardTarget() ||
-        !!popup()
+        !!popup() ||
+        stashOpen()
       ) {
         // 刷新返回瞬间用户刚好打开弹层或启动写操作：回填挂起事件，待交互结束后再同步。
         pendingRefresh = mergePendingRefresh(pendingRefresh, request.source, request.watchEvent);
@@ -1979,8 +1997,71 @@ export function createState(service: GitService) {
     }
   }
 
+  function applyOverviewFromStash(id: string, nextOverview: WorkspaceOverview) {
+    if (repo() !== id) return;
+    markSynced();
+    const allowed = nextOverview.files.filter((f) => f.eligibility.allowed).map((f) => f.path);
+    const nextChosen = chosen().filter((p) => allowed.includes(p));
+    batch(() => {
+      prefetchedDiff = undefined;
+      overview.set(nextOverview);
+      chosen.set(nextChosen);
+      selections.set(id, nextChosen);
+      diffRefreshSeq.update((n) => n + 1);
+      refsRefreshSeq.update((n) => n + 1);
+    });
+    if (capabilities.demoControls) {
+      void service.read(id).then((ws) => {
+        if (!disposed && ws.ok && repo() === id) data.set(ws.value);
+      });
+    }
+  }
+
+  const worktreeState = createWorktrees({
+    service,
+    repo: settledRepo,
+    visible: worktreesTab,
+    refsRefreshSeq,
+    onOpenPath: async (path) => {
+      await openFolder(path);
+      setTab("changes");
+    },
+    onRemoved: async (result) => {
+      for (const removedId of result.removedRepositoryIds) {
+        selections.delete(removedId);
+        drafts.delete(removedId);
+        submission.forget(removedId);
+        setOperationReport(removedId);
+        bumpEpoch(removedId);
+      }
+      await refreshRepositories();
+      refsRefreshSeq.update((n) => n + 1);
+    },
+    onStatus: (text) => status.set(text),
+  });
+
+  const stashState = createStash({
+    service,
+    open: stashOpen,
+    repo: settledRepo,
+    refsRefreshSeq,
+    onOverviewUpdated: applyOverviewFromStash,
+    onStatus: (text) => status.set(text),
+  });
+
+  async function pickDirectory(): Promise<string | null> {
+    const picked = await service.pickFolder();
+    if (!picked.ok) {
+      setNotice(picked.error);
+      status.set(errorMessage(picked.error));
+      return null;
+    }
+    return picked.value;
+  }
+
   return {
     capabilities,
+    minLeft,
     maxLeft,
     maxLog,
     dragged,
@@ -2001,6 +2082,8 @@ export function createState(service: GitService) {
     createPatchReader: () =>
       createPatchReader(service, settledRepo, activeOverviewFile, takePrefetchedDiff, diffRefreshSeq),
     data,
+    tab,
+    setTab,
     history,
     setHistory,
     logState: createHistory(
@@ -2011,6 +2094,8 @@ export function createState(service: GitService) {
       () => data()?.commits ?? [],
       refsRefreshSeq,
     ),
+    worktreeState,
+    stashState,
     gitVersion,
     gitError,
     initError,
@@ -2061,6 +2146,7 @@ export function createState(service: GitService) {
     onSystemWake,
     watchDegraded,
     openFolder,
+    pickDirectory,
     pickAndOpenFolder,
     relocateRepository,
     pickAndRelocate,

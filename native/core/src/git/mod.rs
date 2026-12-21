@@ -8,13 +8,16 @@ pub(crate) mod history;
 mod history_parse;
 pub(crate) mod operations;
 pub(crate) mod remote;
+pub(crate) mod stash;
 pub(crate) mod status;
 mod status_parse;
 pub(crate) mod worktree;
+pub(crate) mod worktree_manage;
 
-pub(crate) use executor::CommandOutput;
 pub use executor::GitCli;
+pub(crate) use executor::{CommandOutput, StreamCommandOutput};
 
+use std::ops::ControlFlow;
 use std::path::Path;
 
 use crate::error::{CoreError, ErrorKind};
@@ -78,6 +81,21 @@ pub(crate) fn execute_with_stdout_limit(
     target: &str,
 ) -> Result<CommandOutput, CoreError> {
     git.run_with_stdout_limit(cwd, args, max_stdout_bytes)
+        .map_err(|error| executor_error(error, operation, target))
+}
+
+pub(crate) fn execute_stream_nul<F>(
+    git: &GitCli,
+    cwd: &Path,
+    args: &[&str],
+    operation: &'static str,
+    target: &str,
+    on_record: F,
+) -> Result<StreamCommandOutput, CoreError>
+where
+    F: FnMut(&[u8]) -> ControlFlow<()>,
+{
+    git.stream_nul_records(cwd, args, on_record)
         .map_err(|error| executor_error(error, operation, target))
 }
 

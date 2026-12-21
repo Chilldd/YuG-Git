@@ -6,10 +6,16 @@ use crate::model::commit::{DraftResult, PreviewResult, PreviewSlot};
 use crate::model::discard::DiscardOutcome;
 use crate::model::receipt::CommitOutcome;
 use crate::model::remote::{FetchOutcome, PullOutcome, PushOutcome};
-use crate::model::{Comparison, DetailResult, DiffResult, PageResult};
+use crate::model::stash::{
+    StashActionOutcome, StashDetailResult, StashFileSourceDto, StashListResult,
+};
+use crate::model::worktree::{CreateWorktreeOutcome, RemoveWorktreeOutcome, WorktreeListResult};
+use crate::model::{Comparison, DetailResult, DiffResult, HistoryScopeDto, PageResult};
 use std::sync::Arc;
-use yug_git_core::HistoryRequest;
-use yug_git_core::{CommitDraft, CommitSelection};
+use yug_git_core::{
+    CommitDraft, CommitSelection, CreateStashRequest, CreateWorktreeRequest, HistoryRequest,
+    HistoryScope, RemoveWorktreeRequest,
+};
 
 use nsh_core::prelude::*;
 use yug_git_core::GitCli;
@@ -193,19 +199,21 @@ impl GitClient {
         )
     }
 
-    /// 按工作树、原始文件路径和比较方式读取差异。
+    /// 按工作树、原始文件路径和比较方式读取差异，支持按需展开完整上下文。
     pub async fn file_diff(
         this: Instance<Self>,
         id: String,
         path: String,
         comparison: Comparison,
+        full_context: Option<bool>,
     ) -> DiffResult {
+        let full_context = full_context.unwrap_or(false);
         let shared = this.with(|client| client.shared.clone());
         DiffResult::from_result(
             run_blocking("读取文件差异", path.clone(), move || {
                 shared.with_tree(&id, "读取文件差异", |service, tree| {
                     service
-                        .file_diff(tree, &path, comparison.into())
+                        .file_diff(tree, &path, comparison.into(), full_context)
                         .map(|d| d.content)
                 })
             })
@@ -213,21 +221,30 @@ impl GitClient {
         )
     }
 
-    /// 从固定起点分页读取提交。
+    /// 从固定起点或指定范围分页读取提交，支持按分支筛选、全分支历史与全仓库搜索。
+    #[allow(clippy::too_many_arguments)]
     pub async fn history(
         this: Instance<Self>,
         id: String,
         start_commit: Option<String>,
         offset: usize,
         limit: usize,
+        scope: Option<HistoryScopeDto>,
+        branch: Option<String>,
+        query: Option<String>,
     ) -> PageResult {
         let shared = this.with(|client| client.shared.clone());
+        let core_scope = scope
+            .map(|item| item.into_core(branch))
+            .unwrap_or(HistoryScope::CurrentHead);
         run_blocking("读取历史", id.clone(), move || {
             shared.with_tree(&id, "读取历史", |service, tree| {
                 service.history(
                     tree,
                     HistoryRequest {
                         start_commit,
+                        scope: core_scope,
+                        query,
                         offset,
                         limit,
                     },
@@ -237,31 +254,38 @@ impl GitClient {
         .await
         .into()
     }
-    /// 读取提交和默认基准下的改动清单。
-    pub async fn commit_detail(this: Instance<Self>, id: String, commit: String) -> DetailResult {
+    /// 读取提交和指定比较父提交基准下的改动清单；`parent` 为 `None` 时默认第一父提交。
+    pub async fn commit_detail(
+        this: Instance<Self>,
+        id: String,
+        commit: String,
+        parent: Option<String>,
+    ) -> DetailResult {
         let shared = this.with(|client| client.shared.clone());
         run_blocking("读取提交详情", commit.clone(), move || {
             shared.with_tree(&id, "读取提交详情", |service, tree| {
-                service.commit_detail(tree, &commit)
+                service.commit_detail(tree, &commit, parent.as_deref())
             })
         })
         .await
         .into()
     }
-    /// 读取详情所选基准下的文件补丁。
+    /// 读取详情所选基准下的文件补丁，支持按需展开完整上下文。
     pub async fn commit_file_diff(
         this: Instance<Self>,
         id: String,
         commit: String,
         parent: Option<String>,
         path: String,
+        full_context: Option<bool>,
     ) -> DiffResult {
+        let full_context = full_context.unwrap_or(false);
         let shared = this.with(|client| client.shared.clone());
         DiffResult::from_result(
             run_blocking("读取历史差异", path.clone(), move || {
                 shared.with_tree(&id, "读取历史差异", |service, tree| {
                     service
-                        .commit_file_diff(tree, &commit, parent.as_deref(), &path)
+                        .commit_file_diff(tree, &commit, parent.as_deref(), &path, full_context)
                         .map(|d| d.content)
                 })
             })
@@ -489,6 +513,207 @@ impl GitClient {
         let target = branch.clone();
         run_blocking("删除分支", target, move || {
             shared.delete_branch(&id, &branch, force)
+        })
+        .await
+        .into()
+    }
+
+    /// 列出同一仓库的全部关联工作树。
+    pub async fn list_worktrees(this: Instance<Self>, id: String) -> WorktreeListResult {
+        let shared = this.with(|c| c.shared.clone());
+        let target = id.clone();
+        run_blocking("读取工作树列表", target, move || {
+            shared.list_worktrees(&id)
+        })
+        .await
+        .into()
+    }
+
+    /// 基于指定引用在目标路径新建关联工作树与新分支，同时使既有提交预览失效。
+    pub async fn create_worktree(
+        this: Instance<Self>,
+        id: String,
+        branch_name: String,
+        base_ref: String,
+        target_path: String,
+    ) -> CreateWorktreeOutcome {
+        let shared = this.with_mut(|c| {
+            c.preview.invalidate();
+            c.shared.clone()
+        });
+        let target = target_path.clone();
+        run_blocking("新建工作树", target, move || {
+            shared.create_worktree(
+                &id,
+                CreateWorktreeRequest {
+                    branch_name,
+                    base_ref,
+                    target_path,
+                },
+            )
+        })
+        .await
+        .into()
+    }
+
+    /// 移除或清理指定关联工作树，同时使既有提交预览失效。
+    pub async fn remove_worktree(
+        this: Instance<Self>,
+        id: String,
+        path: String,
+        force: bool,
+        delete_branch: bool,
+    ) -> RemoveWorktreeOutcome {
+        let shared = this.with_mut(|c| {
+            c.preview.invalidate();
+            c.shared.clone()
+        });
+        let target = path.clone();
+        run_blocking("移除工作树", target, move || {
+            shared.remove_worktree(
+                &id,
+                RemoveWorktreeRequest {
+                    path,
+                    force,
+                    delete_branch,
+                },
+            )
+        })
+        .await
+        .into()
+    }
+
+    /// 列出仓库当前的全部 Stash 记录。
+    pub async fn list_stashes(this: Instance<Self>, id: String) -> StashListResult {
+        let shared = this.with(|c| c.shared.clone());
+        let target = id.clone();
+        run_blocking("读取暂存列表", target, move || {
+            shared.list_stashes(&id)
+        })
+        .await
+        .into()
+    }
+
+    /// 读取指定 Stash 的详情与改动文件列表。
+    pub async fn stash_detail(
+        this: Instance<Self>,
+        id: String,
+        commit_id: String,
+    ) -> StashDetailResult {
+        let shared = this.with(|c| c.shared.clone());
+        let target = commit_id.clone();
+        run_blocking("读取暂存详情", target, move || {
+            shared.stash_detail(&id, &commit_id)
+        })
+        .await
+        .into()
+    }
+
+    /// 读取指定 Stash 中单个文件的统一差异。
+    pub async fn stash_file_diff(
+        this: Instance<Self>,
+        id: String,
+        commit_id: String,
+        path: String,
+        original_path: Option<String>,
+        source: StashFileSourceDto,
+        full_context: Option<bool>,
+    ) -> DiffResult {
+        let full_context = full_context.unwrap_or(false);
+        let shared = this.with(|c| c.shared.clone());
+        let target = path.clone();
+        DiffResult::from_result(
+            run_blocking("读取暂存文件差异", target, move || {
+                shared.stash_file_diff(
+                    &id,
+                    &commit_id,
+                    &path,
+                    original_path.as_deref(),
+                    source.into(),
+                    full_context,
+                )
+            })
+            .await,
+        )
+    }
+
+    /// 创建新的 Stash 记录，同时使既有提交预览失效。
+    pub async fn create_stash(
+        this: Instance<Self>,
+        id: String,
+        message: Option<String>,
+        include_untracked: bool,
+    ) -> StashActionOutcome {
+        let shared = this.with_mut(|c| {
+            c.preview.invalidate();
+            c.shared.clone()
+        });
+        let target = id.clone();
+        run_blocking("创建暂存", target, move || {
+            shared.create_stash(
+                &id,
+                CreateStashRequest {
+                    message,
+                    include_untracked,
+                },
+            )
+        })
+        .await
+        .into()
+    }
+
+    /// 应用指定 Stash 记录，同时使既有提交预览失效。
+    pub async fn apply_stash(
+        this: Instance<Self>,
+        id: String,
+        reference: String,
+        commit_id: String,
+    ) -> StashActionOutcome {
+        let shared = this.with_mut(|c| {
+            c.preview.invalidate();
+            c.shared.clone()
+        });
+        let target = reference.clone();
+        run_blocking("应用暂存", target, move || {
+            shared.apply_stash(&id, &reference, &commit_id)
+        })
+        .await
+        .into()
+    }
+
+    /// 弹出指定 Stash 记录，同时使既有提交预览失效。
+    pub async fn pop_stash(
+        this: Instance<Self>,
+        id: String,
+        reference: String,
+        commit_id: String,
+    ) -> StashActionOutcome {
+        let shared = this.with_mut(|c| {
+            c.preview.invalidate();
+            c.shared.clone()
+        });
+        let target = reference.clone();
+        run_blocking("弹出暂存", target, move || {
+            shared.pop_stash(&id, &reference, &commit_id)
+        })
+        .await
+        .into()
+    }
+
+    /// 删除指定 Stash 记录，同时使既有提交预览失效。
+    pub async fn drop_stash(
+        this: Instance<Self>,
+        id: String,
+        reference: String,
+        commit_id: String,
+    ) -> StashActionOutcome {
+        let shared = this.with_mut(|c| {
+            c.preview.invalidate();
+            c.shared.clone()
+        });
+        let target = reference.clone();
+        run_blocking("删除暂存", target, move || {
+            shared.drop_stash(&id, &reference, &commit_id)
         })
         .await
         .into()

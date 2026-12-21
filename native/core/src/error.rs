@@ -40,6 +40,12 @@ pub enum ErrorKind {
     SettingsWriteFailed,
     /// 目标本地分支包含尚未合并的提交，普通删除被拒绝。
     BranchNotMerged,
+    /// 非强制移除工作树时检测到未提交改动或未跟踪文件。
+    WorktreeDirty,
+    /// 目标工作树处于锁定状态，拒绝移除。
+    WorktreeLocked,
+    /// 切换分支、合并或拉取因本地未提交改动或未跟踪文件将被覆盖而受阻。
+    LocalChangesBlocked,
 }
 
 /// 核心库对外返回的错误，包含操作、目标、原因和下一步建议。

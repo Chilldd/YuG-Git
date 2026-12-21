@@ -71,11 +71,11 @@ pub(crate) fn rollback_registrations(
         .iter()
         .map(|registration| registration.path.clone())
         .collect();
-    let index_entries = match entries::read_index_entries_with_flags(git, root, &all_paths, operation)
-    {
-        Ok(entries) => entries,
-        Err(_) => return all_paths,
-    };
+    let index_entries =
+        match entries::read_index_entries_with_flags(git, root, &all_paths, operation) {
+            Ok(entries) => entries,
+            Err(_) => return all_paths,
+        };
 
     let mut kept = Vec::new();
     let mut candidates = Vec::new();

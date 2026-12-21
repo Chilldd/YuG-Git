@@ -19,6 +19,8 @@ import { TopBar } from "../features/Navigation";
 import { CommitReport, OperationStatusBanner, PreviewDialog } from "../features/PreviewDialog";
 import { CommitPanel } from "../features/CommitPanel";
 import { History } from "../features/History";
+import { StashDialog } from "../features/StashDialog";
+import { WorktreeDetail, WorktreeList } from "../features/Worktrees";
 import { t } from "nsh/i18n";
 import { createState, type State } from "./state";
 import type { NoticeRetry } from "./operations";
@@ -177,6 +179,7 @@ function NoticeBanner(props: {
   error: () => GitError | undefined;
   retry?: () => NoticeRetry | undefined;
   disabled?: () => boolean;
+  onOpenStash?: () => void;
   overflow?: JSX.Element | null;
   onDismiss: () => void;
 }) {
@@ -198,6 +201,19 @@ function NoticeBanner(props: {
             </Text>
           ) : null}
         </View>
+        {props.error()?.kind === "localChangesBlocked" && props.onOpenStash ? (
+          <Btn
+            id="openStashFromNotice"
+            icon="stash"
+            label="打开暂存箱"
+            size={12}
+            framed
+            disabled={props.disabled?.()}
+            density="sm"
+            style={{ backgroundColor: c().surface }}
+            onPress={props.onOpenStash}
+          />
+        ) : null}
         {props.retry?.() ? (
           <Btn
             id="retryNotice"
@@ -354,6 +370,7 @@ function WorkspaceBannerSlot(props: { s: State }) {
             error={s.noticeError}
             retry={s.noticeRetry}
             disabled={() => !!s.busy() || s.refreshing()}
+            onOpenStash={s.capabilities.stash ? s.stashState.openDialog : undefined}
             overflow={overflow}
             onDismiss={s.dismissNotice}
           />
@@ -734,7 +751,26 @@ function Workspace(props: { s: State }) {
   const hasFiles = computed(() =>
     s.capabilities.demoControls ? s.files().length > 0 : s.overviewFiles().length > 0,
   );
-  const view = () => (s.history() ? "h" : "c");
+  const view = () => (s.tab() === "worktrees" ? "w" : s.tab() === "history" ? "h" : "c");
+  const stashTrigger = s.capabilities.stash ? (
+    <Btn
+      id="stashTrigger"
+      icon="stash"
+      tip="打开暂存箱 (Stash)"
+      density="sm"
+      style={{ paddingHorizontal: 6, gap: 4, height: 26 }}
+      onPress={s.stashState.openDialog}
+    >
+      {s.stashState.count() > 0 ? (
+        <Text
+          testID="stashCount"
+          style={{ ...monoFont(11, c().accent), fontWeight: 600, numberOfLines: 1 }}
+        >
+          {String(s.stashState.count())}
+        </Text>
+      ) : null}
+    </Btn>
+  ) : null;
   const paneStatus = computed(() => {
     if (s.skeleton()) return "s";
     if (hasInitError()) return "init";
@@ -784,7 +820,7 @@ function Workspace(props: { s: State }) {
           testID="sidebar"
           onLayout={(e) => s.measured.set(e.bounds.size.width)}
           size={s.left()}
-          minSize={230}
+          minSize={s.minLeft()}
           maxSize={s.maxLeft()}
           onResize={(e) => s.save({ left: e.size })}
           style={{ backgroundColor: c().chrome }}
@@ -804,6 +840,8 @@ function Workspace(props: { s: State }) {
                 }
                 style={{ ...fill, padding: 24 }}
               />
+            ) : s.tab() === "worktrees" ? (
+              <WorktreeList s={s} />
             ) : s.history() || s.capabilities.demoControls ? (
               s.history() ? (
                 !s.capabilities.demoControls && h.detailError() ? (
@@ -832,6 +870,7 @@ function Workspace(props: { s: State }) {
                   active={active()}
                   select={(f) => s.selected.set(pathOf(f))}
                   scope={listScope()}
+                  headerExtra={stashTrigger}
                   footer={ready() && hasFiles() ? <CommitPanel s={s} /> : null}
                 />
               )
@@ -842,6 +881,7 @@ function Workspace(props: { s: State }) {
                 active={s.activeOverviewFile()}
                 select={(f) => s.selected.set(f.path)}
                 scope={listScope()}
+                headerExtra={stashTrigger}
                 footer={
                   ready() && (hasFiles() || (s.overview()?.head.kind === "branch" && !s.overview()?.operation))
                     ? <CommitPanel s={s} />
@@ -901,6 +941,8 @@ function Workspace(props: { s: State }) {
                     : undefined
                 }
               />
+            ) : s.tab() === "worktrees" ? (
+              <WorktreeDetail s={s} />
             ) : s.history() || s.capabilities.demoControls ? (
               s.history() ? (
                 <ResizablePanelGroup
@@ -989,6 +1031,7 @@ export function Shell(props: { service: GitService }) {
         <Workspace s={s} />
         <Footer s={s} />
         <PreviewDialog s={s} />
+        <StashDialog s={s} />
         <Dialog
           role="alertdialog"
           backdropStyle={{ backgroundColor: c().scrim }}

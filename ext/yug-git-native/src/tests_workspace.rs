@@ -251,9 +251,8 @@ fn linked_worktrees_relocate_invalid_dir_and_remove_clears_draft() {
 
     // 写入草稿，随后移除条目并验证草稿被清理且磁盘目录仍存在
     {
-        let core =
-            WorkspaceService::with_git(appdata.join(SETTINGS_FILE_NAME), sandbox.git_cli())
-                .expect("打开设置核对草稿");
+        let core = WorkspaceService::with_git(appdata.join(SETTINGS_FILE_NAME), sandbox.git_cli())
+            .expect("打开设置核对草稿");
         let worktree = core.open_folder(&linked_wt).expect("定位关联工作树");
         core.save_draft(
             &worktree,
@@ -349,7 +348,9 @@ fn file_comparisons_preserve_index_and_raw_paths() {
     let read = |path: &str, comparison| {
         state
             .with_tree(&opened.id, "读取差异", |service, tree| {
-                service.file_diff(tree, path, comparison).map(|d| d.content)
+                service
+                    .file_diff(tree, path, comparison, false)
+                    .map(|d| d.content)
             })
             .unwrap()
     };
@@ -395,6 +396,8 @@ fn paged_history_stays_on_merge_after_new_commit() {
                     tree,
                     HistoryRequest {
                         start_commit,
+                        scope: yug_git_core::HistoryScope::CurrentHead,
+                        query: None,
                         offset,
                         limit: 2,
                     },
@@ -436,13 +439,15 @@ fn paged_history_stays_on_merge_after_new_commit() {
         (&root, None, "初始.txt", "+base"),
     ] {
         let result: DetailResult = state
-            .with_tree(&id, "详情", |svc, tree| svc.commit_detail(tree, commit))
+            .with_tree(&id, "详情", |svc, tree| {
+                svc.commit_detail(tree, commit, None)
+            })
             .into();
         let detail = result.detail.unwrap();
         assert_eq!(detail.parent_id.as_deref(), parent);
         assert_eq!(detail.files[0].path, path);
         let diff = DiffResult::from_result(state.with_tree(&id, "历史差异", |svc, tree| {
-            svc.commit_file_diff(tree, commit, parent, path)
+            svc.commit_file_diff(tree, commit, parent, path, false)
                 .map(|d| d.content)
         }));
         assert!(diff.content.unwrap().text.contains(line));
@@ -648,13 +653,13 @@ fn history_matches_selected_rename_deletion_and_binary_without_matching_globs() 
     assert!(result.committed.verification.is_matched());
     let head = rev_parse_head(&sandbox, &repo);
     let detail = state
-        .with_tree(&id, "详情", |s, t| s.commit_detail(t, &head))
+        .with_tree(&id, "详情", |s, t| s.commit_detail(t, &head, None))
         .unwrap();
     assert_eq!(detail.files.len(), 3);
     let diff = |path: &str| {
         state
             .with_tree(&id, "历史差异", |s, t| {
-                s.commit_file_diff(t, &head, None, path)
+                s.commit_file_diff(t, &head, None, path, false)
             })
             .unwrap()
             .content
@@ -699,7 +704,10 @@ fn discard_file_bridge_restores_changes_and_maps_outcome() {
     assert!(out_tracked.refresh_error.is_none());
     let ov1 = out_tracked.overview.expect("应返回刷新后的概览");
     assert!(ov1.files.iter().all(|f| f.path != "tracked.txt"));
-    assert_eq!(fs::read_to_string(repo.join("tracked.txt")).unwrap(), "v1\n");
+    assert_eq!(
+        fs::read_to_string(repo.join("tracked.txt")).unwrap(),
+        "v1\n"
+    );
 
     let out_new: DiscardOutcome = state.discard_file(&opened.id, "new.txt").into();
     assert!(out_new.ok);
@@ -710,7 +718,10 @@ fn discard_file_bridge_restores_changes_and_maps_outcome() {
     let ov_final = out_renamed.overview.expect("应返回干净工作树概览");
     assert!(ov_final.is_clean);
     assert!(!repo.join("renamed.txt").exists());
-    assert_eq!(fs::read_to_string(repo.join("old.txt")).unwrap(), "before\n");
+    assert_eq!(
+        fs::read_to_string(repo.join("old.txt")).unwrap(),
+        "before\n"
+    );
 
     let out_missing: DiscardOutcome = state.discard_file(&opened.id, "missing.txt").into();
     assert!(!out_missing.ok);
@@ -811,7 +822,10 @@ fn bridge_remote_sync_and_amend_roundtrip() {
         .into();
     assert!(commit_out.ok);
     let receipt = commit_out.committed.expect("receipt");
-    assert_eq!(receipt.verification, crate::model::receipt::Verification::Matched);
+    assert_eq!(
+        receipt.verification,
+        crate::model::receipt::Verification::Matched
+    );
     let log_out = sandbox
         .git_command()
         .current_dir(&repo)
@@ -861,17 +875,26 @@ fn bridge_branch_write_operations_map_conflicts_affected_paths_and_unmerged_dele
     assert!(created.ok);
     assert_eq!(created.branch.as_deref(), Some("feature"));
     assert_eq!(
-        created.overview.as_ref().and_then(|o| o.head.branch.as_deref()),
+        created
+            .overview
+            .as_ref()
+            .and_then(|o| o.head.branch.as_deref()),
         Some("feature")
     );
-    commit_file(&sandbox, &repo, "shared.txt", "feature change\n", "分支改动");
+    commit_file(
+        &sandbox,
+        &repo,
+        "shared.txt",
+        "feature change\n",
+        "分支改动",
+    );
 
     // 切回 main 被本地未提交改动阻断 -> 返回 affected_paths 与 diagnostics
     fs::write(repo.join("shared.txt"), "dirty local\n").unwrap();
     let blocked: SwitchBranchOutcome = state.switch_branch(&opened.id, "main").into();
     assert!(!blocked.ok);
     let blocked_err = blocked.error.expect("expected switch blocked error");
-    assert_eq!(blocked_err.kind, GitErrorKind::GitCommandFailed);
+    assert_eq!(blocked_err.kind, GitErrorKind::LocalChangesBlocked);
     assert!(blocked_err.affected_paths.iter().any(|p| p == "shared.txt"));
     assert!(blocked_err.diagnostics.is_some());
 
@@ -880,12 +903,16 @@ fn bridge_branch_write_operations_map_conflicts_affected_paths_and_unmerged_dele
     let switched: SwitchBranchOutcome = state.switch_branch(&opened.id, "main").into();
     assert!(switched.ok);
     assert_eq!(
-        switched.overview.as_ref().and_then(|o| o.head.branch.as_deref()),
+        switched
+            .overview
+            .as_ref()
+            .and_then(|o| o.head.branch.as_deref()),
         Some("main")
     );
 
     // 普通删除未合并分支 feature -> 映射为 GitErrorKind::BranchNotMerged
-    let unmerged_del: DeleteBranchOutcome = state.delete_branch(&opened.id, "feature", false).into();
+    let unmerged_del: DeleteBranchOutcome =
+        state.delete_branch(&opened.id, "feature", false).into();
     assert!(!unmerged_del.ok);
     assert_eq!(
         unmerged_del.error.expect("branch not merged").kind,
@@ -895,7 +922,13 @@ fn bridge_branch_write_operations_map_conflicts_affected_paths_and_unmerged_dele
     // 切回 feature，在 peer 推送冲突改动到远端 main，触发更新并合入冲突映射
     let back: SwitchBranchOutcome = state.switch_branch(&opened.id, "feature").into();
     assert!(back.ok);
-    commit_file(&sandbox, &peer, "shared.txt", "remote main change\n", "远端主干改动");
+    commit_file(
+        &sandbox,
+        &peer,
+        "shared.txt",
+        "remote main change\n",
+        "远端主干改动",
+    );
     sandbox.git_ok(&peer, &["push"]);
 
     let merged: MergeBranchOutcome = state.update_and_merge_branch(&opened.id, "main").into();
@@ -903,12 +936,15 @@ fn bridge_branch_write_operations_map_conflicts_affected_paths_and_unmerged_dele
     assert!(merged.conflicted);
     assert!(merged.updated_target);
     assert_eq!(merged.conflicted_paths, vec!["shared.txt".to_owned()]);
-    let ov = merged.overview.expect("expected overview on merge conflict");
+    let ov = merged
+        .overview
+        .expect("expected overview on merge conflict");
     assert!(ov.operation.is_some());
-    assert!(ov
-        .files
-        .iter()
-        .any(|f| f.path == "shared.txt" && f.state.kind == FileStateKind::Unmerged));
+    assert!(
+        ov.files
+            .iter()
+            .any(|f| f.path == "shared.txt" && f.state.kind == FileStateKind::Unmerged)
+    );
 
     // 中止合并后切回 main 并显式强制删除 feature
     sandbox.git_ok(&repo, &["merge", "--abort"]);
@@ -916,10 +952,184 @@ fn bridge_branch_write_operations_map_conflicts_affected_paths_and_unmerged_dele
     let forced: DeleteBranchOutcome = state.delete_branch(&opened.id, "feature", true).into();
     assert!(forced.ok);
     assert!(forced.forced);
-    assert!(!forced
-        .overview
-        .expect("overview after force delete")
-        .branches
-        .iter()
-        .any(|b| b.name == "feature"));
+    assert!(
+        !forced
+            .overview
+            .expect("overview after force delete")
+            .branches
+            .iter()
+            .any(|b| b.name == "feature")
+    );
+}
+
+#[test]
+fn bridge_worktree_manage_and_catalog_sync_cleanup() {
+    use crate::model::worktree::{
+        CreateWorktreeOutcome, RemoveWorktreeOutcome, WorktreeListResult,
+    };
+    use yug_git_core::{CreateWorktreeRequest, RemoveWorktreeRequest};
+
+    let sandbox = TempSandbox::new();
+    let repo = sandbox.init_repo("wt-bridge");
+    configure_repo(&sandbox, &repo);
+    commit_file(&sandbox, &repo, "a.txt", "v1\n", "init");
+
+    let state = BridgeState::new(sandbox.git_cli());
+    state
+        .initialize(Some(sandbox.path("data")), sandbox.git_cli())
+        .unwrap();
+    let main_opened = state.open_folder(repo.to_str().unwrap()).unwrap();
+
+    let linked_dir = sandbox.path("wt-bridge-feat");
+    let created: CreateWorktreeOutcome = state
+        .create_worktree(
+            &main_opened.id,
+            CreateWorktreeRequest {
+                branch_name: "feat/bridge".to_owned(),
+                base_ref: "main".to_owned(),
+                target_path: linked_dir.to_string_lossy().into_owned(),
+            },
+        )
+        .into();
+    assert!(created.ok);
+    let wt_dto = created.worktree.expect("created worktree dto");
+    assert_eq!(wt_dto.branch.as_deref(), Some("feat/bridge"));
+
+    let list: WorktreeListResult = state.list_worktrees(&main_opened.id).into();
+    assert!(list.ok);
+    assert_eq!(list.worktrees.len(), 2);
+
+    // 注册新建的关联工作树到 catalog
+    let linked_opened = state.open_folder(&wt_dto.path).unwrap();
+    assert!(state.overview(&linked_opened.id).is_ok());
+
+    // 制造脏改动后非强制删除 -> WorktreeDirty
+    fs::write(linked_dir.join("dirty.txt"), "dirty").unwrap();
+    let dirty: RemoveWorktreeOutcome = state
+        .remove_worktree(
+            &main_opened.id,
+            RemoveWorktreeRequest {
+                path: wt_dto.path.clone(),
+                force: false,
+                delete_branch: true,
+            },
+        )
+        .into();
+    assert!(!dirty.ok);
+    assert_eq!(dirty.error.unwrap().kind, GitErrorKind::WorktreeDirty);
+
+    // 强制删除并验证 catalog 与 settings 同步清理
+    let removed: RemoveWorktreeOutcome = state
+        .remove_worktree(
+            &main_opened.id,
+            RemoveWorktreeRequest {
+                path: wt_dto.path,
+                force: true,
+                delete_branch: true,
+            },
+        )
+        .into();
+    assert!(removed.ok);
+    assert!(removed.removed_repository_ids.contains(&linked_opened.id));
+    let stale_err = state.overview(&linked_opened.id).unwrap_err();
+    assert_eq!(stale_err.kind, GitErrorKind::RepositoryNotRegistered);
+}
+
+#[test]
+fn bridge_stash_and_history_v02_roundtrip() {
+    use crate::model::stash::{StashActionOutcome, StashDetailResult, StashListResult};
+    use crate::model::{DetailResult, DiffResult, HistoryScopeDto, PageResult};
+    use yug_git_core::{CreateStashRequest, HistoryRequest, StashFileSource};
+
+    let sandbox = TempSandbox::new();
+    let repo = sandbox.init_repo("stash-history-bridge");
+    configure_repo(&sandbox, &repo);
+    commit_file(&sandbox, &repo, "note.txt", "line1\nline2\n", "初始提交");
+    sandbox.git_ok(&repo, &["switch", "-c", "side"]);
+    commit_file(&sandbox, &repo, "side.txt", "side\n", "侧分支提交");
+    let c_side = rev_parse_head(&sandbox, &repo);
+    sandbox.git_ok(&repo, &["switch", "main"]);
+    commit_file(&sandbox, &repo, "main.txt", "main\n", "主线提交");
+    sandbox.git_ok(&repo, &["merge", "--no-edit", "side"]);
+    let merge_head = rev_parse_head(&sandbox, &repo);
+
+    let state = BridgeState::new(sandbox.git_cli());
+    state
+        .initialize(Some(sandbox.path("data")), sandbox.git_cli())
+        .unwrap();
+    let opened = state.open_folder(repo.to_str().unwrap()).unwrap();
+
+    // 1. Stash 全流程
+    fs::write(repo.join("note.txt"), "line1\nline2-mod\n").unwrap();
+    fs::write(repo.join("new.txt"), "untracked\n").unwrap();
+
+    let created: StashActionOutcome = state
+        .create_stash(
+            &opened.id,
+            CreateStashRequest {
+                message: Some("bridge stash".to_owned()),
+                include_untracked: true,
+            },
+        )
+        .into();
+    assert!(created.ok);
+    assert!(created.overview.is_some());
+
+    let listed: StashListResult = state.list_stashes(&opened.id).into();
+    assert!(listed.ok);
+    assert_eq!(listed.stashes.len(), 1);
+    let stash = &listed.stashes[0];
+
+    let detail: StashDetailResult = state.stash_detail(&opened.id, &stash.commit_id).into();
+    assert!(detail.ok);
+    assert_eq!(detail.detail.as_ref().unwrap().files.len(), 2);
+
+    let diff = DiffResult::from_result(state.stash_file_diff(
+        &opened.id,
+        &stash.commit_id,
+        "new.txt",
+        None,
+        StashFileSource::Untracked,
+        false,
+    ));
+    assert!(diff.ok);
+    assert!(diff.content.unwrap().text.contains("+untracked"));
+
+    let popped: StashActionOutcome = state
+        .pop_stash(&opened.id, &stash.reference, &stash.commit_id)
+        .into();
+    assert!(popped.ok);
+    assert!(!popped.conflicted);
+    assert!(state.list_stashes(&opened.id).unwrap().is_empty());
+
+    // 2. HistoryScopeDto + 搜索 + 合并提交父提交切换
+    let searched: PageResult = state
+        .with_tree(&opened.id, "搜索历史", |svc, tree| {
+            svc.history(
+                tree,
+                HistoryRequest {
+                    start_commit: None,
+                    scope: HistoryScopeDto::AllBranches.into_core(None),
+                    query: Some("侧分支".to_owned()),
+                    offset: 0,
+                    limit: 10,
+                },
+            )
+        })
+        .into();
+    assert!(searched.ok);
+    let page = searched.page.unwrap();
+    assert!(!page.scan_truncated);
+    assert_eq!(page.commits.len(), 1);
+    assert_eq!(page.commits[0].id, c_side);
+
+    let detail_p2: DetailResult = state
+        .with_tree(&opened.id, "第二父提交详情", |svc, tree| {
+            svc.commit_detail(tree, &merge_head, Some(&c_side))
+        })
+        .into();
+    assert!(detail_p2.ok);
+    let d2 = detail_p2.detail.unwrap();
+    assert_eq!(d2.parent_id.as_deref(), Some(c_side.as_str()));
+    assert!(d2.files.iter().any(|f| f.path == "main.txt"));
 }

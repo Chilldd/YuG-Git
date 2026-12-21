@@ -1,11 +1,24 @@
 import type {
   GitClient,
   GitError as NativeGitError,
+  LinkedWorktreeDto,
+  StashActionOutcome,
+  StashDetailDto,
+  StashEntryDto,
   UpstreamTrackingDto,
   WatchEventDto,
   WorkspaceOverviewDto,
 } from "yug-git-native";
-import type { GitCapabilities, GitService, WatchEvent, WatchMode } from "../../contracts/git";
+import type {
+  GitCapabilities,
+  GitService,
+  LinkedWorktree,
+  StashActionResult,
+  StashDetail,
+  StashEntry,
+  WatchEvent,
+  WatchMode,
+} from "../../contracts/git";
 import type { UpstreamTracking, WorkspaceOverview } from "../../contracts/overview";
 import type { RepositoryEntry, WorktreeInfo } from "../../contracts/repository";
 import {
@@ -21,6 +34,9 @@ export type NativeGitClient = Pick<
   | "commit" | "loadDraft" | "saveDraft" | "clearDraft" | "previewCommit" | "cancelPreview"
   | "discardFile" | "pull" | "push" | "fetch"
   | "switchBranch" | "createBranch" | "mergeBranch" | "updateAndMergeBranch" | "deleteBranch"
+  | "listWorktrees" | "createWorktree" | "removeWorktree"
+  | "listStashes" | "stashDetail" | "stashFileDiff"
+  | "createStash" | "applyStash" | "popStash" | "dropStash"
   | "initialize"
   | "gitVersion"
   | "repositories"
@@ -49,6 +65,10 @@ const nativeCapabilities: GitCapabilities = {
   commit: true,
   history: true,
   fileWatch: true,
+  worktreeManage: true,
+  stash: true,
+  historyFilter: true,
+  diffContextExpand: true,
 };
 
 function communicationError(operation: string, target: string, reason: string): GitError {
@@ -133,6 +153,63 @@ function mapOverview(dto: WorkspaceOverviewDto): WorkspaceOverview {
       },
     })),
     isClean: dto.isClean,
+  };
+}
+
+function mapLinkedWorktree(dto: LinkedWorktreeDto): LinkedWorktree {
+  return {
+    path: dto.path,
+    isMain: dto.isMain,
+    isCurrent: dto.isCurrent,
+    headCommit: dto.headCommit ?? null,
+    branch: dto.branch ?? null,
+    detached: dto.detached,
+    locked: dto.locked,
+    lockReason: dto.lockReason ?? null,
+    prunable: dto.prunable,
+    prunableReason: dto.prunableReason ?? null,
+    dirty: dto.dirty ?? null,
+    mergedIntoBase: dto.mergedIntoBase ?? null,
+  };
+}
+
+function mapStashEntry(dto: StashEntryDto): StashEntry {
+  return {
+    index: dto.index,
+    reference: dto.reference,
+    commitId: dto.commitId,
+    branch: dto.branch ?? null,
+    message: dto.message,
+    createdAt: dto.createdAt,
+  };
+}
+
+function mapStashDetail(dto: StashDetailDto): StashDetail {
+  return {
+    entry: mapStashEntry(dto.entry),
+    files: dto.files.map((file) => ({
+      path: file.path,
+      originalPath: file.originalPath ?? null,
+      status: file.status,
+      source: file.source,
+    })),
+  };
+}
+
+function mapStashAction(
+  result: StashActionOutcome,
+  id: string,
+): StashActionResult | undefined {
+  if (result.reference === null || result.reference === undefined) return undefined;
+  return {
+    reference: result.reference,
+    conflicted: result.conflicted,
+    conflictedPaths: [...result.conflictedPaths],
+    partialWarning: result.partialWarning ?? null,
+    overview: result.overview ? mapOverview(result.overview) : null,
+    refreshError: result.refreshError
+      ? mapError(result.refreshError, "刷新工作树概览", id)
+      : null,
   };
 }
 
@@ -226,21 +303,29 @@ export function createNativeService(client: NativeGitClient): GitService {
         (result) => (result.overview ? mapOverview(result.overview) : undefined),
       );
     },
-    fileDiff(id, path, comparison) {
-      return call("读取文件差异", path, () => client.fileDiff(id, path, comparison),
+    fileDiff(id, path, comparison, fullContext = false) {
+      return call("读取文件差异", path, () => client.fileDiff(id, path, comparison, fullContext),
         (result) => result.content ?? undefined);
     },
-    history(id, start, offset, limit) {
-      return call("读取历史", id, () => client.history(id, start, offset, limit),
-        (result) => result.page ?? undefined);
+    history(id, start, offset, limit, scope, branch, query) {
+      return call(
+        "读取历史",
+        id,
+        () => client.history(id, start, offset, limit, scope ?? null, branch ?? null, query ?? null),
+        (result) => result.page ?? undefined,
+      );
     },
-    commitDetail(id, commit) {
-      return call("读取提交详情", commit, () => client.commitDetail(id, commit),
+    commitDetail(id, commit, parent = null) {
+      return call("读取提交详情", commit, () => client.commitDetail(id, commit, parent),
         (result) => result.detail ?? undefined);
     },
-    commitFileDiff(id, commit, parent, path) {
-      return call("读取历史差异", path, () => client.commitFileDiff(id, commit, parent, path),
-        (result) => result.content ?? undefined);
+    commitFileDiff(id, commit, parent, path, fullContext = false) {
+      return call(
+        "读取历史差异",
+        path,
+        () => client.commitFileDiff(id, commit, parent, path, fullContext),
+        (result) => result.content ?? undefined,
+      );
     },
     loadDraft(id) {
       return call("读取提交草稿", id, () => client.loadDraft(id), (r) => r.draft ?? null);
@@ -431,6 +516,95 @@ export function createNativeService(client: NativeGitClient): GitService {
                   : null,
               }
             : undefined,
+      );
+    },
+    listWorktrees(id) {
+      return call(
+        "读取关联工作树",
+        id,
+        () => client.listWorktrees(id),
+        (result) => result.worktrees.map(mapLinkedWorktree),
+      );
+    },
+    createWorktree(id, branchName, baseRef, targetPath) {
+      return call(
+        "新建关联工作树",
+        targetPath,
+        () => client.createWorktree(id, branchName, baseRef, targetPath),
+        (result) => (result.worktree ? mapLinkedWorktree(result.worktree) : undefined),
+      );
+    },
+    removeWorktree(id, path, force, deleteBranch) {
+      return call(
+        "清理关联工作树",
+        path,
+        () => client.removeWorktree(id, path, force, deleteBranch),
+        (result) =>
+          result.path
+            ? {
+                path: result.path,
+                removedBranch: result.removedBranch ?? null,
+                branchDeleteSkippedReason: result.branchDeleteSkippedReason ?? null,
+                pruned: result.pruned,
+                removedRepositoryIds: [...result.removedRepositoryIds],
+              }
+            : undefined,
+      );
+    },
+    listStashes(id) {
+      return call(
+        "读取暂存列表",
+        id,
+        () => client.listStashes(id),
+        (result) => result.stashes.map(mapStashEntry),
+      );
+    },
+    stashDetail(id, commitId) {
+      return call(
+        "读取暂存详情",
+        commitId,
+        () => client.stashDetail(id, commitId),
+        (result) => (result.detail ? mapStashDetail(result.detail) : undefined),
+      );
+    },
+    stashFileDiff(id, commitId, path, originalPath, source, fullContext = false) {
+      return call(
+        "读取暂存文件差异",
+        path,
+        () => client.stashFileDiff(id, commitId, path, originalPath, source, fullContext),
+        (result) => result.content ?? undefined,
+      );
+    },
+    createStash(id, message, includeUntracked) {
+      return call(
+        "创建暂存",
+        id,
+        () => client.createStash(id, message, includeUntracked),
+        (result) => mapStashAction(result, id),
+      );
+    },
+    applyStash(id, reference, commitId) {
+      return call(
+        "应用暂存",
+        reference,
+        () => client.applyStash(id, reference, commitId),
+        (result) => mapStashAction(result, id),
+      );
+    },
+    popStash(id, reference, commitId) {
+      return call(
+        "弹出暂存",
+        reference,
+        () => client.popStash(id, reference, commitId),
+        (result) => mapStashAction(result, id),
+      );
+    },
+    dropStash(id, reference, commitId) {
+      return call(
+        "删除暂存",
+        reference,
+        () => client.dropStash(id, reference, commitId),
+        (result) => mapStashAction(result, id),
       );
     },
     startWatch(id: string, mode: WatchMode, onEvent: (event: WatchEvent) => void) {

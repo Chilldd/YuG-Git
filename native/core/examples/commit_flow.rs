@@ -213,6 +213,8 @@ fn run(workspace: &TempWorkspace) -> Result<(), ExampleError> {
         &worktree,
         HistoryRequest {
             start_commit: None,
+            scope: yug_git_core::HistoryScope::CurrentHead,
+            query: None,
             offset: 0,
             limit: 10,
         },
@@ -230,7 +232,7 @@ fn run(workspace: &TempWorkspace) -> Result<(), ExampleError> {
             commit.message.replace('\n', " / ")
         );
     }
-    let detail = service.commit_detail(&worktree, selected_result.commit_id())?;
+    let detail = service.commit_detail(&worktree, selected_result.commit_id(), None)?;
     println!(
         "最新提交改动：{}",
         detail

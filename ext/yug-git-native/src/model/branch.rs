@@ -3,9 +3,7 @@ use yug_git_core::{BranchOpRefresh, DeleteBranchResult, MergeBranchResult, Switc
 
 use super::{BridgeResult, GitError, WorkspaceOverviewDto};
 
-fn split_refresh(
-    refresh: BranchOpRefresh,
-) -> (Option<WorkspaceOverviewDto>, Option<GitError>) {
+fn split_refresh(refresh: BranchOpRefresh) -> (Option<WorkspaceOverviewDto>, Option<GitError>) {
     match refresh {
         BranchOpRefresh::Refreshed(ov) => (Some(WorkspaceOverviewDto::from_overview(&ov)), None),
         BranchOpRefresh::Failed(err) => (None, Some(GitError::from_core(&err))),

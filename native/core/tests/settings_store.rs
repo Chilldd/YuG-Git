@@ -342,7 +342,9 @@ fn install_git_wrapper(sandbox: &TestSandbox, name: &str, body: &str) -> yug_git
 
     let script = sandbox.path(name);
     fs::write(&script, body).expect("write git wrapper script");
-    let mut permissions = fs::metadata(&script).expect("wrapper metadata").permissions();
+    let mut permissions = fs::metadata(&script)
+        .expect("wrapper metadata")
+        .permissions();
     permissions.set_mode(0o755);
     fs::set_permissions(&script, permissions).expect("chmod wrapper");
     sandbox.git_cli_with_program(script)
@@ -438,8 +440,12 @@ fn activate_repository_rechecks_concurrent_removal_and_relocation() {
     }
 
     let remove_canonical = repo_remove.canonicalize().expect("canonicalize remove");
-    let reloc_old_canonical = repo_reloc_old.canonicalize().expect("canonicalize reloc old");
-    let reloc_new_canonical = repo_reloc_new.canonicalize().expect("canonicalize reloc new");
+    let reloc_old_canonical = repo_reloc_old
+        .canonicalize()
+        .expect("canonicalize reloc old");
+    let reloc_new_canonical = repo_reloc_new
+        .canonicalize()
+        .expect("canonicalize reloc new");
 
     let remove_started = sandbox.path("remove-started");
     let remove_release = sandbox.path("remove-release");
@@ -525,7 +531,10 @@ fn activate_repository_rechecks_concurrent_removal_and_relocation() {
         .expect("activate_repository must re-validate and succeed on relocated path");
     assert_eq!(activated.id(), wt_reloc.id());
     assert_eq!(
-        activated.root().canonicalize().expect("canonicalize activated"),
+        activated
+            .root()
+            .canonicalize()
+            .expect("canonicalize activated"),
         reloc_new_canonical
     );
 }

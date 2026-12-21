@@ -1,5 +1,12 @@
 import type { Draft } from "../../contracts/commit";
-import type { GitCapabilities, GitService } from "../../contracts/git";
+import type {
+  GitCapabilities,
+  GitService,
+  LinkedWorktree,
+  StashDetail,
+  StashEntry,
+  StashFileChange,
+} from "../../contracts/git";
 import { pathOf, type Change } from "../../contracts/diff";
 import type { Commit } from "../../contracts/history";
 import type { FileStatus, WorkspaceOverview } from "../../contracts/overview";
@@ -23,6 +30,10 @@ const mockCapabilities: GitCapabilities = {
   commit: true,
   history: true,
   fileWatch: false,
+  worktreeManage: true,
+  stash: true,
+  historyFilter: true,
+  diffContextExpand: true,
 };
 
 function toFileStatus(file: Change): FileStatus {
@@ -101,8 +112,89 @@ export function mockService(): GitService {
   const repositories: RepositoryEntry[] = repos.map((repo) => ({ ...repo }));
   const drafts = new Map<string, Draft>();
   const workspaces = new Map<string, Workspace>();
+  const worktreesByRepo = new Map<string, LinkedWorktree[]>();
+  const stashesByRepo = new Map<string, { entry: StashEntry; files: (StashFileChange & { patch: string })[] }[]>();
   let sequence = 0;
+  let stashSeq = 1;
   let ready = false;
+
+  function worktreeList(id: string): LinkedWorktree[] {
+    let list = worktreesByRepo.get(id);
+    if (!list) {
+      const entry = repository(id);
+      const basePath = entry?.path ?? `D:/WorkSpace/YuG/${id}`;
+      const w = workspace(id);
+      const headSha = w.commits[0]?.fullSha ?? "a7f3c918e2b40c9d1a5f8e6023a19c7b4e1120af";
+      list = [
+        {
+          path: basePath,
+          isMain: true,
+          isCurrent: true,
+          headCommit: headSha,
+          branch: w.branch,
+          detached: false,
+          locked: false,
+          lockReason: null,
+          prunable: false,
+          prunableReason: null,
+          dirty: w.files.length > 0,
+          mergedIntoBase: null,
+        },
+        {
+          path: `${basePath}-export-pdf`,
+          isMain: false,
+          isCurrent: false,
+          headCommit: "7a41e0914d3c8e72b901f654a2e8c130d97b54a2",
+          branch: "feat/export-pdf",
+          detached: false,
+          locked: false,
+          lockReason: null,
+          prunable: false,
+          prunableReason: null,
+          dirty: false,
+          mergedIntoBase: true,
+        },
+      ];
+      worktreesByRepo.set(id, list);
+    }
+    return list;
+  }
+
+  function stashList(id: string) {
+    let list = stashesByRepo.get(id);
+    if (!list) {
+      list = [
+        {
+          entry: {
+            index: 0,
+            reference: "stash@{0}",
+            commitId: "f0123456789abcdef0123456789abcdef0123456",
+            branch: workspace(id).branch,
+            message: "暂存报价校验中间改动",
+            createdAt: Math.floor(Date.now() / 1000) - 3600,
+          },
+          files: [
+            {
+              path: "src/Application/Services/BidValidator.cs",
+              originalPath: null,
+              status: "M",
+              source: "tracked",
+              patch: changes[3]?.patch ?? "",
+            },
+          ],
+        },
+      ];
+      stashesByRepo.set(id, list);
+    }
+    return list;
+  }
+
+  function reindexStashes(id: string) {
+    const list = stashList(id);
+    list.forEach((item, index) => {
+      item.entry = { ...item.entry, index, reference: `stash@{${index}}` };
+    });
+  }
 
   function workspace(id: string) {
     let w = workspaces.get(id);
@@ -288,29 +380,55 @@ export function mockService(): GitService {
       }
       return succeeded(toOverview(workspace(id)));
     },
-    async fileDiff(id, path) {
+    async fileDiff(id, path, _comparison, fullContext = false) {
       const file = workspace(id).files.find((f) => pathOf(f) === path);
       if (!file) return mockError("invalidRequest", "读取差异", path, "文件不存在", "刷新列表");
-      return succeeded({ kind: "text" as const, text: file.patch, truncated: false });
+      return succeeded({
+        kind: "text" as const,
+        text: fullContext && file.expandedPatch ? file.expandedPatch : file.patch,
+        truncated: false,
+      });
     },
-    async history(id, start, offset, limit) {
-      const commits = workspace(id).commits;
+    async history(id, start, offset, limit, scope, branch, query) {
+      let commits = workspace(id).commits;
+      if (scope === "branch" && branch) {
+        commits = commits.filter((c) => c.refs.includes(branch) || c.current);
+      } else if (scope === "currentHead") {
+        commits = commits.filter((c) => c.current);
+      }
+      if (query?.trim()) {
+        const needle = query.trim().toLowerCase();
+        commits = commits.filter((c) =>
+          [c.subject, c.fullSha, c.author, ...c.refs].some((v) => v.toLowerCase().includes(needle)),
+        );
+      }
       const from = start ? commits.findIndex((c) => c.fullSha === start) : 0;
       if (from < 0) return mockError("invalidRequest", "读取历史", id, "起始提交不存在", "刷新历史");
       const page = commits.slice(from + offset, from + offset + limit);
-      return succeeded({ startCommit: commits[from]?.fullSha ?? null, commits: page.map(summary),
-        nextOffset: from + offset + limit < commits.length ? offset + limit : null });
+      return succeeded({
+        startCommit: commits[from]?.fullSha ?? null,
+        commits: page.map(summary),
+        nextOffset: from + offset + limit < commits.length ? offset + limit : null,
+        scanTruncated: false,
+      });
     },
-    async commitDetail(id, commit) {
+    async commitDetail(id, commit, parent) {
       const item = workspace(id).commits.find((c) => c.fullSha === commit);
       if (!item) return mockError("invalidRequest", "读取详情", commit, "提交不存在", "刷新历史");
-      return succeeded({ commit: summary(item), parentId: item.parents[0] ?? null,
-        files: item.files.map((f) => ({ path: pathOf(f), status: f.status })) });
+      return succeeded({
+        commit: summary(item),
+        parentId: parent ?? item.parents[0] ?? null,
+        files: item.files.map((f) => ({ path: pathOf(f), status: f.status })),
+      });
     },
-    async commitFileDiff(id, commit, _parent, path) {
+    async commitFileDiff(id, commit, _parent, path, fullContext = false) {
       const file = workspace(id).commits.find((c) => c.fullSha === commit)?.files.find((f) => pathOf(f) === path);
       if (!file) return mockError("invalidRequest", "读取差异", path, "文件不存在", "刷新详情");
-      return succeeded({ kind: "text" as const, text: file.patch, truncated: false });
+      return succeeded({
+        kind: "text" as const,
+        text: fullContext && file.expandedPatch ? file.expandedPatch : file.patch,
+        truncated: false,
+      });
     },
     async loadDraft(id) { return succeeded(drafts.get(id) ?? null); },
     async saveDraft(id, draft) { drafts.set(id, draft); return succeeded(undefined); },
@@ -365,6 +483,184 @@ export function mockService(): GitService {
     },
     async deleteBranch(_id, branch, _force) {
       return mockError("unsupported", "删除分支", branch, "演示仓库请使用工作区演示操作", "使用本地仓库");
+    },
+    async listWorktrees(id) {
+      if (!ready) return notInitialized("读取关联工作树", id);
+      return succeeded(worktreeList(id).map((item) => ({ ...item })));
+    },
+    async createWorktree(id, branchName, _baseRef, targetPath) {
+      if (!ready) return notInitialized("新建关联工作树", targetPath);
+      const name = branchName.trim();
+      const target = targetPath.trim();
+      if (!name || !target) {
+        return mockError("invalidRequest", "新建关联工作树", target, "分支名或目标目录不能为空", "补全信息后重试");
+      }
+      const created: LinkedWorktree = {
+        path: target,
+        isMain: false,
+        isCurrent: false,
+        headCommit: workspace(id).commits[0]?.fullSha ?? "a7f3c918e2b40c9d1a5f8e6023a19c7b4e1120af",
+        branch: name,
+        detached: false,
+        locked: false,
+        lockReason: null,
+        prunable: false,
+        prunableReason: null,
+        dirty: false,
+        mergedIntoBase: false,
+      };
+      worktreeList(id).push(created);
+      const w = workspace(id);
+      if (!w.branches.includes(name)) w.branches = [name, ...w.branches];
+      return succeeded({ ...created });
+    },
+    async removeWorktree(id, path, force, deleteBranch) {
+      if (!ready) return notInitialized("清理关联工作树", path);
+      const list = worktreeList(id);
+      const idx = list.findIndex((item) => normalizePath(item.path) === normalizePath(path));
+      if (idx < 0) {
+        return mockError("invalidRequest", "清理关联工作树", path, "未找到目标工作树", "刷新工作树列表后重试");
+      }
+      const target = list[idx]!;
+      if (target.isMain || target.isCurrent) {
+        return mockError("invalidRequest", "清理关联工作树", path, "不能移除主工作树或当前工作树", "先切换到其他工作树");
+      }
+      if (target.locked) {
+        return mockError("worktreeLocked", "清理关联工作树", path, target.lockReason ?? "工作树已锁定", "先在命令行解锁后再清理");
+      }
+      if (target.dirty && !force) {
+        return mockError("worktreeDirty", "清理关联工作树", path, "该工作树存在未提交改动", "确认后可强制清理");
+      }
+      list.splice(idx, 1);
+      const removedRepoIds: string[] = [];
+      const repoIdx = repositories.findIndex((r) => normalizePath(r.path) === normalizePath(path));
+      if (repoIdx >= 0) {
+        removedRepoIds.push(repositories[repoIdx]!.id);
+        repositories.splice(repoIdx, 1);
+      }
+      return succeeded({
+        path: target.path,
+        removedBranch: deleteBranch ? target.branch : null,
+        branchDeleteSkippedReason: null,
+        pruned: target.prunable,
+        removedRepositoryIds: removedRepoIds,
+      });
+    },
+    async listStashes(id) {
+      if (!ready) return notInitialized("读取暂存列表", id);
+      return succeeded(stashList(id).map((item) => ({ ...item.entry })));
+    },
+    async stashDetail(id, commitId) {
+      if (!ready) return notInitialized("读取暂存详情", commitId);
+      const found = stashList(id).find((item) => item.entry.commitId === commitId);
+      if (!found) {
+        return mockError("invalidRequest", "读取暂存详情", commitId, "暂存记录不存在", "刷新暂存箱后重试");
+      }
+      const detail: StashDetail = {
+        entry: { ...found.entry },
+        files: found.files.map(({ path, originalPath, status, source }) => ({
+          path,
+          originalPath,
+          status,
+          source,
+        })),
+      };
+      return succeeded(detail);
+    },
+    async stashFileDiff(id, commitId, path) {
+      if (!ready) return notInitialized("读取暂存文件差异", path);
+      const found = stashList(id)
+        .find((item) => item.entry.commitId === commitId)
+        ?.files.find((f) => f.path === path);
+      if (!found) {
+        return mockError("invalidRequest", "读取暂存文件差异", path, "暂存中不存在该文件", "刷新暂存详情");
+      }
+      return succeeded({ kind: "text" as const, text: found.patch, truncated: false });
+    },
+    async createStash(id, message, _includeUntracked) {
+      if (!ready) return notInitialized("创建暂存", id);
+      const w = workspace(id);
+      if (!w.files.length) {
+        return mockError("invalidRequest", "创建暂存", id, "工作区干净，没有可暂存的改动", "修改文件后再暂存");
+      }
+      const commitId = (0xa0000000 + stashSeq++).toString(16).padEnd(40, "0");
+      const entry: StashEntry = {
+        index: 0,
+        reference: "stash@{0}",
+        commitId,
+        branch: w.branch,
+        message: message?.trim() || `WIP on ${w.branch}`,
+        createdAt: Math.floor(Date.now() / 1000),
+      };
+      const files = w.files.map((f) => ({
+        path: pathOf(f),
+        originalPath: f.originalPath ?? null,
+        status: f.status,
+        source: (f.status === "A" ? "untracked" : "tracked") as "tracked" | "untracked",
+        patch: f.patch,
+      }));
+      stashList(id).unshift({ entry, files });
+      reindexStashes(id);
+      w.files = [];
+      return succeeded({
+        reference: "stash@{0}",
+        conflicted: false,
+        conflictedPaths: [],
+        partialWarning: null,
+        overview: toOverview(w),
+        refreshError: null,
+      });
+    },
+    async applyStash(id, reference, commitId) {
+      if (!ready) return notInitialized("应用暂存", reference);
+      const found = stashList(id).find((item) => item.entry.reference === reference && item.entry.commitId === commitId);
+      if (!found) {
+        return mockError("versionChanged", "应用暂存", reference, "暂存列表已变化", "刷新暂存箱后重试");
+      }
+      return succeeded({
+        reference,
+        conflicted: false,
+        conflictedPaths: [],
+        partialWarning: null,
+        overview: toOverview(workspace(id)),
+        refreshError: null,
+      });
+    },
+    async popStash(id, reference, commitId) {
+      if (!ready) return notInitialized("弹出暂存", reference);
+      const list = stashList(id);
+      const idx = list.findIndex((item) => item.entry.reference === reference && item.entry.commitId === commitId);
+      if (idx < 0) {
+        return mockError("versionChanged", "弹出暂存", reference, "暂存列表已变化", "刷新暂存箱后重试");
+      }
+      list.splice(idx, 1);
+      reindexStashes(id);
+      return succeeded({
+        reference,
+        conflicted: false,
+        conflictedPaths: [],
+        partialWarning: null,
+        overview: toOverview(workspace(id)),
+        refreshError: null,
+      });
+    },
+    async dropStash(id, reference, commitId) {
+      if (!ready) return notInitialized("删除暂存", reference);
+      const list = stashList(id);
+      const idx = list.findIndex((item) => item.entry.reference === reference && item.entry.commitId === commitId);
+      if (idx < 0) {
+        return mockError("versionChanged", "删除暂存", reference, "暂存列表已变化", "刷新暂存箱后重试");
+      }
+      list.splice(idx, 1);
+      reindexStashes(id);
+      return succeeded({
+        reference,
+        conflicted: false,
+        conflictedPaths: [],
+        partialWarning: null,
+        overview: toOverview(workspace(id)),
+        refreshError: null,
+      });
     },
     async startWatch() {
       return succeeded(undefined);

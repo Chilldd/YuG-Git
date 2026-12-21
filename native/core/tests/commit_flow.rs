@@ -5,8 +5,8 @@ use std::fs;
 use common::TestSandbox;
 use yug_git_core::{
     CommitFileAction, CommitPathAction, CommitRefresh, CommitRequest, CommitResult,
-    CommitSelection, CommitVerification, FileState, HistoryRequest, StatusCode, WorkspaceService,
-    Worktree,
+    CommitSelection, CommitVerification, FileState, HistoryRequest, HistoryScope, StatusCode,
+    WorkspaceService, Worktree,
 };
 
 fn service(sandbox: &TestSandbox) -> WorkspaceService {
@@ -178,7 +178,7 @@ fn commits_only_selected_files_and_preserves_other_staged_changes() {
     assert_eq!(show_c.stdout, b"c2\n");
 
     let detail = service
-        .commit_detail(&worktree, &commit_id)
+        .commit_detail(&worktree, &commit_id, None)
         .expect("commit detail");
     assert_eq!(detail.commit.message, message);
     assert_eq!(detail.commit.parent_ids, vec![old_head]);
@@ -200,6 +200,8 @@ fn commits_only_selected_files_and_preserves_other_staged_changes() {
             &worktree,
             HistoryRequest {
                 start_commit: None,
+                scope: HistoryScope::CurrentHead,
+                query: None,
                 offset: 0,
                 limit: 10,
             },
@@ -230,6 +232,7 @@ fn two_layer_file_is_rejected_while_other_file_can_be_committed() {
             &worktree,
             "a.txt",
             yug_git_core::DiffComparison::HeadToIndex,
+            false,
         )
         .expect("head to index diff");
     let a_diff_index_worktree = service
@@ -237,6 +240,7 @@ fn two_layer_file_is_rejected_while_other_file_can_be_committed() {
             &worktree,
             "a.txt",
             yug_git_core::DiffComparison::IndexToWorktree,
+            false,
         )
         .expect("index to worktree diff");
     assert!(matches!(
@@ -296,6 +300,7 @@ fn two_layer_file_is_rejected_while_other_file_can_be_committed() {
             &worktree,
             "a.txt",
             yug_git_core::DiffComparison::HeadToIndex,
+            false,
         )
         .expect("head to index after revert");
     assert!(matches!(
@@ -394,7 +399,7 @@ fn first_commit_supports_root_files_special_names_binary_and_multiline_message()
             .unwrap()
     );
     let detail = service
-        .commit_detail(&worktree, result.commit_id())
+        .commit_detail(&worktree, result.commit_id(), None)
         .expect("commit detail first");
     assert_eq!(detail.commit.message, "首次提交\n\n包含中文与二进制");
     assert_eq!(detail.base, yug_git_core::CommitBase::EmptyTree);
@@ -494,7 +499,7 @@ fn rename_commits_both_endpoints_and_preserves_other_staged_changes() {
         b"keep1\n"
     );
     let detail = service
-        .commit_detail(&worktree, commit_id)
+        .commit_detail(&worktree, commit_id, None)
         .expect("rename detail");
     assert_eq!(detail.files.len(), 1);
     assert_eq!(detail.files[0].path, "新 名称.txt");
@@ -1282,11 +1287,7 @@ fn crlf_tracked_files_preview_commit_and_verify_match_under_autocrlf() {
 
         // 切换到标准换行符配置（true / input）。
         sandbox.git_ok(&repo, &["config", "core.autocrlf", autocrlf]);
-        fs::write(
-            repo.join("crlf-tracked.txt"),
-            b"line1\r\nline2 updated\r\n",
-        )
-        .unwrap();
+        fs::write(repo.join("crlf-tracked.txt"), b"line1\r\nline2 updated\r\n").unwrap();
         fs::write(repo.join("lf-tracked.txt"), b"lf1\r\nlf2 updated\r\n").unwrap();
         fs::write(repo.join("untracked-crlf.txt"), b"new1\r\nnew2\r\n").unwrap();
 

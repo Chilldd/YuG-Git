@@ -254,12 +254,8 @@ pub(crate) fn hash_worktree_contents_with_base(
             &input,
             operation,
         )?;
-        let oids = parse_hash_object_batch_output(
-            &output.stdout,
-            batch_paths.len(),
-            operation,
-            &target,
-        )?;
+        let oids =
+            parse_hash_object_batch_output(&output.stdout, batch_paths.len(), operation, &target)?;
         for (path, oid) in batch_paths.into_iter().zip(oids) {
             hashes.insert(path.to_owned(), oid);
         }
@@ -707,7 +703,11 @@ fn parse_rev_list_parents_line(
     let line = decode_line(stdout, operation, target)?;
     let mut parts = line.split_whitespace();
     let Some(commit_id) = parts.next() else {
-        return Err(invalid_output(operation, target, "Git 返回了空的 HEAD 提交记录"));
+        return Err(invalid_output(
+            operation,
+            target,
+            "Git 返回了空的 HEAD 提交记录",
+        ));
     };
     validate_oid(commit_id, "HEAD 提交 ID")
         .map_err(|error| invalid_output(operation, target, error.message))?;
@@ -1038,13 +1038,9 @@ mod tests {
     #[test]
     fn rejects_unrequested_duplicate_and_malformed_debug_entries() {
         let unrequested = format!("100644 {OID_A} 0\tother.txt\0  size: 0\tflags: 20004000\n");
-        let err = parse_index_entries_with_flags(
-            unrequested.as_bytes(),
-            &["a.txt"],
-            "测试",
-            "repo",
-        )
-        .unwrap_err();
+        let err =
+            parse_index_entries_with_flags(unrequested.as_bytes(), &["a.txt"], "测试", "repo")
+                .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::InvalidGitOutput);
         assert!(err.reason().contains("未请求的索引路径"));
 
@@ -1052,20 +1048,15 @@ mod tests {
             "100644 {OID_A} 0\ta.txt\0  size: 0\tflags: 20004000\n\
              100644 {OID_A} 0\ta.txt\0  size: 0\tflags: 20004000\n"
         );
-        let err =
-            parse_index_entries_with_flags(duplicate.as_bytes(), &["a.txt"], "测试", "repo")
-                .unwrap_err();
+        let err = parse_index_entries_with_flags(duplicate.as_bytes(), &["a.txt"], "测试", "repo")
+            .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::InvalidGitOutput);
         assert!(err.reason().contains("重复路径"));
 
         let missing_flags = format!("100644 {OID_A} 0\ta.txt\0  ctime: 0:0\n");
-        let err = parse_index_entries_with_flags(
-            missing_flags.as_bytes(),
-            &["a.txt"],
-            "测试",
-            "repo",
-        )
-        .unwrap_err();
+        let err =
+            parse_index_entries_with_flags(missing_flags.as_bytes(), &["a.txt"], "测试", "repo")
+                .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::InvalidGitOutput);
         assert!(err.reason().contains("缺少 flags"));
     }
@@ -1077,7 +1068,10 @@ mod tests {
             .collect();
         let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
         let chunks = chunk_paths_by_bytes(&refs, MAX_PATHSPEC_CHUNK_BYTES);
-        assert!(chunks.len() > 1, "expected multiple chunks for 400 long paths");
+        assert!(
+            chunks.len() > 1,
+            "expected multiple chunks for 400 long paths"
+        );
         let mut flattened = Vec::new();
         for chunk in &chunks {
             let bytes: usize = chunk.iter().map(|path| path.len() + 1).sum();
@@ -1097,12 +1091,9 @@ mod tests {
         assert_eq!(head, OID_A);
         assert!(parents.is_empty());
 
-        let (head, parents) = parse_rev_list_parents_line(
-            format!("{OID_A} {OID_B}\r\n").as_bytes(),
-            "测试",
-            "repo",
-        )
-        .unwrap();
+        let (head, parents) =
+            parse_rev_list_parents_line(format!("{OID_A} {OID_B}\r\n").as_bytes(), "测试", "repo")
+                .unwrap();
         assert_eq!(head, OID_A);
         assert_eq!(parents, vec![OID_B]);
 

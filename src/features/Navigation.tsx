@@ -640,15 +640,20 @@ function Repositories(props: { s: State }) {
 
 export function TopBar(props: { s: State }) {
   const s = props.s;
-  const tabWidths = [74, 54];
-  const tabGap = 6;
+  const tabGap = 4;
   const brandWidth = 33;
-  const tabsOffset = dim.barInset + brandWidth + tabGap;
-  const tabSelection = indicatorSelection(() => s.history(), (next) => s.setHistory(next));
+  const tabRects = signal<Record<string, { x: number; width: number }>>({});
+  const tabSelection = indicatorSelection(s.tab, s.setTab);
   const changesCount = () => {
     if (s.workspaceError() || !s.repo()) return "0";
     return String(s.capabilities.demoControls ? s.files().length : s.overviewFiles().length);
   };
+  const tabs: { key: "changes" | "history" | "worktrees"; id: string; label: string }[] = [
+    { key: "changes", id: "tabChanges", label: t("changes") },
+    { key: "history", id: "tabHistory", label: t("history") },
+    { key: "worktrees", id: "tabWorktrees", label: "工作树" },
+  ];
+  const activeTabRect = computed(() => tabRects()[s.tab()]);
   const remoteDisabled = () =>
     !s.repo() ||
     !!s.busy() ||
@@ -674,56 +679,74 @@ export function TopBar(props: { s: State }) {
           width: Math.max(0, (s.measured() ?? s.left()) - titleBarInsets().left),
           height: "100%",
           paddingLeft: dim.barInset,
-          gap: tabGap,
+          gap: 6,
           borderRightWidth: 1,
           borderColor: c().line,
         }}
       >
-        <View style={{ ...row, width: brandWidth, gap: 10 }}>
+        <View style={{ ...row, width: brandWidth, gap: 10, flexShrink: 0 }}>
           <BrandLogo id="brandLogo" size={18} />
           <View style={{ width: 1, height: 14, backgroundColor: c().line }} />
         </View>
-        {[t("changes"), t("history")].map((label, i) => {
-          const active = () => s.history() === (i === 1);
-          const disabled = () => i === 1 && !s.capabilities.history;
-          return (
-            <Btn
-              id={i === 0 ? "tabChanges" : "tabHistory"}
-              label={label}
-              tip={disabled() ? "暂不支持查看历史" : undefined}
-              disabled={disabled()}
-              size={13.5}
-              weight={active() ? 600 : 400}
-              color={active() ? c().ink : c().ink3}
-              density="item"
-              style={{
-                width: tabWidths[i],
-                paddingHorizontal: 8,
-                backgroundColor: "transparent",
-              }}
-              onPress={() => tabSelection.select(i === 1)}
-            >
-              {i === 0 ? (
-                <Motion scene="label" value={changesCount()}>
-                  <Text
-                    style={{
-                      ...monoFont(11, active() ? c().accent : c().ink3),
-                      fontWeight: active() ? 600 : 500,
-                      numberOfLines: 1,
-                    }}
-                  >
-                    {changesCount()}
-                  </Text>
-                </Motion>
-              ) : null}
-            </Btn>
-          );
-        })}
-        <SlidingUnderline
-          left={tabsOffset}
-          rect={s.history() ? { x: tabWidths[0] + tabGap, width: tabWidths[1] } : { x: 0, width: tabWidths[0] }}
-          animate={tabSelection.animate()}
-        />
+        <View style={{ ...row, height: "100%", gap: tabGap, flexShrink: 1, minWidth: 0 }}>
+          {tabs.map((item) => {
+            const active = () => s.tab() === item.key;
+            const disabled = () =>
+              (item.key === "history" && !s.capabilities.history) ||
+              (item.key === "worktrees" && !s.capabilities.worktreeManage);
+            const tip = () =>
+              item.key === "history" && !s.capabilities.history
+                ? "暂不支持查看历史"
+                : item.key === "worktrees" && !s.capabilities.worktreeManage
+                  ? "暂不支持工作树管理"
+                  : undefined;
+            return (
+              <View
+                style={{ flexShrink: 0, height: "100%", justifyContent: "center" }}
+                onLayout={(e) => {
+                  const { x } = e.bounds.origin;
+                  const { width } = e.bounds.size;
+                  const prev = tabRects()[item.key];
+                  if (!prev || Math.abs(prev.x - x) > 0.5 || Math.abs(prev.width - width) > 0.5) {
+                    tabRects.set({ ...tabRects(), [item.key]: { x, width } });
+                  }
+                }}
+              >
+                <Btn
+                  id={item.id}
+                  label={item.label}
+                  tip={tip()}
+                  disabled={disabled()}
+                  size={13}
+                  weight={active() ? 600 : 400}
+                  color={active() ? c().ink : c().ink3}
+                  density="item"
+                  style={{
+                    paddingHorizontal: 6,
+                    gap: 4,
+                    backgroundColor: "transparent",
+                  }}
+                  onPress={() => tabSelection.select(item.key)}
+                >
+                  {item.key === "changes" ? (
+                    <Motion scene="label" value={changesCount()}>
+                      <Text
+                        style={{
+                          ...monoFont(11, active() ? c().accent : c().ink3),
+                          fontWeight: active() ? 600 : 500,
+                          numberOfLines: 1,
+                        }}
+                      >
+                        {changesCount()}
+                      </Text>
+                    </Motion>
+                  ) : null}
+                </Btn>
+              </View>
+            );
+          })}
+          <SlidingUnderline rect={activeTabRect()} animate={tabSelection.animate()} />
+        </View>
         <View
           testID="titleResize"
           style={{ position: "absolute", right: -4, width: 8, height: "100%", cursor: "col-resize" }}

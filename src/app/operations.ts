@@ -15,7 +15,9 @@ export type OperationKind =
   | "openRepo"
   | "relocate"
   | "pin"
-  | "remove";
+  | "remove"
+  | "worktree"
+  | "stash";
 
 export interface ActiveOperation {
   id: number;

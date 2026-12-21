@@ -1,7 +1,25 @@
 use super::GitError;
 use crate::model::BridgeResult;
-use nsh_core::prelude::JsObject;
-use yug_git_core::{CommitDetail, CommitFileStatus, CommitSummary, HistoryPage};
+use nsh_core::prelude::{JsObject, PropEnum};
+use yug_git_core::{CommitDetail, CommitFileStatus, CommitSummary, HistoryPage, HistoryScope};
+
+/// 历史查询范围。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum)]
+pub enum HistoryScopeDto {
+    CurrentHead,
+    AllBranches,
+    Branch,
+}
+
+impl HistoryScopeDto {
+    pub(crate) fn into_core(self, branch: Option<String>) -> HistoryScope {
+        match self {
+            Self::CurrentHead => HistoryScope::CurrentHead,
+            Self::AllBranches => HistoryScope::AllBranches,
+            Self::Branch => HistoryScope::Branch(branch.unwrap_or_default()),
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, JsObject)]
 pub struct SummaryDto {
@@ -35,6 +53,7 @@ pub struct PageDto {
     pub start_commit: Option<String>,
     pub commits: Vec<SummaryDto>,
     pub next_offset: Option<usize>,
+    pub scan_truncated: bool,
 }
 #[derive(Debug, Clone, PartialEq, JsObject)]
 pub struct PageResult {
@@ -51,6 +70,7 @@ impl From<BridgeResult<HistoryPage>> for PageResult {
                     start_commit: page.start_commit,
                     commits: page.commits.into_iter().map(Into::into).collect(),
                     next_offset: page.next_offset,
+                    scan_truncated: page.scan_truncated,
                 }),
                 error: None,
             },
