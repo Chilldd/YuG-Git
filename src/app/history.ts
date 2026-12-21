@@ -91,11 +91,9 @@ export function createHistory(
   repo: () => string,
   overview: () => WorkspaceOverview | undefined,
   visible: () => boolean,
-  mockRows: () => Commit[],
   refsRefreshSeq?: () => number,
   epoch?: () => number,
 ) {
-  const demo = service.capabilities.demoControls;
   const currentEpoch = epoch ?? (() => 0);
   const query = signal("");
   const debouncedQuery = signal("");
@@ -268,7 +266,7 @@ export function createHistory(
   }
 
   effect(() => {
-    if (demo || !visible()) return;
+    if (!visible()) return;
     const head = headKey();
     const id = repo();
     const current = currentEpoch();
@@ -336,7 +334,7 @@ export function createHistory(
     const isPending = pending();
     if (seq === 0 || seq === lastRefsSeq) return;
     detailCache.clear();
-    if (demo || !visible() || !headKey()) return;
+    if (!visible() || !headKey()) return;
     if (isPending) return;
     const id = repo();
     if (!id) return;
@@ -416,29 +414,7 @@ export function createHistory(
     );
   }
 
-  const list = computed(() => {
-    if (!demo) return rows(summaries());
-    const items = mockRows();
-    const ids = new Map(items.map((item) => [item.sha, item.fullSha]));
-    return items.map((item) => ({ ...item, parents: item.parents.map((id) => ids.get(id) ?? id) }));
-  });
-  const commits = computed(() => {
-    if (!demo) return list();
-    const term = query().trim().toLowerCase();
-    const currentScope = scope();
-    const currentBranch = branch();
-    return list().filter((c) => {
-      const scopeOk =
-        currentScope === "allBranches"
-          ? true
-          : currentScope === "branch" && currentBranch
-            ? c.refs.includes(currentBranch) || c.current
-            : c.current;
-      if (!scopeOk) return false;
-      if (!term) return true;
-      return [c.subject, c.fullSha, c.author, ...c.refs].some((v) => v.toLowerCase().includes(term));
-    });
-  });
+  const commits = computed(() => rows(summaries()));
   const current = computed(() => commits().find((item) => item.fullSha === sha()) ?? commits()[0]);
   const selectedId = computed(() => current()?.fullSha);
   const summaryById = computed(() => new Map(summaries().map((item) => [item.id, item])));
@@ -478,7 +454,6 @@ export function createHistory(
   let lastDetailRetry = 0;
 
   effect(() => {
-    if (demo) return;
     const commit = selectedId();
     const parent = activeParent();
     const parentKey = parent ?? "";
@@ -607,9 +582,9 @@ export function createHistory(
       : undefined;
   });
   const detailLoading = computed(
-    () => !demo && visible() && (pending() || (!!selectedId() && !detail())),
+    () => visible() && (pending() || (!!selectedId() && !detail())),
   );
-  const files = computed(() => (demo ? (current()?.files ?? []) : (info()?.files.map(fileRow) ?? [])));
+  const files = computed(() => info()?.files.map(fileRow) ?? []);
   const file = computed(() => files().find((f) => pathOf(f) === path()) ?? files()[0]);
 
   const fullContextSelection = signal<{
@@ -641,7 +616,6 @@ export function createHistory(
   let lastPatchRetry = 0;
 
   effect(() => {
-    if (demo) return;
     const target = info();
     const entry = file();
     const id = repo();
@@ -731,7 +705,7 @@ export function createHistory(
   const headCommitRow = computed(() => {
     const headId = overview()?.head.commit;
     if (!headId || start() !== headId) return undefined;
-    return list().find((item) => item.fullSha === headId);
+    return commits().find((item) => item.fullSha === headId);
   });
 
   return {

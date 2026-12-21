@@ -367,7 +367,7 @@ test("真实服务适配器与 Mock 共用仓库列表、概览和结构化错�
   expect(await mock.repositories()).toEqual(samples.repositoriesBeforeInitialize);
   expect((await mock.initialize()).ok).toBe(true);
   expect(await mock.repositories()).toEqual({ ok: true, value: samples.repositories });
-  expect(mock.capabilities.demoControls).toBe(true);
+  expect(mock.capabilities.demoControls).toBe(false);
 
   const native = createNativeService(fakeClient(samples));
   expect(native.capabilities.demoControls).toBe(false);
@@ -439,6 +439,54 @@ test("真实服务适配器与 Mock 共用仓库列表、概览和结构化错�
   const forcedDel = await native.deleteBranch("yug-git", "wip", true);
   expect(forcedDel.ok).toBe(true);
   if (forcedDel.ok) expect(forcedDel.value.forced).toBe(true);
+});
+
+test("模拟服务覆盖生产写操作契约且跨仓库隔离", async () => {
+  const mock: GitService = mockService();
+  expect((await mock.initialize()).ok).toBe(true);
+  const beforeOther = await mock.overview("yug-admin");
+  expect(beforeOther.ok).toBe(true);
+  if (beforeOther.ok) expect(beforeOther.value.files).toHaveLength(6);
+
+  const preview = await mock.previewCommit("yug-tender", {
+    message: "模拟提交",
+    selectedPaths: ["src/WebApi/Controllers/BidController.cs"],
+  });
+  expect(preview.ok).toBe(true);
+  if (!preview.ok) throw new Error("预览失败");
+  expect(preview.value.files).toHaveLength(1);
+  const receipt = await mock.commit("yug-tender", preview.value.token);
+  expect(receipt.ok).toBe(true);
+  if (receipt.ok) {
+    expect(receipt.value.verification).toBe("matched");
+    expect(receipt.value.overview?.files).toHaveLength(5);
+  }
+  const afterOther = await mock.overview("yug-admin");
+  expect(afterOther.ok).toBe(true);
+  if (afterOther.ok) expect(afterOther.value.files).toHaveLength(6);
+
+  const pulled = await mock.pull("yug-tender");
+  expect(pulled.ok).toBe(true);
+  if (pulled.ok) expect(pulled.value.updated).toBe(true);
+  const pushed = await mock.push("yug-tender");
+  expect(pushed.ok).toBe(true);
+  if (pushed.ok) expect(pushed.value.remoteBranch).toBe("origin/Tender_2");
+  const fetched = await mock.fetch("yug-tender");
+  expect(fetched.ok).toBe(true);
+  const switched = await mock.switchBranch("yug-tender", "master");
+  expect(switched.ok).toBe(true);
+  if (switched.ok) expect(switched.value.branch).toBe("master");
+  const created = await mock.createBranch("yug-tender", "feat/mock");
+  expect(created.ok).toBe(true);
+  if (created.ok) expect(created.value.branch).toBe("feat/mock");
+  const merged = await mock.mergeBranch("yug-tender", "master");
+  expect(merged.ok).toBe(true);
+  if (merged.ok) expect(merged.value.conflicted).toBe(false);
+  const updated = await mock.updateAndMergeBranch("yug-tender", "master");
+  expect(updated.ok).toBe(true);
+  const deleted = await mock.deleteBranch("yug-tender", "master", false);
+  expect(deleted.ok).toBe(true);
+  if (deleted.ok) expect(deleted.value.branch).toBe("master");
 });
 
 test("桥接调用异常转换为通信错误", async () => {

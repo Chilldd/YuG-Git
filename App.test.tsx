@@ -1,9 +1,15 @@
 import { expect, open, test } from "nsh/test";
+
+const TENDER = "src/Application/Services/TenderSubmissionService.cs";
+const CONTROLLER = "src/WebApi/Controllers/BidController.cs";
+const PDF_EXPORTER = "src/Infrastructure/Export/BidPdfExporter.cs";
+
 async function start() {
   const app = await open("./MockApp.tsx", { width: 1280, height: 800, platform: "windows", reducedMotion: true });
-  await app.waitFor("id:file-TenderSubmissionService.cs");
+  await app.waitFor("id:overviewFile-" + TENDER);
   return app;
 }
+
 test("拖动左栏时顶栏与内容保持对齐", async () => {
   const app = await start();
   await app.drag("id:titleResize", { x: 65, y: 0 });
@@ -14,67 +20,85 @@ test("拖动左栏时顶栏与内容保持对齐", async () => {
   expect(app.layout("id:sidebar")!.width).toBe(280);
   await app.waitUntil(() => JSON.parse(app.storage().preferences ?? "{}").left === 280);
 });
+
 test("连续切换同语言文件后字符串仍保留语法高亮", async () => {
   const app = await start();
   const color = (text: string) => app.spanStyle("text:" + text).color;
   await app.waitUntil(() => app.texts().some((line) => line.includes("标段不存在")));
   await app.waitUntil(() => color("标段不存在") !== color("InvalidOperationException"));
   const stringColor = color("标段不存在");
-  await app.press("id:file-BidPdfExporter.cs");
+  await app.press("id:overviewFile-" + PDF_EXPORTER);
   await app.waitUntil(() => app.texts().some((line) => line.includes("投标摘要")));
   await app.waitUntil(() => color("投标摘要") === stringColor);
-  await app.press("id:file-TenderSubmissionService.cs");
+  await app.press("id:overviewFile-" + TENDER);
   await app.waitUntil(() => app.texts().some((line) => line.includes("标段不存在")));
   await app.waitUntil(() => color("标段不存在") === stringColor);
 });
+
 test("改动、并排与统一、撤销二次确认", async () => {
   const app = await start();
   await app.press("统一");
   await app.press("换行");
   await app.press("并排");
-  await app.press("展开省略的上下文");
-  await app.press("id:file-BidPdfExporter.cs");
-  expect(app.texts()).toContain("新增文件 · 展示完整内容");
-  await app.press("撤销改动");
+  await app.press("id:toggleFullContext");
+  await app.waitFor("默认上下文");
+  await app.press("id:overviewFile-" + PDF_EXPORTER);
+  await app.waitFor("新增文件 · 展示完整内容");
+  await app.press("id:discardFile");
+  await app.waitFor("id:confirmDiscard");
   await app.press("取消");
-  await app.press("撤销改动");
-  await app.press("确认撤销");
-  await app.waitFor("撤销改动成功 · Tender_2");
+  expect(app.shows("id:confirmDiscard")).toBe(false);
+  await app.press("id:discardFile");
+  await app.waitFor("id:confirmDiscard");
+  await app.press("id:confirmDiscard");
+  await app.waitFor("已撤销改动 · " + PDF_EXPORTER);
   expect(app.texts()).not.toContain("BidPdfExporter.cs");
 });
+
 test("过滤不改变勾选，提交后历史和领先数同步", async () => {
   const app = await start();
-  await app.press("id:勾选 BidController.cs");
+  await app.press("勾选 " + CONTROLLER);
+  expect(app.texts()).toContain("已选 1/6");
   await app.press("id:按文件名过滤");
   await app.type("id:filter", "Legacy");
-  expect(app.texts()).toContain("提交 (3)");
+  expect(app.texts()).toContain("–/1 · 共 6");
+  expect(app.texts()).toContain("已选 1/6");
+  await app.type("id:filter", "");
   await app.type("id:message", "调整提交校验");
   await app.keyboard.press("Control+Enter");
-  await app.waitFor("提交成功 · Tender_2");
+  await app.waitFor("id:confirmCommit");
+  expect(app.texts()).toContain("提交到 Tender_2");
+  await app.press("id:confirmCommit");
+  await app.waitUntil(() =>
+    app.texts().some((line) => line.includes("已提交") && line.includes("内容一致")),
+  );
   expect(app.texts()).toContain("推送 2");
-  await app.press("历史");
+  await app.press("id:tabHistory");
   await app.waitFor("当前分支");
-  expect(app.texts()).toContain("调整提交校验");
+  await app.waitFor("调整提交校验");
   await app.press("id:historyScopeSelect");
   await app.press("全部分支");
   await app.type("id:historySearch", "林远");
-  expect(app.texts()).toContain("优化评标专家抽取超时重试逻辑");
+  await app.waitFor("优化评标专家抽取超时重试逻辑");
 });
-test("仓库切换保留草稿，空状态与受阻可恢复", async () => {
+
+test("仓库切换保留草稿并可用于提交预览", async () => {
   const app = await start();
   await app.type("id:message", "草稿");
   await app.press("yug-admin");
+  await app.waitFor("yug-admin · Tender_2");
   await app.wait(480);
   await app.press("yug-tender");
+  await app.waitFor("yug-tender · Tender_2");
   await app.wait(480);
-  await app.press("空工作区");
-  expect(app.texts()).toContain("工作区干净，暂无未提交改动");
-  await app.press("模拟受阻");
-  await app.press("查看 Git 原始输出");
-  await app.press("知道了");
+  await app.press("勾选 " + CONTROLLER);
   await app.press("id:submit");
-  await app.waitFor("提交成功 · Tender_2");
+  await app.waitFor("id:confirmCommit");
+  expect(app.texts()).toContain("草稿");
+  await app.press("取消");
+  expect(app.shows("id:commitPreview")).toBe(false);
 });
+
 test("快速切换以最后选择为准，远程失败保留状态", async () => {
   const app = await start();
   await app.press("yug-admin");
@@ -85,23 +109,23 @@ test("快速切换以最后选择为准，远程失败保留状态", async () =>
   await app.type("id:repoSearch", "lgcy");
   await app.press("legacy-sync");
   await app.waitFor("legacy-sync · Tender_2");
-  await app.press("拉取 2");
+  await app.press("id:pull");
   await app.waitFor("远程连接超时，模拟仓库 legacy-sync 当前离线");
   expect(app.texts()).toContain("拉取 2");
 });
-test("持久化主题，冲突禁止提交", async () => {
+
+test("持久化主题，未选文件禁止提交", async () => {
   const app = await start();
   await app.press("切换浅/深色");
   await app.waitFor("浅色");
   await app.press("浅色");
   await app.waitUntil(() => !!app.storage().preferences);
   expect(JSON.parse(app.storage().preferences).theme).toBe("light");
-  await app.press("模拟冲突");
-  await app.type("id:message", "冲突未解决");
-  await app.press("id:submit");
-  await app.waitFor("查看 Git 原始输出");
-  expect(app.texts()).toContain("提交 (4)");
+  expect(app.texts()).toContain("已选 0/6");
+  expect(app.texts()).toContain("请先勾选要提交的文件并填写提交说明");
+  await expect(app.press("id:submit")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
 });
+
 test("追加提交需要确认，提交并推送清空领先数", async () => {
   const app = await start();
   await app.press("id:更多提交方式");
@@ -109,14 +133,20 @@ test("追加提交需要确认，提交并推送清空领先数", async () => {
   await app.press("追加到上次提交 (Amend)");
   await app.type("id:message", "追加校验");
   await app.press("id:submit");
-  await app.waitFor("取消");
+  await app.waitFor("id:confirmCommit");
+  expect(app.texts()).toContain("追加到上次提交 (Amend) · Tender_2");
   await app.press("取消");
-  expect(app.texts()).toContain("追加提交 (4)");
+  expect(app.shows("id:commitPreview")).toBe(false);
+  expect(app.texts()).toContain("预览追加提交 (0)");
+  await app.press("勾选 src/WebApi/Controllers/BidController.cs");
   await app.keyboard.press("Control+Shift+Enter");
-  await app.waitFor("提交并推送成功 · Tender_2");
-  expect(app.texts()).toContain("推送");
+  await app.waitFor("id:confirmCommit");
+  expect(app.texts()).toContain("提交并推送到 Tender_2");
+  await app.press("id:confirmCommit");
+  await app.waitUntil(() => app.texts().some((line) => line.includes("并推送至 origin/Tender_2")));
   expect(app.texts()).not.toContain("推送 1");
 });
+
 test("分支创建与删除确认，弹层关闭", async () => {
   const app = await start();
   await app.press("id:branch");
@@ -125,7 +155,7 @@ test("分支创建与删除确认，弹层关闭", async () => {
   await app.waitFor("id:newBranch");
   await app.type("id:newBranch", "feature/demo");
   await app.press("创建");
-  await app.waitFor("创建分支成功 · feature/demo");
+  await app.waitFor("已新建并切换到分支 feature/demo");
   await app.press("id:branch");
   await app.waitFor("master");
   await app.wait(260);
@@ -138,15 +168,17 @@ test("分支创建与删除确认，弹层关闭", async () => {
   expect(app.texts()).toContain("master");
   await app.keyboard.press("Escape");
 });
+
 test("全选切换与仓库置顶星标实时响应", async () => {
   const app = await start();
-  expect(app.texts()).toContain("提交 (4)");
+  expect(app.texts()).toContain("已选 0/6");
   await app.press("id:全选");
-  expect(app.texts()).toContain("提交 (6)");
+  expect(app.texts()).toContain("已选 6/6");
+  expect(app.texts()).toContain("预览提交 (6)");
   await app.press("id:全选");
-  expect(app.texts()).toContain("提交 (0)");
+  expect(app.texts()).toContain("已选 0/6");
   await app.press("id:全选");
-  expect(app.texts()).toContain("提交 (6)");
+  expect(app.texts()).toContain("已选 6/6");
   await app.press("id:repos");
   await app.waitFor("id:pin-bid-report-svc");
   await app.press("id:pin-bid-report-svc");
@@ -157,29 +189,25 @@ test("全选切换与仓库置顶星标实时响应", async () => {
   await app.waitFor("id:pin-bid-report-svc");
   expect(app.shows("id:repoTab-bid-report-svc")).toBe(false);
 });
+
 test("文件列表序号与提交区已选计数区分当前与勾选，过滤与空状态口径准确，历史可复制 SHA", async () => {
   const app = await start();
   expect(app.texts()).toContain("1/6");
-  expect(app.texts()).toContain("已选 4/6");
-  await app.press("id:file-BidController.cs");
+  expect(app.texts()).toContain("已选 0/6");
+  await app.press("id:overviewFile-" + CONTROLLER);
   expect(app.texts()).toContain("2/6");
-  expect(app.texts()).toContain("已选 4/6");
-  await app.press("id:勾选 BidController.cs");
-  expect(app.texts()).toContain("2/6");
-  expect(app.texts()).toContain("已选 3/6");
+  await app.press("勾选 " + CONTROLLER);
+  expect(app.texts()).toContain("已选 1/6");
   await app.press("id:按文件名过滤");
   await app.type("id:filter", "Legacy");
   expect(app.texts()).toContain("–/1 · 共 6");
-  expect(app.texts()).toContain("已选 3/6");
-  await app.press("id:file-LegacyBidHelper.cs");
+  expect(app.texts()).toContain("已选 1/6");
+  await app.press("id:overviewFile-src/Application/Obsolete/LegacyBidHelper.cs");
   expect(app.texts()).toContain("1/1 · 共 6");
   await app.type("id:filter", "NoSuchFile");
   expect(app.texts()).toContain("0/0 · 共 6");
   await app.press("id:按文件名过滤");
-  await app.press("空工作区");
-  expect(app.texts()).toContain("0/0");
-  await app.press("空工作区");
-  await app.press("历史");
+  await app.press("id:tabHistory");
   await app.waitFor("id:copyCommitSha");
   await app.press("id:copyCommitSha");
   await app.waitUntil(() => app.texts().some((line) => line.startsWith("已复制 · ")));

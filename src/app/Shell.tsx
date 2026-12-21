@@ -14,7 +14,7 @@ import {
   Skeleton,
 } from "../ui/controls";
 import { Files, OverviewFiles } from "../features/Files";
-import { Diff, OverviewDetail, HistoryDetail } from "../features/Diff";
+import { OverviewDetail, HistoryDetail } from "../features/Diff";
 import { TopBar } from "../features/Navigation";
 import { CommitReport, OperationStatusBanner, PreviewDialog } from "../features/PreviewDialog";
 import { CommitPanel } from "../features/CommitPanel";
@@ -36,7 +36,6 @@ function footerHeadLabel(s: State): string {
   const entry = s.settledRepoEntry();
   if (!entry) return "尚未打开仓库";
   const name = s.displayName(entry);
-  if (s.capabilities.demoControls) return `${name} · ${s.data()?.branch ?? "…"}`;
   const head = s.overview()?.head;
   if (!head) return `${name} · ${s.workspaceError() ? "读取失败" : "…"}`;
   if (head.kind === "unborn") return `${name} · ${head.branch ?? "main"} (尚无提交)`;
@@ -46,13 +45,6 @@ function footerHeadLabel(s: State): string {
 
 function Footer(props: { s: State }) {
   const s = props.s;
-  function scenario(key: "empty" | "blocked" | "conflict") {
-    if (s.busy()) return;
-    const value = !s[key]();
-    s.reset();
-    s.setHistory(false);
-    s[key].set(value);
-  }
   return (
     <View
       style={{
@@ -92,19 +84,6 @@ function Footer(props: { s: State }) {
           {s.status()}
         </Text>
       </View>
-      {s.capabilities.demoControls ? (
-        <View style={{ ...row, gap: 4 }}>
-          {(["empty", "blocked", "conflict"] as const).map((k, i) => (
-            <Btn
-              label={["空工作区", "模拟受阻", "模拟冲突"][i]}
-              selected={s[k]()}
-              size={11}
-              density="xs"
-              onPress={() => scenario(k)}
-            />
-          ))}
-        </View>
-      ) : null}
       <View style={{ width: 1, height: 12, backgroundColor: c().line }} />
       <Flyout
         open={s.popup}
@@ -133,7 +112,7 @@ function Footer(props: { s: State }) {
 
 function Blocker(props: { s: State; overflow?: JSX.Element | null }) {
   const s = props.s;
-  const paths = () => s.files().slice(0, 2).map(pathOf).join("    ");
+  const paths = () => s.overviewFiles().slice(0, 2).map((f) => f.path).join("    ");
   const ink = () => (s.conflict() ? c().dangerInk : c().warnInk);
   return (
     <Banner reveal tone={s.conflict() ? "danger" : "warn"} style={{ gap: 6 }}>
@@ -326,7 +305,7 @@ function WorkspaceBannerSlot(props: { s: State }) {
         ),
       });
     }
-    const conflicts = !s.capabilities.demoControls ? s.conflictFiles() : [];
+    const conflicts = s.conflictFiles();
     if (conflicts.length > 0) {
       const ongoing = s.overview()?.operation;
       list.push({
@@ -385,7 +364,7 @@ function WorkspaceBannerSlot(props: { s: State }) {
         render: (overflow) => <CommitReport s={s} overflow={overflow} />,
       });
     }
-    if (!s.capabilities.demoControls && s.overview()?.operation && conflicts.length === 0) {
+    if (s.overview()?.operation && conflicts.length === 0) {
       const ongoing = s.overview()!.operation!;
       list.push({
         key: "ongoingOp",
@@ -399,7 +378,7 @@ function WorkspaceBannerSlot(props: { s: State }) {
         ),
       });
     }
-    if (!s.capabilities.demoControls && s.overview()?.head.kind === "detached") {
+    if (s.overview()?.head.kind === "detached") {
       const sha = (s.overview()!.head.commit ?? "").slice(0, 7);
       list.push({
         key: "detached",
@@ -730,17 +709,11 @@ function EmptyRepoPanel(props: { s: State }) {
 function Workspace(props: { s: State }) {
   const s = props.s;
   const h = s.logState;
-  const items = computed(() => (s.history() ? h.files() : s.files()));
-  const active = computed(() =>
-    s.history() ? h.file() : s.file(),
-  );
   const hasRepo = computed(() => !!s.repo());
   const hasInitError = computed(() => !!s.initError());
   const hasWorkspaceError = computed(() => !!s.workspaceError());
-  const ready = computed(() => (s.capabilities.demoControls ? !!s.data() : !!s.overview()));
-  const hasFiles = computed(() =>
-    s.capabilities.demoControls ? s.files().length > 0 : s.overviewFiles().length > 0,
-  );
+  const ready = computed(() => !!s.overview());
+  const hasFiles = computed(() => s.overviewFiles().length > 0);
   const view = () => (s.tab() === "worktrees" ? "w" : s.tab() === "history" ? "h" : "c");
   const stashTrigger = s.capabilities.stash ? (
     <Btn
@@ -775,7 +748,7 @@ function Workspace(props: { s: State }) {
   });
   const rightPaneKey = computed(() => `${s.settledRepo()}:${view()}:${paneStatus()}`);
   const listScope = computed(() => `${s.settledRepo()}:${view()}:${hasFiles() ? "1" : "0"}`);
-  const historyCommit = () => (s.capabilities.demoControls ? h.current()?.fullSha : h.info()?.commit.id);
+  const historyCommit = () => h.info()?.commit.id;
   const handle = () => ({ backgroundColor: c().line });
   let lastAxis = "";
   let lastTime = 0;
@@ -832,36 +805,24 @@ function Workspace(props: { s: State }) {
               />
             ) : s.tab() === "worktrees" ? (
               <WorktreeList s={s} />
-            ) : s.history() || s.capabilities.demoControls ? (
-              s.history() ? (
-                !s.capabilities.demoControls && h.detailError() ? (
-                  <SidebarHistoryDetailError
-                    s={s}
-                    error={h.detailError()!}
-                    footer={ready() ? <SidebarCommitCard s={s} /> : null}
-                  />
-                ) : (
-                  <Files
-                    s={s}
-                    items={items()}
-                    active={active()}
-                    readOnly
-                    loading={h.detailLoading()}
-                    select={(f) => h.path.set(pathOf(f))}
-                    scope={listScope()}
-                    revision={historyCommit()}
-                    footer={ready() && !s.capabilities.demoControls ? <SidebarCommitCard s={s} /> : null}
-                  />
-                )
+            ) : s.history() ? (
+              h.detailError() ? (
+                <SidebarHistoryDetailError
+                  s={s}
+                  error={h.detailError()!}
+                  footer={ready() ? <SidebarCommitCard s={s} /> : null}
+                />
               ) : (
                 <Files
                   s={s}
-                  items={items()}
-                  active={active()}
-                  select={(f) => s.selected.set(pathOf(f))}
+                  items={h.files()}
+                  active={h.file()}
+                  readOnly
+                  loading={h.detailLoading()}
+                  select={(f) => h.path.set(pathOf(f))}
                   scope={listScope()}
-                  headerExtra={stashTrigger}
-                  footer={ready() && hasFiles() ? <CommitPanel s={s} /> : null}
+                  revision={historyCommit()}
+                  footer={ready() ? <SidebarCommitCard s={s} /> : null}
                 />
               )
             ) : (
@@ -933,9 +894,8 @@ function Workspace(props: { s: State }) {
               />
             ) : s.tab() === "worktrees" ? (
               <WorktreeDetail s={s} />
-            ) : s.history() || s.capabilities.demoControls ? (
-              s.history() ? (
-                <ResizablePanelGroup
+            ) : s.history() ? (
+              <ResizablePanelGroup
                   axis="vertical"
                   style={fill}
                   handleStyle={handle()}
@@ -951,12 +911,9 @@ function Workspace(props: { s: State }) {
                     <History s={s} h={h} />
                   </ResizablePanel>
                   <ResizablePanel minSize={160}>
-                    {s.capabilities.demoControls ? <Diff s={s} file={active()} commit={h.current()} /> : <HistoryDetail s={s} />}
+                    <HistoryDetail s={s} />
                   </ResizablePanel>
                 </ResizablePanelGroup>
-              ) : (
-                <Diff s={s} file={active()} />
-              )
             ) : (
               <OverviewDetail s={s} file={s.activeOverviewFile()} />
             )}

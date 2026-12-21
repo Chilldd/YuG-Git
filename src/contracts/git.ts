@@ -13,7 +13,6 @@ import type {
 } from "./stash";
 import type { WatchEvent, WatchMode } from "./watch";
 import type { LinkedWorktree, RemoveWorktreeResult } from "./worktree";
-import type { Action, Workspace } from "./workspace";
 
 export interface DiscardResult {
   path: string;
@@ -91,7 +90,6 @@ export type {
   UpstreamTracking,
   WorkspaceOverview,
 } from "./overview";
-export type { Action, Workspace } from "./workspace";
 export type { RepositoryEntry, WorktreeInfo } from "./repository";
 export type { GitError, GitErrorKind, ServiceResult } from "./result";
 export { MAX_WATCH_TOUCHED_PATHS, mergeWatchEvents } from "./watch";
@@ -209,6 +207,4 @@ export interface GitService {
   setWatchMode(id: string, mode: WatchMode): void;
   stopWatch(): void;
   stopWatchAndWait(): Promise<void>;
-  read(id: string): Promise<ServiceResult<Workspace>>;
-  execute(id: string, action: Action): Promise<ServiceResult<Workspace>>;
 }

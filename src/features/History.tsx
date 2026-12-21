@@ -344,7 +344,7 @@ export function History(props: { s: State; h: State["logState"] }) {
   const viewportHeight = signal(0);
   const graphLayout = createIncrementalGraphLayout(
     h.commits,
-    () => s.capabilities.demoControls,
+    () => false,
   );
   const win = createVirtualWindow(
     () => h.commits().length,
@@ -362,9 +362,7 @@ export function History(props: { s: State; h: State["logState"] }) {
     return current ? h.commits().indexOf(current) : -1;
   });
   const scopeItems = computed<SelectItem[]>(() => {
-    const branchNames = s.capabilities.demoControls
-      ? (s.data()?.branches ?? [])
-      : (s.overview()?.branches.map((b) => b.name) ?? []);
+    const branchNames = s.overview()?.branches.map((b) => b.name) ?? [];
     return [
       { value: "scope:currentHead", title: "当前分支" },
       { value: "scope:allBranches", title: "全部分支" },
@@ -386,7 +384,7 @@ export function History(props: { s: State; h: State["logState"] }) {
           value={scopeValue()}
           width={132}
           density="md"
-          disabled={!s.capabilities.historyFilter && !s.capabilities.demoControls}
+          disabled={!s.capabilities.historyFilter}
           onChange={(val) => {
             if (val === "scope:allBranches") h.setScope("allBranches", null);
             else if (val.startsWith("branch:")) h.setScope("branch", val.slice("branch:".length));
@@ -435,14 +433,10 @@ export function History(props: { s: State; h: State["logState"] }) {
                 const active = () => h.current() === item;
                 const lane = () => graphLayout().lanes[index] ?? item.lane;
                 const isHead = () =>
-                  s.capabilities.demoControls
-                    ? item === s.data()?.commits[0]
-                    : !!s.overview()?.head.commit && item.fullSha === s.overview()!.head.commit;
+                  !!s.overview()?.head.commit && item.fullSha === s.overview()!.head.commit;
                 const refLabel = () =>
                   isHead()
-                    ? s.capabilities.demoControls
-                      ? "HEAD → " + (s.data()?.branch ?? "")
-                      : ["HEAD", ...item.refs].join(" · ")
+                    ? ["HEAD", ...item.refs].join(" · ")
                     : item.refs.join(" · ");
                 const rowLabel = () =>
                   [
@@ -462,7 +456,6 @@ export function History(props: { s: State; h: State["logState"] }) {
                     accessibilityLabel={rowLabel()}
                     onPress={() => {
                       h.sha.set(item.fullSha);
-                      if (s.capabilities.demoControls) h.path.set("");
                     }}
                     style={{
                       ...row,
@@ -489,7 +482,7 @@ export function History(props: { s: State; h: State["logState"] }) {
                     </Text>
                     {isHead() || item.refs.length ? (
                       <Badge
-                        label={isHead() ? (s.capabilities.demoControls ? "HEAD → " + s.data()?.branch : ["HEAD", ...item.refs].join(" · ")) : item.refs.join("  ")}
+                        label={isHead() ? ["HEAD", ...item.refs].join(" · ") : item.refs.join("  ")}
                         tone={isHead() ? "accent" : "neutral"}
                         mono
                         bordered

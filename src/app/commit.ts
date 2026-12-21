@@ -113,7 +113,6 @@ export function createCommit(
     cancel();
     message.set(text);
     chosen.set(paths);
-    if (service.capabilities.demoControls) return;
     const draft = snapshot();
     local.set(id, draft);
     pending = { id, draft };

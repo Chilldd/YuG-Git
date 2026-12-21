@@ -310,12 +310,6 @@ function createProbeService() {
     setWatchMode() {},
     stopWatch() {},
     async stopWatchAndWait() {},
-    async read() {
-      return fail("读取工作区");
-    },
-    async execute() {
-      return fail("执行操作");
-    },
   };
 
   return {

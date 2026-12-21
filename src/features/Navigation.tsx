@@ -65,9 +65,7 @@ function Branches(props: { s: State }) {
   const hover = signal("");
   const head = () => s.overview()?.head;
   const branchLabel = () =>
-    s.capabilities.demoControls
-      ? (s.data()?.branch ?? "…")
-      : headSummary(head(), !!s.repo(), s.skeleton(), !!s.workspaceError());
+    headSummary(head(), !!s.repo(), s.skeleton(), !!s.workspaceError());
   const localBranches = computed<LocalBranch[]>(() => {
     const query = q().trim().toLowerCase();
     const items = s.overview()?.branches ?? [];
@@ -277,17 +275,15 @@ function Branches(props: { s: State }) {
                     </Text>
                     {isCurrent() ? <Badge label="当前分支" tone="accent" /> : null}
                   </View>
-                  {!s.capabilities.demoControls ? (
-                    <View style={{ ...row, gap: 4, minWidth: 0 }}>
-                      <Badge
-                        label={branchUpstreamBadge(b.upstream, isCurrent())}
-                        tone={upstreamHasDelta(b.upstream) ? "accent" : "neutral"}
-                        mono
-                        size={10.5}
-                        style={{ flexShrink: 1 }}
-                      />
-                    </View>
-                  ) : null}
+                  <View style={{ ...row, gap: 4, minWidth: 0 }}>
+                    <Badge
+                      label={branchUpstreamBadge(b.upstream, isCurrent())}
+                      tone={upstreamHasDelta(b.upstream) ? "accent" : "neutral"}
+                      mono
+                      size={10.5}
+                      style={{ flexShrink: 1 }}
+                    />
+                  </View>
                 </View>
               </View>
               {!isCurrent() && s.capabilities.branchWrite && isHover() ? (
@@ -643,7 +639,7 @@ export function TopBar(props: { s: State }) {
   const tabSelection = indicatorSelection(s.tab, s.setTab);
   const changesCount = () => {
     if (s.workspaceError() || !s.repo()) return "0";
-    return String(s.capabilities.demoControls ? s.files().length : s.overviewFiles().length);
+    return String(s.overviewFiles().length);
   };
   const tabs: { key: "changes" | "history" | "worktrees"; id: string; label: string }[] = [
     { key: "changes", id: "tabChanges", label: t("changes") },
@@ -657,7 +653,7 @@ export function TopBar(props: { s: State }) {
     s.loading() ||
     s.refreshing() ||
     !s.capabilities.remoteSync ||
-    (!s.capabilities.demoControls && !s.overview());
+    !s.overview();
   return (
     <TitleBar
       style={{
@@ -798,14 +794,13 @@ export function TopBar(props: { s: State }) {
           }}
         >
           {(["fetch", "pull", "push"] as const).map((kind) => {
-            const demo = () => s.capabilities.demoControls;
             const counts = () => s.overview()?.head.upstream?.aheadBehind ?? null;
-            const behind = () => (demo() ? (s.data()?.behind ?? 0) : (counts()?.behind ?? 0));
-            const ahead = () => (demo() ? (s.data()?.ahead ?? 0) : (counts()?.ahead ?? 0));
-            const behindVisible = () => (demo() ? behind() > 0 : counts() !== null && behind() > 0);
-            const aheadVisible = () => (demo() ? ahead() > 0 : counts() !== null && ahead() > 0);
+            const behind = () => counts()?.behind ?? 0;
+            const ahead = () => counts()?.ahead ?? 0;
+            const behindVisible = () => counts() !== null && behind() > 0;
+            const aheadVisible = () => counts() !== null && ahead() > 0;
             const unpublished = () =>
-              !demo() && kind === "push" && s.overview()?.head.kind === "branch" && !s.overview()?.head.upstream;
+              kind === "push" && s.overview()?.head.kind === "branch" && !s.overview()?.head.upstream;
             const count = () => (kind === "push" ? ahead() : behind());
             const showCount = () => {
               if (kind === "fetch") return false;
@@ -821,7 +816,7 @@ export function TopBar(props: { s: State }) {
             const tip = () => {
               if (!s.capabilities.remoteSync) return "暂不支持远程同步";
               if (kind === "fetch") {
-                return demo() ? "演示模式不支持获取远端状态" : "从远端获取分支与提交状态（不改动本地）";
+                return "从远端获取分支与提交状态（不改动本地）";
               }
               if (kind === "pull") return "仅快进拉取并同步远端更新";
               return unpublished() ? "发布当前分支到远端" : "推送当前分支到远端";
@@ -840,7 +835,7 @@ export function TopBar(props: { s: State }) {
                   borderLeftWidth: kind === "fetch" ? 0 : 1,
                   borderColor: c().lineSoft,
                 }}
-                disabled={remoteDisabled() || (kind === "fetch" && demo())}
+                disabled={remoteDisabled()}
                 onPress={() =>
                   kind === "fetch" ? void s.fetchRemote() : void s.syncRemote(kind)
                 }

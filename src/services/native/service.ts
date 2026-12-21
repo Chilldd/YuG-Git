@@ -27,7 +27,6 @@ import {
   type GitError,
   type ServiceResult,
 } from "../../contracts/result";
-import type { Action, Workspace } from "../../contracts/workspace";
 
 export type NativeGitClient = Pick<
   GitClient,
@@ -78,18 +77,6 @@ function communicationError(operation: string, target: string, reason: string): 
     target,
     reason,
     nextStep: "确认本机桥接可用后重试；若仍然失败，请重新初始化 Git 服务",
-    diagnostics: null,
-    affectedPaths: [],
-  };
-}
-
-function unsupported(operation: string, target: string): GitError {
-  return {
-    kind: "unsupported",
-    operation,
-    target,
-    reason: "暂不支持该操作",
-    nextStep: "请使用其他 Git 工具完成该操作",
     diagnostics: null,
     affectedPaths: [],
   };
@@ -644,12 +631,6 @@ export function createNativeService(client: NativeGitClient): GitService {
       } catch {
         // 停止监听保持幂等。
       }
-    },
-    async read(id) {
-      return failed(unsupported("读取工作区", id));
-    },
-    async execute(id, _action: Action) {
-      return failed<Workspace>(unsupported("执行工作区操作", id));
     },
   };
 }

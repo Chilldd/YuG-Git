@@ -6,7 +6,7 @@ test("置顶仓库名为下伸笔画留出行高，超过 480 像素时可横向
     storage: { preferences: JSON.stringify({ pins: ["legacy-ignored-pin"] }) },
   });
   await app.setViewport(1920, 1080);
-  await app.waitFor("id:file-TenderSubmissionService.cs");
+  await app.waitFor("id:overviewFile-src/Application/Services/TenderSubmissionService.cs");
   expect(app.texts()).not.toContain("legacy-ignored-pin");
   await app.press("id:repos");
   for (const id of ["bid-report-svc", "auth-gateway", "doc-parser"]) {
@@ -26,7 +26,7 @@ test("置顶仓库名为下伸笔画留出行高，超过 480 像素时可横向
 
 test("浅深色和窗口缩放下保留分栏对齐及主要操作", async () => {
   const app = await open("./MockApp.tsx", { width: 1280, height: 800, platform: "windows" });
-  await app.waitFor("id:file-TenderSubmissionService.cs");
+  await app.waitFor("id:overviewFile-src/Application/Services/TenderSubmissionService.cs");
   for (const [width, height] of [
     [1024, 720],
     [1280, 800],

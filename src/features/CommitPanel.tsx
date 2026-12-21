@@ -22,7 +22,6 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
   const s = props.s;
   const mode = () => s.commitMode(),
     composing = signal(false);
-  const demo = s.capabilities.demoControls;
   cleanup(
     keymap.bind(
       {
@@ -30,7 +29,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
           if (!composing()) s.submit();
         },
         "ctrl+shift+enter": () => {
-          if (!composing() && (demo || (s.capabilities.commit && s.capabilities.remoteSync))) {
+          if (!composing() && s.capabilities.commit && s.capabilities.remoteSync) {
             s.submit("push");
           }
         },
@@ -38,12 +37,12 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
       { when: "always" },
     ),
   );
-  const totalCount = () => (demo ? s.files().length : s.overviewFiles().length);
+  const totalCount = () => s.overviewFiles().length;
   const panelWidth = () => s.measured() ?? s.left();
   const showShortcut = () =>
     panelWidth() >= (mode() === "push" ? PUSH_SHORTCUT_MIN_PANEL : SHORTCUT_MIN_PANEL);
   const committableCount = () =>
-    demo ? s.files().length : s.overviewFiles().filter((f) => f.eligibility.allowed).length;
+    s.overviewFiles().filter((f) => f.eligibility.allowed).length;
   const chosenCount = () => s.chosen().length;
   const selectionSummary = () => {
     const chosen = chosenCount();
@@ -52,10 +51,10 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
     return committable < total ? `已选 ${chosen}/${committable} · 共 ${total}` : `已选 ${chosen}/${total}`;
   };
   const canAmend = () =>
-    demo || (s.overview()?.head.kind === "branch" && !s.overview()?.operation);
+    s.overview()?.head.kind === "branch" && !s.overview()?.operation;
   const commitBusy = () => !!s.activeOperation()?.blocksCommit || s.submission.executing();
   const cleanNative = () =>
-    !demo && !!s.overview()?.isClean && s.overviewFiles().length === 0;
+    !!s.overview()?.isClean && s.overviewFiles().length === 0;
   const showCleanSummary = () => cleanNative() && mode() !== "amend";
   const latest = () => {
     const supplied = props.latestCommit;
@@ -67,19 +66,6 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
         author: supplied.author,
         date: supplied.date,
       };
-    }
-    if (demo) {
-      const commit = s.data()?.commits[0];
-      if (commit) {
-        return {
-          sha: commit.sha,
-          fullSha: commit.fullSha,
-          subject: commit.subject,
-          author: commit.author,
-          date: commit.date,
-        };
-      }
-      return undefined;
     }
     const head = s.overview()?.head;
     if (!head?.commit) return undefined;
@@ -105,7 +91,6 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
   };
   const canSubmit = () => {
     if (commitBusy()) return false;
-    if (demo) return !!s.chosen().length || mode() === "amend";
     if (!s.capabilities.commit || !s.draft().trim() || s.submission.blocked() || s.submission.preparing() || s.refreshing()) {
       return false;
     }
@@ -119,11 +104,6 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
     if (s.submission.executing()) return "正在提交，请稍候…";
     if (active?.blocksCommit) {
       return active.label.replace(/…$/, "") + "，暂不可提交";
-    }
-    if (demo) {
-      if (s.busy()) return "当前有操作进行中，暂不可提交";
-      if (!s.chosen().length && mode() !== "amend") return "请先勾选要提交的文件";
-      return "当前无法提交";
     }
     const report = s.submission.report();
     if (s.submission.blocked()) {
@@ -152,9 +132,6 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
     if (active?.kind === "commit" || s.submission.executing()) return "正在提交…";
     if (active?.kind === "amend") return "正在追加提交…";
     if (active?.kind === "push") return "正在推送…";
-    if (demo) {
-      return { commit: "提交", push: "提交并推送", amend: "追加提交" }[mode()] + " (" + s.chosen().length + ")";
-    }
     if (s.submission.preparing()) return "正在预览 (" + s.chosen().length + ")";
     const base = { commit: "预览提交", push: "预览提交并推送", amend: "预览追加提交" }[mode()];
     return base + " (" + s.chosen().length + ")";
@@ -194,7 +171,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                   framed
                   size={11.5}
                   density="dense"
-                  disabled={!(demo || s.capabilities.commit) || commitBusy() || s.submission.preparing()}
+                  disabled={!s.capabilities.commit || commitBusy() || s.submission.preparing()}
                   style={{ backgroundColor: c().surface }}
                 />
               }
@@ -204,9 +181,9 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                   label={t(m)}
                   selected={mode() === m}
                   disabled={
-                    !(demo || s.capabilities.commit) ||
-                    (!demo && m === "push" && !s.capabilities.remoteSync) ||
-                    (!demo && m === "amend" && !canAmend())
+                    !s.capabilities.commit ||
+                    (m === "push" && !s.capabilities.remoteSync) ||
+                    (m === "amend" && !canAmend())
                   }
                   density="item"
                   style={{ justifyContent: "flex-start" }}
@@ -335,7 +312,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
             <Btn
               main
               id="submit"
-              tip={demo ? undefined : submitBlockReason() || "先预览选中的文件"}
+              tip={submitBlockReason() || "先预览选中的文件"}
               icon={isSubmitting() || s.submission.preparing() ? "refresh" : undefined}
               busy={isSubmitting() || s.submission.preparing()}
               style={{
@@ -359,8 +336,8 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                 <Btn
                   main
                   icon="down"
-                  tip={demo || s.capabilities.commit ? "更多提交方式" : "暂不支持其他提交方式"}
-                  disabled={!(demo || s.capabilities.commit) || commitBusy() || s.submission.preparing()}
+                  tip={s.capabilities.commit ? "更多提交方式" : "暂不支持其他提交方式"}
+                  disabled={!s.capabilities.commit || commitBusy() || s.submission.preparing()}
                   style={{
                     height: controlSize.sm.height,
                     width: controlSize.sm.height,
@@ -380,9 +357,9 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                   label={t(m)}
                   selected={mode() === m}
                   disabled={
-                    !(demo || s.capabilities.commit) ||
-                    (!demo && m === "push" && !s.capabilities.remoteSync) ||
-                    (!demo && m === "amend" && !canAmend())
+                    !s.capabilities.commit ||
+                    (m === "push" && !s.capabilities.remoteSync) ||
+                    (m === "amend" && !canAmend())
                   }
                   density="item"
                   style={{ justifyContent: "flex-start" }}

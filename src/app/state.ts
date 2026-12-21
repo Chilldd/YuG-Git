@@ -23,12 +23,9 @@ import { batch, signal, computed, cleanup, effect, linkedSignal, Storage, setCol
 import { titleBar } from "nsh/desktop";
 import type { Comparison, DiffContent } from "../contracts/diff";
 import {
-  pathOf,
   repoName,
   type FileStatus,
   type GitService,
-  type Action,
-  type Workspace,
   type WorkspaceOverview,
   type Mode,
   type RepositoryEntry,
@@ -54,7 +51,6 @@ export interface UiPreferences {
 }
 
 export type ConfirmDialog =
-  | { kind: "action"; message: string; action: Action }
   | { kind: "removeRepo"; id: string; message: string }
   | {
       kind: "deleteBranch";
@@ -102,7 +98,6 @@ export function createState(service: GitService) {
   const transitionDirection = signal(1);
   const overview = signal<WorkspaceOverview | undefined>(undefined);
   let prefetchedDiff: { repoId: string; path: string; comparison: Comparison; entry: PrefetchedDiff } | undefined;
-  const data = signal<Workspace | undefined>(undefined);
   const tab = signal<WorkspaceTab>("changes");
   const history = computed(() => tab() === "history");
   const worktreesTab = computed(() => tab() === "worktrees");
@@ -153,7 +148,6 @@ export function createState(service: GitService) {
       skeletonTimer = undefined;
     }
   }
-  const empty = signal(false);
   const blocked = signal(false);
   const conflict = signal(false);
   const raw = signal(false);
@@ -245,8 +239,6 @@ export function createState(service: GitService) {
   const draft = submission.message;
   const drafts = new Map<string, string>();
 
-  const files = computed(() => (empty() ? [] : (data()?.files ?? [])));
-  const file = computed(() => files().find((f) => pathOf(f) === selected()) ?? files()[0]);
   const overviewFiles = computed(() => overview()?.files ?? []);
   const conflictFiles = computed(() => overviewFiles().filter((f) => f.state.kind === "unmerged"));
   const activeOverviewFile = computed(
@@ -298,7 +290,6 @@ export function createState(service: GitService) {
   let disposed = false;
   const bindingEpochs = new Map<string, number>();
   const bindingEpochVersion = signal(0);
-  const timers = new Set<ReturnType<typeof setTimeout>>();
 
   function epochOf(id: string): number {
     bindingEpochVersion();
@@ -314,14 +305,6 @@ export function createState(service: GitService) {
 
   function isCurrentRequest(id: string, epoch: number, ticket: number): boolean {
     return !disposed && repo() === id && epoch === epochOf(id) && ticket === navigation;
-  }
-
-  function later(fn: () => void, ms: number) {
-    const t = setTimeout(() => {
-      timers.delete(t);
-      fn();
-    }, ms);
-    timers.add(t);
   }
 
   const watchController = createWatchController({
@@ -345,7 +328,6 @@ export function createState(service: GitService) {
     clearPendingRefresh();
     watchController.dispose();
     version++;
-    for (const timer of timers) clearTimeout(timer);
   });
 
   // 仅恢复界面偏好，忽略旧版 preferences 中的置顶与提交模式字段。
@@ -359,7 +341,6 @@ export function createState(service: GitService) {
     .catch(() => status.set("偏好读取失败"));
 
   function reset() {
-    empty.set(false);
     conflict.set(false);
     blocked.set(false);
     raw.set(false);
@@ -386,19 +367,17 @@ export function createState(service: GitService) {
 
   function setCommitMode(mode: Mode) {
     if (!capabilities.commit) return;
-    if (!capabilities.demoControls) {
-      if (mode === "push" && !capabilities.remoteSync) return;
-      if (mode === "amend" && (overview()?.head.kind !== "branch" || !!overview()?.operation)) return;
-    }
+    if (mode === "push" && !capabilities.remoteSync) return;
+    if (mode === "amend" && (overview()?.head.kind !== "branch" || !!overview()?.operation)) return;
     const prevMode = commitMode();
     commitMode.set(mode);
-    if (!capabilities.demoControls && prevMode === "amend" && mode !== "amend") {
+    if (prevMode === "amend" && mode !== "amend") {
       if (autoFilledAmendMessage !== undefined && draft() === autoFilledAmendMessage) {
         submission.setMessage("");
       }
       autoFilledAmendMessage = undefined;
     }
-    if (!capabilities.demoControls && mode === "amend" && !draft().trim()) {
+    if (mode === "amend" && !draft().trim()) {
       const id = settledRepo();
       const headCommit = overview()?.head.kind === "branch" ? overview()?.head.commit : null;
       if (id && canEditDraft() && headCommit) {
@@ -481,46 +460,6 @@ export function createState(service: GitService) {
   }
 
   async function fetchWorkspaceState(id: string, ticket: number, epoch: number, isRefresh: boolean) {
-    if (capabilities.demoControls) {
-      const [ovResult, wsResult] = await Promise.all([service.overview(id), service.read(id)]);
-      if (disposed || ticket !== version || epoch !== epochOf(id)) return;
-      if (!wsResult.ok) {
-        clearSkeletonTimer();
-        batch(() => {
-          data.set(undefined);
-          overview.set(undefined);
-          selected.set("");
-          workspaceError.set(wsResult.error);
-          status.set(errorMessage(wsResult.error));
-          settledRepo.set(id);
-          loading.set(false);
-          skeleton.set(false);
-          refreshing.set(false);
-        });
-        return;
-      }
-      const previous = selections.get(id);
-      const nextChosen = wsResult.value.files
-        .filter((f) => (previous ? previous.includes(pathOf(f)) : f.checked))
-        .map(pathOf);
-      clearSkeletonTimer();
-      batch(() => {
-        if (!isRefresh) selected.set("");
-        data.set(wsResult.value);
-        overview.set(ovResult.ok ? ovResult.value : undefined);
-        workspaceError.set(undefined);
-        draft.set(drafts.get(id) ?? "");
-        chosen.set(nextChosen);
-        status.set(isRefresh ? "已刷新" : "就绪");
-        settledRepo.set(id);
-        loading.set(false);
-        skeleton.set(false);
-        refreshing.set(false);
-      });
-      markSynced();
-      return;
-    }
-
     const restoring = !selections.has(id);
     const [ovResult, saved] = await Promise.all([
       service.overview(id), restoring ? submission.restore(id) : undefined,
@@ -607,7 +546,7 @@ export function createState(service: GitService) {
     const ticket = ++version;
     const epoch = epochOf(id);
     const prevSettled = settledRepo();
-    if (!loading() && prevSettled && prevSettled === repo() && (data() || selections.has(prevSettled))) {
+    if (!loading() && prevSettled && prevSettled === repo() && selections.has(prevSettled)) {
       selections.set(prevSettled, chosen());
       drafts.set(prevSettled, draft());
     }
@@ -627,7 +566,7 @@ export function createState(service: GitService) {
     reset();
     dismissNotice();
 
-    const hasContent = !workspaceError() && (!!overview() || !!data());
+    const hasContent = !workspaceError() && !!overview();
     if (hasContent) {
       skeleton.set(false);
       skeletonTimer = setTimeout(() => {
@@ -637,7 +576,6 @@ export function createState(service: GitService) {
           selected.set("");
           draft.set(drafts.get(id) ?? "");
           chosen.set(selections.get(id) ?? []);
-          data.set(undefined);
           overview.set(undefined);
           skeleton.set(true);
         });
@@ -648,7 +586,6 @@ export function createState(service: GitService) {
         selected.set("");
         draft.set(drafts.get(id) ?? "");
         chosen.set(selections.get(id) ?? []);
-        data.set(undefined);
         overview.set(undefined);
         workspaceError.set(undefined);
         skeleton.set(true);
@@ -663,7 +600,6 @@ export function createState(service: GitService) {
         batch(() => {
           prefetchedDiff = undefined;
           selected.set("");
-          data.set(undefined);
           overview.set(undefined);
           workspaceError.set(activated.error);
           status.set(errorMessage(activated.error));
@@ -681,9 +617,7 @@ export function createState(service: GitService) {
       }
     }
     // 激活成功后先启动文件监听再读初始概览，覆盖首次读取期间的外部修改。
-    if (!capabilities.demoControls) {
-      watchController.ensureWatching(id, true);
-    }
+    watchController.ensureWatching(id, true);
     await fetchWorkspaceState(id, ticket, epoch, false);
   }
 
@@ -696,7 +630,7 @@ export function createState(service: GitService) {
     submission.cancel();
     refreshing.set(true);
     dismissNotice();
-    if (!overview() && !data()) {
+    if (!overview()) {
       const activated = await service.activateRepository(id);
       if (disposed || ticket !== version || epoch !== epochOf(id)) return;
       if (!activated.ok) {
@@ -705,10 +639,8 @@ export function createState(service: GitService) {
         refreshing.set(false);
         return;
       }
-      if (!capabilities.demoControls) {
-        watchController.ensureWatching(id, true);
-      }
-    } else if (!capabilities.demoControls && !watchController.isActiveFor(id)) {
+      watchController.ensureWatching(id, true);
+    } else if (!watchController.isActiveFor(id)) {
       watchController.ensureWatching(id, false);
     }
     await fetchWorkspaceState(id, ticket, epoch, true);
@@ -717,7 +649,6 @@ export function createState(service: GitService) {
   function isSilentRefreshBlocked(options?: { ignoreInFlight?: boolean }): boolean {
     return (
       disposed ||
-      capabilities.demoControls ||
       windowMode() === "background" ||
       !repo() ||
       !!busy() ||
@@ -738,7 +669,7 @@ export function createState(service: GitService) {
   }
 
   function enqueueSilentRefresh(source: RefreshTriggerSource, watchEvent?: WatchEvent) {
-    if (disposed || capabilities.demoControls || !repo()) return;
+    if (disposed || !repo()) return;
     if (source === "focus" && !watchEvent && !canSilentRefresh()) return;
     pendingRefresh = mergePendingRefresh(pendingRefresh, source, watchEvent);
     dirtySeq++;
@@ -933,7 +864,7 @@ export function createState(service: GitService) {
     if (prevMode === nextMode) return;
     windowMode.set(nextMode);
     const id = repo();
-    const canWatch = !capabilities.demoControls && !!id && !loading() && !workspaceError() && !!overview();
+    const canWatch = !!id && !loading() && !workspaceError() && !!overview();
     watchController.handleWindowModeChange(nextMode, id, canWatch);
     if (prevMode === "background" && nextMode !== "background") {
       // 从后台休眠恢复可见：绕过焦点冷却，确保补刷休眠期间发生的改动。
@@ -945,7 +876,7 @@ export function createState(service: GitService) {
   }
 
   function onSystemWake() {
-    if (disposed || capabilities.demoControls) return;
+    if (disposed) return;
     const id = repo();
     if (!id) return;
     if (windowMode() !== "background" && !loading() && !workspaceError() && !!overview()) {
@@ -1004,7 +935,6 @@ export function createState(service: GitService) {
         repo.set("");
         settledRepo.set("");
         overview.set(undefined);
-        data.set(undefined);
         status.set(versionResult.ok ? "尚未打开仓库" : errorMessage(versionResult.error));
         loading.set(false);
         skeleton.set(false);
@@ -1100,7 +1030,6 @@ export function createState(service: GitService) {
         loading.set(true);
         skeleton.set(true);
         overview.set(undefined);
-        data.set(undefined);
         workspaceError.set(undefined);
       });
     }
@@ -1231,7 +1160,6 @@ export function createState(service: GitService) {
     if (repo() === id) {
       version++;
       overview.set(undefined);
-      data.set(undefined);
       workspaceError.set(undefined);
       selected.set("");
       chosen.set([]);
@@ -1253,81 +1181,9 @@ export function createState(service: GitService) {
     }
   }
 
-  function canRun(action: Action): boolean {
-    switch (action.kind) {
-      case "pull":
-      case "push":
-        return capabilities.remoteSync;
-      case "create":
-      case "switch":
-      case "delete":
-      case "merge":
-      case "update":
-        return capabilities.branchWrite;
-      case "discard":
-        return capabilities.discard;
-      case "commit":
-        return capabilities.demoControls && capabilities.commit;
-    }
-  }
-
   queueMicrotask(() => {
     if (!disposed) void bootstrap();
   });
-
-  function run(action: Action) {
-    if (!canRun(action) || busy() || loading() || !data()) return;
-    popup.set("");
-    confirm.set(undefined);
-    if ((conflict() || blocked()) && action.kind !== "discard") {
-      blocked.set(true);
-      return;
-    }
-    const id = repo();
-    const conflictPath = files()[0] ? pathOf(files()[0]) : "";
-    const names = {
-      pull: "拉取",
-      push: "推送",
-      commit: action.kind === "commit" && action.mode === "push" ? "提交并推送" : "提交",
-      discard: "撤销改动",
-      create: "创建分支",
-      switch: "切换分支",
-      delete: "删除分支",
-      merge: "合并",
-      update: "更新并合入",
-    };
-    const title = names[action.kind];
-    const opKind: OperationKind = action.kind === "commit" && action.mode === "amend" ? "amend" : action.kind;
-    const op = beginOperation(opKind, "正在" + title + "…", { repoId: id });
-    if (!op) return;
-    setOperationReport(id);
-    status.set("正在" + title + "…");
-    later(
-      async () => {
-        try {
-          const result = await service.execute(id, action);
-          if (disposed || repo() !== id) return;
-          if (!result.ok) {
-            status.set(errorMessage(result.error));
-            return;
-          }
-          const next = result.value;
-          data.set(next);
-          const ov = await service.overview(id);
-          if (!disposed && repo() === id && ov.ok) overview.set(ov.value);
-          chosen.update((list) => list.filter((p) => next.files.some((f) => pathOf(f) === p)));
-          if (action.kind === "commit") draft.set("");
-          if (action.kind === "discard" && action.path === conflictPath) conflict.set(false);
-          status.set(title + "成功 · " + next.branch);
-        } catch (e) {
-          if (!disposed) status.set(e instanceof Error ? e.message : String(e));
-        } finally {
-          if (!disposed) endOperation(op);
-        }
-      },
-      action.kind === "pull" || action.kind === "push" ? 650 : 180,
-    );
-  }
 
   function discardBlockReason(file?: FileStatus): string | null {
     if (!capabilities.discard) return "暂不支持撤销改动";
@@ -1341,10 +1197,8 @@ export function createState(service: GitService) {
 
   function requestDiscard(path: string) {
     if (!capabilities.discard || !path || busy() || loading() || refreshing() || history()) return;
-    if (!capabilities.demoControls) {
-      const target = overviewFiles().find((f) => f.path === path);
-      if (!target || discardBlockReason(target)) return;
-    }
+    const target = overviewFiles().find((f) => f.path === path);
+    if (!target || discardBlockReason(target)) return;
     popup.set("");
     batch(() => {
       selected.set(path);
@@ -1358,11 +1212,6 @@ export function createState(service: GitService) {
 
   async function discardFile(path: string) {
     if (!capabilities.discard || !path || busy() || loading() || refreshing() || history()) return;
-    if (capabilities.demoControls) {
-      discardTarget.set("");
-      run({ kind: "discard", path });
-      return;
-    }
     const id = repo();
     if (!id || !overview()) return;
     const op = beginOperation("discard", "正在撤销改动 · " + path, { repoId: id, detail: path });
@@ -1481,10 +1330,6 @@ export function createState(service: GitService) {
 
   async function switchBranch(branch: string) {
     if (!capabilities.branchWrite || !branch || busy() || loading() || refreshing()) return;
-    if (capabilities.demoControls) {
-      run({ kind: "switch", branch });
-      return;
-    }
     await runRepoOperation({
       kind: "switch",
       label: "正在切换分支 · " + branch,
@@ -1516,11 +1361,6 @@ export function createState(service: GitService) {
   async function createBranch(name: string): Promise<boolean> {
     if (!capabilities.branchWrite || busy() || loading() || refreshing()) return false;
     const trimmed = name.trim();
-    if (capabilities.demoControls) {
-      if (!trimmed) return false;
-      run({ kind: "create", branch: trimmed });
-      return true;
-    }
     return runRepoOperation({
       kind: "create",
       label: "正在新建分支 · " + (trimmed || name),
@@ -1551,10 +1391,6 @@ export function createState(service: GitService) {
 
   async function runMergeBranch(branch: string, updateFirst: boolean) {
     if (!capabilities.branchWrite || !branch || busy() || loading() || refreshing()) return;
-    if (capabilities.demoControls) {
-      run({ kind: updateFirst ? "update" : "merge", branch });
-      return;
-    }
     const label = updateFirst ? `正在更新 ${branch} 并合入当前分支…` : `正在合并分支 ${branch}…`;
     await runRepoOperation({
       kind: updateFirst ? "update" : "merge",
@@ -1631,14 +1467,6 @@ export function createState(service: GitService) {
   function requestDeleteBranch(branch: string) {
     if (!capabilities.branchWrite || !branch || busy() || loading() || refreshing()) return;
     popup.set("");
-    if (capabilities.demoControls) {
-      confirm.set({
-        kind: "action",
-        message: "确定删除分支 " + branch + " 吗？",
-        action: { kind: "delete", branch },
-      });
-      return;
-    }
     confirm.set({
       kind: "deleteBranch",
       branch,
@@ -1693,10 +1521,6 @@ export function createState(service: GitService) {
 
   async function syncRemote(kind: "pull" | "push") {
     if (!capabilities.remoteSync || busy() || loading() || refreshing()) return;
-    if (capabilities.demoControls) {
-      run({ kind });
-      return;
-    }
     const label = kind === "pull" ? "正在拉取更新…" : "正在推送提交…";
     const prepare = () => {
       popup.set("");
@@ -1751,7 +1575,7 @@ export function createState(service: GitService) {
   }
 
   async function fetchRemote() {
-    if (!capabilities.remoteSync || capabilities.demoControls || busy() || loading() || refreshing()) return;
+    if (!capabilities.remoteSync || busy() || loading() || refreshing()) return;
     await runRepoOperation({
       kind: "fetch",
       label: "正在获取远端状态…",
@@ -1924,29 +1748,19 @@ export function createState(service: GitService) {
   }
 
   function submit(mode = commitMode()) {
-    if (refreshing() || busy() || history() || loading() || empty() || confirm() || popup()) return;
-    if (!capabilities.demoControls) {
-      if (!capabilities.commit || !overview() || workspaceError()) return;
-      if (mode === "push" && !capabilities.remoteSync) return;
-      if (mode === "amend" && (overview()?.head.kind !== "branch" || !!overview()?.operation)) return;
-      void submission.prepare(mode).then(error => {
-        if (error?.kind === "versionChanged") void refresh();
-      });
-      return;
-    }
-    const action: Action = { kind: "commit", mode, paths: chosen(), message: draft().trim() };
-    if (mode === "amend") {
-      confirm.set({ kind: "action", message: "追加会改写最近一次提交，确定继续吗？", action });
-    } else {
-      run(action);
-    }
+    if (refreshing() || busy() || history() || loading() || confirm() || popup()) return;
+    if (!capabilities.commit || !overview() || workspaceError()) return;
+    if (mode === "push" && !capabilities.remoteSync) return;
+    if (mode === "amend" && (overview()?.head.kind !== "branch" || !!overview()?.operation)) return;
+    void submission.prepare(mode).then(error => {
+      if (error?.kind === "versionChanged") void refresh();
+    });
   }
 
   function confirmDialogAction() {
     const current = confirm();
     if (!current) return;
-    if (current.kind === "action") run(current.action);
-    else if (current.kind === "deleteBranch") void deleteBranch(current.branch, current.force);
+    if (current.kind === "deleteBranch") void deleteBranch(current.branch, current.force);
     else void removeRepository(current.id);
   }
 
@@ -1972,11 +1786,6 @@ export function createState(service: GitService) {
       diffRefreshSeq.update((n) => n + 1);
       refsRefreshSeq.update((n) => n + 1);
     });
-    if (capabilities.demoControls) {
-      void service.read(id).then((ws) => {
-        if (!disposed && ws.ok && repo() === id) data.set(ws.value);
-      });
-    }
   }
 
   const worktreeState = createWorktrees({
@@ -2043,7 +1852,6 @@ export function createState(service: GitService) {
     activeOverviewFile,
     createPatchReader: () =>
       createPatchReader(service, settledRepo, activeOverviewFile, takePrefetchedDiff, diffRefreshSeq),
-    data,
     tab,
     setTab,
     history,
@@ -2053,7 +1861,6 @@ export function createState(service: GitService) {
       settledRepo,
       overview,
       history,
-      () => data()?.commits ?? [],
       refsRefreshSeq,
       () => epochOf(settledRepo()),
     ),
@@ -2075,7 +1882,6 @@ export function createState(service: GitService) {
     loading,
     skeleton,
     refreshing,
-    empty,
     blocked,
     conflict,
     raw,
@@ -2093,8 +1899,6 @@ export function createState(service: GitService) {
     chosen,
     selected,
     draft,
-    files,
-    file,
     pref,
     left,
     log,
@@ -2116,7 +1920,6 @@ export function createState(service: GitService) {
     togglePin,
     requestRemoveRepository,
     removeRepository,
-    run,
     switchBranch,
     createBranch,
     mergeBranch,

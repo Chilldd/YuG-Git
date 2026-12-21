@@ -63,17 +63,18 @@ test("展开上下文后连续切换文件，分隔行跟随当前补丁", async
   const expanded = "@@ -80,8 +82,9 @@ public sealed class TenderSubmissionService";
   const controller = "@@ -22,6 +22,11 @@ public class BidController : ControllerBase";
   expect(app.texts()).toContain(collapsed);
-  await app.press("展开省略的上下文");
+  await app.press("id:toggleFullContext");
   await clock.runFor(40);
   expect(app.texts()).toContain(expanded);
   expect(app.texts()).not.toContain(collapsed);
-  await app.press("id:file-BidController.cs");
+  await app.press("id:overviewFile-src/WebApi/Controllers/BidController.cs");
   await clock.runFor(40);
   expect(app.texts()).toContain(controller);
   expect(app.texts()).not.toContain(expanded);
-  await app.press("id:file-TenderSubmissionService.cs");
+  await app.press("id:overviewFile-src/Application/Services/TenderSubmissionService.cs");
   await clock.runFor(200);
-  expect(app.texts()).toContain(collapsed);
+  expect(app.texts()).toContain(expanded);
+  expect(app.texts()).not.toContain(collapsed);
   expect(app.texts()).not.toContain(controller);
 });
 
@@ -114,7 +115,7 @@ test("过渡期间连续切换布局和提交，只展示最后选择的内容",
   }
 });
 
-test("快速连续切换仓库、空工作区与改动历史页签无残影并保持最终状态一致", async () => {
+test("快速连续切换仓库与改动历史页签无残影并保持最终状态一致", async () => {
   for (const reducedMotion of [false, true]) {
     const app = await open("./MockApp.tsx", {
       clock: {},
@@ -137,15 +138,6 @@ test("快速连续切换仓库、空工作区与改动历史页签无残影并�
     await clock.runFor(500);
     expect(app.texts()).toContain("yug-admin · Tender_2");
     expect(app.texts()).not.toContain("yug-git · Tender_2");
-
-    // 有改动与空工作区之间切换，提交面板与空态同步收敛
-    await app.press("空工作区");
-    await clock.runFor(300);
-    expect(app.texts()).toContain("工作区干净，暂无未提交改动");
-    expect(app.shows("id:submit")).toBe(false);
-    await app.press("空工作区");
-    await clock.runFor(300);
-    expect(app.shows("id:submit")).toBe(true);
 
     // 改动与历史页签快速往返切换后最终停留页签正确
     await app.press("id:tabHistory");
@@ -181,18 +173,18 @@ test("上下切文件时表头保持固定，遵循 reduceMotion 且无关操作
     expect(wrap).not.toBeNull();
     expect(counter).not.toBeNull();
 
-    await app.press("id:file-BidController.cs");
+    await app.press("id:overviewFile-src/WebApi/Controllers/BidController.cs");
     await clock.runFor(60);
     expect(app.layout("换行")).toEqual(wrap);
     expect(app.layout("id:fileCounter")!.y).toBe(counter!.y);
     expect(app.texts()).toContain("2/6");
 
-    await app.press("id:file-BidPdfExporter.cs");
+    await app.press("id:overviewFile-src/Infrastructure/Export/BidPdfExporter.cs");
     await clock.runFor(40);
     expect(app.texts()).toContain("3/6");
     expect(app.texts()).toContain("新增文件 · 展示完整内容");
 
-    await app.press("id:file-TenderSubmissionService.cs");
+    await app.press("id:overviewFile-src/Application/Services/TenderSubmissionService.cs");
     await clock.runFor(220);
     expect(app.texts()).toContain("1/6");
     expect(app.layout("换行")).toEqual(wrap);
@@ -200,11 +192,11 @@ test("上下切文件时表头保持固定，遵循 reduceMotion 且无关操作
     expect(app.shows("修改前 · HEAD")).toBe(true);
 
     // 勾选和换行等无关操作不改变当前文件与序号
-    await app.press("id:勾选 BidController.cs");
+    await app.press("勾选 src/WebApi/Controllers/BidController.cs");
     await app.press("换行");
     await clock.runFor(220);
     expect(app.texts()).toContain("1/6");
-    expect(app.texts()).toContain("已选 3/6");
+    expect(app.texts()).toContain("已选 1/6");
     expect(app.shows("修改前 · HEAD")).toBe(true);
   }
 });
@@ -252,16 +244,17 @@ test("折叠区域、弹层与确认对话框在开关动画期间快速往返�
     await clock.runFor(300);
     expect(app.shows("id:newBranch")).toBe(false);
 
-    // 确认对话框开关无残影
+    // 提交预览弹层开关无残影
     await app.press("id:更多提交方式");
     await clock.runFor(250);
     await app.press("追加到上次提交 (Amend)");
     await clock.runFor(200);
+    await app.type("id:message", "追加说明");
     await app.press("id:submit");
     await clock.runFor(250);
-    expect(app.shows("id:confirmAction")).toBe(true);
+    expect(app.shows("id:commitPreview")).toBe(true);
     await app.press("取消");
     await clock.runFor(250);
-    expect(app.shows("id:confirmAction")).toBe(false);
+    expect(app.shows("id:commitPreview")).toBe(false);
   }
 });

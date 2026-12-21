@@ -163,11 +163,7 @@ export function Diff(p: {
   });
   const asking = computed(() => !p.commit && !p.readOnly && !!fileKey() && s.discardTarget() === fileKey());
   const isUnmerged = computed(
-    () =>
-      !p.commit &&
-      (s.capabilities.demoControls
-        ? s.conflict() && s.files()[0] === p.file
-        : p.fileStatus?.state.kind === "unmerged"),
+    () => !p.commit && p.fileStatus?.state.kind === "unmerged",
   );
   const discardBlocked = computed(() => s.discardBlockReason(p.fileStatus));
   const supportsSplit = computed(() => !!p.file && p.file.status !== "A" && p.file.status !== "D");
@@ -444,11 +440,7 @@ export function Diff(p: {
           <Text style={{ ...font(16.5, c().ink), fontWeight: 500, letterSpacing: -0.2 }}>
             {s.history() ? "暂无可预览的改动" : t("empty")}
           </Text>
-          {!s.history() && s.data()?.commits[0]?.subject ? (
-            <Text style={{ ...font(12, c().ink3), maxWidth: 420, textAlign: "center", numberOfLines: 2 }}>
-              最近提交 · {s.data()?.commits[0]?.subject}
-            </Text>
-          ) : !s.history() && s.overview()?.head ? (
+          {!s.history() && s.overview()?.head ? (
             <Text style={{ ...font(12, c().ink3), textAlign: "center" }}>
               {s.overview()!.head.kind === "unborn"
                 ? `当前分支 ${s.overview()!.head.branch ?? "main"} 尚无提交`
@@ -610,7 +602,7 @@ export function Patch(p: {
               willDelete={willDeleteOnDiscard(p.fileStatus)}
             />
           </Collapse>
-          {!isReadOnly() && !p.s.capabilities.demoControls && p.fileStatus?.state.kind === "unmerged" ? (
+          {!isReadOnly() && p.fileStatus?.state.kind === "unmerged" ? (
             <Banner tone="danger" style={{ ...row, gap: 10 }}>
               <Text style={{ ...fill, ...font(12.5, c().dangerInk), fontWeight: 500 }}>
                 此文件存在合并冲突，请在编辑器中解决。

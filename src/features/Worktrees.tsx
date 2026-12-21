@@ -182,11 +182,9 @@ function CreateWorktreeForm(props: { s: State }) {
   const pathTouched = signal(false);
 
   const branchNames = computed(() => {
-    if (s.capabilities.demoControls) return s.data()?.branches ?? [];
     return s.overview()?.branches.map((b) => b.name) ?? [];
   });
   const defaultBase = computed(() => {
-    if (s.capabilities.demoControls) return s.data()?.branch ?? branchNames()[0] ?? "";
     return s.overview()?.head.branch ?? branchNames()[0] ?? "";
   });
   const baseRef = linkedSignal(() => defaultBase());
