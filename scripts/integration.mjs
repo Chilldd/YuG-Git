@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { once } from "node:events";
+import {
+  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync,
+} from "node:fs";
+import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const project = fileURLToPath(new URL("../", import.meta.url));
+const project = realpathSync(fileURLToPath(new URL("../", import.meta.url)));
+const app = join(project, ".nsh", "integration", "app");
 const root = realpathSync(mkdtempSync(join(tmpdir(), "yug-git-ui-")));
-const app = join(root, "app");
 const main = join(root, "yug-primary");
 const linked = join(root, "yug-linked");
 const settings = join(root, "data", "local-git.json");
@@ -15,6 +20,7 @@ const env = { ...process.env };
 for (const key of Object.keys(env)) if (/^GIT_/i.test(key)) delete env[key];
 Object.assign(env, {
   HOME: root, XDG_CONFIG_HOME: root, GIT_CONFIG_NOSYSTEM: "1",
+  YUG_GIT_TEST_DATA: join(root, "data"),
   GIT_CONFIG_GLOBAL: join(root, "global"), GIT_TERMINAL_PROMPT: "0",
   CARGO_HOME: process.env.CARGO_HOME || join(homedir(), ".cargo"),
   RUSTUP_HOME: process.env.RUSTUP_HOME || join(homedir(), ".rustup"),
@@ -29,7 +35,7 @@ function git(dir, ...args) {
 }
 
 function prepare() {
-  for (const name of ["data", "hooks", "yug-primary", "app"]) mkdirSync(join(root, name));
+  for (const name of ["data", "hooks", "yug-primary"]) mkdirSync(join(root, name));
   writeFileSync(env.GIT_CONFIG_GLOBAL, "[user]\n name = UI Test\n email = ui@example.invalid\n[core]\n autocrlf = false\n hooksPath = " + JSON.stringify(join(root, "hooks").replaceAll("\\", "/")) + "\n");
   git(main, "init", "-q", "-b", "main", "--template=" + join(root, "hooks"));
   writeFileSync(join(main, "A.txt"), "original\n");
@@ -51,22 +57,51 @@ function prepare() {
   }));
 }
 
-function copyApp() {
-  for (const name of ["App.tsx", "src", "assets", "locales", "nsh.lock", "tsconfig.json", "rust-toolchain.toml",
-    "ext/yug-git-native", "native/core"]) {
-    cpSync(join(project, name), join(app, name), { recursive: true, filter: p => !p.endsWith("target") });
-  }
-  const config = JSON.parse(readFileSync(join(project, "nsh.json")));
-  config.id = "dev.yug.git.integration" + process.pid;
-  writeFileSync(join(app, "nsh.json"), JSON.stringify(config));
-  // 无窗口宿主没有 data_dir。仅在临时副本中固定设置目录，正式桥接不接受外部路径。
-  const client = join(app, "ext/yug-git-native/src/client.rs");
-  const source = readFileSync(client, "utf8");
+const client = join("ext", "yug-git-native", "src", "client.rs");
+
+// 只在测试副本中从运行环境读取本轮数据目录，正式桥接不接受外部路径。
+function testClient() {
+  const source = readFileSync(join(project, client), "utf8");
   const original = "let data_dir = data_dir();";
   assert.ok(source.includes(original));
-  const path = JSON.stringify(join(root, "data"));
-  writeFileSync(client, source.replace(original, "let data_dir = Some(std::path::PathBuf::from(" + path + "));"));
-  cpSync(join(project, "scripts/integration.tsx"), join(app, "Integration.test.tsx"));
+  return Buffer.from(source.replace(original,
+    'let data_dir = std::env::var_os("YUG_GIT_TEST_DATA").map(std::path::PathBuf::from);'));
+}
+
+// 仅同步测试输入，保留未改文件的时间戳以及 NSH、Cargo 的构建产物。
+function syncFile(name, content = readFileSync(join(project, name))) {
+  const dest = join(app, name);
+  if (!existsSync(dest) || !readFileSync(dest).equals(content)) writeFileSync(dest, content);
+}
+
+function syncTree(dir) {
+  const dest = join(app, dir);
+  mkdirSync(dest, { recursive: true });
+  assert.equal(realpathSync(dest), dest);
+  const entries = readdirSync(join(project, dir), { withFileTypes: true }).filter(e => e.name !== "target");
+  const inputs = new Map(entries.map(entry => [entry.name, entry]));
+  for (const prior of readdirSync(dest, { withFileTypes: true })) {
+    if (prior.name === "target") continue;
+    const current = inputs.get(prior.name);
+    if (!current || prior.isSymbolicLink() || current.isDirectory() !== prior.isDirectory()) {
+      rmSync(join(dest, prior.name), { recursive: true });
+    }
+  }
+  for (const entry of entries) {
+    const name = join(dir, entry.name);
+    if (entry.isDirectory()) syncTree(name);
+    else if (name !== client) syncFile(name);
+  }
+}
+
+function syncApp() {
+  for (const dir of ["src", "assets", "locales", "ext/yug-git-native", "native/core"]) syncTree(dir);
+  syncFile(client, testClient());
+  for (const file of ["App.tsx", "nsh.lock", "tsconfig.json", "rust-toolchain.toml"]) syncFile(file);
+  const config = JSON.parse(readFileSync(join(project, "nsh.json")));
+  config.id = "dev.yug.git.integration";
+  syncFile("nsh.json", Buffer.from(JSON.stringify(config)));
+  syncFile("Integration.test.tsx", readFileSync(join(project, "scripts/integration.tsx")));
 }
 
 function verify(parent, staged) {
@@ -91,9 +126,18 @@ function verify(parent, staged) {
   console.log("提交树、索引、工作区、关联分支、置顶与草稿核对通过");
 }
 
+// 同一工作树只允许一轮测试操作构建副本。进程退出后系统自动释放管道。
+const guard = createServer();
+const id = createHash("sha256").update(app).digest("hex").slice(0, 16);
+const pipe = process.platform === "win32" ? "\\\\.\\pipe\\yug-git-" + id : join(tmpdir(), "yug-git-" + id + ".sock");
 try {
+  guard.listen(pipe);
+  await once(guard, "listening").catch(error => {
+    if (error.code === "EADDRINUSE") throw new Error("当前工作树已有集成测试在运行。");
+    throw error;
+  });
   prepare();
-  copyApp();
+  syncApp();
   const parent = git(main, "rev-parse", "HEAD");
   const staged = git(main, "ls-files", "--stage", "--", "A.txt");
   // 两次独立启动让第二次只能从磁盘恢复仓库和草稿。
@@ -121,5 +165,6 @@ try {
   assert.deepEqual(afterDiscard.drafts.linked, { message: "关联草稿", selected_paths: [] });
   console.log("单文件撤销、工作区还原与草稿勾选清理核对通过");
 } finally {
+  guard.close();
   rmSync(root, { recursive: true, force: true, maxRetries: 4 });
 }
