@@ -408,3 +408,78 @@ fn push_rejects_option_like_remote_name_to_prevent_git_option_injection() {
         "injected --receive-pack must never execute"
     );
 }
+
+#[test]
+fn fetch_failure_redacts_embedded_remote_credentials_in_diagnostics() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::time::Duration;
+
+    for (token_label, raw_secret, userinfo) in [
+        (
+            "single-token",
+            "ghp_yug_single_token_987654321",
+            "ghp_yug_single_token_987654321",
+        ),
+        (
+            "user-pass",
+            "yug_secret_pass_987654321",
+            "alice:yug_secret_pass_987654321",
+        ),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind local 401 server");
+        let port = listener.local_addr().expect("local addr").port();
+        listener
+            .set_nonblocking(false)
+            .expect("blocking listener");
+        let server = thread::spawn(move || {
+            for _ in 0..2 {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut buf = [0u8; 2048];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"test\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+                let _ = stream.flush();
+            }
+        });
+
+        let sandbox = TestSandbox::new();
+        let repo = sandbox.path(&format!("repo-redact-{token_label}"));
+        sandbox.init_repo(&repo);
+        sandbox.commit_file(&repo, "a.txt", "v1\n", "init");
+        let url = format!("http://{userinfo}@127.0.0.1:{port}/org/repo.git");
+        sandbox.git_ok(&repo, &["remote", "add", "origin", &url]);
+        sandbox.git_ok(&repo, &["config", "http.proxy", ""]);
+
+        let git = sandbox
+            .git_cli()
+            .with_env("NO_PROXY", "127.0.0.1,localhost")
+            .with_env("no_proxy", "127.0.0.1,localhost")
+            .with_env("HTTP_PROXY", "")
+            .with_env("http_proxy", "");
+        let service = WorkspaceService::with_git(sandbox.path("settings.json"), git).unwrap();
+        let wt = service.open_folder(&repo).unwrap();
+
+        let err = service
+            .fetch(&wt)
+            .expect_err("401 local server must fail fetch");
+        let diag = err
+            .diagnostics()
+            .expect("fetch failure must preserve redacted diagnostics");
+        assert!(
+            !diag.contains(raw_secret),
+            "diagnostics leaked raw credential ({token_label}): {diag}"
+        );
+        assert!(
+            diag.contains(&format!("127.0.0.1:{port}")),
+            "diagnostics should retain host/port context ({token_label}): {diag}"
+        );
+        // 清理仍在等待第二个请求的测试监听线程。
+        let _ = std::net::TcpStream::connect(("127.0.0.1", port));
+        let _ = server.join();
+    }
+}
