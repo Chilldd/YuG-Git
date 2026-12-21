@@ -1,4 +1,6 @@
-use std::path::Path;
+use std::fs;
+use std::io::ErrorKind as IoErrorKind;
+use std::path::{Path, PathBuf};
 
 use crate::error::{CoreError, ErrorKind};
 use crate::git::diff::{self, DiffMode, RawDiff};
@@ -199,6 +201,38 @@ fn added_file_content(
     file: &ParsedFile,
     full_context: bool,
 ) -> Result<DiffContent, CoreError> {
+    let mut full_path = PathBuf::from(root);
+    for segment in file.path.split('/') {
+        full_path.push(segment);
+    }
+    let metadata = match fs::symlink_metadata(&full_path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == IoErrorKind::NotFound => {
+            return Ok(DiffContent::Limited {
+                reason: "文件在工作区中已不存在，无法显示文本差异预览".to_owned(),
+            });
+        }
+        Err(error) => {
+            return Err(CoreError::new(
+                ErrorKind::GitCommandFailed,
+                OPERATION,
+                &file.path,
+                format!("无法读取未跟踪文件元数据：{error}"),
+                "确认文件权限或路径可访问后重试",
+            ));
+        }
+    };
+    let file_type = metadata.file_type();
+    if file_type.is_symlink() {
+        return Ok(DiffContent::Limited {
+            reason: "未跟踪符号链接不提供文本差异预览".to_owned(),
+        });
+    }
+    if !file_type.is_file() {
+        return Ok(DiffContent::Limited {
+            reason: "未跟踪非普通文件不提供文本差异预览".to_owned(),
+        });
+    }
     let raw = diff::diff_added_file(
         git,
         root,

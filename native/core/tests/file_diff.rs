@@ -894,3 +894,57 @@ fn file_diff_full_context_expands_lines_and_respects_128kib_truncation_limit() {
         other => panic!("expected truncated text diff, got {other:?}"),
     }
 }
+
+#[test]
+fn reads_untracked_literal_dash_filename_diff() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("dash-file-diff");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "base.txt", "base\n", "初始");
+    fs::write(repo.join("-"), "dash content\n").expect("write dash file");
+
+    let service = WorkspaceService::with_git(sandbox.path("settings.json"), sandbox.git_cli())
+        .expect("load service");
+    let wt = service.open_folder(&repo).expect("open");
+
+    let diff = service
+        .file_diff(&wt, "-", DiffComparison::HeadToWorktree, false)
+        .expect("dash file diff");
+    assert!(text(&diff.content).contains("+dash content"));
+}
+
+#[test]
+fn limits_untracked_directory_symlink_diff_without_leaking_nested_null_file() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("dir-symlink-diff");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "base.txt", "base\n", "初始");
+
+    let outside = sandbox.path("outside-dir");
+    fs::create_dir_all(&outside).expect("create outside dir");
+    fs::write(outside.join("null"), "SECRET_OUTSIDE_CONTENT\n").expect("write outside null");
+
+    let link_path = repo.join("dir_link");
+    #[cfg(unix)]
+    let link_created = std::os::unix::fs::symlink(&outside, &link_path).is_ok();
+    #[cfg(windows)]
+    let link_created = std::os::windows::fs::symlink_dir(&outside, &link_path).is_ok();
+    if !link_created {
+        eprintln!("skipping symlink diff test: symlink creation not permitted on this host");
+        return;
+    }
+
+    let service = WorkspaceService::with_git(sandbox.path("settings.json"), sandbox.git_cli())
+        .expect("load service");
+    let wt = service.open_folder(&repo).expect("open");
+
+    let diff = service
+        .file_diff(&wt, "dir_link", DiffComparison::HeadToWorktree, false)
+        .expect("symlink dir diff should return limited preview");
+    match diff.content {
+        DiffContent::Limited { reason } => {
+            assert!(reason.contains("符号链接"));
+        }
+        other => panic!("expected limited diff for untracked symlink, got {other:?}"),
+    }
+}

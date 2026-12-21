@@ -160,7 +160,12 @@ fn build_no_index_args(relative_path: &str, full_context: bool) -> Vec<String> {
     args.push("--no-index".to_owned());
     args.push("--".to_owned());
     args.push("/dev/null".to_owned());
-    args.push(relative_path.to_owned());
+    // 防止单连字符文件名 `-` 被 `git diff --no-index` 当作标准输入读取。
+    args.push(if relative_path == "-" {
+        "./-".to_owned()
+    } else {
+        relative_path.to_owned()
+    });
     args
 }
 
@@ -244,7 +249,7 @@ fn is_binary_patch(patch: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_binary_patch;
+    use super::{build_no_index_args, is_binary_patch};
 
     #[test]
     fn detects_binary_patch_headers_and_ignores_text_hunk_lines() {
@@ -258,5 +263,13 @@ mod tests {
         assert!(!is_binary_patch(text_with_literal));
 
         assert!(!is_binary_patch(b""));
+    }
+
+    #[test]
+    fn guards_literal_dash_filename_in_no_index_args() {
+        let args = build_no_index_args("-", false);
+        assert_eq!(args.last().map(String::as_str), Some("./-"));
+        let normal = build_no_index_args("-note.txt", false);
+        assert_eq!(normal.last().map(String::as_str), Some("-note.txt"));
     }
 }
