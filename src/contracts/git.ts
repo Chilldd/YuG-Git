@@ -1,7 +1,7 @@
 import type { Draft, Preview, Receipt } from "./commit";
 import type { HistoryPage, HistoryScope, Detail } from "./history";
 import type { Comparison, DiffContent } from "./diff";
-import type { WorkspaceOverview } from "./overview";
+import type { HeadInfo, WorkspaceOverview } from "./overview";
 import type { RepositoryEntry, WorktreeInfo } from "./repository";
 import type { GitError, ServiceResult } from "./result";
 import type {
@@ -90,6 +90,24 @@ export type {
   UpstreamTracking,
   WorkspaceOverview,
 } from "./overview";
+
+export function shortSha(sha: string | null | undefined): string {
+  return sha ? sha.slice(0, 7) : "";
+}
+
+export function formatHeadSummary(
+  head: HeadInfo | undefined,
+  hasRepo: boolean,
+  loading: boolean,
+  failed: boolean,
+): string {
+  if (!hasRepo) return "未打开";
+  if (loading) return "…";
+  if (failed || !head) return "读取失败";
+  if (head.kind === "unborn") return `${head.branch ?? "main"} · 尚无提交`;
+  if (head.kind === "detached") return `分离 HEAD · ${shortSha(head.commit)}`;
+  return head.branch ?? "…";
+}
 export type { RepositoryEntry, WorktreeInfo } from "./repository";
 export type { GitError, GitErrorKind, ServiceResult } from "./result";
 export { MAX_WATCH_TOUCHED_PATHS, mergeWatchEvents } from "./watch";

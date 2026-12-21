@@ -2,7 +2,14 @@ import { Collapse, DialogSurface, Motion, feedback, pulse, dialogAnimation } fro
 import { computed, effect, lifecycle, linkedSignal, signal, untracked, wakeCount, Scroll, Text, View, type JSX } from "nsh";
 import { Dialog, ResizablePanelGroup, ResizablePanel } from "nsh/base";
 import { Window } from "nsh/desktop";
-import { pathOf, type GitError, type GitService, type OngoingOperation } from "../contracts/git";
+import {
+  formatHeadSummary,
+  pathOf,
+  shortSha,
+  type GitError,
+  type GitService,
+  type OngoingOperation,
+} from "../contracts/git";
 import { dim, fill, font, monoFont, palette as c, row, border, tabular } from "../design/theme";
 import {
   Banner,
@@ -16,6 +23,9 @@ import {
 import { Files, OverviewFiles } from "../features/Files";
 import { OverviewDetail, HistoryDetail } from "../features/Diff";
 import { TopBar } from "../features/Navigation";
+import { BranchesFlyout } from "../features/BranchesFlyout";
+import { RepositoriesBar } from "../features/RepositoriesBar";
+import { RemoteSyncControls } from "../features/RemoteSyncControls";
 import { CommitReport, OperationStatusBanner, PreviewDialog } from "../features/PreviewDialog";
 import { CommitPanel } from "../features/CommitPanel";
 import { History } from "../features/History";
@@ -36,11 +46,8 @@ function footerHeadLabel(s: State): string {
   const entry = s.settledRepoEntry();
   if (!entry) return "尚未打开仓库";
   const name = s.displayName(entry);
-  const head = s.overview()?.head;
-  if (!head) return `${name} · ${s.workspaceError() ? "读取失败" : "…"}`;
-  if (head.kind === "unborn") return `${name} · ${head.branch ?? "main"} (尚无提交)`;
-  if (head.kind === "detached") return `${name} · 分离 HEAD`;
-  return `${name} · ${head.branch ?? "…"}`;
+  const summary = formatHeadSummary(s.overview()?.head, !!s.repo(), s.skeleton(), !!s.workspaceError());
+  return `${name} · ${summary}`;
 }
 
 function Footer(props: { s: State }) {
@@ -379,7 +386,7 @@ function WorkspaceBannerSlot(props: { s: State }) {
       });
     }
     if (s.overview()?.head.kind === "detached") {
-      const sha = (s.overview()!.head.commit ?? "").slice(0, 7);
+      const sha = shortSha(s.overview()!.head.commit);
       list.push({
         key: "detached",
         render: (overflow) => (
@@ -834,7 +841,7 @@ function Workspace(props: { s: State }) {
                 scope={listScope()}
                 headerExtra={stashTrigger}
                 footer={
-                  ready() && (hasFiles() || (s.overview()?.head.kind === "branch" && !s.overview()?.operation))
+                  ready() && (hasFiles() || s.commitGate.canAmend())
                     ? <CommitPanel s={s} />
                     : null
                 }
@@ -973,7 +980,12 @@ export function Shell(props: { service: GitService }) {
       }}
     >
       <View style={{ ...fill, backgroundColor: c().canvas }}>
-        <TopBar s={s} />
+        <TopBar
+          s={s}
+          branches={<BranchesFlyout s={s} />}
+          repositories={<RepositoriesBar s={s} />}
+          remoteSync={<RemoteSyncControls s={s} />}
+        />
         <WorkspaceBannerSlot s={s} />
         <Workspace s={s} />
         <Footer s={s} />

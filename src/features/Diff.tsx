@@ -1,6 +1,6 @@
 import { Collapse, Motion, delayedLoading, feedback } from "../ui/motion";
 import { hasTextPatch, type DiffContent } from "../contracts/diff";
-import { splitGitPath, type ServiceResult } from "../contracts/git";
+import { formatHeadSummary, splitGitPath, type ServiceResult } from "../contracts/git";
 import { computed, linkedSignal, Scroll, Text, View, signal } from "nsh";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
@@ -440,11 +440,13 @@ export function Diff(p: {
           </Text>
           {!s.history() && s.overview()?.head ? (
             <Text style={{ ...font(12, c().ink3), textAlign: "center" }}>
-              {s.overview()!.head.kind === "unborn"
-                ? `当前分支 ${s.overview()!.head.branch ?? "main"} 尚无提交`
-                : s.overview()!.head.kind === "detached"
-                  ? `当前处于分离 HEAD · ${(s.overview()!.head.commit ?? "").slice(0, 7)}`
-                  : `当前分支 · ${s.overview()!.head.branch ?? "…"}`}
+              {(() => {
+                const head = s.overview()!.head;
+                const summary = formatHeadSummary(head, true, false, false);
+                if (head.kind === "unborn") return `当前分支 ${summary}`;
+                if (head.kind === "detached") return `当前处于 ${summary}`;
+                return `当前分支 · ${summary}`;
+              })()}
             </Text>
           ) : null}
         </View>

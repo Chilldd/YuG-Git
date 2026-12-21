@@ -1,5 +1,5 @@
 import { feedback } from "../ui/motion";
-import { cleanup, keymap, signal, Text, View } from "nsh";
+import { cleanup, keymap, signal, Text, View, type JSX } from "nsh";
 import { Input } from "nsh/base";
 import { palette as c, border, row, fill, font, monoFont, dim, controlSize, tabular } from "../design/theme";
 import { Badge, Btn, Flyout, Kbd } from "../ui/controls";
@@ -17,6 +17,31 @@ export type LatestCommitSummary = {
   date?: string;
   fullSha?: string;
 };
+
+function CommitModeMenu(props: { s: State; trigger: JSX.Element }) {
+  const s = props.s;
+  return (
+    <Flyout id="commit" open={s.popup} width={232} above end trigger={props.trigger}>
+      {modes.map((m) => (
+        <Btn
+          label={t(m)}
+          selected={s.commitMode() === m}
+          disabled={
+            !s.capabilities.commit ||
+            (m === "push" && !s.capabilities.remoteSync) ||
+            (m === "amend" && !s.commitGate.canAmend())
+          }
+          density="item"
+          style={{ justifyContent: "flex-start" }}
+          onPress={() => {
+            s.setCommitMode(m);
+            s.popup.set("");
+          }}
+        />
+      ))}
+    </Flyout>
+  );
+}
 
 export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummary }) {
   const s = props.s;
@@ -50,9 +75,6 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
     const total = totalCount();
     return committable < total ? `已选 ${chosen}/${committable} · 共 ${total}` : `已选 ${chosen}/${total}`;
   };
-  const canAmend = () =>
-    s.overview()?.head.kind === "branch" && !s.overview()?.operation;
-  const commitBusy = () => !!s.activeOperation()?.blocksCommit || s.submission.executing();
   const cleanNative = () =>
     !!s.overview()?.isClean && s.overviewFiles().length === 0;
   const showCleanSummary = () => cleanNative() && mode() !== "amend";
@@ -89,53 +111,6 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
     const kind = s.activeOperation()?.kind;
     return kind === "commit" || kind === "amend" || kind === "push" || s.submission.executing();
   };
-  const canSubmit = () => {
-    if (commitBusy()) return false;
-    if (!s.capabilities.commit || !s.draft().trim() || s.submission.blocked() || s.submission.preparing() || s.refreshing()) {
-      return false;
-    }
-    if (mode() === "amend") return canAmend();
-    if (mode() === "push" && !s.capabilities.remoteSync) return false;
-    return !!s.chosen().length;
-  };
-  const submitBlockReason = () => {
-    if (canSubmit()) return "";
-    const active = s.activeOperation();
-    if (s.submission.executing()) return "正在提交，请稍候…";
-    if (active?.blocksCommit) {
-      return active.label.replace(/…$/, "") + "，暂不可提交";
-    }
-    const report = s.submission.report();
-    if (s.submission.blocked()) {
-      if (report?.review) return "请先核对上方提交结果后再继续";
-      if (report?.refresh) return "请先重新读取工作区状态后再继续";
-      return "请先处理上方提交提示后再继续";
-    }
-    if (!s.capabilities.commit) return "当前仓库暂不支持提交";
-    if (s.submission.preparing()) return "正在生成提交预览…";
-    if (s.refreshing()) return "正在刷新工作区，请稍候…";
-    if (mode() === "amend") {
-      if (s.overview()?.head.kind !== "branch") return "当前 HEAD 状态不支持追加提交";
-      if (s.overview()?.operation) return "当前仓库有进行中的操作，暂不支持追加提交";
-    }
-    if (mode() === "push" && !s.capabilities.remoteSync) return "当前仓库暂不支持推送";
-    if (chosenCount() === 0 && mode() !== "amend") {
-      const draftMissing = !s.draft().trim();
-      if (committableCount() === 0) return "没有可提交的文件";
-      return draftMissing ? "请先勾选要提交的文件并填写提交说明" : "请先勾选要提交的文件";
-    }
-    if (!s.draft().trim()) return "请填写提交说明";
-    return "";
-  };
-  const submitLabel = () => {
-    const active = s.activeOperation();
-    if (active?.kind === "commit" || s.submission.executing()) return "正在提交…";
-    if (active?.kind === "amend") return "正在追加提交…";
-    if (active?.kind === "push") return "正在推送…";
-    if (s.submission.preparing()) return "正在预览 (" + s.chosen().length + ")";
-    const base = { commit: "预览提交", push: "预览提交并推送", amend: "预览追加提交" }[mode()];
-    return base + " (" + s.chosen().length + ")";
-  };
   return (
     <View style={{ padding: 10, borderTopWidth: 1, borderColor: c().line }}>
       {showCleanSummary() ? (
@@ -157,12 +132,8 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
               </Text>
             ) : null}
             <View style={fill} />
-            <Flyout
-              id="commit"
-              open={s.popup}
-              width={232}
-              above
-              end
+            <CommitModeMenu
+              s={s}
               trigger={
                 <Btn
                   icon="down"
@@ -171,29 +142,11 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                   framed
                   size={11.5}
                   density="dense"
-                  disabled={!s.capabilities.commit || commitBusy() || s.submission.preparing()}
+                  disabled={!s.capabilities.commit || s.commitGate.commitBusy() || s.submission.preparing()}
                   style={{ backgroundColor: c().surface }}
                 />
               }
-            >
-              {modes.map((m) => (
-                <Btn
-                  label={t(m)}
-                  selected={mode() === m}
-                  disabled={
-                    !s.capabilities.commit ||
-                    (m === "push" && !s.capabilities.remoteSync) ||
-                    (m === "amend" && !canAmend())
-                  }
-                  density="item"
-                  style={{ justifyContent: "flex-start" }}
-                  onPress={() => {
-                    s.setCommitMode(m);
-                    s.popup.set("");
-                  }}
-                />
-              ))}
-            </Flyout>
+            />
           </View>
           {latest() ? (
             <View
@@ -273,7 +226,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
           onChange={(e) => s.submission.setMessage(e.value)}
           onCompositionChange={(e) => composing.set(e.composing)}
           multiline
-          readonly={commitBusy() || !!s.submission.report()?.refresh}
+          readonly={s.commitGate.commitBusy() || !!s.submission.report()?.refresh}
           placeholder={t("message")}
           style={{
             ...font(13, c().ink),
@@ -305,14 +258,14 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
               borderColor: c().ctaBorder,
               boxShadow: c().ctaShadow,
               overflow: "hidden",
-              opacity: canSubmit() ? 1 : 0.48,
+              opacity: s.commitGate.canSubmit() ? 1 : 0.48,
               ...feedback("button", "opacity, background-color, border-color"),
             }}
           >
             <Btn
               main
               id="submit"
-              tip={submitBlockReason() || "先预览选中的文件"}
+              tip={s.commitGate.submitBlockReason() || "先预览选中的文件"}
               icon={isSubmitting() || s.submission.preparing() ? "refresh" : undefined}
               busy={isSubmitting() || s.submission.preparing()}
               style={{
@@ -322,22 +275,18 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                 height: controlSize.sm.height,
                 opacity: 1,
               }}
-              label={submitLabel()}
-              disabled={commitBusy() || !canSubmit()}
+              label={s.commitGate.submitLabel()}
+              disabled={s.commitGate.commitBusy() || !s.commitGate.canSubmit()}
               onPress={() => s.submit()}
             />
-            <Flyout
-              id="commit"
-              open={s.popup}
-              width={232}
-              above
-              end
+            <CommitModeMenu
+              s={s}
               trigger={
                 <Btn
                   main
                   icon="down"
                   tip={s.capabilities.commit ? "更多提交方式" : "暂不支持其他提交方式"}
-                  disabled={!s.capabilities.commit || commitBusy() || s.submission.preparing()}
+                  disabled={!s.capabilities.commit || s.commitGate.commitBusy() || s.submission.preparing()}
                   style={{
                     height: controlSize.sm.height,
                     width: controlSize.sm.height,
@@ -351,28 +300,10 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                   }}
                 />
               }
-            >
-              {modes.map((m) => (
-                <Btn
-                  label={t(m)}
-                  selected={mode() === m}
-                  disabled={
-                    !s.capabilities.commit ||
-                    (m === "push" && !s.capabilities.remoteSync) ||
-                    (m === "amend" && !canAmend())
-                  }
-                  density="item"
-                  style={{ justifyContent: "flex-start" }}
-                  onPress={() => {
-                    s.setCommitMode(m);
-                    s.popup.set("");
-                  }}
-                />
-              ))}
-            </Flyout>
+            />
           </View>
         </View>
-        {submitBlockReason() ? (
+        {s.commitGate.submitBlockReason() ? (
           <View style={{ ...row, gap: 6 }}>
             <View
               style={{
@@ -387,7 +318,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
               testID="commitBlockReason"
               style={{ ...font(11.5, c().ink2), lineHeight: 16, flexShrink: 1 }}
             >
-              {submitBlockReason()}
+              {s.commitGate.submitBlockReason()}
             </Text>
           </View>
         ) : null}

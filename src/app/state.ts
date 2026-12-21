@@ -1,4 +1,4 @@
-import { createCommit } from "./commit";
+import { canAmendWorkspace, canPrepareCommit, createCommit } from "./commit";
 import { createHistory } from "./history";
 import { createPatchReader, type PrefetchedDiff } from "./changes";
 import { createStash } from "./stash";
@@ -368,7 +368,7 @@ export function createState(service: GitService) {
   function setCommitMode(mode: Mode) {
     if (!capabilities.commit) return;
     if (mode === "push" && !capabilities.remoteSync) return;
-    if (mode === "amend" && (overview()?.head.kind !== "branch" || !!overview()?.operation)) return;
+    if (mode === "amend" && !canAmendWorkspace(overview())) return;
     const prevMode = commitMode();
     commitMode.set(mode);
     if (prevMode === "amend" && mode !== "amend") {
@@ -510,8 +510,7 @@ export function createState(service: GitService) {
     ).map((file) => file.path);
     clearSkeletonTimer();
     markSynced();
-    const mustResetCommitMode =
-      ovResult.value.head.kind !== "branch" || !!ovResult.value.operation;
+    const mustResetCommitMode = !canAmendWorkspace(ovResult.value);
     batch(() => {
       if (!isRefresh) selected.set("");
       overview.set(ovResult.value);
@@ -811,8 +810,7 @@ export function createState(service: GitService) {
         !restoring &&
         (nextChosen.length !== chosen().length ||
           nextChosen.some((p, i) => p !== chosen()[i]));
-      const mustResetCommitMode =
-        nextOverview.head.kind !== "branch" || !!nextOverview.operation;
+    const mustResetCommitMode = !canAmendWorkspace(nextOverview);
       batch(() => {
         prefetchedDiff = undefined;
         overview.set(nextOverview);
@@ -1289,8 +1287,7 @@ export function createState(service: GitService) {
     const prevChosen = chosen();
     const nextChosen = prevChosen.filter((p) => allowed.has(p));
     const chosenChanged = nextChosen.length !== prevChosen.length;
-    const mustResetCommitMode =
-      resolvedOverview.head.kind !== "branch" || !!resolvedOverview.operation;
+    const mustResetCommitMode = !canAmendWorkspace(resolvedOverview);
     markSynced();
     batch(() => {
       prefetchedDiff = undefined;
@@ -1751,7 +1748,7 @@ export function createState(service: GitService) {
     if (refreshing() || busy() || history() || loading() || confirm() || popup()) return;
     if (!capabilities.commit || !overview() || workspaceError()) return;
     if (mode === "push" && !capabilities.remoteSync) return;
-    if (mode === "amend" && (overview()?.head.kind !== "branch" || !!overview()?.operation)) return;
+    if (mode === "amend" && !canAmendWorkspace(overview())) return;
     void submission.prepare(mode).then(error => {
       if (error?.kind === "versionChanged") void refresh();
     });
@@ -1787,6 +1784,71 @@ export function createState(service: GitService) {
       refsRefreshSeq.update((n) => n + 1);
     });
   }
+
+  const commitBusy = () => !!activeOperation()?.blocksCommit || submission.executing();
+  const canAmend = () => canAmendWorkspace(overview());
+  const canSubmit = () => {
+    if (commitBusy()) return false;
+    if (
+      !capabilities.commit ||
+      !draft().trim() ||
+      submission.blocked() ||
+      submission.preparing() ||
+      refreshing()
+    ) {
+      return false;
+    }
+    const mode = commitMode();
+    if (mode === "amend" && !canAmend()) return false;
+    if (mode === "push" && !capabilities.remoteSync) return false;
+    return canPrepareCommit({
+      canEdit: true,
+      amend: mode === "amend",
+      blocked: !!submission.blocked(),
+      preparing: !!submission.preparing(),
+      hasPreview: false,
+      chosenCount: chosen().length,
+      message: draft(),
+    });
+  };
+  const submitBlockReason = () => {
+    if (canSubmit()) return "";
+    const active = activeOperation();
+    if (submission.executing()) return "正在提交，请稍候…";
+    if (active?.blocksCommit) return active.label.replace(/…$/, "") + "，暂不可提交";
+    const report = submission.report();
+    if (submission.blocked()) {
+      if (report?.review) return "请先核对上方提交结果后再继续";
+      if (report?.refresh) return "请先重新读取工作区状态后再继续";
+      return "请先处理上方提交提示后再继续";
+    }
+    if (!capabilities.commit) return "当前仓库暂不支持提交";
+    if (submission.preparing()) return "正在生成提交预览…";
+    if (refreshing()) return "正在刷新工作区，请稍候…";
+    const mode = commitMode();
+    if (mode === "amend") {
+      if (overview()?.head.kind !== "branch") return "当前 HEAD 状态不支持追加提交";
+      if (overview()?.operation) return "当前仓库有进行中的操作，暂不支持追加提交";
+    }
+    if (mode === "push" && !capabilities.remoteSync) return "当前仓库暂不支持推送";
+    if (chosen().length === 0 && mode !== "amend") {
+      const draftMissing = !draft().trim();
+      if (overviewFiles().filter((f) => f.eligibility.allowed).length === 0) return "没有可提交的文件";
+      return draftMissing ? "请先勾选要提交的文件并填写提交说明" : "请先勾选要提交的文件";
+    }
+    if (!draft().trim()) return "请填写提交说明";
+    return "";
+  };
+  const submitLabel = () => {
+    const active = activeOperation();
+    if (active?.kind === "commit" || submission.executing()) return "正在提交…";
+    if (active?.kind === "amend") return "正在追加提交…";
+    if (active?.kind === "push") return "正在推送…";
+    if (submission.preparing()) return "正在预览 (" + chosen().length + ")";
+    const base = { commit: "预览提交", push: "预览提交并推送", amend: "预览追加提交" }[commitMode()];
+    return base + " (" + chosen().length + ")";
+  };
+  const commitGate = { canAmend, commitBusy, canSubmit, submitBlockReason, submitLabel };
 
   const worktreeState = createWorktrees({
     service,
@@ -1896,6 +1958,7 @@ export function createState(service: GitService) {
     submission,
     commitMode,
     setCommitMode,
+    commitGate,
     chosen,
     selected,
     draft,

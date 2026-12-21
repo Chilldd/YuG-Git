@@ -1,6 +1,6 @@
 import { cleanup, computed, signal } from "nsh";
 import type { Draft, Mode, Preview, Receipt } from "../contracts/commit";
-import type { GitError, GitService } from "../contracts/git";
+import type { GitError, GitService, WorkspaceOverview } from "../contracts/git";
 import type { BannerTone } from "../ui/controls";
 
 export type CommitReportData = {
@@ -52,6 +52,29 @@ function failure(e: GitError, p?: Preview): CommitReportData {
     details: [...target, describe(unknown && e.kind === "communication" ? { ...e, nextStep: "连接中断，无法判断提交是否创建。核对前请勿再次提交。" } : e)].join("\n"),
     review: unknown, refresh: false,
   };
+}
+
+export function canAmendWorkspace(overview: WorkspaceOverview | undefined): boolean {
+  return !!overview && overview.head.kind === "branch" && !overview.operation;
+}
+
+export function canPrepareCommit(input: {
+  canEdit: boolean;
+  amend: boolean;
+  blocked: boolean;
+  preparing: boolean;
+  hasPreview: boolean;
+  chosenCount: number;
+  message: string;
+}): boolean {
+  return (
+    input.canEdit &&
+    !input.blocked &&
+    !input.preparing &&
+    !input.hasPreview &&
+    (input.amend || input.chosenCount > 0) &&
+    !!input.message.trim()
+  );
 }
 
 export function createCommit(
@@ -129,7 +152,19 @@ export function createCommit(
   async function prepare(mode: Mode = "commit") {
     if (!canEdit()) return;
     const amend = mode === "amend";
-    if (blocked() || preparing() || preview() || (!amend && !chosen().length) || !message().trim()) return;
+    if (
+      !canPrepareCommit({
+        canEdit: true,
+        amend,
+        blocked: !!blocked(),
+        preparing: !!preparing(),
+        hasPreview: !!preview(),
+        chosenCount: chosen().length,
+        message: message(),
+      })
+    ) {
+      return;
+    }
     const ticket = ++generation;
     const id = repo();
     if (!id) return;
