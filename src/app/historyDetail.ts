@@ -31,11 +31,13 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
 
   const detail = signal<ServiceResult<Detail>>();
   const detailRepo = signal("");
+  const detailEpoch = signal(-1);
   const detailCommit = signal("");
   const detailParent = signal("");
   const retryDetail = signal(0);
   const retryPatch = signal(0);
   let lastDetailRetry = 0;
+  let resetSeq = 0;
 
   effect(() => {
     const commit = selectedId();
@@ -45,7 +47,7 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
     const current = currentEpoch();
     const retryCount = retryDetail();
     if (!visible()) return;
-    if (!headKey() || !commit) {
+    if (!id || !headKey() || !commit) {
       hasDetail = false;
       let active = true;
       cleanup(() => {
@@ -57,6 +59,7 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
           path.set("");
           detail.set(undefined);
           detailRepo.set("");
+          detailEpoch.set(-1);
           detailCommit.set("");
           detailParent.set("");
         });
@@ -69,6 +72,7 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
     const alreadyLoaded = untracked(
       () =>
         detailRepo() === id &&
+        detailEpoch() === current &&
         detailCommit() === commit &&
         detailParent() === parentKey &&
         detail()?.ok === true &&
@@ -81,7 +85,11 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
       const cached = detailCache.get(cacheKey);
       if (cached) {
         const sameSelection = untracked(
-          () => detailRepo() === id && detailCommit() === commit && detailParent() === parentKey,
+          () =>
+            detailRepo() === id &&
+            detailEpoch() === current &&
+            detailCommit() === commit &&
+            detailParent() === parentKey,
         );
         hasDetail = true;
         let active = true;
@@ -89,10 +97,11 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
           active = false;
         });
         queueMicrotask(() => {
-          if (!active) return;
+          if (!active || untracked(repo) !== id || untracked(currentEpoch) !== current) return;
           batch(() => {
             if (!sameSelection) path.set("");
             detailRepo.set(id);
+            detailEpoch.set(current);
             detailCommit.set(commit);
             detailParent.set(parentKey);
             detail.set({ ok: true, value: cached });
@@ -113,6 +122,7 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
           path.set("");
           detail.set(undefined);
           detailRepo.set("");
+          detailEpoch.set(-1);
           detailCommit.set("");
           detailParent.set("");
         });
@@ -127,6 +137,8 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
               batch(() => {
                 path.set("");
                 detail.set(undefined);
+                detailRepo.set("");
+                detailEpoch.set(-1);
                 detailCommit.set("");
                 detailParent.set("");
               });
@@ -140,13 +152,14 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
     });
     void service.commitDetail(id, commit, parent).then((result) => {
       if (clearTimer !== undefined) clearTimeout(clearTimer);
-      if (active) {
+      if (active && untracked(repo) === id && untracked(currentEpoch) === current) {
         if (result.ok) detailCache.set(cacheKey, result.value);
         hasDetail = result.ok;
         loadedDetailEpoch = current;
         batch(() => {
           path.set("");
           detailRepo.set(id);
+          detailEpoch.set(current);
           detailCommit.set(commit);
           detailParent.set(parentKey);
           detail.set(result);
@@ -155,18 +168,24 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
     });
   });
 
-  const info = computed(() => {
-    const response = detail();
-    return response?.ok && detailRepo() === repo() && !!selectedId() ? response.value : undefined;
-  });
-  const detailError = computed(() => {
-    const response = detail();
-    return response && !response.ok && detailRepo() === repo() && detailCommit() === selectedId()
-      ? response.error
+  const activeDetail = computed(() => {
+    const id = repo();
+    const commit = selectedId();
+    if (!id || !commit) return undefined;
+    return detailRepo() === id && detailEpoch() === currentEpoch() && detailCommit() === commit
+      ? detail()
       : undefined;
   });
+  const info = computed(() => {
+    const response = activeDetail();
+    return response?.ok ? response.value : undefined;
+  });
+  const detailError = computed(() => {
+    const response = activeDetail();
+    return response && !response.ok ? response.error : undefined;
+  });
   const detailLoading = computed(
-    () => visible() && (pending() || (!!selectedId() && !detail())),
+    () => visible() && (pending() || (!!selectedId() && !activeDetail())),
   );
   const files = computed(() => info()?.files.map(historyFileRow) ?? []);
   const file = computed(() => files().find((f) => pathOf(f) === path()) ?? files()[0]);
@@ -191,12 +210,21 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
   });
 
   const patch = signal<{
+    repoId: string;
+    epoch: number;
     commitId: string;
     parentId: string | null;
     file: Change;
     fullContext: boolean;
     response: ServiceResult<DiffContent>;
   }>();
+  const activePatch = computed(() => {
+    const currentPatch = patch();
+    const id = repo();
+    return currentPatch && !!id && currentPatch.repoId === id && currentPatch.epoch === currentEpoch()
+      ? currentPatch
+      : undefined;
+  });
   let lastPatchRetry = 0;
 
   effect(() => {
@@ -211,7 +239,7 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
     cleanup(() => {
       active = false;
     });
-    if (!target || !entry) {
+    if (!id || !target || !entry) {
       queueMicrotask(() => {
         if (active) {
           loadedPatchEpoch = -1;
@@ -228,6 +256,8 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
     if (
       !isRetry &&
       prev &&
+      prev.repoId === id &&
+      prev.epoch === current &&
       prev.commitId === target.commit.id &&
       prev.parentId === parentId &&
       pathOf(prev.file) === entryPath &&
@@ -242,9 +272,11 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
       const cached = diffCache.get(cacheKey);
       if (cached) {
         queueMicrotask(() => {
-          if (!active) return;
+          if (!active || untracked(repo) !== id || untracked(currentEpoch) !== current) return;
           loadedPatchEpoch = current;
           patch.set({
+            repoId: id,
+            epoch: current,
             commitId: target.commit.id,
             parentId,
             file: entry,
@@ -257,7 +289,9 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
     }
     if (
       prev &&
-      (prev.commitId !== target.commit.id ||
+      (prev.repoId !== id ||
+        prev.epoch !== current ||
+        prev.commitId !== target.commit.id ||
         prev.parentId !== parentId ||
         !prev.response.ok ||
         !hasTextPatch(prev.response.value))
@@ -272,10 +306,12 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
     void service
       .commitFileDiff(id, target.commit.id, parentId, entryPath, full)
       .then((result) => {
-        if (active) {
+        if (active && untracked(repo) === id && untracked(currentEpoch) === current) {
           if (result.ok) diffCache.set(cacheKey, result.value);
           loadedPatchEpoch = current;
           patch.set({
+            repoId: id,
+            epoch: current,
             commitId: target.commit.id,
             parentId,
             file: entry,
@@ -287,13 +323,13 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
   });
 
   return {
-    detail,
+    detail: activeDetail,
     detailError,
     detailLoading,
     info,
     files,
     file,
-    patch,
+    patch: activePatch,
     fullContext,
     retryDetail: () => retryDetail.update((n) => n + 1),
     retryPatch: () => retryPatch.update((n) => n + 1),
@@ -328,6 +364,19 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
       loadedDetailEpoch = -1;
       loadedPatchEpoch = -1;
       hasDetail = false;
+      const seq = ++resetSeq;
+      queueMicrotask(() => {
+        if (seq !== resetSeq) return;
+        batch(() => {
+          detail.set(undefined);
+          detailRepo.set("");
+          detailEpoch.set(-1);
+          detailCommit.set("");
+          detailParent.set("");
+          patch.set(undefined);
+          path.set("");
+        });
+      });
     },
   };
 }

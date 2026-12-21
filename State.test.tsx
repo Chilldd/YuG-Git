@@ -1,23 +1,20 @@
 import { mount, View } from "nsh";
 import { expect, test } from "nsh/test";
+import type { Draft, Preview } from "./src/contracts/commit";
+import type { DiffContent } from "./src/contracts/diff";
 import type {
-  CommitDetail,
-  DiffContent,
-  Draft,
   FileStatus,
   GitCapabilities,
   GitError,
   GitService,
-  HistoryPage,
   LinkedWorktree,
-  Preview,
   RepositoryEntry,
   ServiceResult,
   StashActionResult,
-  StashDetail,
   StashEntry,
   WorkspaceOverview,
 } from "./src/contracts/git";
+import type { Detail, HistoryPage, Summary } from "./src/contracts/history";
 import { failed, succeeded } from "./src/contracts/result";
 import { createState, type State } from "./src/app/state";
 
@@ -52,7 +49,7 @@ function makeFile(path: string, allowed = true, unmerged = false): FileStatus {
       : { kind: "changed", index: "unchanged", worktree: "modified" },
     eligibility: {
       allowed,
-      blockReason: allowed ? null : "unmerged",
+      blockReason: allowed ? null : "unresolvedConflict",
       reasonMessage: allowed ? null : "存在冲突",
     },
   };
@@ -70,6 +67,23 @@ function makeOverview(
     operation,
     files,
     isClean: files.length === 0,
+  };
+}
+
+function makeSummary(
+  id: string,
+  message: string,
+  options?: { parentIds?: string[]; branches?: string[]; tags?: string[]; authorName?: string; authorTime?: number },
+): Summary {
+  return {
+    id,
+    parentIds: options?.parentIds ?? [],
+    branches: options?.branches ?? [],
+    tags: options?.tags ?? [],
+    authorName: options?.authorName ?? "tester",
+    authorEmail: "tester@example.com",
+    authorTime: options?.authorTime ?? 1700000000,
+    message,
   };
 }
 
@@ -119,17 +133,8 @@ function createTestHarness(
     fileDiff: async () => succeeded<DiffContent>({ kind: "text", text: "@@ -1 +1 @@\n-a\n+b\n", truncated: false }),
     history: async () => succeeded<HistoryPage>({ startCommit: null, commits: [], nextOffset: null, scanTruncated: false }),
     commitDetail: async (_id, commit) =>
-      succeeded<CommitDetail>({
-        commit: {
-          id: commit,
-          parents: [],
-          author: "tester",
-          timestamp: 1700000000,
-          subject: "subject",
-          message: "subject",
-          branches: [],
-          tags: [],
-        },
+      succeeded<Detail>({
+        commit: makeSummary(commit, "subject"),
         parentId: null,
         files: [],
       }),
@@ -144,7 +149,8 @@ function createTestHarness(
         branch: "main",
         message: draft.message,
         amend,
-        files: draft.selectedPaths.map((path) => ({ path, originalPath: null, status: "M" })),
+        rewritePublishedWarning: false,
+        files: draft.selectedPaths.map((path) => ({ path, originalPath: null, action: "modified" })),
       }),
     cancelPreview: () => {},
     commit: async () => failed(makeError("提交", "repo", "未配置提交响应")),
@@ -475,6 +481,8 @@ test("提交后刷新失败再通过静默刷新或操作回写恢复时，不�
         committed = true;
         return succeeded({
           commitId: "2".repeat(40),
+          branch: "main",
+          parentIds: ["1".repeat(40)],
           verification: "matched",
           differences: [],
           verificationError: null,
@@ -646,9 +654,9 @@ test("追加提交自动填充校验请求序号与当前 HEAD，忽略过期的
   const commitA = "a".repeat(40);
   const commitB = "b".repeat(40);
   let currentHead = commitA;
-  const detailA1 = deferred<ServiceResult<CommitDetail>>();
-  const detailA2 = deferred<ServiceResult<CommitDetail>>();
-  const detailB = deferred<ServiceResult<CommitDetail>>();
+  const detailA1 = deferred<ServiceResult<Detail>>();
+  const detailA2 = deferred<ServiceResult<Detail>>();
+  const detailB = deferred<ServiceResult<Detail>>();
   let aCalls = 0;
 
   const { state, dispose } = createTestHarness(repos, {
@@ -674,16 +682,7 @@ test("追加提交自动填充校验请求序号与当前 HEAD，忽略过期的
 
     detailA1.resolve(
       succeeded({
-        commit: {
-          id: commitA,
-          parents: [],
-          author: "tester",
-          timestamp: 1700000000,
-          subject: "stale commit A",
-          message: "stale commit A",
-          branches: [],
-          tags: [],
-        },
+        commit: makeSummary(commitA, "stale commit A"),
         parentId: null,
         files: [],
       }),
@@ -703,16 +702,7 @@ test("追加提交自动填充校验请求序号与当前 HEAD，忽略过期的
 
     detailA2.resolve(
       succeeded({
-        commit: {
-          id: commitA,
-          parents: [],
-          author: "tester",
-          timestamp: 1700000000,
-          subject: "stale commit A2",
-          message: "stale commit A2",
-          branches: [],
-          tags: [],
-        },
+        commit: makeSummary(commitA, "stale commit A2"),
         parentId: null,
         files: [],
       }),
@@ -722,22 +712,171 @@ test("追加提交自动填充校验请求序号与当前 HEAD，忽略过期的
 
     detailB.resolve(
       succeeded({
-        commit: {
-          id: commitB,
-          parents: [],
-          author: "tester",
-          timestamp: 1700000001,
-          subject: "fresh commit B",
-          message: "fresh commit B",
-          branches: [],
-          tags: [],
-        },
+        commit: makeSummary(commitB, "fresh commit B", { authorTime: 1700000001 }),
         parentId: null,
         files: [],
       }),
     );
     await flushMicrotasks();
     expect(state.draft()).toBe("fresh commit B");
+  } finally {
+    dispose();
+  }
+});
+
+test("切换仓库或隐藏历史页切仓时立即清空旧提交、拒绝跨仓 commitDetail 并隔离失败页重试", async () => {
+  const repos: RepositoryEntry[] = [
+    { id: "repo-a", path: "/repos/a", pinned: true },
+    { id: "repo-b", path: "/repos/b", pinned: true },
+  ];
+  const commitA = "a".repeat(40);
+  const commitA2 = "c".repeat(40);
+  const commitB = "b".repeat(40);
+  let headA = commitA;
+  let failRepoAHistory = false;
+  const pendingHistoryB = deferred<ServiceResult<HistoryPage>>();
+  const pendingSameRepoRefresh = deferred<ServiceResult<HistoryPage>>();
+  let useDeferredB = false;
+  let useDeferredSameRepo = false;
+
+  const historyCalls: { id: string; scope?: string; branch?: string | null; query?: string | null }[] = [];
+  const detailCalls: { id: string; commit: string }[] = [];
+
+  const { state, dispose } = createTestHarness(repos, {
+    overview: async (id) =>
+      succeeded(
+        id === "repo-a"
+          ? makeOverview("main", headA, [makeFile("a.txt")])
+          : makeOverview("dev", commitB, [makeFile("b.txt")]),
+      ),
+    history: async (id, _start, _offset, _limit, scope, branch, query) => {
+      historyCalls.push({ id, scope, branch, query });
+      if (id === "repo-a") {
+        if (failRepoAHistory) {
+          return failed(makeError("读取历史", id, "历史页失败"));
+        }
+        if (useDeferredSameRepo) return pendingSameRepoRefresh.promise;
+        return succeeded<HistoryPage>({
+          startCommit: headA,
+          commits: [makeSummary(headA, "repo A commit", { branches: ["main"], authorName: "alice" })],
+          nextOffset: null,
+          scanTruncated: false,
+        });
+      }
+      if (useDeferredB) return pendingHistoryB.promise;
+      return succeeded<HistoryPage>({
+        startCommit: commitB,
+        commits: [makeSummary(commitB, "repo B commit", { branches: ["dev"], authorName: "bob", authorTime: 1700000010 })],
+        nextOffset: null,
+        scanTruncated: false,
+      });
+    },
+    commitDetail: async (id, commit) => {
+      detailCalls.push({ id, commit });
+      return succeeded<Detail>({
+        commit: makeSummary(commit, `${id}:${commit.slice(0, 7)}`, { authorName: id === "repo-a" ? "alice" : "bob" }),
+        parentId: null,
+        files: [],
+      });
+    },
+  });
+
+  try {
+    await flushMicrotasks();
+    // 1. 打开历史页加载 repo-a 的提交与详情
+    state.setTab("history");
+    await flushMicrotasks();
+    expect(state.logState.commits().map((c) => c.fullSha)).toEqual([commitA]);
+    expect(state.logState.info()?.commit.id).toBe(commitA);
+
+    // 2. 同仓库 HEAD 刷新时，新页未返回前应保留 480ms 防闪烁窗口内的旧列表
+    useDeferredSameRepo = true;
+    headA = commitA2;
+    await state.refresh();
+    await flushMicrotasks();
+    expect(state.logState.commits().map((c) => c.fullSha)).toEqual([commitA]);
+    useDeferredSameRepo = false;
+    pendingSameRepoRefresh.resolve(
+      succeeded<HistoryPage>({
+        startCommit: commitA2,
+        commits: [
+          makeSummary(commitA2, "repo A commit 2", {
+            parentIds: [commitA],
+            branches: ["main"],
+            authorName: "alice",
+            authorTime: 1700000005,
+          }),
+        ],
+        nextOffset: null,
+        scanTruncated: false,
+      }),
+    );
+    await flushMicrotasks();
+    expect(state.logState.commits().map((c) => c.fullSha)).toEqual([commitA2]);
+
+    // 3. 在 repo-a 上制造分支筛选失败页，切到改动页隐藏历史页，再切到 repo-b
+    failRepoAHistory = true;
+    state.logState.setScope("branch", "feat-a");
+    await flushMicrotasks();
+    expect(state.logState.pageError()?.reason).toBe("历史页失败");
+
+    // 恢复 repo-a 历史列表以便同时检验隐藏切仓后不会残留旧提交与跨仓 commitDetail
+    failRepoAHistory = false;
+    state.logState.more();
+    await flushMicrotasks();
+    expect(state.logState.commits().map((c) => c.fullSha)).toEqual([commitA2]);
+
+    // 再次制造失败页后隐藏历史页并切到 repo-b（挂起 repo-b 的历史请求）
+    failRepoAHistory = true;
+    state.logState.setScope("branch", "feat-a-2");
+    await flushMicrotasks();
+    expect(state.logState.pageError()?.reason).toBe("历史页失败");
+
+    state.setTab("changes");
+    await flushMicrotasks();
+
+    historyCalls.length = 0;
+    detailCalls.length = 0;
+    useDeferredB = true;
+    state.switchRepo("repo-b");
+    await flushMicrotasks();
+
+    // 即使历史页处于隐藏状态，repo-a 的提交、详情与错误都必须已清空
+    expect(state.settledRepo()).toBe("repo-b");
+    expect(state.logState.commits()).toEqual([]);
+    expect(state.logState.pageError()).toBeUndefined();
+    expect(state.logState.info()).toBeUndefined();
+
+    // 在 repo-b 切回历史页：不得显示 repo-a 提交，不得拿 commitA2 查 repo-b，也不得重放 feat-a-2
+    state.setTab("history");
+    await flushMicrotasks();
+    expect(state.logState.commits()).toEqual([]);
+    expect(detailCalls.some((c) => c.id === "repo-b" && (c.commit === commitA || c.commit === commitA2))).toBe(false);
+    expect(historyCalls.every((c) => c.id === "repo-b" && c.scope === "currentHead" && c.branch === null)).toBe(true);
+
+    // 调用 more() 也不得重放 repo-a 的失败页
+    state.logState.more();
+    await flushMicrotasks();
+    expect(historyCalls.every((c) => c.branch === null)).toBe(true);
+
+    // 完成 repo-b 历史加载后，仅展示 repo-b 提交并查询 repo-b 的 commitDetail
+    pendingHistoryB.resolve(
+      succeeded<HistoryPage>({
+        startCommit: commitB,
+        commits: [
+          makeSummary(commitB, "repo B commit", {
+            branches: ["dev"],
+            authorName: "bob",
+            authorTime: 1700000010,
+          }),
+        ],
+        nextOffset: null,
+        scanTruncated: false,
+      }),
+    );
+    await flushMicrotasks();
+    expect(state.logState.commits().map((c) => c.fullSha)).toEqual([commitB]);
+    expect(detailCalls).toEqual([{ id: "repo-b", commit: commitB }]);
   } finally {
     dispose();
   }

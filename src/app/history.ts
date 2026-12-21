@@ -22,8 +22,11 @@ export function createHistory(
   const path = signal("");
   const selectedParent = signal<string | null>(null);
   const summaries = signal<Summary[]>([]);
+  const summariesRepo = signal("");
+  const summariesEpoch = signal(-1);
   const scanTruncated = signal(false);
   const pageError = signal<GitError | undefined>(undefined);
+  const errorOwner = signal<{ repoId: string; epoch: number } | undefined>(undefined);
   const pending = signal(false);
   const next = signal<number | null>(null);
   const start = signal<string | null>(null);
@@ -33,11 +36,14 @@ export function createHistory(
     return `${ov.head.kind}:${ov.head.branch ?? ""}:${ov.head.commit ?? ""}`;
   });
   let generation = 0;
+  let switchSeq = 0;
   let loadedQueryKey = "";
   let lastRepo = "";
   let lastHeadKey = "";
   let lastEpoch: number | undefined;
   let lastFailedPage: {
+    repoId: string;
+    epoch: number;
     base: string | null;
     offset: number;
     replace: boolean;
@@ -48,6 +54,22 @@ export function createHistory(
 
   let resetDetailForEpoch = () => {};
   let clearDetailCache = () => {};
+
+  const listOwned = computed(() => {
+    const id = repo();
+    return !!id && summariesRepo() === id && summariesEpoch() === currentEpoch();
+  });
+  const activeSummaries = computed(() => (listOwned() ? summaries() : []));
+  const activePageError = computed(() => {
+    const owner = errorOwner();
+    const id = repo();
+    return owner && !!id && owner.repoId === id && owner.epoch === currentEpoch()
+      ? pageError()
+      : undefined;
+  });
+  const activeScanTruncated = computed(() => (listOwned() ? scanTruncated() : false));
+  const activeStart = computed(() => (listOwned() ? start() : null));
+  const activeNext = computed(() => (listOwned() ? next() : null));
 
   // 220ms 搜索防抖；清空输入时通过微任务立即生效。
   effect(() => {
@@ -69,41 +91,75 @@ export function createHistory(
     cleanup(() => clearTimeout(timer));
   });
 
-  // 切换仓库或 HEAD 变化时重置搜索词（切换仓库同时重置范围为当前分支）；切换范围或搜索词则保留 query。
-  effect(() => {
-    const id = repo();
-    const current = currentEpoch();
-    const head = headKey();
-    if (!id) return;
-    const epochChanged = lastEpoch !== undefined && lastEpoch !== current;
-    const repoChanged = lastRepo !== "" && lastRepo !== id;
-    const headChanged = lastHeadKey !== "" && head !== "" && lastHeadKey !== head;
-    if (epochChanged) {
-      generation++;
-      resetDetailForEpoch();
-      loadedQueryKey = "";
-    }
-    if (repoChanged) {
-      queueMicrotask(() => {
-        batch(() => {
+  function scheduleStateClear(resetFilters: boolean) {
+    generation++;
+    loadedQueryKey = "";
+    lastFailedPage = undefined;
+    resetDetailForEpoch();
+    const seq = ++switchSeq;
+    queueMicrotask(() => {
+      if (seq !== switchSeq) return;
+      batch(() => {
+        summaries.set([]);
+        summariesRepo.set("");
+        summariesEpoch.set(-1);
+        scanTruncated.set(false);
+        pageError.set(undefined);
+        errorOwner.set(undefined);
+        pending.set(false);
+        start.set(null);
+        next.set(null);
+        sha.set("");
+        path.set("");
+        selectedParent.set(null);
+        if (resetFilters) {
           query.set("");
           debouncedQuery.set("");
           scope.set("currentHead");
           branch.set(null);
-          selectedParent.set(null);
-        });
+        }
       });
-    } else if (headChanged) {
+    });
+  }
+
+  function syncRepoEpoch(id: string, current: number, head: string) {
+    if (!id) {
+      if (lastRepo !== "") {
+        lastRepo = "";
+        lastEpoch = undefined;
+        lastHeadKey = "";
+        scheduleStateClear(true);
+      }
+      return;
+    }
+    const repoChanged = lastRepo !== "" && lastRepo !== id;
+    const epochChanged = lastEpoch !== undefined && lastEpoch !== current;
+    const headChanged =
+      !repoChanged && !epochChanged && lastHeadKey !== "" && head !== "" && lastHeadKey !== head;
+    lastRepo = id;
+    lastEpoch = current;
+    if (repoChanged || epochChanged) {
+      lastHeadKey = head;
+      scheduleStateClear(repoChanged);
+      return;
+    }
+    if (headChanged) {
+      lastHeadKey = head;
       queueMicrotask(() => {
         batch(() => {
           query.set("");
           debouncedQuery.set("");
         });
       });
+    } else if (head) {
+      lastHeadKey = head;
     }
-    lastRepo = id;
-    lastEpoch = current;
-    if (head) lastHeadKey = head;
+  }
+
+  // 切换仓库或绑定代际变化时，无论历史页是否可见都立即隔离列表、选中、详情与失败页状态；
+  // 同仓库 HEAD 变化仅重置搜索词，保留同仓 480ms 防闪烁窗口。
+  effect(() => {
+    syncRepoEpoch(repo(), currentEpoch(), headKey());
   });
 
   function setScope(nextScope: HistoryScope, nextBranch: string | null = null) {
@@ -115,6 +171,7 @@ export function createHistory(
 
   async function fetchPage(
     id: string,
+    reqEpoch: number,
     base: string | null,
     offset: number,
     ticket: number,
@@ -127,6 +184,7 @@ export function createHistory(
   ) {
     pending.set(true);
     pageError.set(undefined);
+    errorOwner.set(undefined);
     const response = await service.history(
       id,
       base,
@@ -137,15 +195,29 @@ export function createHistory(
       reqQuery,
     );
     if (clearTimer !== undefined) clearTimeout(clearTimer);
-    if (ticket !== generation) return;
+    if (ticket !== generation || untracked(repo) !== id || untracked(currentEpoch) !== reqEpoch) {
+      return;
+    }
     if (!response.ok) {
-      lastFailedPage = { base, offset, replace, scope: reqScope, branch: reqBranch, query: reqQuery };
+      lastFailedPage = {
+        repoId: id,
+        epoch: reqEpoch,
+        base,
+        offset,
+        replace,
+        scope: reqScope,
+        branch: reqBranch,
+        query: reqQuery,
+      };
       if (replace) loadedQueryKey = "";
       batch(() => {
         pending.set(false);
         pageError.set(response.error);
+        errorOwner.set({ repoId: id, epoch: reqEpoch });
         if (replace) {
           summaries.set([]);
+          summariesRepo.set("");
+          summariesEpoch.set(-1);
           scanTruncated.set(false);
           start.set(null);
           next.set(null);
@@ -164,9 +236,13 @@ export function createHistory(
     }
     batch(() => {
       pending.set(false);
+      pageError.set(undefined);
+      errorOwner.set(undefined);
       start.set(page.startCommit ?? null);
       next.set(page.nextOffset ?? null);
       scanTruncated.set(!!page.scanTruncated);
+      summariesRepo.set(id);
+      summariesEpoch.set(reqEpoch);
       if (replace) {
         sha.set("");
         path.set("");
@@ -183,6 +259,7 @@ export function createHistory(
     const head = headKey();
     const id = repo();
     const current = currentEpoch();
+    syncRepoEpoch(id, current, head);
     const currentScope = scope();
     const currentBranch = currentScope === "branch" ? branch() : null;
     const currentQuery = debouncedQuery().trim();
@@ -190,12 +267,16 @@ export function createHistory(
     const queryKey = `${id}\0${current}\0${head}\0${currentScope}\0${currentBranch ?? ""}\0${currentQuery}`;
     if (loadedQueryKey === queryKey) return;
     const ticket = ++generation;
-    const hadItems = untracked(() => summaries().length > 0);
-    const clearTimer = hadItems
+    const hadSameRepoItems = untracked(
+      () => summaries().length > 0 && summariesRepo() === id && summariesEpoch() === current,
+    );
+    const clearTimer = hadSameRepoItems
       ? setTimeout(() => {
           if (ticket !== generation) return;
           batch(() => {
             summaries.set([]);
+            summariesRepo.set("");
+            summariesEpoch.set(-1);
             scanTruncated.set(false);
             start.set(null);
             next.set(null);
@@ -213,10 +294,21 @@ export function createHistory(
       });
     });
     queueMicrotask(() => {
-      if (ticket !== generation) return;
-      if (!hadItems) {
+      if (
+        ticket !== generation ||
+        untracked(repo) !== id ||
+        untracked(currentEpoch) !== current ||
+        untracked(scope) !== currentScope ||
+        (currentScope === "branch" ? untracked(branch) : null) !== currentBranch ||
+        untracked(debouncedQuery).trim() !== currentQuery
+      ) {
+        return;
+      }
+      if (!hadSameRepoItems) {
         batch(() => {
           summaries.set([]);
+          summariesRepo.set("");
+          summariesEpoch.set(-1);
           scanTruncated.set(false);
           start.set(null);
           next.set(null);
@@ -227,6 +319,7 @@ export function createHistory(
       }
       void fetchPage(
         id,
+        current,
         null,
         0,
         ticket,
@@ -250,8 +343,11 @@ export function createHistory(
     if (!visible() || !headKey()) return;
     if (isPending) return;
     const id = repo();
+    const current = currentEpoch();
     if (!id) return;
-    const loadedCount = untracked(() => summaries().length);
+    const loadedCount = untracked(() =>
+      summariesRepo() === id && summariesEpoch() === current ? summaries().length : 0,
+    );
     if (loadedCount === 0) {
       lastRefsSeq = seq;
       return;
@@ -269,7 +365,15 @@ export function createHistory(
     void service
       .history(id, null, 0, limit, currentScope, currentBranch, currentQuery)
       .then((response) => {
-        if (!active || ticket !== generation || !response.ok) return;
+        if (
+          !active ||
+          ticket !== generation ||
+          untracked(repo) !== id ||
+          untracked(currentEpoch) !== current ||
+          !response.ok
+        ) {
+          return;
+        }
         const page = response.value;
         const prevItems = untracked(summaries);
         if (prevItems.length > limit) {
@@ -288,6 +392,8 @@ export function createHistory(
           start.set(page.startCommit ?? null);
           next.set(page.nextOffset ?? null);
           scanTruncated.set(!!page.scanTruncated);
+          summariesRepo.set(id);
+          summariesEpoch.set(current);
           summaries.set(page.commits);
           if (currentSha && !keepSha) {
             sha.set("");
@@ -299,24 +405,32 @@ export function createHistory(
   });
 
   function more() {
-    if (pending() || (next() === null && !pageError())) return;
+    const currentErr = activePageError();
+    if (pending() || (activeNext() === null && !currentErr)) return;
     const id = repo();
     const current = currentEpoch();
     const head = headKey();
+    if (!id || !head) return;
     const currentScope = scope();
     const currentBranch = currentScope === "branch" ? branch() : null;
     const currentQuery = debouncedQuery().trim() || null;
-    const queryKey =
-      id && head ? `${id}\0${current}\0${head}\0${currentScope}\0${currentBranch ?? ""}\0${currentQuery ?? ""}` : undefined;
-    if (pageError() && lastFailedPage) {
+    const queryKey = `${id}\0${current}\0${head}\0${currentScope}\0${currentBranch ?? ""}\0${currentQuery ?? ""}`;
+    if (
+      currentErr &&
+      lastFailedPage &&
+      lastFailedPage.repoId === id &&
+      lastFailedPage.epoch === current
+    ) {
       const { base, offset, replace, scope: s, branch: b, query: q } = lastFailedPage;
-      void fetchPage(id, base, offset, generation, replace, undefined, queryKey, s, b, q);
+      void fetchPage(id, current, base, offset, generation, replace, undefined, queryKey, s, b, q);
       return;
     }
+    if (currentErr) return;
     void fetchPage(
       id,
-      start(),
-      next() ?? 0,
+      current,
+      activeStart(),
+      activeNext() ?? 0,
       generation,
       false,
       undefined,
@@ -327,10 +441,10 @@ export function createHistory(
     );
   }
 
-  const commits = computed(() => commitRows(summaries()));
+  const commits = computed(() => commitRows(activeSummaries()));
   const current = computed(() => commits().find((item) => item.fullSha === sha()) ?? commits()[0]);
   const selectedId = computed(() => current()?.fullSha);
-  const summaryById = computed(() => new Map(summaries().map((item) => [item.id, item])));
+  const summaryById = computed(() => new Map(activeSummaries().map((item) => [item.id, item])));
   const currentSummary = computed(() => {
     const id = selectedId();
     return id ? summaryById().get(id) : undefined;
@@ -373,7 +487,7 @@ export function createHistory(
 
   const headCommitRow = computed(() => {
     const headId = overview()?.head.commit;
-    if (!headId || start() !== headId) return undefined;
+    if (!headId || activeStart() !== headId) return undefined;
     return commits().find((item) => item.fullSha === headId);
   });
 
@@ -393,10 +507,10 @@ export function createHistory(
     headCommitRow,
     ...detailState,
     pending,
-    start,
-    next,
-    scanTruncated,
-    pageError,
+    start: activeStart,
+    next: activeNext,
+    scanTruncated: activeScanTruncated,
+    pageError: activePageError,
     more,
   };
 }
