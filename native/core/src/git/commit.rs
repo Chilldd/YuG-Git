@@ -10,6 +10,97 @@ use super::{execute, execute_with_input, CommandOutput};
 
 static TEMP_PATHSPEC_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// 读取仓库的 `core.filemode` 配置；未显式设置时按 Git 默认语义回退（Unix 为 `true`，其他平台为 `false`）。
+pub(crate) fn read_core_filemode(
+    git: &GitCli,
+    root: &Path,
+    operation: &'static str,
+) -> Result<bool, CoreError> {
+    let target = root.display().to_string();
+    let output = execute(
+        git,
+        root,
+        &[
+            "--no-optional-locks",
+            "config",
+            "--bool",
+            "--get",
+            "core.filemode",
+        ],
+        operation,
+        &target,
+    )?;
+    if output.success {
+        return Ok(String::from_utf8_lossy(&output.stdout).trim() == "true");
+    }
+    if output.exit_code == Some(1) {
+        return Ok(cfg!(unix));
+    }
+    Err(CoreError::new(
+        ErrorKind::GitCommandFailed,
+        operation,
+        target,
+        format!(
+            "读取仓库 core.filemode 配置失败（{}）",
+            output.exit_description()
+        ),
+        "确认仓库配置正常后重试",
+    )
+    .with_stderr(&output.stderr))
+}
+
+pub(crate) struct CommitEnvInfo {
+    pub core_filemode: bool,
+    pub has_strict_identity: bool,
+}
+
+/// 单次执行 `git var -l` 同时读取 `core.filemode` 与严格身份信息，避免提交阶段重复启动子进程。
+pub(crate) fn read_commit_env(
+    git: &GitCli,
+    root: &Path,
+    operation: &'static str,
+) -> Result<CommitEnvInfo, CoreError> {
+    let target = root.display().to_string();
+    let output = execute(
+        git,
+        root,
+        &["--no-optional-locks", "var", "-l"],
+        operation,
+        &target,
+    )?;
+    if output.success {
+        let core_filemode = match parse_core_filemode_from_var_list(&output.stdout) {
+            Some(value) => value,
+            None => read_core_filemode(git, root, operation)?,
+        };
+        return Ok(CommitEnvInfo {
+            core_filemode,
+            has_strict_identity: has_strict_identity_in_var_list(&output.stdout),
+        });
+    }
+    Ok(CommitEnvInfo {
+        core_filemode: read_core_filemode(git, root, operation)?,
+        has_strict_identity: false,
+    })
+}
+
+fn parse_core_filemode_from_var_list(stdout: &[u8]) -> Option<bool> {
+    let text = std::str::from_utf8(stdout).ok()?;
+    let mut last_value: Option<&str> = None;
+    for raw_line in text.lines() {
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        if let Some(value) = line.strip_prefix("core.filemode=") {
+            last_value = Some(value.trim());
+        }
+    }
+    match last_value {
+        None => Some(cfg!(unix)),
+        Some(v) if v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("yes") || v.eq_ignore_ascii_case("on") || v == "1" => Some(true),
+        Some(v) if v.eq_ignore_ascii_case("false") || v.eq_ignore_ascii_case("no") || v.eq_ignore_ascii_case("off") || v == "0" => Some(false),
+        Some(_) => None,
+    }
+}
+
 pub(crate) fn ensure_identity(
     git: &GitCli,
     root: &Path,
@@ -26,6 +117,15 @@ pub(crate) fn ensure_identity(
     if output.success && has_strict_identity_in_var_list(&output.stdout) {
         return Ok(());
     }
+    ensure_identity_strict_fallback(git, root, operation, &target)
+}
+
+pub(crate) fn ensure_identity_strict(
+    git: &GitCli,
+    root: &Path,
+    operation: &'static str,
+) -> Result<(), CoreError> {
+    let target = root.display().to_string();
     ensure_identity_strict_fallback(git, root, operation, &target)
 }
 
@@ -315,5 +415,30 @@ mod tests {
             GIT_COMMITTER_IDENT=Alice <alice@example.com> 1700000000 +0800\n\
             GIT_AUTHOR_IDENT=Alice <> 1700000000 +0800\n";
         assert!(!has_strict_identity_in_var_list(empty_author_email));
+    }
+
+    #[test]
+    fn parses_core_filemode_from_var_list_with_last_value_wins() {
+        assert_eq!(parse_core_filemode_from_var_list(b"core.filemode=true\n"), Some(true));
+        assert_eq!(
+            parse_core_filemode_from_var_list(b"core.filemode=true\ncore.filemode=false\n"),
+            Some(false)
+        );
+        assert_eq!(
+            parse_core_filemode_from_var_list(b"core.filemode=1\n"),
+            Some(true)
+        );
+        assert_eq!(
+            parse_core_filemode_from_var_list(b"core.filemode=0\n"),
+            Some(false)
+        );
+        assert_eq!(
+            parse_core_filemode_from_var_list(b"core.filemode=maybe\n"),
+            None
+        );
+        assert_eq!(
+            parse_core_filemode_from_var_list(b"user.name=Alice\n"),
+            Some(cfg!(unix))
+        );
     }
 }

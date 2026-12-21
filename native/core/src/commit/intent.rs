@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::error::{CoreError, ErrorKind};
+use crate::git::commit as git_commit;
 use crate::git::entries::{self, GitFileEntry};
 use crate::git::GitCli;
 
@@ -77,6 +78,10 @@ pub(crate) fn rollback_registrations(
             Err(_) => return all_paths,
         };
 
+    let Ok(core_filemode) = git_commit::read_core_filemode(git, root, operation) else {
+        return all_paths;
+    };
+
     let mut kept = Vec::new();
     let mut candidates = Vec::new();
     let mut paths_to_hash = Vec::new();
@@ -89,7 +94,13 @@ pub(crate) fn rollback_registrations(
             continue;
         };
         let index_snapshot = snapshot_from_git(&current_index.entry);
-        match inspect_worktree_file(root, &registration.path, Some(&index_snapshot), operation) {
+        match inspect_worktree_file(
+            root,
+            &registration.path,
+            Some(&index_snapshot),
+            core_filemode,
+            operation,
+        ) {
             Ok(Some(mode)) if mode == registration.worktree.mode => {
                 paths_to_hash.push(registration.path.clone());
                 candidates.push((registration, mode));

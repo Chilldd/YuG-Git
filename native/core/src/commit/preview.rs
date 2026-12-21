@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
 use crate::error::CoreError;
+use crate::git::commit as git_commit;
 use crate::git::entries;
 use crate::git::operations;
 use crate::git::status::{self, ParsedCode, ParsedFile, ParsedFileState, ParsedHead, ParsedStatus};
@@ -145,6 +146,7 @@ pub(crate) fn build_preview(
         paths: Vec<InspectedPath>,
     }
 
+    let core_filemode = git_commit::read_core_filemode(git, &canonical_root, OPERATION)?;
     let mut inspected_files = Vec::with_capacity(plans.len());
     let mut paths_to_hash = Vec::new();
     for plan in plans {
@@ -160,8 +162,13 @@ pub(crate) fn build_preview(
             if let Some(staged_snapshot) = &staged {
                 ensure_regular_snapshot(staged_snapshot, path, OPERATION)?;
             }
-            let worktree_mode =
-                inspect_worktree_file(&canonical_root, path, staged.as_ref(), OPERATION)?;
+            let worktree_mode = inspect_worktree_file(
+                &canonical_root,
+                path,
+                staged.as_ref(),
+                core_filemode,
+                OPERATION,
+            )?;
             if missing_original == Some(true) && position == 0 && worktree_mode.is_some() {
                 return Err(invalid_request(
                     OPERATION,

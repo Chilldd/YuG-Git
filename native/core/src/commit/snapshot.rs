@@ -59,6 +59,7 @@ pub(crate) fn inspect_worktree_file(
     root: &Path,
     relative_path: &str,
     index_entry: Option<&FileEntrySnapshot>,
+    core_filemode: bool,
     operation: &'static str,
 ) -> Result<Option<String>, CoreError> {
     let full_path = root.join(relative_path);
@@ -100,24 +101,78 @@ pub(crate) fn inspect_worktree_file(
             "移除指向工作树外部的符号链接或取消选择",
         ));
     }
-    Ok(Some(worktree_mode(&metadata, index_entry)))
+    Ok(Some(worktree_mode(&metadata, index_entry, core_filemode)))
 }
 
-fn worktree_mode(_metadata: &fs::Metadata, _index_entry: Option<&FileEntrySnapshot>) -> String {
+fn worktree_mode(
+    _metadata: &fs::Metadata,
+    index_entry: Option<&FileEntrySnapshot>,
+    core_filemode: bool,
+) -> String {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        if _metadata.permissions().mode() & 0o111 != 0 {
-            "100755".to_owned()
-        } else {
-            "100644".to_owned()
+        if core_filemode {
+            use std::os::unix::fs::PermissionsExt;
+            return if _metadata.permissions().mode() & 0o100 != 0 {
+                "100755".to_owned()
+            } else {
+                "100644".to_owned()
+            };
         }
     }
-    #[cfg(not(unix))]
-    {
-        match _index_entry {
-            Some(entry) if entry.mode == "100755" => "100755".to_owned(),
-            _ => "100644".to_owned(),
+    let _ = core_filemode;
+    match index_entry {
+        Some(entry) if entry.mode == "100755" => "100755".to_owned(),
+        _ => "100644".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn snapshot(mode: &str) -> FileEntrySnapshot {
+        FileEntrySnapshot {
+            mode: mode.to_owned(),
+            object_id: "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391".to_owned(),
         }
+    }
+
+    #[test]
+    fn worktree_mode_preserves_index_mode_when_core_filemode_is_false() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("script.sh");
+        fs::write(&file, b"echo hi\n").expect("write file");
+        let meta = fs::symlink_metadata(&file).expect("metadata");
+
+        assert_eq!(worktree_mode(&meta, None, false), "100644");
+        assert_eq!(worktree_mode(&meta, Some(&snapshot("100644")), false), "100644");
+        assert_eq!(worktree_mode(&meta, Some(&snapshot("100755")), false), "100755");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn worktree_mode_checks_owner_execute_bit_only_when_core_filemode_is_true() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("mode-check");
+        fs::write(&file, b"data\n").expect("write file");
+
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o641)).expect("chmod 0641");
+        let meta_0641 = fs::symlink_metadata(&file).expect("metadata 0641");
+        assert_eq!(worktree_mode(&meta_0641, None, true), "100644");
+        assert_eq!(
+            worktree_mode(&meta_0641, Some(&snapshot("100755")), true),
+            "100644"
+        );
+
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o744)).expect("chmod 0744");
+        let meta_0744 = fs::symlink_metadata(&file).expect("metadata 0744");
+        assert_eq!(worktree_mode(&meta_0744, None, true), "100755");
+        assert_eq!(
+            worktree_mode(&meta_0744, Some(&snapshot("100644")), false),
+            "100644"
+        );
     }
 }

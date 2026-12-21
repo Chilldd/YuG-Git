@@ -25,11 +25,21 @@ pub(crate) fn execute_commit_in_context(
 ) -> Result<(CommittedCommit, WorktreeContext), CoreError> {
     let preview = request.into_preview();
     let ctx = context.clone();
-    let prepared = validate::validate_preview(git, worktree_id, &ctx, &preview, OPERATION)?;
+    let commit_env = git_commit::read_commit_env(git, &ctx.root, OPERATION)?;
+    let prepared = validate::validate_preview(
+        git,
+        worktree_id,
+        &ctx,
+        &preview,
+        commit_env.core_filemode,
+        OPERATION,
+    )?;
     if let Some(lock) = worktree::find_lock_file_in_context(&ctx) {
         return Err(worktree::locked_error_for_commit(OPERATION, &lock));
     }
-    git_commit::ensure_identity(git, &ctx.root, OPERATION)?;
+    if !commit_env.has_strict_identity {
+        git_commit::ensure_identity_strict(git, &ctx.root, OPERATION)?;
+    }
 
     let registrations = if prepared.untracked_paths.is_empty() {
         Vec::new()

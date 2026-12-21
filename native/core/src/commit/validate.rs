@@ -30,6 +30,7 @@ pub(crate) fn validate_preview(
     worktree_id: &RepositoryId,
     ctx: &WorktreeContext,
     preview: &CommitPreview,
+    core_filemode: bool,
     operation: &'static str,
 ) -> Result<PreparedCommit, CoreError> {
     let canonical_root = &ctx.root;
@@ -194,6 +195,7 @@ pub(crate) fn validate_preview(
                     canonical_root,
                     &endpoint.path,
                     current_index_snapshot.as_ref(),
+                    core_filemode,
                     operation,
                 ) {
                     Ok(Some(mode)) => {

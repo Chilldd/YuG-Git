@@ -1397,6 +1397,71 @@ fn crlf_tracked_file_works_in_linked_worktree_under_autocrlf() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn commit_verification_respects_core_filemode_and_owner_execute_bit() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo-filemode");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "base.txt", "base\n", "initial");
+
+    // 1. core.filemode=false 时即使文件具有可执行位，也应按 100644 提交并通过核验。
+    sandbox.git_ok(&repo, &["config", "core.filemode", "false"]);
+    let exec_ignored = repo.join("exec_ignored.sh");
+    fs::write(&exec_ignored, b"#!/bin/sh\necho hi\n").unwrap();
+    fs::set_permissions(&exec_ignored, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let service = service(&sandbox);
+    let worktree = service.open_folder(&repo).expect("open repo");
+    let preview_ignored = preview(
+        &service,
+        &worktree,
+        "core.filemode=false 提交可执行文件",
+        &["exec_ignored.sh"],
+    );
+    assert_eq!(
+        preview_ignored.files[0].paths[0]
+            .worktree
+            .as_ref()
+            .unwrap()
+            .mode,
+        "100644"
+    );
+    let result_ignored = commit(&service, &worktree, preview_ignored);
+    assert_eq!(
+        result_ignored.committed.verification,
+        CommitVerification::Matched
+    );
+
+    // 2. core.filemode=true 时 0641（仅 other 可执行）应按 100644 提交并通过核验。
+    sandbox.git_ok(&repo, &["config", "core.filemode", "true"]);
+    let other_exec = repo.join("other_exec.txt");
+    fs::write(&other_exec, b"data\n").unwrap();
+    fs::set_permissions(&other_exec, fs::Permissions::from_mode(0o641)).unwrap();
+
+    let preview_other = preview(
+        &service,
+        &worktree,
+        "core.filemode=true 提交 0641 文件",
+        &["other_exec.txt"],
+    );
+    assert_eq!(
+        preview_other.files[0].paths[0]
+            .worktree
+            .as_ref()
+            .unwrap()
+            .mode,
+        "100644"
+    );
+    let result_other = commit(&service, &worktree, preview_other);
+    assert_eq!(
+        result_other.committed.verification,
+        CommitVerification::Matched
+    );
+}
+
 #[test]
 fn large_commit_over_600_files_succeeds_without_exceeding_command_line_limits() {
     let sandbox = TestSandbox::new();
