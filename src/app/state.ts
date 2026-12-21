@@ -194,12 +194,15 @@ export function createState(service: GitService) {
     execute: (id: string) => Promise<ServiceResult<T>>,
     detail?: string,
   ): Promise<ServiceResult<T> | undefined> {
-    const id = settledRepo();
-    if (!id) return undefined;
+    const id = repo();
+    if (!id || loading() || refreshing() || settledRepo() !== id || !overview() || workspaceError()) {
+      return undefined;
+    }
     const op = beginOperation(kind, label, { repoId: id, detail });
     if (!op) return undefined;
-    const ticket = navigation;
+    const ticket = ++navigation;
     const epoch = epochOf(id);
+    submission.cancel();
     status.set(label);
     let result: ServiceResult<T>;
     try {
@@ -1538,7 +1541,7 @@ export function createState(service: GitService) {
     const label = kind === "pull" ? "正在拉取更新…" : "正在推送提交…";
     const prepare = () => {
       popup.set("");
-      if (kind === "pull") submission.cancel();
+      submission.cancel();
       dismissNotice();
     };
     if (kind === "pull") {
@@ -1593,7 +1596,10 @@ export function createState(service: GitService) {
     await runRepoOperation({
       kind: "fetch",
       label: "正在获取远端状态…",
-      prepare: () => dismissNotice(),
+      prepare: () => {
+        submission.cancel();
+        dismissNotice();
+      },
       execute: (id) => service.fetch(id),
       onError: (error) => {
         setNotice(error, { label: "重试获取", run: () => void fetchRemote() });
@@ -1624,7 +1630,10 @@ export function createState(service: GitService) {
       kind: "push",
       label: "正在重新推送提交…",
       requireOverview: false,
-      prepare: () => dismissNotice(),
+      prepare: () => {
+        submission.cancel();
+        dismissNotice();
+      },
       execute: (repoId) => service.push(repoId),
       onError: (error, repoId) => {
         submission.reportPushFailure(repoId, commitId, error);
@@ -1789,16 +1798,7 @@ export function createState(service: GitService) {
 
   function applyOverviewFromStash(id: string, nextOverview: WorkspaceOverview) {
     if (repo() !== id) return;
-    markSynced();
-    const allowed = nextOverview.files.filter((f) => f.eligibility.allowed).map((f) => f.path);
-    const nextChosen = chosen().filter((p) => allowed.includes(p));
-    batch(() => {
-      prefetchedDiff = undefined;
-      overview.set(nextOverview);
-      chosen.set(nextChosen);
-      selections.set(id, nextChosen);
-      diffRefreshSeq.update((n) => n + 1);
-    });
+    applyWorkspaceOverview(id, nextOverview, { refreshDiff: true });
   }
 
   const commitBusy = () => !!activeOperation()?.blocksCommit || submission.executing();
