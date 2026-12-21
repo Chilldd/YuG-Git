@@ -124,15 +124,40 @@ impl ActiveWatch {
 #[derive(Default)]
 pub(crate) struct WatchSlot {
     generation: u64,
+    pending_worktree_id: Option<String>,
     active: Option<ActiveWatch>,
 }
 
 impl WatchSlot {
-    /// 开始新一轮启动前先递增代际并拆出旧监听器（由调用方移交后台释放）。
-    pub(crate) fn begin_start(&mut self) -> (u64, Option<WorktreeWatcher>) {
+    /// 开始新一轮启动前先递增代际、记录待安装工作树 ID 并拆出旧监听器（由调用方移交后台释放）。
+    pub(crate) fn begin_start(&mut self, worktree_id: String) -> (u64, Option<WorktreeWatcher>) {
         self.generation = self.generation.wrapping_add(1);
+        self.pending_worktree_id = Some(worktree_id);
         let old = self.active.take().and_then(|mut active| active.teardown());
         (self.generation, old)
+    }
+
+    /// 后台启动失败时清理仍归属本代际的待安装标记，避免后续误匹配。
+    pub(crate) fn finish_start_failed(&mut self, expected_generation: u64) {
+        if self.generation == expected_generation {
+            self.pending_worktree_id = None;
+        }
+    }
+
+    /// 检查给定代际是否已过时；若过时则立即关闭通道并标记监听器停止，返回待后台释放的监听器。
+    pub(crate) fn reject_if_stale(
+        &self,
+        expected_generation: u64,
+        watcher: WorktreeWatcher,
+        channel: &CoalescedEventChannel,
+    ) -> Result<WorktreeWatcher, WorktreeWatcher> {
+        if self.generation != expected_generation {
+            channel.close();
+            watcher.signal_stop();
+            Err(watcher)
+        } else {
+            Ok(watcher)
+        }
     }
 
     /// 核对代际仍有效后安装新监听器并在引擎线程启动转发循环；若已过时则返回新建监听器交由后台释放。
@@ -144,11 +169,11 @@ impl WatchSlot {
         channel: Arc<CoalescedEventChannel>,
         listener: Callback<WatchEventDto>,
     ) -> Option<WorktreeWatcher> {
-        if self.generation != expected_generation {
-            channel.close();
-            watcher.signal_stop();
-            return Some(watcher);
-        }
+        let watcher = match self.reject_if_stale(expected_generation, watcher, &channel) {
+            Ok(watcher) => watcher,
+            Err(stale) => return Some(stale),
+        };
+        self.pending_worktree_id = None;
 
         let recv_channel = Arc::clone(&channel);
         let task = spawn(async move {
@@ -185,16 +210,18 @@ impl WatchSlot {
     /// 立即递增代际、关闭通道并取消引擎转发任务，返回待释放的 OS 监听器。
     pub(crate) fn stop_detach(&mut self) -> Option<WorktreeWatcher> {
         self.generation = self.generation.wrapping_add(1);
+        self.pending_worktree_id = None;
         self.active.take().and_then(|mut active| active.teardown())
     }
 
-    /// 仅当当前活跃监听器属于指定工作树时停止并取出句柄（用于移除或重定位前释放 Windows 句柄）。
+    /// 当前活跃或正在后台启动的监听器属于指定工作树时递增代际并取出句柄（用于移除或重定位前释放 Windows 句柄）。
     pub(crate) fn stop_if_matching(&mut self, worktree_id: &str) -> Option<WorktreeWatcher> {
-        if self
+        let matches_active = self
             .active
             .as_ref()
-            .is_some_and(|active| active.worktree_id == worktree_id)
-        {
+            .is_some_and(|active| active.worktree_id == worktree_id);
+        let matches_pending = self.pending_worktree_id.as_deref() == Some(worktree_id);
+        if matches_active || matches_pending {
             self.stop_detach()
         } else {
             None
@@ -323,5 +350,80 @@ mod tests {
             Pin::new(&mut fut2).poll(&mut cx),
             Poll::Ready(None)
         ));
+    }
+
+    #[test]
+    fn stop_if_matching_cancels_in_flight_watch_start_and_releases_handle() {
+        use std::fs;
+        use std::process::Command;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        use yug_git_core::{GitCli, WorkspaceService};
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "yug-git-watch-slot-{}-{nonce}",
+            std::process::id()
+        ));
+        let repo = root.join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        assert!(Command::new("git")
+            .current_dir(&repo)
+            .args(["init", "-q"])
+            .status()
+            .unwrap()
+            .success());
+
+        let service = WorkspaceService::with_git(root.join("settings.json"), GitCli::new())
+            .expect("service");
+        let wt = service.open_folder(&repo).expect("open");
+        let id = wt.id().as_str().to_owned();
+
+        let mut slot = WatchSlot::default();
+        let (gen1, old) = slot.begin_start(id.clone());
+        assert!(old.is_none());
+
+        // 不匹配的仓库 ID 不得干扰正在启动的监听
+        assert!(slot.stop_if_matching("other-repo").is_none());
+        assert_eq!(slot.generation, gen1);
+        assert_eq!(slot.pending_worktree_id.as_deref(), Some(id.as_str()));
+
+        // 在后台启动尚未完成时移除或重定位同一仓库：必须递增代际并清空 pending
+        assert!(slot.stop_if_matching(&id).is_none());
+        assert_ne!(slot.generation, gen1);
+        assert!(slot.pending_worktree_id.is_none());
+
+        // 后台启动随后返回新建监听器：安装前校验必须判定已过时并立即停止，释放目录句柄
+        let channel = CoalescedEventChannel::new();
+        let send_channel = Arc::clone(&channel);
+        let watcher = service
+            .watch_worktree(&wt, WatchMode::Active, move |ev| send_channel.send(ev))
+            .expect("start watcher");
+        let stale = match slot.reject_if_stale(gen1, watcher, &channel) {
+            Err(stale) => stale,
+            Ok(_) => panic!("stale watcher from cancelled start must be rejected"),
+        };
+        stale.stop();
+
+        // 通道已关闭且目录句柄已释放，Windows 上可立即删除仓库目录
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let waker = counting_waker(wakes);
+        let mut cx = Context::from_waker(&waker);
+        let mut fut = channel.next();
+        assert!(matches!(Pin::new(&mut fut).poll(&mut cx), Poll::Ready(None)));
+        fs::remove_dir_all(&root).expect("stale watcher drop must release directory handle");
+    }
+
+    #[test]
+    fn finish_start_failed_only_clears_matching_generation() {
+        let mut slot = WatchSlot::default();
+        let (gen1, _) = slot.begin_start("repo-1".to_owned());
+        let (gen2, _) = slot.begin_start("repo-2".to_owned());
+        slot.finish_start_failed(gen1);
+        assert_eq!(slot.pending_worktree_id.as_deref(), Some("repo-2"));
+        slot.finish_start_failed(gen2);
+        assert!(slot.pending_worktree_id.is_none());
     }
 }

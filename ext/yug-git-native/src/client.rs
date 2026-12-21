@@ -536,7 +536,7 @@ impl GitClient {
         .into()
     }
 
-    /// 移除或清理指定关联工作树，同时使既有提交预览失效。
+    /// 移除或清理指定关联工作树，同时使既有提交预览失效并取消已移除工作树的监听。
     pub async fn remove_worktree(
         this: Instance<Self>,
         id: String,
@@ -544,8 +544,12 @@ impl GitClient {
         force: bool,
         delete_branch: bool,
     ) -> RemoveWorktreeOutcome {
+        let shared = this.with_mut(|client| {
+            invalidate_preview_for_repository_lifecycle(&mut client.preview);
+            client.shared.clone()
+        });
         let target = path.clone();
-        run_write_op(this, "移除工作树", target, move |shared| {
+        let result = run_blocking("移除工作树", target, move || {
             shared.remove_worktree(
                 &id,
                 RemoveWorktreeRequest {
@@ -555,8 +559,24 @@ impl GitClient {
                 },
             )
         })
-        .await
-        .into()
+        .await;
+        if let Ok(ref removed) = result {
+            if !removed.removed_repository_ids.is_empty() {
+                let stale = this.with_mut(|client| {
+                    let mut watchers = Vec::new();
+                    for removed_id in &removed.removed_repository_ids {
+                        if let Some(watcher) = client.watch.stop_if_matching(removed_id.as_str()) {
+                            watchers.push(watcher);
+                        }
+                    }
+                    watchers
+                });
+                for watcher in stale {
+                    drop_watcher_async(watcher);
+                }
+            }
+        }
+        result.into()
     }
 
     /// 列出仓库当前的全部 Stash 记录。
@@ -687,7 +707,7 @@ impl GitClient {
         #[args(event)] listener: Callback<WatchEventDto>,
     ) -> WatchStartResult {
         let (shared, generation, old_watcher) = this.with_mut(|c| {
-            let (generation, old_watcher) = c.watch.begin_start();
+            let (generation, old_watcher) = c.watch.begin_start(id.clone());
             (c.shared.clone(), generation, old_watcher)
         });
         if let Some(old) = old_watcher {
@@ -710,6 +730,7 @@ impl GitClient {
         let watcher = match started {
             Ok(watcher) => watcher,
             Err(error) => {
+                this.with_mut(|c| c.watch.finish_start_failed(generation));
                 channel.close();
                 return WatchStartResult::from_result(Err(error));
             }
