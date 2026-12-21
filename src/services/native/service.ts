@@ -1,60 +1,28 @@
-import type {
-  GitClient,
-  GitError as NativeGitError,
-  LinkedWorktreeDto,
-  StashActionOutcome,
-  StashDetailDto,
-  StashEntryDto,
-  UpstreamTrackingDto,
-  WatchEventDto,
-  WorkspaceOverviewDto,
-} from "yug-git-native";
+import type { WatchEventDto } from "yug-git-native";
 import type {
   GitCapabilities,
   GitService,
-  LinkedWorktree,
-  StashActionResult,
-  StashDetail,
-  StashEntry,
   WatchEvent,
   WatchMode,
 } from "../../contracts/git";
-import type { UpstreamTracking, WorkspaceOverview } from "../../contracts/overview";
-import type { RepositoryEntry, WorktreeInfo } from "../../contracts/repository";
+import type { RepositoryEntry } from "../../contracts/repository";
 import {
-  failed,
-  succeeded,
-  type GitError,
-  type ServiceResult,
-} from "../../contracts/result";
+  call,
+  callVoid,
+  callWorktree,
+  mapBranchOutcome,
+  mapError,
+  mapLinkedWorktree,
+  mapMergeOutcome,
+  mapOverview,
+  mapRefresh,
+  mapStashAction,
+  mapStashDetail,
+  mapStashEntry,
+} from "./mapping";
+import type { NativeGitClient } from "./types";
 
-export type NativeGitClient = Pick<
-  GitClient,
-  | "commit" | "loadDraft" | "saveDraft" | "clearDraft" | "previewCommit" | "cancelPreview"
-  | "discardFile" | "pull" | "push" | "fetch"
-  | "switchBranch" | "createBranch" | "mergeBranch" | "updateAndMergeBranch" | "deleteBranch"
-  | "listWorktrees" | "createWorktree" | "removeWorktree"
-  | "listStashes" | "stashDetail" | "stashFileDiff"
-  | "createStash" | "applyStash" | "popStash" | "dropStash"
-  | "initialize"
-  | "gitVersion"
-  | "repositories"
-  | "pickFolder"
-  | "openFolder"
-  | "activateRepository"
-  | "setPinned"
-  | "removeRepository"
-  | "relocateRepository"
-  | "history"
-  | "commitDetail"
-  | "commitFileDiff"
-  | "fileDiff"
-  | "overview"
-  | "startWatch"
-  | "setWatchMode"
-  | "stopWatch"
-  | "stopWatchAndWait"
->;
+export type { NativeGitClient } from "./types";
 
 const nativeCapabilities: GitCapabilities = {
   demoControls: false,
@@ -69,173 +37,6 @@ const nativeCapabilities: GitCapabilities = {
   historyFilter: true,
   diffContextExpand: true,
 };
-
-function communicationError(operation: string, target: string, reason: string): GitError {
-  return {
-    kind: "communication",
-    operation,
-    target,
-    reason,
-    nextStep: "确认本机桥接可用后重试；若仍然失败，请重新初始化 Git 服务",
-    diagnostics: null,
-    affectedPaths: [],
-  };
-}
-
-function mapError(
-  error: NativeGitError | null | undefined,
-  operation: string,
-  target: string,
-): GitError {
-  if (!error) return communicationError(operation, target, "本机桥接未返回错误详情");
-  return {
-    kind: error.kind,
-    operation: error.operation,
-    target: error.target,
-    reason: error.reason,
-    nextStep: error.nextStep,
-    diagnostics: error.diagnostics ?? null,
-    affectedPaths: [...error.affectedPaths],
-  };
-}
-
-function mapUpstream(upstream: UpstreamTrackingDto | null | undefined): UpstreamTracking | null {
-  if (!upstream) return null;
-  return {
-    name: upstream.name,
-    aheadBehind: upstream.aheadBehind
-      ? { ahead: upstream.aheadBehind.ahead, behind: upstream.aheadBehind.behind }
-      : null,
-  };
-}
-
-function mapOverview(dto: WorkspaceOverviewDto): WorkspaceOverview {
-  return {
-    head: {
-      kind: dto.head.kind,
-      branch: dto.head.branch ?? null,
-      commit: dto.head.commit ?? null,
-      upstream: mapUpstream(dto.head.upstream),
-    },
-    branches: dto.branches.map((branch) => ({
-      name: branch.name,
-      commit: branch.commit,
-      isCurrent: branch.isCurrent,
-      upstream: mapUpstream(branch.upstream),
-    })),
-    operation: dto.operation ?? null,
-    files: dto.files.map((file) => ({
-      path: file.path,
-      originalPath: file.originalPath ?? null,
-      state: {
-        kind: file.state.kind,
-        index: file.state.index ?? null,
-        worktree: file.state.worktree ?? null,
-      },
-      kind: file.kind,
-      eligibility: {
-        allowed: file.eligibility.allowed,
-        blockReason: file.eligibility.blockReason ?? null,
-        reasonMessage: file.eligibility.reasonMessage ?? null,
-      },
-    })),
-    isClean: dto.isClean,
-  };
-}
-
-function mapLinkedWorktree(dto: LinkedWorktreeDto): LinkedWorktree {
-  return {
-    path: dto.path,
-    isMain: dto.isMain,
-    isCurrent: dto.isCurrent,
-    headCommit: dto.headCommit ?? null,
-    branch: dto.branch ?? null,
-    detached: dto.detached,
-    locked: dto.locked,
-    lockReason: dto.lockReason ?? null,
-    prunable: dto.prunable,
-    prunableReason: dto.prunableReason ?? null,
-    dirty: dto.dirty ?? null,
-    mergedIntoBase: dto.mergedIntoBase ?? null,
-  };
-}
-
-function mapStashEntry(dto: StashEntryDto): StashEntry {
-  return {
-    index: dto.index,
-    reference: dto.reference,
-    commitId: dto.commitId,
-    branch: dto.branch ?? null,
-    message: dto.message,
-    createdAt: dto.createdAt,
-  };
-}
-
-function mapStashDetail(dto: StashDetailDto): StashDetail {
-  return {
-    entry: mapStashEntry(dto.entry),
-    files: dto.files.map((file) => ({
-      path: file.path,
-      originalPath: file.originalPath ?? null,
-      status: file.status,
-      source: file.source,
-    })),
-  };
-}
-
-function mapStashAction(
-  result: StashActionOutcome,
-  id: string,
-): StashActionResult | undefined {
-  if (result.reference === null || result.reference === undefined) return undefined;
-  return {
-    reference: result.reference,
-    conflicted: result.conflicted,
-    conflictedPaths: [...result.conflictedPaths],
-    partialWarning: result.partialWarning ?? null,
-    overview: result.overview ? mapOverview(result.overview) : null,
-    refreshError: result.refreshError
-      ? mapError(result.refreshError, "刷新工作树概览", id)
-      : null,
-  };
-}
-
-function exceptionReason(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-async function callVoid(
-  operation: string,
-  target: string,
-  invoke: () => Promise<{ ok: boolean; error?: NativeGitError | null }>,
-): Promise<ServiceResult<void>> {
-  try {
-    const result = await invoke();
-    if (!result.ok) return failed(mapError(result.error, operation, target));
-    return succeeded(undefined);
-  } catch (error) {
-    return failed(communicationError(operation, target, exceptionReason(error)));
-  }
-}
-
-async function call<TResult extends { ok: boolean; error?: NativeGitError | null }, T>(
-  operation: string,
-  target: string,
-  invoke: () => Promise<TResult>,
-  pick: (result: TResult) => T | undefined,
-): Promise<ServiceResult<T>> {
-  try {
-    const result = await invoke();
-    if (!result.ok) return failed(mapError(result.error, operation, target));
-    const value = pick(result);
-    if (value === undefined) {
-      return failed(communicationError(operation, target, "本机桥接返回的成功结果缺少数据"));
-    }
-    return succeeded(value);
-  } catch (error) {
-    return failed(communicationError(operation, target, exceptionReason(error)));
-  }
-}
 
 export function createNativeService(client: NativeGitClient): GitService {
   return {
@@ -326,8 +127,7 @@ export function createNativeService(client: NativeGitClient): GitService {
     commit(id, token) {
       return call("提交", id, () => client.commit(id, token), ({ committed: c }) => c ? {
         ...c,
-        overview: c.overview ? mapOverview(c.overview) : null,
-        refreshError: c.refreshError ? mapError(c.refreshError, "刷新工作树", id) : null,
+        ...mapRefresh(c, id, "刷新工作树"),
         verificationError: c.verificationError ? mapError(c.verificationError, "核对提交", id) : null,
       } : undefined);
     },
@@ -335,7 +135,13 @@ export function createNativeService(client: NativeGitClient): GitService {
       return call("预览提交", id, () => client.previewCommit(id, draft.message, draft.selectedPaths, amend),
         (r) => r.preview ?? undefined);
     },
-    cancelPreview: () => client.cancelPreview(),
+    cancelPreview() {
+      try {
+        client.cancelPreview();
+      } catch {
+        // 客户端销毁或取消失败时静默忽略，下次预览会重新创建槽位。
+      }
+    },
     discardFile(id, path) {
       return call(
         "撤销文件改动",
@@ -343,13 +149,7 @@ export function createNativeService(client: NativeGitClient): GitService {
         () => client.discardFile(id, path),
         (result) =>
           result.path
-            ? {
-                path: result.path,
-                overview: result.overview ? mapOverview(result.overview) : null,
-                refreshError: result.refreshError
-                  ? mapError(result.refreshError, "刷新工作树概览", id)
-                  : null,
-              }
+            ? { path: result.path, ...mapRefresh(result, id) }
             : undefined,
       );
     },
@@ -366,10 +166,7 @@ export function createNativeService(client: NativeGitClient): GitService {
                 beforeHead: result.beforeHead,
                 afterHead: result.afterHead,
                 updated: result.updated,
-                overview: result.overview ? mapOverview(result.overview) : null,
-                refreshError: result.refreshError
-                  ? mapError(result.refreshError, "刷新工作树概览", id)
-                  : null,
+                ...mapRefresh(result, id),
               }
             : undefined,
       );
@@ -386,10 +183,7 @@ export function createNativeService(client: NativeGitClient): GitService {
                 remote: result.remote ?? "",
                 remoteBranch: result.remoteBranch,
                 published: result.published,
-                overview: result.overview ? mapOverview(result.overview) : null,
-                refreshError: result.refreshError
-                  ? mapError(result.refreshError, "刷新工作树概览", id)
-                  : null,
+                ...mapRefresh(result, id),
               }
             : undefined,
       );
@@ -399,12 +193,7 @@ export function createNativeService(client: NativeGitClient): GitService {
         "获取远端状态",
         id,
         () => client.fetch(id),
-        (result) => ({
-          overview: result.overview ? mapOverview(result.overview) : null,
-          refreshError: result.refreshError
-            ? mapError(result.refreshError, "刷新工作树概览", id)
-            : null,
-        }),
+        (result) => mapRefresh(result, id),
       );
     },
     switchBranch(id, branch) {
@@ -412,16 +201,7 @@ export function createNativeService(client: NativeGitClient): GitService {
         "切换分支",
         branch,
         () => client.switchBranch(id, branch),
-        (result) =>
-          result.branch
-            ? {
-                branch: result.branch,
-                overview: result.overview ? mapOverview(result.overview) : null,
-                refreshError: result.refreshError
-                  ? mapError(result.refreshError, "刷新工作树概览", id)
-                  : null,
-              }
-            : undefined,
+        (result) => mapBranchOutcome(result, id),
       );
     },
     createBranch(id, name) {
@@ -429,16 +209,7 @@ export function createNativeService(client: NativeGitClient): GitService {
         "新建分支",
         name,
         () => client.createBranch(id, name),
-        (result) =>
-          result.branch
-            ? {
-                branch: result.branch,
-                overview: result.overview ? mapOverview(result.overview) : null,
-                refreshError: result.refreshError
-                  ? mapError(result.refreshError, "刷新工作树概览", id)
-                  : null,
-              }
-            : undefined,
+        (result) => mapBranchOutcome(result, id),
       );
     },
     mergeBranch(id, branch) {
@@ -446,22 +217,7 @@ export function createNativeService(client: NativeGitClient): GitService {
         "合并分支",
         branch,
         () => client.mergeBranch(id, branch),
-        (result) =>
-          result.targetBranch && result.currentBranch
-            ? {
-                targetBranch: result.targetBranch,
-                currentBranch: result.currentBranch,
-                conflicted: result.conflicted,
-                conflictedPaths: [...result.conflictedPaths],
-                alreadyUpToDate: result.alreadyUpToDate,
-                fastForward: result.fastForward,
-                updatedTarget: result.updatedTarget,
-                overview: result.overview ? mapOverview(result.overview) : null,
-                refreshError: result.refreshError
-                  ? mapError(result.refreshError, "刷新工作树概览", id)
-                  : null,
-              }
-            : undefined,
+        (result) => mapMergeOutcome(result, id),
       );
     },
     updateAndMergeBranch(id, branch) {
@@ -469,22 +225,7 @@ export function createNativeService(client: NativeGitClient): GitService {
         "更新并合入分支",
         branch,
         () => client.updateAndMergeBranch(id, branch),
-        (result) =>
-          result.targetBranch && result.currentBranch
-            ? {
-                targetBranch: result.targetBranch,
-                currentBranch: result.currentBranch,
-                conflicted: result.conflicted,
-                conflictedPaths: [...result.conflictedPaths],
-                alreadyUpToDate: result.alreadyUpToDate,
-                fastForward: result.fastForward,
-                updatedTarget: result.updatedTarget,
-                overview: result.overview ? mapOverview(result.overview) : null,
-                refreshError: result.refreshError
-                  ? mapError(result.refreshError, "刷新工作树概览", id)
-                  : null,
-              }
-            : undefined,
+        (result) => mapMergeOutcome(result, id),
       );
     },
     deleteBranch(id, branch, force) {
@@ -494,14 +235,7 @@ export function createNativeService(client: NativeGitClient): GitService {
         () => client.deleteBranch(id, branch, force),
         (result) =>
           result.branch
-            ? {
-                branch: result.branch,
-                forced: result.forced,
-                overview: result.overview ? mapOverview(result.overview) : null,
-                refreshError: result.refreshError
-                  ? mapError(result.refreshError, "刷新工作树概览", id)
-                  : null,
-              }
+            ? { branch: result.branch, forced: result.forced, ...mapRefresh(result, id) }
             : undefined,
       );
     },
@@ -633,18 +367,4 @@ export function createNativeService(client: NativeGitClient): GitService {
       }
     },
   };
-}
-
-function callWorktree(
-  operation: string,
-  target: string,
-  invoke: () => Promise<{
-    ok: boolean;
-    worktree?: WorktreeInfo | null;
-    error?: NativeGitError | null;
-  }>,
-): Promise<ServiceResult<WorktreeInfo>> {
-  return call(operation, target, invoke, (result) =>
-    result.worktree ? { id: result.worktree.id, root: result.worktree.root } : undefined,
-  );
 }

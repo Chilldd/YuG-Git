@@ -514,7 +514,8 @@ test("桥接调用异常转换为通信错误", async () => {
     popStash: unexpected,
     dropStash: unexpected,
     loadDraft: unexpected, saveDraft: unexpected, clearDraft: unexpected,
-    commit: unexpected, previewCommit: unexpected, cancelPreview() {},
+    commit: unexpected, previewCommit: unexpected,
+    cancelPreview() { throw new Error("桥接已销毁"); },
     discardFile: () => Promise.reject(new Error("桥接断开")),
     pull: () => Promise.reject(new Error("桥接断开")),
     push: () => Promise.reject(new Error("桥接断开")),
@@ -532,6 +533,7 @@ test("桥接调用异常转换为通信错误", async () => {
     overview: () => Promise.reject(new Error("桥接断开")),
   } as NativeGitClient;
   const service = createNativeService(broken);
+  expect(() => service.cancelPreview()).not.toThrow();
   const result = await service.gitVersion();
   expect(result.ok).toBe(false);
   if (!result.ok) {
