@@ -1,0 +1,159 @@
+use std::path::Path;
+use std::sync::Arc;
+
+use crate::changes;
+use crate::error::CoreError;
+use crate::git::diff::{self, DiffMode};
+use crate::git::history::{self, ParsedCommitFile};
+use crate::git::worktree;
+use crate::git::GitCli;
+
+use super::super::cache::{HistoryCache, RefsFingerprint};
+use super::super::model::{CommitDetail, CommitFileChange, CommitFileDiff};
+use super::shared::{
+    base_object_id, invalid_request, map_summary, select_base, validated_commit_id,
+};
+use super::{OPERATION_DETAIL, OPERATION_DIFF};
+
+pub(crate) fn read_commit_detail(
+    git: &GitCli,
+    cache: &HistoryCache,
+    root: &Path,
+    commit_id: &str,
+    parent_id: Option<&str>,
+) -> Result<CommitDetail, CoreError> {
+    let ctx = worktree::validate_and_resolve_paths(git, root, OPERATION_DETAIL)?;
+    let commit_id = validated_commit_id(commit_id, OPERATION_DETAIL)?;
+
+    let fingerprint = RefsFingerprint::capture(&ctx.git_common_dir);
+    let cached_refs = fingerprint
+        .as_ref()
+        .and_then(|fp| cache.get_refs(&ctx.git_common_dir, fp));
+
+    let (ensure_res, parsed_res, fresh_refs_res) = std::thread::scope(|scope| {
+        let single_handle = scope
+            .spawn(|| history::read_single_commit(git, &ctx.root, &commit_id, OPERATION_DETAIL));
+        let refs_handle = if cached_refs.is_none() {
+            Some(scope.spawn(|| history::read_refs(git, &ctx.root, OPERATION_DETAIL)))
+        } else {
+            None
+        };
+        let ensure_res = history::ensure_commit(git, &ctx.root, &commit_id, OPERATION_DETAIL);
+        let parsed_res = match single_handle.join() {
+            Ok(res) => res,
+            Err(payload) => std::panic::resume_unwind(payload),
+        };
+        let fresh_refs_res = refs_handle.map(|handle| match handle.join() {
+            Ok(res) => res,
+            Err(payload) => std::panic::resume_unwind(payload),
+        });
+        (ensure_res, parsed_res, fresh_refs_res)
+    });
+
+    ensure_res?;
+    let parsed = parsed_res?;
+    let refs = match cached_refs {
+        Some(refs) => refs,
+        None => {
+            let fresh = Arc::new(fresh_refs_res.expect("refs handle spawned on cache miss")?);
+            if let Some(fp) = fingerprint {
+                cache.put_refs(&ctx.git_common_dir, fp, Arc::clone(&fresh));
+            }
+            fresh
+        }
+    };
+
+    let base = select_base(parent_id, &parsed.parent_ids, OPERATION_DETAIL)?;
+    let base_oid = base_object_id(git, &ctx.root, &base, OPERATION_DETAIL)?;
+    let files =
+        history::read_changed_files(git, &ctx.root, &base_oid, &commit_id, OPERATION_DETAIL)?
+            .into_iter()
+            .map(map_file_change)
+            .collect();
+    Ok(CommitDetail {
+        commit: map_summary(parsed, &refs),
+        base,
+        files,
+    })
+}
+
+pub(crate) fn read_commit_file_diff(
+    git: &GitCli,
+    root: &Path,
+    commit_id: &str,
+    parent_id: Option<&str>,
+    path: &str,
+    full_context: bool,
+) -> Result<CommitFileDiff, CoreError> {
+    let ctx = worktree::validate_and_resolve_paths(git, root, OPERATION_DIFF)?;
+    if path.is_empty() {
+        return Err(invalid_request(
+            OPERATION_DIFF,
+            path,
+            "未指定文件路径",
+            "从提交改动列表中选择文件后重试",
+        ));
+    }
+    let commit_id = validated_commit_id(commit_id, OPERATION_DIFF)?;
+    let (ensure_res, parsed_res) = std::thread::scope(|scope| {
+        let single_handle =
+            scope.spawn(|| history::read_single_commit(git, &ctx.root, &commit_id, OPERATION_DIFF));
+        let ensure_res = history::ensure_commit(git, &ctx.root, &commit_id, OPERATION_DIFF);
+        let parsed_res = match single_handle.join() {
+            Ok(res) => res,
+            Err(payload) => std::panic::resume_unwind(payload),
+        };
+        (ensure_res, parsed_res)
+    });
+    ensure_res?;
+    let parsed = parsed_res?;
+    let base = select_base(parent_id, &parsed.parent_ids, OPERATION_DIFF)?;
+    let base_oid = base_object_id(git, &ctx.root, &base, OPERATION_DIFF)?;
+    let files = history::read_changed_files(git, &ctx.root, &base_oid, &commit_id, OPERATION_DIFF)?;
+    let file = files
+        .into_iter()
+        .find(|file| file.path == path)
+        .ok_or_else(|| {
+            invalid_request(
+                OPERATION_DIFF,
+                path,
+                "该提交在所选比较基准下没有此文件改动",
+                "从提交改动列表中选择文件后重试",
+            )
+        })?;
+    let mut paths = vec![file.path.clone()];
+    if let Some(original_path) = &file.original_path {
+        if original_path != &file.path {
+            paths.push(original_path.clone());
+        }
+    }
+    let mode = DiffMode::CommitToCommit {
+        base: base_oid,
+        commit: commit_id.clone(),
+    };
+    let raw = diff::diff_tracked(
+        git,
+        &ctx.root,
+        &mode,
+        &paths,
+        full_context,
+        changes::DIFF_PREVIEW_LIMIT_BYTES,
+        OPERATION_DIFF,
+    )?;
+    let content = changes::raw_to_content(raw, file.original_path.is_some());
+    Ok(CommitFileDiff {
+        commit_id,
+        base,
+        path: file.path,
+        original_path: file.original_path,
+        content,
+    })
+}
+
+fn map_file_change(file: ParsedCommitFile) -> CommitFileChange {
+    CommitFileChange {
+        path: file.path,
+        original_path: file.original_path,
+        status: crate::history::map_commit_file_status(file.status),
+    }
+}
