@@ -121,6 +121,48 @@ export function TextField(p: {
   );
 }
 
+export function TextArea(p: {
+  id?: string;
+  value: Signal<string>;
+  accessibilityLabel?: string;
+  accessibilityDescribedBy?: ViewRef | null;
+  placeholder?: string;
+  readonly?: boolean;
+  focus?: boolean;
+  onChange: (value: string) => void;
+  onCompositionChange?: (composing: boolean) => void;
+  style?: ViewStyle;
+}) {
+  return (
+    <Input
+      testID={p.id}
+      accessibilityLabel={p.accessibilityLabel}
+      accessibilityDescribedBy={p.accessibilityDescribedBy}
+      value={p.value()}
+      readonly={p.readonly}
+      autoFocus={p.focus}
+      multiline
+      placeholder={p.placeholder}
+      onChange={(e) => p.onChange(e.value)}
+      onCompositionChange={(e) => p.onCompositionChange?.(e.composing)}
+      style={{
+        ...font(13, c().ink),
+        lineHeight: 20,
+        placeholderColor: c().ink3,
+        caretColor: c().accent,
+        padding: 2,
+        backgroundColor: "transparent",
+        height: 60,
+        textAlignVertical: "top",
+        borderWidth: 0,
+        outlineWidth: 0,
+        ...p.style,
+      }}
+      focusVisibleStyle={{ outlineWidth: 0 }}
+    />
+  );
+}
+
 export function Select(p: {
   id?: string;
   items: SelectItem[];

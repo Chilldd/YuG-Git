@@ -306,7 +306,7 @@ function Workspace(props: { s: State }) {
       accessibilityLabel={s.stashState.count() > 0 ? `暂存箱 ${s.stashState.count()}` : "打开暂存箱"}
       tip="打开暂存箱 (Stash)"
       density="sm"
-      style={{ paddingHorizontal: 6, gap: 4, height: 26 }}
+      style={{ paddingHorizontal: 6, gap: 4 }}
       onPress={s.stashState.openDialog}
     >
       {s.stashState.count() > 0 ? (

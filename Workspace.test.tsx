@@ -552,6 +552,8 @@ test("提交并推送部分失败时保留已创建提交报告与重试推送�
   await app.waitFor("本地提交已创建 (abcdef0)，但推送失败");
   await app.waitFor("id:retryPush");
   expect(app.texts().join(" ")).toContain("远端已有新提交，请先拉取更新后再推送");
+  await app.press("id:copyCommitReportSha");
+  await app.waitUntil(() => app.texts().some((line) => line.includes("已复制 · abcdef0")));
   await app.waitFor("工作区干净，暂无未提交改动");
 });
 
@@ -1097,4 +1099,81 @@ test("同 ID 重定位后历史详情与差异缓存按代际刷新", async () =
   await app.waitFor("HISTORY_FILES:new.txt");
   await app.waitFor("PATCH:@@ -1 +1 @@ -old +new-diff");
   expect(app.texts()).not.toContain("HISTORY:旧历史提交");
+});
+
+test("远程同步提供获取入口与未发布分支提示，分支行操作不遮挡上游跟踪信息", async () => {
+  const app = await openScenario("remoteAndModes");
+  await app.waitFor("id:overviewFile-src/sync.ts");
+  expect(app.accessibility("id:fetch")?.name).toBe("获取");
+  await app.press("id:fetch");
+  await app.waitUntil(() => app.texts().some((line) => line.includes("已获取远端状态")));
+  expect(app.texts()).toContain("成功");
+
+  const publish = await openScenario("busyAndBannerUX");
+  await publish.waitFor("id:repoTab-wt-ux-b");
+  await publish.press("id:repoTab-wt-ux-b");
+  await publish.waitFor("dev");
+  expect(publish.accessibility("id:push")?.name).toContain("发布");
+  await publish.press("id:push");
+  await publish.waitFor("确定将本地分支 dev 发布到远端吗？");
+  expect(publish.texts().join(" ")).toContain("发布后将在远端创建同名分支并建立上游跟踪");
+  await publish.press("取消");
+
+  const branches = await openScenario("branchOps");
+  await branches.waitFor("feature");
+  await branches.press("id:branch");
+  await branches.waitFor("id:branch-main");
+  await branches.hover("id:branch-main");
+  await branches.waitFor("id:updateBranch-main");
+  expect(branches.texts().join(" ")).toContain("origin/main ↑0 ↓1");
+});
+
+test("干净工作区展示最新提交摘要，窄窗历史隐藏辅助列且不压扁提交说明", async () => {
+  const app = await openScenario("historySkeletonsAndErrors");
+  await app.waitFor("main");
+  const id = "1".repeat(40);
+  // 未进入历史页时也从仓库读取最近提交摘要，不显示空白提交表单
+  await app.waitFor("最新提交");
+  await app.waitFor("合并主题");
+  await app.press("id:latestCommitCard");
+  await app.waitUntil(() => app.texts().some((line) => line.includes("已复制 · " + id)));
+
+  await app.press("id:tabHistory");
+  await app.waitFor("id:historyRow-" + id);
+  expect(app.shows("id:historyAuthor-" + id)).toBe(true);
+  expect(app.shows("id:historyDate-" + id)).toBe(true);
+  expect(app.shows("id:historySha-" + id)).toBe(true);
+
+  await app.setViewport(900, 540);
+  await app.drag("id:titleResize", { x: 130, y: 0 });
+  await app.waitUntil(() => !app.shows("id:historySha-" + id));
+  expect(app.shows("id:historyAuthor-" + id)).toBe(false);
+  expect(app.shows("id:historyDate-" + id)).toBe(false);
+  expect(app.layout("id:historySubject-" + id)!.width).toBeGreaterThan(60);
+
+  await app.setViewport(1280, 800);
+  await app.drag("id:titleResize", { x: -150, y: 0 });
+  await app.waitUntil(() => app.shows("id:historySha-" + id));
+  expect(app.shows("id:historyAuthor-" + id)).toBe(true);
+  expect(app.shows("id:historyDate-" + id)).toBe(true);
+});
+
+test("分层改动把比较范围并入单一差异表头，窄面板隐藏提交快捷键", async () => {
+  const app = await openScenario("firstLaunch");
+  await app.waitFor("尚未打开本地 Git 仓库");
+  await app.press("id:emptyOpenRepo");
+  await app.waitFor("main · 尚无提交");
+  await app.press("id:refresh");
+  await app.waitFor("id:overviewFile-two-layer.txt");
+  await app.waitFor("修改前 · HEAD");
+  expect(app.texts()).toContain("Ctrl + Enter");
+  await app.press("id:overviewFile-two-layer.txt");
+  await app.waitFor("整体改动");
+  const path = app.layout("id:diffPath")!;
+  const tab = app.layout("role:radio[已暂存]")!;
+  expect(Math.abs(path.y + path.height / 2 - (tab.y + tab.height / 2))).toBeLessThan(14);
+
+  await app.drag("id:titleResize", { x: -30, y: 0 });
+  await app.waitUntil(() => app.layout("id:sidebar")!.width === 260);
+  expect(app.texts()).not.toContain("Ctrl + Enter");
 });

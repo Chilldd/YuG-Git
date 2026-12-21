@@ -4,7 +4,7 @@ import { computed, signal, Scroll, Text, View } from "nsh";
 import { hasTextPatch } from "../contracts/diff";
 import { splitGitPath, stashFileKey } from "../contracts/git";
 import type { State } from "../app/state";
-import { border, dim, fill, font, monoFont, palette as c, row, tabular } from "../design/theme";
+import { border, controlSize, dim, fill, font, monoFont, palette as c, row, tabular } from "../design/theme";
 import {
   Badge,
   Banner,
@@ -76,7 +76,7 @@ export function StashDialog(props: { s: State }) {
           <View
             style={{
               ...row,
-              height: 46,
+              height: dim.bar,
               paddingHorizontal: 16,
               gap: 8,
               borderBottomWidth: 1,
@@ -95,7 +95,7 @@ export function StashDialog(props: { s: State }) {
               busy={st.loading()}
               disabled={st.loading() || (st.busy() || st.blocked())}
               density="sm"
-              style={{ width: 26, paddingHorizontal: 0 }}
+              style={{ width: controlSize.sm.height, paddingHorizontal: 0 }}
               onPress={() => void st.refreshList(false)}
             />
             <Btn
@@ -103,7 +103,7 @@ export function StashDialog(props: { s: State }) {
               icon="close"
               tip="关闭暂存箱"
               density="sm"
-              style={{ width: 26, paddingHorizontal: 0 }}
+              style={{ width: controlSize.sm.height, paddingHorizontal: 0 }}
               onPress={st.closeDialog}
             />
           </View>

@@ -2,7 +2,7 @@ import { batch, cleanup, computed, effect, signal, untracked } from "nsh";
 import type { GitError, GitService, HistoryScope, ServiceResult, WorkspaceOverview } from "../contracts/git";
 import type { Commit, Summary } from "../contracts/history";
 import { createHistoryDetail } from "./historyDetail";
-import { CommitRowStore, SEARCH_DEBOUNCE_MS } from "./historyModel";
+import { CommitRowStore, SEARCH_DEBOUNCE_MS, commitRows } from "./historyModel";
 
 export function createHistory(
   service: GitService,
@@ -485,11 +485,54 @@ export function createHistory(
   resetDetailForEpoch = detailState.resetForEpoch;
   clearDetailCache = detailState.clearDetailCache;
 
+  const headSummaryFetched = signal<
+    { repoId: string; epoch: number; commit: string; summary: Summary } | undefined
+  >(undefined);
   const headCommitRow = computed(() => {
-    const list = commits();
     const headId = overview()?.head.commit;
-    if (!list.length || !headId || activeStart() !== headId) return undefined;
-    return rowStore.getRow(headId);
+    if (!headId) return undefined;
+    const list = commits();
+    if (list.length && activeStart() === headId) {
+      const row = rowStore.getRow(headId);
+      if (row) return row;
+    }
+    const id = repo();
+    const current = currentEpoch();
+    const fetched = headSummaryFetched();
+    if (fetched && fetched.repoId === id && fetched.epoch === current && fetched.commit === headId) {
+      return commitRows([fetched.summary])[0];
+    }
+    return undefined;
+  });
+
+  let headSummarySeq = 0;
+  // 干净工作区在改动页也要展示最近提交摘要，无需先打开历史页；切到历史页后由列表加载接管。
+  effect(() => {
+    const isVisible = visible();
+    const ov = overview();
+    const id = repo();
+    const current = currentEpoch();
+    const head = ov?.head.commit ?? "";
+    const clean = !!ov && ov.isClean && ov.files.length === 0;
+    if (isVisible || !id || !head || !clean || !service.capabilities.history) return;
+    const cached = untracked(() => {
+      const fetched = headSummaryFetched();
+      return !!fetched && fetched.repoId === id && fetched.epoch === current && fetched.commit === head;
+    });
+    if (cached || untracked(() => !!rowStore.getRow(head))) return;
+    const seq = ++headSummarySeq;
+    let active = true;
+    cleanup(() => {
+      active = false;
+    });
+    void service.history(id, null, 0, 1, "currentHead", null, null).then((response) => {
+      if (!active || seq !== headSummarySeq) return;
+      if (untracked(repo) !== id || untracked(currentEpoch) !== current) return;
+      if (!response.ok) return;
+      const item = response.value.commits[0];
+      if (!item || item.id !== head) return;
+      headSummaryFetched.set({ repoId: id, epoch: current, commit: head, summary: item });
+    });
   });
 
   return {

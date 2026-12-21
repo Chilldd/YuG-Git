@@ -2,7 +2,7 @@ import { Motion, feedback } from "../ui/motion";
 import { computed, linkedSignal, signal, untracked, Scroll, Text, View } from "nsh";
 import { repoName, type LinkedWorktree } from "../contracts/git";
 import type { State } from "../app/state";
-import { border, dim, fill, font, monoFont, palette as c, row, tabular } from "../design/theme";
+import { border, controlSize, dim, fill, font, monoFont, palette as c, row, tabular } from "../design/theme";
 import {
   Badge,
   Banner,
@@ -79,7 +79,7 @@ export function WorktreeList(props: { s: State }) {
           busy={w.loading()}
           disabled={w.loading() || (w.busy() || w.blocked())}
           density="sm"
-          style={{ width: 26, paddingHorizontal: 0 }}
+          style={{ width: controlSize.sm.height, paddingHorizontal: 0 }}
           onPress={() => void w.refresh()}
         />
         <Btn

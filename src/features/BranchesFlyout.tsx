@@ -95,7 +95,7 @@ export function BranchesFlyout(props: { s: State }) {
     >
       <View style={{ ...row, gap: 8 }}>
         <View style={fill}>
-          <Search focus value={q} hint={t("branchSearch")} accessibilityLabel="搜索分支" />
+          <Search focus id="branchSearch" value={q} hint={t("branchSearch")} accessibilityLabel="搜索分支" />
         </View>
         <Btn
           icon="plus"

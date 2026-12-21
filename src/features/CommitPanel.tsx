@@ -1,8 +1,7 @@
 import { feedback } from "../ui/motion";
 import { cleanup, keymap, signal, Text, View, type JSX, type ViewRef } from "nsh";
-import { Input } from "nsh/base";
 import { palette as c, border, row, fill, font, monoFont, dim, controlSize, tabular } from "../design/theme";
-import { Badge, Btn, Flyout, FocusableRow, Kbd } from "../ui/controls";
+import { Badge, Btn, Flyout, FocusableRow, Kbd, TextArea } from "../ui/controls";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 
@@ -167,6 +166,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
           </View>
           {latest() ? (
             <FocusableRow
+              id="latestCommitCard"
               role="button"
               focusable
               accessibilityLabel={"复制最新提交 SHA " + latest()!.fullSha}
@@ -239,29 +239,15 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
           </Text>
           {mode() === "amend" ? <Badge label="Amend 模式" tone="accent" size={10.5} /> : null}
         </View>
-        <Input
-          testID="message"
+        <TextArea
+          id="message"
           accessibilityLabel="提交说明"
           accessibilityDescribedBy={s.commitGate.submitBlockReason() ? blockReasonRef() : null}
-          value={s.draft()}
-          onChange={(e) => s.submission.setMessage(e.value)}
-          onCompositionChange={(e) => composing.set(e.composing)}
-          multiline
+          value={s.draft}
+          onChange={s.submission.setMessage}
+          onCompositionChange={(next) => composing.set(next)}
           readonly={s.commitGate.commitBusy() || !!s.submission.report()?.refresh}
           placeholder={t("message")}
-          style={{
-            ...font(13, c().ink),
-            lineHeight: 20,
-            placeholderColor: c().ink3,
-            caretColor: c().accent,
-            padding: 2,
-            backgroundColor: "transparent",
-            height: 60,
-            textAlignVertical: "top",
-            borderWidth: 0,
-            outlineWidth: 0,
-          }}
-          focusVisibleStyle={{ outlineWidth: 0 }}
         />
         <View style={{ ...row, justifyContent: "space-between", gap: 8 }}>
           <View style={{ ...row, ...fill }}>

@@ -1,5 +1,5 @@
 import { feedback } from "../ui/motion";
-import { computed, fontScale, linkedSignal, Scroll, Text, View, type JSX } from "nsh";
+import { computed, fontScale, linkedSignal, Scroll, Text, View, signal, windowSize, type JSX } from "nsh";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import { shortSha, splitCommitMessage, type GitError } from "../contracts/git";
@@ -31,6 +31,14 @@ export function History(props: { s: State; h: State["logState"] }) {
   const { scrollTop, viewportHeight } = viewport;
   const graphLayout = createIncrementalGraphLayout(h.commits);
   const rowHeight = computed(() => Math.round(dim.row * Math.max(1, fontScale())));
+  const paneWidth = signal(0);
+  const listWidth = computed(() => paneWidth() || Math.max(0, windowSize().width - (s.measured() ?? s.left())));
+  const columnScale = () => Math.max(1, fontScale());
+  // 窄窗优先隐藏作者、日期、SHA 等辅助列，把空间留给提交说明；文本缩放按比例提前收起。
+  const showAuthor = () => listWidth() >= 620 * columnScale();
+  const showDate = () => listWidth() >= 520 * columnScale();
+  const showSha = () => listWidth() >= 700 * columnScale();
+  const refMaxWidth = () => Math.max(88, Math.min(156, listWidth() - 430 * columnScale()));
   const win = createVirtualWindow(
     () => h.commits().length,
     rowHeight,
@@ -60,7 +68,13 @@ export function History(props: { s: State; h: State["logState"] }) {
     return "scope:currentHead";
   });
   return (
-    <View style={{ ...fill, backgroundColor: c().chrome }}>
+    <View
+      style={{ ...fill, backgroundColor: c().chrome }}
+      onLayout={(e) => {
+        const next = e.bounds.size.width;
+        if (next > 0 && Math.abs(next - paneWidth()) > 0.5) paneWidth.set(next);
+      }}
+    >
       <PanelHeader style={{ paddingHorizontal: 14, gap: 10 }}>
         <Select
           id="historyScopeSelect"
@@ -148,6 +162,7 @@ export function History(props: { s: State; h: State["logState"] }) {
                     .join("\n");
                 return (
                   <FocusableRow
+                    id={"historyRow-" + item.fullSha}
                     role="button"
                     focusable
                     selected={active()}
@@ -171,6 +186,7 @@ export function History(props: { s: State; h: State["logState"] }) {
                     hoverStyle={{ backgroundColor: active() ? c().selected : c().hover }}
                   >
                     <Text
+                      testID={"historySubject-" + item.fullSha}
                       style={{
                         ...fill,
                         ...font(13, active() ? c().ink : c().ink2),
@@ -188,31 +204,40 @@ export function History(props: { s: State; h: State["logState"] }) {
                         bordered
                         size={10.5}
                         style={{
-                          maxWidth: 156,
+                          maxWidth: refMaxWidth(),
                           paddingHorizontal: 7,
                           paddingVertical: 2,
                           ...(isHead() ? {} : { backgroundColor: "transparent", borderColor: c().line }),
                         }}
                       />
                     ) : null}
-                    <Text
-                      tooltip={item.author}
-                      style={{ ...font(12, c().ink3), minWidth: 58, maxWidth: 112, flexShrink: 1, numberOfLines: 1 }}
-                    >
-                      {item.author}
-                    </Text>
-                    <Text
-                      tooltip={item.date}
-                      style={{ ...font(11.5, c().ink3), ...tabular, minWidth: 72, textAlign: "right", flexShrink: 0 }}
-                    >
-                      {item.time}
-                    </Text>
-                    <Text
-                      tooltip={item.fullSha}
-                      style={{ ...monoFont(11.5, c().ink3), minWidth: 56, textAlign: "right", flexShrink: 0 }}
-                    >
-                      {item.sha}
-                    </Text>
+                    {showAuthor() ? (
+                      <Text
+                        testID={"historyAuthor-" + item.fullSha}
+                        tooltip={item.author}
+                        style={{ ...font(12, c().ink3), minWidth: 58, maxWidth: 112, flexShrink: 1, numberOfLines: 1 }}
+                      >
+                        {item.author}
+                      </Text>
+                    ) : null}
+                    {showDate() ? (
+                      <Text
+                        testID={"historyDate-" + item.fullSha}
+                        tooltip={item.date}
+                        style={{ ...font(11.5, c().ink3), ...tabular, minWidth: 72, textAlign: "right", flexShrink: 0 }}
+                      >
+                        {item.time}
+                      </Text>
+                    ) : null}
+                    {showSha() ? (
+                      <Text
+                        testID={"historySha-" + item.fullSha}
+                        tooltip={item.fullSha}
+                        style={{ ...monoFont(11.5, c().ink3), minWidth: 56, textAlign: "right", flexShrink: 0 }}
+                      >
+                        {item.sha}
+                      </Text>
+                    ) : null}
                   </FocusableRow>
                 );
               })}

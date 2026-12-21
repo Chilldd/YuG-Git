@@ -1,9 +1,8 @@
 import { Motion, feedback } from "../ui/motion";
 import { computed, platform, signal, View, Text, type JSX } from "nsh";
-import { TitleBar } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { formatHeadSummary } from "../contracts/git";
-import { BrandLogo, Btn, Icon, SlidingUnderline, indicatorSelection } from "../ui/controls";
+import { BrandLogo, Btn, Icon, SlidingUnderline, TitleBarSurface, indicatorSelection } from "../ui/controls";
 import { palette as c, row, fill, focusRingStyle, font, border, dim, tabular } from "../design/theme";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
@@ -37,15 +36,7 @@ export function TopBar(props: { s: State; branches: JSX.Element; repositories: J
   ];
   const activeTabRect = computed(() => tabRects()[s.tab()]);
   return (
-    <TitleBar
-      style={{
-        ...row,
-        height: dim.bar,
-        backgroundColor: c().chrome,
-        borderBottomWidth: 1,
-        borderColor: c().line,
-      }}
-    >
+    <TitleBarSurface>
       <View
         testID="tabs"
         style={{
@@ -219,6 +210,6 @@ export function TopBar(props: { s: State; branches: JSX.Element; repositories: J
         <View style={{ height: 16, width: 1, backgroundColor: c().line }} />
         {props.repositories}
       </View>
-    </TitleBar>
+    </TitleBarSurface>
   );
 }

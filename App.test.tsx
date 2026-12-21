@@ -213,3 +213,77 @@ test("文件列表序号与提交区已选计数区分当前与勾选，过滤�
   await app.press("id:copyCommitSha");
   await app.waitUntil(() => app.texts().some((line) => line.startsWith("已复制 · ")));
 });
+
+test("新增与删除文件使用全宽差异布局，路径按钮可复制完整路径", async () => {
+  const app = await start();
+  const added = "src/Infrastructure/Export/BidPdfExporter.cs";
+  await app.press("id:overviewFile-" + added);
+  await app.waitFor("新增文件 · 展示完整内容");
+  expect(app.shows("并排")).toBe(false);
+  expect(app.shows("统一")).toBe(false);
+  expect(app.accessibility("id:diffPath")?.name).toBe("复制路径 " + added);
+  await app.press("id:diffPath");
+  await app.waitUntil(() => app.texts().some((line) => line.includes("已复制 · " + added)));
+
+  await app.press("id:overviewFile-src/Application/Obsolete/LegacyBidHelper.cs");
+  await app.waitFor("已删除文件 · 展示删除前内容");
+  expect(app.shows("并排")).toBe(false);
+  expect(app.shows("统一")).toBe(false);
+});
+
+test("文件、分支、仓库与历史搜索支持清空和空结果重置", async () => {
+  const app = await start();
+
+  // 文件过滤：清空按钮恢复列表，空结果可重置筛选
+  await app.press("id:按文件名过滤");
+  await app.type("id:filter", "Legacy");
+  expect(app.texts()).toContain("–/1 · 共 6");
+  await app.waitFor("id:清空搜索");
+  await app.press("id:清空搜索");
+  await app.waitUntil(() => app.value("id:filter") === "");
+  await app.type("id:filter", "NoSuchFile");
+  await app.waitFor("未匹配到相关文件");
+  await app.press("重置筛选");
+  await app.waitUntil(() => app.shows("id:overviewFile-" + TENDER));
+  await app.press("id:按文件名过滤");
+
+  // 分支搜索：支持清空与无匹配重置
+  await app.press("id:branch");
+  await app.waitFor("id:branchSearch");
+  await app.type("id:branchSearch", "no-such-branch");
+  await app.waitFor("没有匹配的分支");
+  await app.press("重置筛选");
+  await app.waitFor("id:branch-master");
+  await app.type("id:branchSearch", "master");
+  await app.waitFor("id:清空搜索");
+  await app.press("id:清空搜索");
+  await app.waitUntil(() => app.value("id:branchSearch") === "");
+  await app.keyboard.press("Escape");
+  await app.waitUntil(() => !app.shows("id:branchSearch"));
+
+  // 仓库搜索：支持清空与无匹配重置
+  await app.press("id:repos");
+  await app.waitFor("id:repoSearch");
+  await app.type("id:repoSearch", "no-such-repo");
+  await app.waitFor("未匹配到仓库");
+  await app.press("重置筛选");
+  await app.waitFor("id:repoItem-yug-tender");
+  await app.type("id:repoSearch", "yug-tender");
+  await app.waitFor("id:清空搜索");
+  await app.press("id:清空搜索");
+  await app.waitUntil(() => app.value("id:repoSearch") === "");
+  await app.keyboard.press("Escape");
+  await app.waitUntil(() => !app.shows("id:repoSearch"));
+
+  // 历史搜索：支持清空与无匹配重置
+  await app.press("id:tabHistory");
+  await app.waitFor("id:copyCommitSha");
+  await app.type("id:historySearch", "NoSuchCommit");
+  await app.waitFor("没有匹配的提交");
+  await app.press("重置筛选");
+  await app.waitFor("优化评标专家抽取超时重试逻辑");
+  await app.type("id:historySearch", "林远");
+  await app.waitFor("id:清空搜索");
+  await app.press("id:清空搜索");
+  await app.waitUntil(() => app.value("id:historySearch") === "");
+});

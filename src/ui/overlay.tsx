@@ -1,5 +1,5 @@
 import { Text, View, reduceMotion, windowSize, type JSX, type Signal, type ViewStyle } from "nsh";
-import { Dialog, Menu, MenuItem, MenuSeparator, Popover } from "nsh/base";
+import { Dialog, Menu, MenuItem, MenuSeparator, Popover, TitleBar } from "nsh/base";
 import { border, dim, focusRingStyle, font, palette as c, row } from "../design/theme";
 import { DialogSurface, dialogAnimation, feedback } from "./motion";
 import { SectionHeading } from "./feedback";
@@ -137,6 +137,26 @@ export function ModalDialog(p: {
         {p.children}
       </DialogSurface>
     </Dialog>
+  );
+}
+
+export function TitleBarSurface(p: {
+  style?: ViewStyle;
+  children: JSX.Element | (JSX.Element | null)[];
+}) {
+  return (
+    <TitleBar
+      style={{
+        ...row,
+        height: dim.bar,
+        backgroundColor: c().chrome,
+        borderBottomWidth: 1,
+        borderColor: c().line,
+        ...p.style,
+      }}
+    >
+      {p.children}
+    </TitleBar>
   );
 }
 

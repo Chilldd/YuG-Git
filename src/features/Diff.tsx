@@ -312,7 +312,7 @@ export function Diff(p: {
                 style={{
                   ...row,
                   paddingHorizontal: 16,
-                  height: 32,
+                  height: controlSize.lg.height,
                   gap: 7,
                   backgroundColor: statusBannerBg(p.file.status),
                   borderBottomWidth: 1,
