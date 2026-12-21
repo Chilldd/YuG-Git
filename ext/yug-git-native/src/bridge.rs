@@ -10,14 +10,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use yug_git_core::{
-    AbortMergeResult, CreateStashRequest, CreateWorktreeRequest, DeleteBranchResult, DiffContent,
-    DiscardResult, FetchResult, GitCli, LinkedWorktree, MergeBranchResult, PullResult, PushResult,
-    RemoveWorktreeRequest, RemoveWorktreeResult, RepositoryId, StashActionResult, StashDetail,
-    StashEntry, StashFileSource, SwitchBranchResult, WatchEvent, WatchMode, WorkspaceService,
-    Worktree, WorktreeWatcher,
+    GitCli, RepositoryId, WorkspaceService, Worktree,
 };
 
-use crate::model::{GitError, GitErrorKind, RepositoryDto, WorkspaceOverviewDto, WorktreeDto};
+use crate::model::{GitError, GitErrorKind, RepositoryDto, WorktreeDto};
 
 pub(crate) const SETTINGS_FILE_NAME: &str = "local-git.json";
 
@@ -95,6 +91,20 @@ impl BridgeState {
         catalog.ids.insert(id.clone(), repository_id);
         catalog.generations.insert(id.clone(), next_generation);
         catalog.opened.insert(id, worktree);
+    }
+
+    /// 工作树被移除后同步清理 `catalog` 中对应的仓库条目与代际记录。
+    pub(crate) fn forget_repositories(&self, ids: &[RepositoryId]) {
+        if ids.is_empty() {
+            return;
+        }
+        let mut catalog = self.catalog();
+        for repo_id in ids {
+            let key = repo_id.as_str();
+            catalog.ids.remove(key);
+            catalog.opened.remove(key);
+            catalog.generations.remove(key);
+        }
     }
 
     fn store_worktree_checked(
@@ -262,232 +272,7 @@ impl BridgeState {
         Ok(worktree_dto)
     }
 
-    /// 读取已激活工作树的当前概览；每次调用都会重新执行只读 Git 读取。
-    pub(crate) fn overview(&self, id: &str) -> BridgeResult<WorkspaceOverviewDto> {
-        self.with_tree(id, "刷新工作树概览", |service, tree| {
-            service
-                .overview(tree)
-                .map(|o| WorkspaceOverviewDto::from_overview(&o))
-        })
-    }
-
-    /// 撤销已激活工作树中单个文件的全部未提交改动。
-    pub(crate) fn discard_file(&self, id: &str, path: &str) -> BridgeResult<DiscardResult> {
-        self.with_tree(id, "撤销文件改动", |service, tree| {
-            service.discard_file(tree, path)
-        })
-    }
-
-    /// 仅快进拉取已激活工作树的远端更新。
-    pub(crate) fn pull(&self, id: &str) -> BridgeResult<PullResult> {
-        self.with_tree(id, "拉取更新", |service, tree| service.pull(tree))
-    }
-
-    /// 推送已激活工作树的当前分支；无上游时自动发布分支。
-    pub(crate) fn push(&self, id: &str) -> BridgeResult<PushResult> {
-        self.with_tree(id, "推送提交", |service, tree| service.push(tree))
-    }
-
-    /// 获取远端最新引用并重新读取工作树概览。
-    pub(crate) fn fetch(&self, id: &str) -> BridgeResult<FetchResult> {
-        self.with_tree(id, "获取远端状态", |service, tree| {
-            service.fetch(tree)
-        })
-    }
-
-    /// 切换到指定本地分支。
-    pub(crate) fn switch_branch(&self, id: &str, branch: &str) -> BridgeResult<SwitchBranchResult> {
-        self.with_tree(id, "切换分支", |service, tree| {
-            service.switch_branch(tree, branch)
-        })
-    }
-
-    /// 基于当前提交新建并切换本地分支。
-    pub(crate) fn create_branch(&self, id: &str, name: &str) -> BridgeResult<SwitchBranchResult> {
-        self.with_tree(id, "新建分支", |service, tree| {
-            service.create_branch(tree, name)
-        })
-    }
-
-    /// 将指定本地分支合入当前分支。
-    pub(crate) fn merge_branch(&self, id: &str, branch: &str) -> BridgeResult<MergeBranchResult> {
-        self.with_tree(id, "合并分支", |service, tree| {
-            service.merge_branch(tree, branch)
-        })
-    }
-
-    /// 不切分支仅快进更新目标分支后再合入当前分支。
-    pub(crate) fn update_and_merge_branch(
-        &self,
-        id: &str,
-        branch: &str,
-    ) -> BridgeResult<MergeBranchResult> {
-        self.with_tree(id, "更新并合入分支", |service, tree| {
-            service.update_and_merge_branch(tree, branch)
-        })
-    }
-
-    /// 中止正在进行的合并操作。
-    pub(crate) fn abort_merge(&self, id: &str) -> BridgeResult<AbortMergeResult> {
-        self.with_tree(id, "中止合并", |service, tree| service.abort_merge(tree))
-    }
-
-    /// 删除指定非当前本地分支。
-    pub(crate) fn delete_branch(
-        &self,
-        id: &str,
-        branch: &str,
-        force: bool,
-    ) -> BridgeResult<DeleteBranchResult> {
-        self.with_tree(id, "删除分支", |service, tree| {
-            service.delete_branch(tree, branch, force)
-        })
-    }
-
-    /// 列出同一仓库的全部关联工作树。
-    pub(crate) fn list_worktrees(&self, id: &str) -> BridgeResult<Vec<LinkedWorktree>> {
-        self.with_tree(id, "读取工作树列表", |service, tree| {
-            service.list_worktrees(tree)
-        })
-    }
-
-    /// 基于指定引用在目标路径新建关联工作树与新分支。
-    pub(crate) fn create_worktree(
-        &self,
-        id: &str,
-        request: CreateWorktreeRequest,
-    ) -> BridgeResult<LinkedWorktree> {
-        self.with_tree(id, "新建工作树", |service, tree| {
-            service.create_worktree(tree, request)
-        })
-    }
-
-    /// 移除或清理指定关联工作树，并同步清理 `catalog` 中已移除的仓库条目。
-    pub(crate) fn remove_worktree(
-        &self,
-        id: &str,
-        request: RemoveWorktreeRequest,
-    ) -> BridgeResult<RemoveWorktreeResult> {
-        let removed = self.with_tree(id, "移除工作树", |service, tree| {
-            service.remove_worktree(tree, request)
-        })?;
-        if !removed.removed_repository_ids.is_empty() {
-            let mut catalog = self.catalog();
-            for repo_id in &removed.removed_repository_ids {
-                let key = repo_id.as_str();
-                catalog.ids.remove(key);
-                catalog.opened.remove(key);
-                catalog.generations.remove(key);
-            }
-        }
-        Ok(removed)
-    }
-
-    /// 列出仓库当前的全部 Stash 记录。
-    pub(crate) fn list_stashes(&self, id: &str) -> BridgeResult<Vec<StashEntry>> {
-        self.with_tree(id, "读取暂存列表", |service, tree| {
-            service.list_stashes(tree)
-        })
-    }
-
-    /// 读取指定 Stash 记录的元信息与改动文件清单。
-    pub(crate) fn stash_detail(&self, id: &str, commit_id: &str) -> BridgeResult<StashDetail> {
-        self.with_tree(id, "读取暂存详情", |service, tree| {
-            service.stash_detail(tree, commit_id)
-        })
-    }
-
-    /// 读取指定 Stash 中单个文件的统一差异。
-    pub(crate) fn stash_file_diff(
-        &self,
-        id: &str,
-        commit_id: &str,
-        path: &str,
-        original_path: Option<&str>,
-        source: StashFileSource,
-        full_context: bool,
-    ) -> BridgeResult<DiffContent> {
-        self.with_tree(id, "读取暂存文件差异", |service, tree| {
-            service.stash_file_diff(tree, commit_id, path, original_path, source, full_context)
-        })
-    }
-
-    /// 创建新的 Stash 记录。
-    pub(crate) fn create_stash(
-        &self,
-        id: &str,
-        request: CreateStashRequest,
-    ) -> BridgeResult<StashActionResult> {
-        self.with_tree(id, "创建暂存", |service, tree| {
-            service.create_stash(tree, request)
-        })
-    }
-
-    /// 应用指定 Stash 记录。
-    pub(crate) fn apply_stash(
-        &self,
-        id: &str,
-        reference: &str,
-        commit_id: &str,
-    ) -> BridgeResult<StashActionResult> {
-        self.with_tree(id, "应用暂存", |service, tree| {
-            service.apply_stash(tree, reference, commit_id)
-        })
-    }
-
-    /// 弹出指定 Stash 记录。
-    pub(crate) fn pop_stash(
-        &self,
-        id: &str,
-        reference: &str,
-        commit_id: &str,
-    ) -> BridgeResult<StashActionResult> {
-        self.with_tree(id, "弹出暂存", |service, tree| {
-            service.pop_stash(tree, reference, commit_id)
-        })
-    }
-
-    /// 删除指定 Stash 记录。
-    pub(crate) fn drop_stash(
-        &self,
-        id: &str,
-        reference: &str,
-        commit_id: &str,
-    ) -> BridgeResult<StashActionResult> {
-        self.with_tree(id, "删除暂存", |service, tree| {
-            service.drop_stash(tree, reference, commit_id)
-        })
-    }
-
-    /// 为已激活工作树启动文件系统实时监听。
-    pub(crate) fn watch_worktree(
-        &self,
-        id: &str,
-        mode: WatchMode,
-        on_event: impl Fn(WatchEvent) + Send + 'static,
-    ) -> BridgeResult<WorktreeWatcher> {
-        self.with_tree(id, "启动文件系统监听", |service, tree| {
-            service.watch_worktree(tree, mode, on_event)
-        })
-    }
-
-    pub(crate) fn update_draft(
-        &self,
-        id: &str,
-        draft: Option<yug_git_core::CommitDraft>,
-    ) -> BridgeResult<()> {
-        let operation = if draft.is_some() {
-            "保存提交草稿"
-        } else {
-            "清除提交草稿"
-        };
-        self.with_tree(id, operation, move |service, tree| match draft {
-            Some(value) => service.save_draft(tree, value),
-            None => service.clear_draft(tree),
-        })
-        .map_err(Into::into)
-    }
-
+    /// 在已登记工作树上执行核心操作，统一校验仓库绑定后委托给业务实现。
     pub(crate) fn with_tree<T>(
         &self,
         id: &str,

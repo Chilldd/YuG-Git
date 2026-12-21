@@ -7,6 +7,8 @@ mod bridge;
 mod client;
 mod model;
 #[cfg(test)]
+mod test_bridge;
+#[cfg(test)]
 mod tests;
 mod watch_slot;
 
