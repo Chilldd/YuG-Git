@@ -5,7 +5,7 @@ use crate::error::{CoreError, ErrorKind};
 
 use super::executor::GitCli;
 use super::status::validate_oid;
-use super::{execute, invalid_output, run_in_worktree};
+use super::{execute, invalid_output, run_in_worktree, run_in_worktree_with_env};
 
 const INTENT_TO_ADD_FLAG: u64 = 0x2000_0000;
 
@@ -19,6 +19,12 @@ pub(crate) struct GitFileEntry {
 pub(crate) struct GitIndexEntry {
     pub entry: GitFileEntry,
     pub intent_to_add: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GitTreeDiffEntry {
+    pub before: Option<GitFileEntry>,
+    pub after: Option<GitFileEntry>,
 }
 
 pub(crate) fn read_index_entries(
@@ -207,60 +213,122 @@ pub(crate) fn hash_worktree_content(
     Ok(text)
 }
 
-pub(crate) fn read_full_tree(
+pub(crate) fn read_tree_diff(
     git: &GitCli,
     root: &Path,
-    commit_oid: &str,
+    base_oid: Option<&str>,
+    commit_id: &str,
     operation: &'static str,
-) -> Result<BTreeMap<String, GitFileEntry>, CoreError> {
+) -> Result<BTreeMap<String, GitTreeDiffEntry>, CoreError> {
     let target = root.display().to_string();
-    let output = run_in_worktree(
+    let mut args = vec![
+        "--no-optional-locks",
+        "--literal-pathspecs",
+        "diff-tree",
+        "-r",
+        "--raw",
+        "-z",
+        "--no-renames",
+        "--no-abbrev",
+        "--no-commit-id",
+    ];
+    match base_oid {
+        Some(base) => {
+            args.push(base);
+            args.push(commit_id);
+        }
+        None => {
+            args.push("--root");
+            args.push(commit_id);
+        }
+    }
+    // `git diff-tree` comparing commit trees does not need the worktree index, but Git still
+    // attempts to load `.git/index` if present; point `GIT_INDEX_FILE` to a nonexistent path so
+    // tree verification stays independent of `.git/index` (e.g. if a post-commit hook corrupts it).
+    let missing_index = std::env::temp_dir()
+        .join(format!("yug-git-no-index-{}", std::process::id()))
+        .join("index");
+    let missing_index = missing_index.to_string_lossy();
+    let output = run_in_worktree_with_env(
         git,
         root,
-        &[
-            "--no-optional-locks",
-            "--literal-pathspecs",
-            "ls-tree",
-            "-r",
-            "-z",
-            commit_oid,
-        ],
+        &args,
+        &[("GIT_INDEX_FILE", missing_index.as_ref())],
         operation,
     )?;
+    parse_tree_diff_output(&output.stdout, operation, &target)
+}
+
+fn parse_tree_diff_output(
+    stdout: &[u8],
+    operation: &'static str,
+    target: &str,
+) -> Result<BTreeMap<String, GitTreeDiffEntry>, CoreError> {
+    let records = split_nul_records(stdout, operation, target)?;
+    let (pairs, remainder) = records.as_chunks::<2>();
+    if !remainder.is_empty() {
+        return Err(invalid_output(
+            operation,
+            target,
+            "Git 树差异输出记录数量不是成对的",
+        ));
+    }
     let mut entries = BTreeMap::new();
-    for record in split_nul_records(&output.stdout, operation, &target)? {
-        let tab = record
-            .iter()
-            .position(|byte| *byte == b'\t')
-            .ok_or_else(|| invalid_output(operation, &target, "树条目缺少路径分隔符"))?;
-        let header = std::str::from_utf8(&record[..tab])
-            .map_err(|_| invalid_output(operation, &target, "树条目头不是有效的 UTF-8"))?;
-        let path = decode_path(&record[tab + 1..], operation, &target)?;
+    for pair in pairs {
+        let header = std::str::from_utf8(pair[0])
+            .map_err(|_| invalid_output(operation, target, "树差异条目头不是有效的 UTF-8"))?;
+        let header = header
+            .strip_prefix(':')
+            .ok_or_else(|| invalid_output(operation, target, "树差异条目头缺少前导冒号"))?;
         let mut fields = header.split(' ');
-        let (Some(mode), Some(_kind), Some(object_id), None) =
-            (fields.next(), fields.next(), fields.next(), fields.next())
-        else {
-            return Err(invalid_output(operation, &target, "树条目字段数量无效"));
+        let (Some(src_mode), Some(dst_mode), Some(src_oid), Some(dst_oid), Some(status), None) = (
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+        ) else {
+            return Err(invalid_output(operation, target, "树差异条目字段数量无效"));
         };
-        validate_mode_or_oid(mode, object_id, operation, &target)?;
+        if !matches!(status, "A" | "D" | "M" | "T") {
+            return Err(invalid_output(
+                operation,
+                target,
+                format!("树差异条目包含意外的状态：{status}"),
+            ));
+        }
+        let before = parse_diff_tree_side(src_mode, src_oid, operation, target)?;
+        let after = parse_diff_tree_side(dst_mode, dst_oid, operation, target)?;
+        let path = decode_path(pair[1], operation, target)?;
         if entries
-            .insert(
-                path.clone(),
-                GitFileEntry {
-                    mode: mode.to_owned(),
-                    object_id: object_id.to_owned(),
-                },
-            )
+            .insert(path.clone(), GitTreeDiffEntry { before, after })
             .is_some()
         {
             return Err(invalid_output(
                 operation,
-                &target,
-                format!("Git 树输出包含重复路径：{path}"),
+                target,
+                format!("Git 树差异输出包含重复路径：{path}"),
             ));
         }
     }
     Ok(entries)
+}
+
+fn parse_diff_tree_side(
+    mode: &str,
+    object_id: &str,
+    operation: &'static str,
+    target: &str,
+) -> Result<Option<GitFileEntry>, CoreError> {
+    validate_mode_or_oid(mode, object_id, operation, target)?;
+    if mode == "000000" {
+        return Ok(None);
+    }
+    Ok(Some(GitFileEntry {
+        mode: mode.to_owned(),
+        object_id: object_id.to_owned(),
+    }))
 }
 
 pub(crate) fn read_symbolic_branch(
@@ -429,4 +497,78 @@ fn decode_line(bytes: &[u8], operation: &'static str, target: &str) -> Result<St
         return Err(invalid_output(operation, target, "Git 返回了空输出"));
     }
     Ok(text.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ZERO_OID: &str = "0000000000000000000000000000000000000000";
+    const OID_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const OID_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    #[test]
+    fn parse_tree_diff_output_handles_empty_add_modify_and_delete() {
+        let empty = parse_tree_diff_output(b"", "test", "repo").expect("empty diff");
+        assert!(empty.is_empty());
+
+        let raw = format!(
+            ":000000 100644 {ZERO_OID} {OID_A} A\0added.txt\0\
+             :100644 100755 {OID_A} {OID_B} M\0changed.sh\0\
+             :100644 000000 {OID_B} {ZERO_OID} D\0deleted.txt\0"
+        );
+        let parsed = parse_tree_diff_output(raw.as_bytes(), "test", "repo").expect("valid diff");
+        assert_eq!(parsed.len(), 3);
+        assert_eq!(
+            parsed.get("added.txt"),
+            Some(&GitTreeDiffEntry {
+                before: None,
+                after: Some(GitFileEntry {
+                    mode: "100644".to_owned(),
+                    object_id: OID_A.to_owned(),
+                }),
+            })
+        );
+        assert_eq!(
+            parsed.get("changed.sh"),
+            Some(&GitTreeDiffEntry {
+                before: Some(GitFileEntry {
+                    mode: "100644".to_owned(),
+                    object_id: OID_A.to_owned(),
+                }),
+                after: Some(GitFileEntry {
+                    mode: "100755".to_owned(),
+                    object_id: OID_B.to_owned(),
+                }),
+            })
+        );
+        assert_eq!(
+            parsed.get("deleted.txt"),
+            Some(&GitTreeDiffEntry {
+                before: Some(GitFileEntry {
+                    mode: "100644".to_owned(),
+                    object_id: OID_B.to_owned(),
+                }),
+                after: None,
+            })
+        );
+    }
+
+    #[test]
+    fn parse_tree_diff_output_rejects_malformed_and_duplicate_records() {
+        let odd = format!(":000000 100644 {ZERO_OID} {OID_A} A\0");
+        assert!(parse_tree_diff_output(odd.as_bytes(), "test", "repo").is_err());
+
+        let missing_colon = format!("000000 100644 {ZERO_OID} {OID_A} A\0a.txt\0");
+        assert!(parse_tree_diff_output(missing_colon.as_bytes(), "test", "repo").is_err());
+
+        let rename_status = format!(":100644 100644 {OID_A} {OID_A} R100\0a.txt\0");
+        assert!(parse_tree_diff_output(rename_status.as_bytes(), "test", "repo").is_err());
+
+        let duplicate = format!(
+            ":000000 100644 {ZERO_OID} {OID_A} A\0dup.txt\0\
+             :000000 100644 {ZERO_OID} {OID_B} A\0dup.txt\0"
+        );
+        assert!(parse_tree_diff_output(duplicate.as_bytes(), "test", "repo").is_err());
+    }
 }

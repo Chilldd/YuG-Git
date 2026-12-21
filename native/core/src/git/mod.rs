@@ -92,8 +92,18 @@ pub(crate) fn run_in_worktree(
     args: &[&str],
     operation: &'static str,
 ) -> Result<CommandOutput, CoreError> {
+    run_in_worktree_with_env(git, root, args, &[], operation)
+}
+
+pub(crate) fn run_in_worktree_with_env(
+    git: &GitCli,
+    root: &Path,
+    args: &[&str],
+    extra_env: &[(&str, &str)],
+    operation: &'static str,
+) -> Result<CommandOutput, CoreError> {
     let target = root.display().to_string();
-    let output = execute(git, root, args, operation, &target)?;
+    let output = execute_with_env(git, root, args, extra_env, operation, &target)?;
     if output.success {
         return Ok(output);
     }
