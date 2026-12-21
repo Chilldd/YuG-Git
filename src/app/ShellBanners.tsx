@@ -15,36 +15,6 @@ const operationLabel: Record<OngoingOperation, string> = {
   revert: "回退提交 (Revert)",
 };
 
-function Blocker(props: { s: State; overflow?: JSX.Element | null }) {
-  const s = props.s;
-  const paths = () => s.overviewFiles().slice(0, 2).map((f) => f.path).join("    ");
-  const ink = () => (s.conflict() ? c().dangerInk : c().warnInk);
-  return (
-    <Banner reveal tone={s.conflict() ? "danger" : "warn"} style={{ gap: 6 }}>
-      <View style={{ ...row, gap: 8 }}>
-        <Text style={{ ...fill, ...font(12.5, ink()), fontWeight: 500 }}>
-          操作受阻 · {s.conflict() ? "请先解决文件冲突" : "本地修改可能被覆盖，请先提交或撤销相关改动"}
-        </Text>
-        <Btn
-          label={s.raw() ? "收起原始输出" : "查看 Git 原始输出"}
-          size={12}
-          framed
-          density="sm"
-          style={{ backgroundColor: c().surface }}
-          onPress={() => s.raw.set(!s.raw())}
-        />
-        <Btn label="知道了" size={12} framed density="sm" onPress={() => s.blocked.set(false)} />
-        {props.overflow ?? null}
-      </View>
-      <Text style={monoFont(11.5, ink())}>{paths()}</Text>
-      <DiagnosticsBox
-        open={s.raw()}
-        text={`error: ${s.conflict() ? "unmerged files" : "Your local changes would be overwritten by checkout"}\n${paths()}\nAborting`}
-      />
-    </Banner>
-  );
-}
-
 function NoticeBanner(props: {
   error: () => GitError | undefined;
   retry?: () => NoticeRetry | undefined;
@@ -203,12 +173,6 @@ export function WorkspaceBannerSlot(props: { s: State }) {
             {overflow}
           </Banner>
         ),
-      });
-    }
-    if (s.blocked()) {
-      list.push({
-        key: "blocked",
-        render: (overflow) => <Blocker s={s} overflow={overflow} />,
       });
     }
     if (s.noticeError()) {

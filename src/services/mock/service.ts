@@ -9,7 +9,6 @@ import { createMockStore } from "./store";
 import { worktreeApi } from "./worktrees";
 
 const mockCapabilities: GitCapabilities = {
-  demoControls: false,
   branchWrite: true,
   remoteSync: true,
   discard: true,

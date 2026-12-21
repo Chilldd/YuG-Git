@@ -22,7 +22,8 @@ import { CommitPanel } from "../features/CommitPanel";
 import { History, SidebarCommitCard, SidebarHistoryDetailError } from "../features/History";
 import { WorkspaceBannerSlot } from "./ShellBanners";
 import { StashDialog } from "../features/StashDialog";
-import { WorktreeDetail, WorktreeList } from "../features/Worktrees";
+import { WorktreeList } from "../features/Worktrees";
+import { WorktreeDetail } from "./WorktreeViews";
 import { t } from "nsh/i18n";
 import { createState, type State } from "./state";
 

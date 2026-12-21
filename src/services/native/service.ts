@@ -25,7 +25,6 @@ import type { NativeGitClient } from "./types";
 export type { NativeGitClient } from "./types";
 
 const nativeCapabilities: GitCapabilities = {
-  demoControls: false,
   branchWrite: true,
   remoteSync: true,
   discard: true,

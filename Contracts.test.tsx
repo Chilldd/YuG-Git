@@ -367,10 +367,8 @@ test("真实服务适配器与 Mock 共用仓库列表、概览和结构化错�
   expect(await mock.repositories()).toEqual(samples.repositoriesBeforeInitialize);
   expect((await mock.initialize()).ok).toBe(true);
   expect(await mock.repositories()).toEqual({ ok: true, value: samples.repositories });
-  expect(mock.capabilities.demoControls).toBe(false);
 
   const native = createNativeService(fakeClient(samples));
-  expect(native.capabilities.demoControls).toBe(false);
   expect(native.capabilities.commit).toBe(true);
   expect(native.capabilities.discard).toBe(true);
   expect(native.capabilities.remoteSync).toBe(true);

@@ -90,7 +90,6 @@ function createProbeService() {
 
   const service: GitService = {
     capabilities: {
-      demoControls: false,
       branchWrite: true,
       remoteSync: true,
       discard: true,

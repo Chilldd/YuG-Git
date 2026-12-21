@@ -149,9 +149,6 @@ export function createState(service: GitService) {
       skeletonTimer = undefined;
     }
   }
-  const blocked = signal(false);
-  const conflict = signal(false);
-  const raw = signal(false);
   const popup = signal("");
   const stashOpen = signal(false);
   const confirm = signal<ConfirmDialog | undefined>(undefined);
@@ -364,9 +361,6 @@ export function createState(service: GitService) {
     .catch(() => status.set("偏好读取失败"));
 
   function reset() {
-    conflict.set(false);
-    blocked.set(false);
-    raw.set(false);
     confirm.set(undefined);
     discardTarget.set("");
     popup.set("");
@@ -1972,9 +1966,6 @@ export function createState(service: GitService) {
     loading,
     skeleton,
     refreshing,
-    blocked,
-    conflict,
-    raw,
     popup,
     confirm,
     confirmDialogAction,

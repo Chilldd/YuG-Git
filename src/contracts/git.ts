@@ -124,7 +124,6 @@ export type {
 } from "./stash";
 
 export interface GitCapabilities {
-  demoControls: boolean;
   branchWrite: boolean;
   remoteSync: boolean;
   discard: boolean;
