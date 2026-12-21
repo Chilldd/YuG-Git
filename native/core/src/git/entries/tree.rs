@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
-use crate::error::CoreError;
+use tempfile::TempDir;
+
+use crate::error::{CoreError, ErrorKind};
 
 use super::super::executor::GitCli;
 use super::super::{invalid_output, run_in_worktree, run_in_worktree_with_env};
@@ -115,11 +117,11 @@ pub(crate) fn read_tree_diff(
         }
     }
     // `git diff-tree` comparing commit trees does not need the worktree index, but Git still
-    // attempts to load `.git/index` if present; point `GIT_INDEX_FILE` to a nonexistent path so
-    // tree verification stays independent of `.git/index` (e.g. if a post-commit hook corrupts it).
-    let missing_index = std::env::temp_dir()
-        .join(format!("yug-git-no-index-{}", std::process::id()))
-        .join("index");
+    // attempts to load `.git/index` if present; point `GIT_INDEX_FILE` to a nonexistent file
+    // inside a private random temp directory so tree verification stays isolated from `.git/index`
+    // and cannot be interfered with via predictable shared temp paths.
+    let isolated_dir = create_isolated_index_dir(operation, &target)?;
+    let missing_index = isolated_dir.path().join("index");
     let missing_index = missing_index.to_string_lossy();
     let output = run_in_worktree_with_env(
         git,
@@ -129,6 +131,21 @@ pub(crate) fn read_tree_diff(
         operation,
     )?;
     parse_tree_diff_output(&output.stdout, operation, &target)
+}
+
+fn create_isolated_index_dir(operation: &'static str, target: &str) -> Result<TempDir, CoreError> {
+    tempfile::Builder::new()
+        .prefix("yug-git-no-index-")
+        .tempdir()
+        .map_err(|error| {
+            CoreError::new(
+                ErrorKind::GitCommandFailed,
+                operation,
+                target,
+                format!("创建临时索引隔离目录失败：{error}"),
+                "检查系统临时目录可用空间和权限后重试",
+            )
+        })
 }
 
 fn parse_tree_diff_output(
@@ -201,4 +218,86 @@ fn parse_diff_tree_side(
         mode: mode.to_owned(),
         object_id: object_id.to_owned(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct RemoveDirOnDrop(std::path::PathBuf);
+    impl Drop for RemoveDirOnDrop {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn isolated_index_dir_is_private_unpredictable_and_cleaned_up_on_drop() {
+        let dir1 = create_isolated_index_dir("测试", "repo").expect("create dir1");
+        let dir2 = create_isolated_index_dir("测试", "repo").expect("create dir2");
+        let path1 = dir1.path().to_path_buf();
+        let path2 = dir2.path().to_path_buf();
+        let legacy = std::env::temp_dir().join(format!("yug-git-no-index-{}", std::process::id()));
+
+        assert_ne!(path1, path2);
+        assert_ne!(path1, legacy);
+        assert!(!path1.join("index").exists());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path1).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "isolated index dir must be owner-only 0700");
+        }
+
+        drop(dir1);
+        drop(dir2);
+        assert!(!path1.exists());
+        assert!(!path2.exists());
+    }
+
+    #[test]
+    fn read_tree_diff_ignores_preexisting_predictable_pid_index_file() {
+        let legacy_dir =
+            std::env::temp_dir().join(format!("yug-git-no-index-{}", std::process::id()));
+        let _cleanup = RemoveDirOnDrop(legacy_dir.clone());
+        std::fs::create_dir_all(&legacy_dir).expect("create legacy predictable dir");
+        std::fs::write(legacy_dir.join("index"), b"corrupt-index-payload")
+            .expect("write corrupt predictable index");
+
+        let repo_dir = tempfile::tempdir().expect("tempdir");
+        let root = repo_dir.path();
+        let run_git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .current_dir(root)
+                .args(args)
+                .output()
+                .expect("run git");
+            assert!(
+                out.status.success(),
+                "git {args:?} failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        run_git(&["init", "-b", "main"]);
+        run_git(&["config", "user.name", "Test"]);
+        run_git(&["config", "user.email", "test@example.com"]);
+        run_git(&["config", "commit.gpgsign", "false"]);
+        std::fs::write(root.join("a.txt"), b"v1\n").unwrap();
+        run_git(&["add", "a.txt"]);
+        run_git(&["commit", "-m", "c1"]);
+        let c1 = run_git(&["rev-parse", "HEAD"]);
+        std::fs::write(root.join("a.txt"), b"v2\n").unwrap();
+        run_git(&["add", "a.txt"]);
+        run_git(&["commit", "-m", "c2"]);
+        let c2 = run_git(&["rev-parse", "HEAD"]);
+
+        let git = GitCli::new();
+        let diff = read_tree_diff(&git, root, Some(&c1), &c2, "测试")
+            .expect("read_tree_diff must not be affected by predictable PID temp path");
+        assert!(diff.contains_key("a.txt"));
+        assert!(diff["a.txt"].before.is_some());
+        assert!(diff["a.txt"].after.is_some());
+    }
 }
