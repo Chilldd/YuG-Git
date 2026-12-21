@@ -178,7 +178,7 @@ export function RepositoriesBar(props: { s: State }) {
             disabled={!!s.busy()}
             density="lg"
             style={{
-              borderColor: c().line,
+              borderColor: c().controlBorder,
               backgroundColor: c().surface,
             }}
             onPress={() => void s.pickAndOpenFolder()}

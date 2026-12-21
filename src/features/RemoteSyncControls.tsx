@@ -21,7 +21,7 @@ export function RemoteSyncControls(props: { s: State }) {
         height: dim.control,
         overflow: "hidden",
         backgroundColor: "transparent",
-        borderColor: c().lineSoft,
+        borderColor: c().controlBorder,
       }}
     >
       {(["fetch", "pull", "push"] as const).map((kind) => {

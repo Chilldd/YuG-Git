@@ -21,7 +21,7 @@ export function TextField(p: {
         ...row,
         ...border(dim.radiusMd),
         height: controlSize.lg.height,
-        borderColor: c().line,
+        borderColor: c().controlBorder,
         paddingHorizontal: 10,
         backgroundColor: p.disabled ? c().surface : c().canvas,
         opacity: p.disabled ? 0.6 : 1,
@@ -149,7 +149,7 @@ export function Select(p: {
             height: density().height,
             paddingHorizontal: density().paddingHorizontal,
             gap: 6,
-            borderColor: c().line,
+            borderColor: c().controlBorder,
             backgroundColor: p.disabled ? c().surface : c().canvas,
             opacity: p.disabled ? 0.55 : 1,
             cursor: p.disabled ? "not-allowed" : "pointer",
@@ -157,7 +157,7 @@ export function Select(p: {
             ...feedback("field", "border-color, background-color"),
             ...p.style,
           }}
-          hoverStyle={p.disabled ? undefined : { borderColor: c().lineStrong, backgroundColor: c().hover }}
+          hoverStyle={p.disabled ? undefined : { borderColor: c().ink2, backgroundColor: c().hover }}
           focusVisibleStyle={{ outlineWidth: 1.5, outlineOffset: 1, outlineColor: c().accentBorder }}
         >
           <Text

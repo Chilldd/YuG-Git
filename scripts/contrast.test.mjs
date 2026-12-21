@@ -1,0 +1,154 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { obsidian, paper } from "../src/design/palettes.ts";
+
+function parseColor(value) {
+  if (value.startsWith("#")) {
+    const hex = value.slice(1);
+    assert.equal(hex.length, 6, `不支持的色值格式: ${value}`);
+    return [
+      Number.parseInt(hex.slice(0, 2), 16),
+      Number.parseInt(hex.slice(2, 4), 16),
+      Number.parseInt(hex.slice(4, 6), 16),
+      1,
+    ];
+  }
+  const match = value.match(
+    /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/,
+  );
+  assert.ok(match, `无法解析颜色: ${value}`);
+  return [
+    Number(match[1]),
+    Number(match[2]),
+    Number(match[3]),
+    match[4] === undefined ? 1 : Number(match[4]),
+  ];
+}
+
+function composite(fg, bg) {
+  const [r1, g1, b1, a1] = fg;
+  const [r2, g2, b2] = bg;
+  return [
+    r1 * a1 + r2 * (1 - a1),
+    g1 * a1 + g2 * (1 - a1),
+    b1 * a1 + b2 * (1 - a1),
+    1,
+  ];
+}
+
+function relativeLuminance([r, g, b]) {
+  const toLinear = (channel) => {
+    const c = channel / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+}
+
+function contrastRatio(c1, c2) {
+  const l1 = relativeLuminance(c1);
+  const l2 = relativeLuminance(c2);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+function buildSurfaces(p) {
+  const solid = (key) => parseColor(p[key]);
+  const over = (fgKey, bgKey) => composite(parseColor(p[fgKey]), solid(bgKey));
+  return {
+    canvas: solid("canvas"),
+    chrome: solid("chrome"),
+    surface: solid("surface"),
+    surfaceElevated: solid("surfaceElevated"),
+    pillBg: solid("pillBg"),
+    overlayBg: solid("overlayBg"),
+    ctaBg: solid("ctaBg"),
+    ctaHover: solid("ctaHover"),
+    ctaActive: solid("ctaActive"),
+    cbBg: solid("cbBg"),
+    selectedOnChrome: over("selected", "chrome"),
+    selectedOnCanvas: over("selected", "canvas"),
+    selectedSoftOnOverlay: over("selectedSoft", "overlayBg"),
+    accentSoftOnChrome: over("accentSoft", "chrome"),
+    accentSoftOnOverlay: over("accentSoft", "overlayBg"),
+    addBgOnCanvas: over("addBg", "canvas"),
+    addBadgeOnChrome: over("addBadgeBg", "chrome"),
+    delBgOnCanvas: over("delBg", "canvas"),
+    delBadgeOnChrome: over("delBadgeBg", "chrome"),
+    modBadgeOnChrome: over("modBadgeBg", "chrome"),
+    warnBgOnCanvas: over("warnBg", "canvas"),
+    successBgOnCanvas: over("successBg", "canvas"),
+    infoBgOnCanvas: over("infoBg", "canvas"),
+    dangerBgOnCanvas: over("dangerBg", "canvas"),
+  };
+}
+
+const TEXT_PAIRS = [
+  ["ink", ["canvas", "chrome", "surface", "surfaceElevated", "pillBg", "overlayBg", "selectedOnChrome", "selectedOnCanvas", "selectedSoftOnOverlay"]],
+  ["ink2", ["canvas", "chrome", "surface", "surfaceElevated", "pillBg", "overlayBg", "selectedOnChrome", "selectedOnCanvas", "selectedSoftOnOverlay"]],
+  ["ink3", ["canvas", "chrome", "surface", "surfaceElevated", "pillBg", "overlayBg", "selectedOnChrome", "selectedOnCanvas", "selectedSoftOnOverlay"]],
+  ["accent", ["canvas", "chrome", "surface", "overlayBg", "selectedOnChrome", "selectedSoftOnOverlay", "accentSoftOnChrome", "accentSoftOnOverlay"]],
+  ["addInk", ["canvas", "chrome", "selectedOnChrome", "addBgOnCanvas", "addBadgeOnChrome"]],
+  ["delInk", ["canvas", "chrome", "surface", "selectedOnChrome", "delBgOnCanvas", "delBadgeOnChrome", "dangerBgOnCanvas"]],
+  ["modInk", ["canvas", "chrome", "selectedOnChrome", "modBadgeOnChrome"]],
+  ["warnInk", ["canvas", "chrome", "warnBgOnCanvas"]],
+  ["successInk", ["canvas", "chrome", "successBgOnCanvas"]],
+  ["infoInk", ["canvas", "chrome", "infoBgOnCanvas"]],
+  ["dangerInk", ["canvas", "chrome", "dangerBgOnCanvas"]],
+  ["dotAccent", ["chrome", "canvas"]],
+  ["ctaInk", ["ctaBg", "ctaHover", "ctaActive"]],
+  ["cbInk", ["cbBg"]],
+  ["synKw", ["canvas"]],
+  ["synTy", ["canvas"]],
+  ["synFn", ["canvas"]],
+  ["synStr", ["canvas"]],
+  ["synCmt", ["canvas"]],
+  ["synPun", ["canvas"]],
+];
+
+const UI_BOUNDARY_PAIRS = [
+  ["controlBorder", ["canvas", "chrome", "surface", "overlayBg"]],
+  ["cbBorder", ["canvas", "chrome", "surface", "selectedOnChrome"]],
+  ["focusRing", ["canvas", "chrome", "surface", "surfaceElevated", "overlayBg", "selectedOnChrome", "selectedSoftOnOverlay"]],
+  ["accentBorder", ["canvas", "chrome", "overlayBg", "selectedOnChrome"]],
+  ["graphLane1", ["chrome"]],
+  ["graphLane2", ["chrome"]],
+  ["graphLane3", ["chrome"]],
+  ["graphLane4", ["chrome"]],
+];
+
+for (const [themeName, tokens] of Object.entries({ paper, obsidian })) {
+  describe(`WCAG 2.2 主题对比度校验 (${themeName})`, () => {
+    const surfaces = buildSurfaces(tokens);
+
+    it("所有正文与语义文本令牌满足 >= 4.5:1 对比度", () => {
+      const failures = [];
+      for (const [fgKey, bgKeys] of TEXT_PAIRS) {
+        const rawFg = parseColor(tokens[fgKey]);
+        for (const bgKey of bgKeys) {
+          const bg = surfaces[bgKey];
+          const fg = composite(rawFg, bg);
+          const ratio = contrastRatio(fg, bg);
+          if (ratio < 4.5) {
+            failures.push(`${themeName}.${fgKey} on ${bgKey}: ${ratio.toFixed(2)}:1 (< 4.5:1)`);
+          }
+        }
+      }
+      assert.deepEqual(failures, []);
+    });
+
+    it("所有交互控件边界、焦点轮廓与图谱色满足 >= 3.0:1 非文本对比度", () => {
+      const failures = [];
+      for (const [fgKey, bgKeys] of UI_BOUNDARY_PAIRS) {
+        const rawFg = parseColor(tokens[fgKey]);
+        for (const bgKey of bgKeys) {
+          const bg = surfaces[bgKey];
+          const fg = composite(rawFg, bg);
+          const ratio = contrastRatio(fg, bg);
+          if (ratio < 3.0) {
+            failures.push(`${themeName}.${fgKey} on ${bgKey}: ${ratio.toFixed(2)}:1 (< 3.0:1)`);
+          }
+        }
+      }
+      assert.deepEqual(failures, []);
+    });
+  });
+}

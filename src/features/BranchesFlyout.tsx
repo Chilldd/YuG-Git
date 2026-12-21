@@ -62,7 +62,7 @@ export function BranchesFlyout(props: { s: State }) {
           disabled={!s.repo() || branchBlocked()}
           style={{
             backgroundColor: "transparent",
-            borderColor: c().lineSoft,
+            borderColor: c().controlBorder,
             paddingHorizontal: 10,
             justifyContent: "flex-start",
             width: Math.max(92, Math.min(148, windowSize().width - s.left() - 500)),
@@ -100,7 +100,7 @@ export function BranchesFlyout(props: { s: State }) {
           color={c().ink}
           density="lg"
           style={{
-            borderColor: c().line,
+            borderColor: c().controlBorder,
             backgroundColor: c().surface,
           }}
           onPress={() => adding.set(!adding())}

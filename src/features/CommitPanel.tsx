@@ -117,7 +117,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
         <View
           style={{
             ...border(dim.radiusLg),
-            borderColor: c().line,
+            borderColor: c().controlBorder,
             padding: 10,
             gap: 8,
             backgroundColor: c().canvas,
@@ -188,7 +188,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
       <View
         style={{
           ...border(dim.radiusLg),
-          borderColor: c().line,
+          borderColor: c().controlBorder,
           padding: 10,
           gap: 7,
           backgroundColor: c().canvas,

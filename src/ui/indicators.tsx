@@ -184,7 +184,7 @@ export function Segmented(p: { options: readonly string[]; active: number; onSel
         borderRadius: dim.radius,
         borderCurve: "continuous",
         borderWidth: 1,
-        borderColor: c().lineSoft,
+        borderColor: c().controlBorder,
         padding: 2,
       }}
     >

@@ -262,7 +262,7 @@ export function Files(p: FileListProps<Change>) {
               {f.name}
             </Text>
             {!tree() && (f.originalPath || f.dir) ? (
-              <Text style={{ ...monoFont(11, c().ink3), opacity: 0.82, numberOfLines: 1 }}>
+              <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 1 }}>
                 {f.originalPath ? f.originalPath + " → " + path : f.dir}
               </Text>
             ) : null}
@@ -386,7 +386,7 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
               {display.name}
             </Text>
             {!tree() && subtitle ? (
-              <Text style={{ ...monoFont(11, c().ink3), opacity: 0.82, numberOfLines: 1 }}>{subtitle}</Text>
+              <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 1 }}>{subtitle}</Text>
             ) : null}
           </View>
           <StatusCodeMark

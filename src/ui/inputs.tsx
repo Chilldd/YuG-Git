@@ -63,7 +63,7 @@ export function Btn(p: {
         borderRadius: density()?.radius ?? dim.radius,
         borderCurve: "continuous",
         borderWidth: p.framed || p.main ? 1 : 0,
-        borderColor: p.main ? c().ctaBorder : p.framed ? c().line : "transparent",
+        borderColor: p.main ? c().ctaBorder : p.framed ? c().controlBorder : "transparent",
         backgroundColor: p.main ? c().ctaBg : p.selected ? c().selected : "transparent",
         boxShadow: p.main ? c().ctaShadow : undefined,
         cursor: p.disabled ? "not-allowed" : "pointer",
@@ -76,7 +76,7 @@ export function Btn(p: {
           ? undefined
           : {
               backgroundColor: p.main ? c().ctaHover : p.selected ? c().selected : c().hover,
-              borderColor: p.main ? c().ctaBorder : p.framed ? c().lineStrong : "transparent",
+              borderColor: p.main ? c().ctaBorder : p.framed ? c().ink2 : "transparent",
             }
       }
       activeStyle={
@@ -162,7 +162,7 @@ export function Search(p: {
         ...row,
         ...border(dim.radiusMd),
         height: controlSize.lg.height,
-        borderColor: c().line,
+        borderColor: c().controlBorder,
         paddingHorizontal: 10,
         gap: 8,
         backgroundColor: c().canvas,
