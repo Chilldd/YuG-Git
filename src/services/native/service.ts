@@ -2,9 +2,10 @@ import type {
   GitClient,
   GitError as NativeGitError,
   UpstreamTrackingDto,
+  WatchEventDto,
   WorkspaceOverviewDto,
 } from "yug-git-native";
-import type { GitCapabilities, GitService } from "../../contracts/git";
+import type { GitCapabilities, GitService, WatchEvent, WatchMode } from "../../contracts/git";
 import type { UpstreamTracking, WorkspaceOverview } from "../../contracts/overview";
 import type { RepositoryEntry, WorktreeInfo } from "../../contracts/repository";
 import {
@@ -34,6 +35,10 @@ export type NativeGitClient = Pick<
   | "commitFileDiff"
   | "fileDiff"
   | "overview"
+  | "startWatch"
+  | "setWatchMode"
+  | "stopWatch"
+  | "stopWatchAndWait"
 >;
 
 const nativeCapabilities: GitCapabilities = {
@@ -43,6 +48,7 @@ const nativeCapabilities: GitCapabilities = {
   discard: true,
   commit: true,
   history: true,
+  fileWatch: true,
 };
 
 function communicationError(operation: string, target: string, reason: string): GitError {
@@ -426,6 +432,44 @@ export function createNativeService(client: NativeGitClient): GitService {
               }
             : undefined,
       );
+    },
+    startWatch(id: string, mode: WatchMode, onEvent: (event: WatchEvent) => void) {
+      return callVoid("启动文件系统监听", id, () =>
+        client.startWatch(id, mode, (dto: WatchEventDto) => {
+          onEvent({
+            worktreeId: dto.worktreeId,
+            worktreeChanged: dto.worktreeChanged,
+            gitStateChanged: dto.gitStateChanged,
+            gitRefsChanged: dto.gitRefsChanged,
+            rescan: dto.rescan,
+            pathsOverflow: dto.pathsOverflow,
+            hasDirEvent: dto.hasDirEvent,
+            touchedPaths: [...dto.touchedPaths],
+            degradedReason: dto.degradedReason ?? null,
+          });
+        }),
+      );
+    },
+    setWatchMode(id: string, mode: WatchMode) {
+      try {
+        client.setWatchMode(id, mode);
+      } catch {
+        // 客户端销毁或切换档位失败时静默忽略，等待下一次重启监听。
+      }
+    },
+    stopWatch() {
+      try {
+        client.stopWatch();
+      } catch {
+        // 停止监听保持幂等。
+      }
+    },
+    async stopWatchAndWait() {
+      try {
+        await client.stopWatchAndWait();
+      } catch {
+        // 停止监听保持幂等。
+      }
     },
     async read(id) {
       return failed(unsupported("读取工作区", id));

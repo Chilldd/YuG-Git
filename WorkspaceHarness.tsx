@@ -3,6 +3,8 @@ import { mount, Storage } from "nsh";
 import type {
   GitError,
   RepositoryDto,
+  WatchEventDto,
+  WatchModeDto,
   WorkspaceOverviewDto,
 } from "yug-git-native";
 import { Shell } from "./src/app/Shell";
@@ -52,6 +54,15 @@ function createScenarioClient(): NativeGitClient {
   let refreshCount = 0;
   let focusOverviewCalls = 0;
   let focusDiffCalls = 0;
+  let watchStage = 0;
+  let watchDiffCalls = 0;
+  let watchRefsUpdated = false;
+  let watchScheduled = false;
+  let watchListenerA: ((event: WatchEventDto) => void) | undefined;
+  let watchModesSeen: WatchModeDto[] = [];
+  let resilienceOverviewCalls = 0;
+  let resilienceStage = 0;
+  let resilienceListener: ((event: WatchEventDto) => void) | undefined;
   let pickQueue: (string | null)[] = [];
   let repos: RepositoryDto[] = [];
   const overviews = new Map<string, WorkspaceOverviewDto>();
@@ -419,6 +430,50 @@ function createScenarioClient(): NativeGitClient {
       } else if (scenario === "focusAutoRefresh") {
         repos = [{ id: "wt-focus", path: "D:/Repos/focus-repo", pinned: true }];
         overviews.set("wt-focus", {
+          head: { kind: "branch", branch: "main", commit: "1".repeat(40), upstream: null },
+          branches: [{ name: "main", commit: "1".repeat(40), isCurrent: true, upstream: null }],
+          operation: null,
+          files: [
+            {
+              path: "src/app.ts",
+              originalPath: null,
+              state: { kind: "changed", index: "unchanged", worktree: "modified" },
+              kind: "regular",
+              eligibility: { allowed: true, blockReason: null, reasonMessage: null },
+            },
+          ],
+          isClean: false,
+        });
+      } else if (scenario === "fileWatch") {
+        repos = [
+          { id: "wt-watch-a", path: "D:/Repos/watch-a", pinned: true },
+          { id: "wt-watch-b", path: "D:/Repos/watch-b", pinned: true },
+        ];
+        overviews.set("wt-watch-a", {
+          head: { kind: "branch", branch: "main", commit: "1".repeat(40), upstream: null },
+          branches: [{ name: "main", commit: "1".repeat(40), isCurrent: true, upstream: null }],
+          operation: null,
+          files: [
+            {
+              path: "src/app.ts",
+              originalPath: null,
+              state: { kind: "changed", index: "unchanged", worktree: "modified" },
+              kind: "regular",
+              eligibility: { allowed: true, blockReason: null, reasonMessage: null },
+            },
+          ],
+          isClean: false,
+        });
+        overviews.set("wt-watch-b", {
+          head: { kind: "branch", branch: "dev", commit: "2".repeat(40), upstream: null },
+          branches: [{ name: "dev", commit: "2".repeat(40), isCurrent: true, upstream: null }],
+          operation: null,
+          files: [],
+          isClean: true,
+        });
+      } else if (scenario === "fileWatchResilience") {
+        repos = [{ id: "wt-res", path: "D:/Repos/watch-res", pinned: true }];
+        overviews.set("wt-res", {
           head: { kind: "branch", branch: "main", commit: "1".repeat(40), upstream: null },
           branches: [{ name: "main", commit: "1".repeat(40), isCurrent: true, upstream: null }],
           operation: null,
@@ -994,6 +1049,16 @@ function createScenarioClient(): NativeGitClient {
     },
     async history(_id, start, offset) {
       if (scenario === "firstLaunch") return { ok: true, page: { commits: [] }, error: null };
+      if (scenario === "fileWatch") {
+        const watchCommits = commits.map((c, idx) =>
+          idx === 1 && watchRefsUpdated ? { ...c, branches: ["feature-live"] } : c,
+        );
+        return {
+          ok: true,
+          page: { startCommit: watchCommits[0].id, nextOffset: null, commits: watchCommits },
+          error: null,
+        };
+      }
       if (scenario === "focusAutoRefresh") {
         const focusCommits = focusOverviewCalls >= 3
           ? [
@@ -1092,6 +1157,26 @@ function createScenarioClient(): NativeGitClient {
     },
     async fileDiff(_id, path, comparison) {
       if (scenario === "nestedTree") return treeFileDiff(path);
+      if (scenario === "fileWatch" && path === "src/app.ts") {
+        watchDiffCalls++;
+        const body = watchDiffCalls >= 2 ? "+watch-v2" : "+watch-v1";
+        return {
+          ok: true,
+          content: {
+            kind: "text",
+            text: `@@ -1 +1 @@\n-before\n${body} (calls=${watchDiffCalls})\n`,
+            truncated: false,
+          },
+          error: null,
+        };
+      }
+      if (scenario === "fileWatch" && path === "src/live.ts") {
+        return {
+          ok: true,
+          content: { kind: "text", text: "@@ -0,0 +1 @@\n+export const live = true;\n", truncated: false },
+          error: null,
+        };
+      }
       if (scenario === "focusAutoRefresh" && path === "src/app.ts") {
         focusDiffCalls++;
         if (focusDiffCalls >= 2) {
@@ -1146,6 +1231,71 @@ function createScenarioClient(): NativeGitClient {
       const waitMs = delays.get(id) ?? 0;
       const snapshot = overviews.get(id);
       if (waitMs > 0) await delay(waitMs);
+      if (scenario === "fileWatchResilience" && id === "wt-res") {
+        resilienceOverviewCalls++;
+        const base = snapshot!;
+        // 第 2 次概览模拟短暂 Git 锁占用，第 3 次起恢复并带回锁后新文件。
+        if (resilienceStage === 1 && resilienceOverviewCalls === 2) {
+          return {
+            ok: false,
+            overview: null,
+            error: makeError("gitLocked", "刷新工作树概览", id, "Git 锁文件存在", "稍后重试"),
+          };
+        }
+        const extraFiles = [];
+        if (resilienceStage >= 1) {
+          extraFiles.push({
+            path: "src/after-lock.ts",
+            originalPath: null,
+            state: { kind: "untracked" as const, index: null, worktree: null },
+            kind: "regular" as const,
+            eligibility: { allowed: true, blockReason: null, reasonMessage: null },
+          });
+        }
+        if (resilienceStage >= 2) {
+          extraFiles.push({
+            path: "src/from-bg.ts",
+            originalPath: null,
+            state: { kind: "untracked" as const, index: null, worktree: null },
+            kind: "regular" as const,
+            eligibility: { allowed: true, blockReason: null, reasonMessage: null },
+          });
+        }
+        return {
+          ok: true,
+          overview: { ...base, files: [...base.files, ...extraFiles] },
+          error: null,
+        };
+      }
+      if (scenario === "fileWatch" && id === "wt-watch-a") {
+        const base = snapshot!;
+        if (watchStage >= 3) {
+          return {
+            ok: true,
+            overview: {
+              ...base,
+              branches: watchRefsUpdated
+                ? [
+                    ...base.branches,
+                    { name: "feature-live", commit: "2".repeat(40), isCurrent: false, upstream: null },
+                  ]
+                : base.branches,
+              files: [
+                ...base.files,
+                {
+                  path: "src/live.ts",
+                  originalPath: null,
+                  state: { kind: "untracked", index: null, worktree: null },
+                  kind: "regular",
+                  eligibility: { allowed: true, blockReason: null, reasonMessage: null },
+                },
+              ],
+            },
+            error: null,
+          };
+        }
+        return { ok: true, overview: base, error: null };
+      }
       if (scenario === "focusAutoRefresh" && id === "wt-focus") {
         focusOverviewCalls++;
         if (focusOverviewCalls === 1 || focusOverviewCalls === 2) {
@@ -1221,6 +1371,128 @@ function createScenarioClient(): NativeGitClient {
       }
       return { ok: true, overview: snapshot, error: null };
     },
+    async startWatch(id, mode, listener) {
+      await ensureScenario();
+      watchModesSeen.push(mode);
+      if (scenario === "fileWatchResilience" && id === "wt-res" && !watchScheduled) {
+        watchScheduled = true;
+        resilienceListener = listener;
+        // t=150ms：前台事件触发概览撞上 gitLocked，应自动 650ms 后重试一次成功
+        setTimeout(() => {
+          resilienceStage = 1;
+          resilienceListener?.({
+            worktreeId: "wt-res",
+            worktreeChanged: true,
+            gitStateChanged: false,
+            gitRefsChanged: false,
+            rescan: false,
+            pathsOverflow: false,
+            hasDirEvent: false,
+            touchedPaths: ["src/after-lock.ts"],
+            degradedReason: null,
+          });
+        }, 150);
+        // t=1200ms（测试切到 background 后的 2.5s 延迟窗口内）：后台事件不得触发 overview
+        setTimeout(() => {
+          resilienceStage = 2;
+          resilienceListener?.({
+            worktreeId: "wt-res",
+            worktreeChanged: true,
+            gitStateChanged: false,
+            gitRefsChanged: false,
+            rescan: false,
+            pathsOverflow: false,
+            hasDirEvent: false,
+            touchedPaths: ["src/from-bg.ts"],
+            degradedReason: null,
+          });
+        }, 1200);
+      }
+      if (scenario === "fileWatch" && id === "wt-watch-a" && !watchScheduled) {
+        watchScheduled = true;
+        watchListenerA = listener;
+        // 1. t=100ms：修改非当前文件，验证保守跳过 Diff 重读
+        setTimeout(() => {
+          watchStage = 1;
+          watchListenerA?.({
+            worktreeId: "wt-watch-a",
+            worktreeChanged: true,
+            gitStateChanged: false,
+            gitRefsChanged: false,
+            rescan: false,
+            pathsOverflow: false,
+            hasDirEvent: false,
+            touchedPaths: ["src/other.ts"],
+            degradedReason: null,
+          });
+        }, 100);
+        // 2. t=300ms：修改当前选中文件 src/app.ts，验证实时更新 Diff
+        setTimeout(() => {
+          watchStage = 2;
+          watchListenerA?.({
+            worktreeId: "wt-watch-a",
+            worktreeChanged: true,
+            gitStateChanged: false,
+            gitRefsChanged: false,
+            rescan: false,
+            pathsOverflow: false,
+            hasDirEvent: false,
+            touchedPaths: ["src/app.ts"],
+            degradedReason: null,
+          });
+        }, 300);
+        // 3. t=700ms：弹层打开期间新增文件 src/live.ts，验证挂起并在关闭弹层后自动补刷
+        setTimeout(() => {
+          watchStage = 3;
+          watchListenerA?.({
+            worktreeId: "wt-watch-a",
+            worktreeChanged: true,
+            gitStateChanged: false,
+            gitRefsChanged: false,
+            rescan: false,
+            pathsOverflow: false,
+            hasDirEvent: false,
+            touchedPaths: ["src/live.ts"],
+            degradedReason: null,
+          });
+        }, 700);
+        // 4. t=1200ms：历史视图收到 gitRefsChanged（HEAD 未变），温和刷新分支标签并保留搜索词
+        setTimeout(() => {
+          watchRefsUpdated = true;
+          watchListenerA?.({
+            worktreeId: "wt-watch-a",
+            worktreeChanged: false,
+            gitStateChanged: true,
+            gitRefsChanged: true,
+            rescan: false,
+            pathsOverflow: false,
+            hasDirEvent: false,
+            touchedPaths: [],
+            degradedReason: null,
+          });
+        }, 1200);
+        // 5. t=1600ms：切到仓库 B 后旧仓库 A 延迟回调到达，必须被闭包 epoch/token 拦截
+        setTimeout(() => {
+          watchListenerA?.({
+            worktreeId: "wt-watch-a",
+            worktreeChanged: true,
+            gitStateChanged: false,
+            gitRefsChanged: false,
+            rescan: true,
+            pathsOverflow: true,
+            hasDirEvent: false,
+            touchedPaths: [],
+            degradedReason: null,
+          });
+        }, 1600);
+      }
+      return { ok: true, error: null };
+    },
+    setWatchMode(_id, mode) {
+      watchModesSeen.push(mode);
+    },
+    stopWatch() {},
+    async stopWatchAndWait() {},
   };
 }
 

@@ -35,8 +35,14 @@ function fileRow(file: Detail["files"][number]): Change {
   };
 }
 
-export function createHistory(service: GitService, repo: () => string, overview: () => WorkspaceOverview | undefined,
-  visible: () => boolean, mockRows: () => Commit[]) {
+export function createHistory(
+  service: GitService,
+  repo: () => string,
+  overview: () => WorkspaceOverview | undefined,
+  visible: () => boolean,
+  mockRows: () => Commit[],
+  refsRefreshSeq?: () => number,
+) {
   const demo = service.capabilities.demoControls;
   const query = signal(""), all = signal(false), sha = signal(""), path = signal("");
   const summaries = signal<Summary[]>([]);
@@ -119,6 +125,56 @@ export function createHistory(service: GitService, repo: () => string, overview:
       });
     }
     void fetchPage(id, null, 0, ticket, true, clearTimer);
+  });
+
+  // HEAD 未变但分支/标签/远端引用变化时，温和刷新 refs，保留筛选词、超过 200 条的翻页列表和当前选中提交。
+  let lastRefsSeq = 0;
+  effect(() => {
+    const seq = refsRefreshSeq ? refsRefreshSeq() : 0;
+    const isPending = pending();
+    if (seq === 0 || seq === lastRefsSeq) return;
+    if (demo || !visible() || !headKey()) return;
+    if (isPending) return;
+    const id = repo();
+    if (!id) return;
+    const loadedCount = untracked(() => summaries().length);
+    if (loadedCount === 0) {
+      lastRefsSeq = seq;
+      return;
+    }
+    lastRefsSeq = seq;
+    const ticket = generation;
+    const limit = Math.min(200, Math.max(50, loadedCount));
+    let active = true;
+    cleanup(() => {
+      active = false;
+    });
+    void service.history(id, null, 0, limit).then((response) => {
+      if (!active || ticket !== generation || !response.ok) return;
+      const page = response.value;
+      const prevItems = untracked(summaries);
+      if (prevItems.length > limit) {
+        // 已加载超过 200 条时仅就地更新可见前缀的 branches/tags，绝不截断较旧记录或丢失选中。
+        const updatedById = new Map(page.commits.map((item) => [item.id, item]));
+        const merged = prevItems.map((item) => {
+          const fresh = updatedById.get(item.id);
+          return fresh ? { ...item, branches: fresh.branches, tags: fresh.tags } : item;
+        });
+        summaries.set(merged);
+        return;
+      }
+      const currentSha = untracked(sha);
+      const keepSha = currentSha && page.commits.some((item) => item.id === currentSha);
+      batch(() => {
+        start.set(page.startCommit ?? null);
+        next.set(page.nextOffset ?? null);
+        summaries.set(page.commits);
+        if (currentSha && !keepSha) {
+          sha.set("");
+          path.set("");
+        }
+      });
+    });
   });
 
   function more() {

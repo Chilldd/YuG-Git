@@ -1,5 +1,5 @@
 import { Collapse, DialogSurface, Motion, feedback, pulse, dialogAnimation } from "../ui/motion";
-import { computed, effect, lifecycle, signal, Scroll, Text, View } from "nsh";
+import { computed, effect, lifecycle, signal, wakeCount, Scroll, Text, View } from "nsh";
 import { Dialog, ResizablePanelGroup, ResizablePanel } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { pathOf, type GitError, type GitService, type OngoingOperation } from "../contracts/git";
@@ -505,14 +505,35 @@ function Workspace(props: { s: State }) {
 export function Shell(props: { service: GitService }) {
   const service = props.service;
   const s = createState(service);
-  let wasMinimized = false;
-  let prevLifecycle = lifecycle();
-  effect(() => {
-    const next = lifecycle();
-    const becameActive = prevLifecycle !== "active" && next === "active";
-    prevLifecycle = next;
-    if (becameActive) void s.refreshOnFocus();
+  const focused = signal(true);
+  const minimized = signal(false);
+  const currentWindowMode = computed(() => {
+    const appState = lifecycle();
+    return minimized() || appState === "background"
+      ? "background"
+      : focused() && appState === "active"
+        ? "active"
+        : "inactive";
   });
+
+  let prevWindowMode = currentWindowMode();
+  effect(() => {
+    const nextMode = currentWindowMode();
+    if (nextMode !== prevWindowMode) {
+      prevWindowMode = nextMode;
+      queueMicrotask(() => s.setWindowMode(nextMode));
+    }
+  });
+
+  let lastWake = wakeCount();
+  effect(() => {
+    const nextWake = wakeCount();
+    if (nextWake !== lastWake) {
+      lastWake = nextWake;
+      queueMicrotask(() => s.onSystemWake());
+    }
+  });
+
   return (
     <Window
       id="main"
@@ -522,12 +543,11 @@ export function Shell(props: { service: GitService }) {
       minSize={{ width: 900, height: 540 }}
       restoreBounds
       onFocusChange={(e) => {
+        focused.set(e.focused);
         if (e.focused) void s.refreshOnFocus();
       }}
       onModeChange={(e) => {
-        const restored = wasMinimized && !e.minimized;
-        wasMinimized = e.minimized;
-        if (restored) void s.refreshOnFocus();
+        minimized.set(e.minimized);
       }}
     >
       <View style={{ ...fill, backgroundColor: c().canvas }}>

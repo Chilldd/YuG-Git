@@ -1,6 +1,14 @@
 import { createCommit } from "./commit";
 import { createHistory } from "./history";
 import { createPatchReader, type PrefetchedDiff } from "./changes";
+import {
+  createWatchController,
+  mergePendingRefresh,
+  shouldRefreshDiffForWatch,
+  type PendingRefresh,
+  type RefreshTriggerSource,
+  type WindowVisibilityMode,
+} from "./refresh";
 import { batch, signal, computed, cleanup, effect, Storage, setColorScheme, windowSize, Clipboard } from "nsh";
 import type { Comparison, DiffContent } from "../contracts/diff";
 import {
@@ -15,6 +23,7 @@ import {
   type RepositoryEntry,
   type GitError,
   type ServiceResult,
+  type WatchEvent,
 } from "../contracts/git";
 import { errorMessage } from "../contracts/result";
 import { dim } from "../design/theme";
@@ -93,12 +102,30 @@ export function createState(service: GitService) {
   const skeleton = signal(true);
   const refreshing = signal(false);
   const diffRefreshSeq = signal(0);
-  let silentRefreshing = false;
+  const refsRefreshSeq = signal(0);
+  const silentInFlight = signal(false);
+  const windowMode = signal<WindowVisibilityMode>("active");
+  const watchDegraded = signal<string | undefined>(undefined);
+  let pendingRefresh: PendingRefresh | undefined;
+  let dirtySeq = 0;
+  let cooldownTimer: ReturnType<typeof setTimeout> | undefined;
   let lastSyncedAt = 0;
   let skeletonTimer: ReturnType<typeof setTimeout> | undefined;
 
   function markSynced() {
     lastSyncedAt = Date.now();
+  }
+
+  function clearCooldownTimer() {
+    if (cooldownTimer !== undefined) {
+      clearTimeout(cooldownTimer);
+      cooldownTimer = undefined;
+    }
+  }
+
+  function clearPendingRefresh() {
+    pendingRefresh = undefined;
+    clearCooldownTimer();
   }
 
   function clearSkeletonTimer() {
@@ -201,9 +228,26 @@ export function createState(service: GitService) {
     timers.add(t);
   }
 
+  const watchController = createWatchController({
+    service,
+    getRepo: () => repo(),
+    getEpoch: epochOf,
+    getWindowMode: () => windowMode(),
+    isDisposed: () => disposed,
+    onEvent: (event) => {
+      if (!event.degradedReason) watchDegraded.set(undefined);
+      enqueueSilentRefresh("watch", event);
+    },
+    onDegraded: (reason) => {
+      watchDegraded.set(reason);
+    },
+  });
+
   cleanup(() => {
     disposed = true;
     clearSkeletonTimer();
+    clearPendingRefresh();
+    watchController.dispose();
     version++;
     for (const timer of timers) clearTimeout(timer);
   });
@@ -380,6 +424,7 @@ export function createState(service: GitService) {
     if (disposed || ticket !== version || epoch !== epochOf(id)) return;
     if (!ovResult.ok) {
       clearSkeletonTimer();
+      watchController.stopImmediate();
       batch(() => {
         prefetchedDiff = undefined;
         overview.set(undefined);
@@ -391,11 +436,11 @@ export function createState(service: GitService) {
         skeleton.set(false);
         refreshing.set(false);
       });
-      markSynced();
       return;
     }
     if (saved && !saved.ok) {
       clearSkeletonTimer();
+      watchController.stopImmediate();
       batch(() => {
         prefetchedDiff = undefined;
         overview.set(undefined);
@@ -407,7 +452,6 @@ export function createState(service: GitService) {
         skeleton.set(false);
         refreshing.set(false);
       });
-      markSynced();
       return;
     }
     const firstFile = !isRefresh && !history() ? ovResult.value.files[0] : undefined;
@@ -455,6 +499,9 @@ export function createState(service: GitService) {
     submission.cancel();
     void submission.flush();
     clearSkeletonTimer();
+    clearPendingRefresh();
+    watchController.stopImmediate();
+    watchDegraded.set(undefined);
     navigation++;
     const ticket = ++version;
     const epoch = epochOf(id);
@@ -526,6 +573,10 @@ export function createState(service: GitService) {
       }
       void refreshRepositories();
     }
+    // 激活成功后先启动文件监听再读初始概览，覆盖首次读取期间的外部修改。
+    if (!capabilities.demoControls) {
+      watchController.ensureWatching(id, true);
+    }
     await fetchWorkspaceState(id, ticket, epoch, false);
   }
 
@@ -534,6 +585,7 @@ export function createState(service: GitService) {
     if (!id || busy() || loading()) return;
     const ticket = ++version;
     const epoch = epochOf(id);
+    clearPendingRefresh();
     submission.cancel();
     refreshing.set(true);
     noticeError.set(undefined);
@@ -546,6 +598,11 @@ export function createState(service: GitService) {
         refreshing.set(false);
         return;
       }
+      if (!capabilities.demoControls) {
+        watchController.ensureWatching(id, true);
+      }
+    } else if (!capabilities.demoControls && !watchController.isActiveFor(id)) {
+      watchController.ensureWatching(id, false);
     }
     await fetchWorkspaceState(id, ticket, epoch, true);
   }
@@ -554,11 +611,12 @@ export function createState(service: GitService) {
     return (
       !disposed &&
       !capabilities.demoControls &&
+      windowMode() !== "background" &&
       !!repo() &&
       !busy() &&
       !loading() &&
       !refreshing() &&
-      !silentRefreshing &&
+      !silentInFlight() &&
       !confirm() &&
       !submission.preview() &&
       !submission.preparing() &&
@@ -567,16 +625,80 @@ export function createState(service: GitService) {
     );
   }
 
-  async function refreshOnFocus() {
-    if (!canSilentRefresh()) return;
-    if (Date.now() - lastSyncedAt < FOCUS_REFRESH_COOLDOWN_MS) return;
+  function enqueueSilentRefresh(source: RefreshTriggerSource, watchEvent?: WatchEvent) {
+    if (disposed || capabilities.demoControls || !repo()) return;
+    if (source === "focus" && !watchEvent && !canSilentRefresh()) return;
+    pendingRefresh = mergePendingRefresh(pendingRefresh, source, watchEvent);
+    dirtySeq++;
+    scheduleDrain();
+  }
+
+  function scheduleDrain() {
+    if (!pendingRefresh || !canSilentRefresh()) return;
+    if (cooldownTimer !== undefined) return;
+    const now = Date.now();
+    if (pendingRefresh.source === "focus" && !pendingRefresh.watchEvent) {
+      const elapsed = now - lastSyncedAt;
+      if (elapsed < FOCUS_REFRESH_COOLDOWN_MS) {
+        // 纯焦点刷新在冷却期内跳过，避免高频切窗重复触发；若有 watch 事件则不丢弃。
+        pendingRefresh = undefined;
+        return;
+      }
+    }
+    clearCooldownTimer();
+    const request = pendingRefresh;
+    pendingRefresh = undefined;
+    const startedSeq = dirtySeq;
+    void runSilentRefresh(request, startedSeq);
+  }
+
+  function scheduleLockRetry(request: PendingRefresh) {
+    if (disposed || request.lockRetryUsed || !request.watchEvent) return;
+    pendingRefresh = mergePendingRefresh(pendingRefresh, request.source, request.watchEvent);
+    pendingRefresh.lockRetryUsed = true;
+    dirtySeq++;
+    clearCooldownTimer();
+    cooldownTimer = setTimeout(() => {
+      cooldownTimer = undefined;
+      if (!disposed) scheduleDrain();
+    }, 650);
+  }
+
+  effect(() => {
+    // 任意阻塞交互解除或窗口从后台恢复可见后，通过微任务排空挂起的静默刷新。
+    const blockedNow =
+      windowMode() === "background" ||
+      !!busy() ||
+      loading() ||
+      refreshing() ||
+      silentInFlight() ||
+      !!confirm() ||
+      !!submission.preview() ||
+      submission.preparing() ||
+      !!discardTarget() ||
+      !!popup() ||
+      !repo();
+    if (!blockedNow && pendingRefresh) {
+      queueMicrotask(() => scheduleDrain());
+    }
+  });
+
+  async function runSilentRefresh(request: PendingRefresh, startedSeq: number) {
+    if (!canSilentRefresh()) {
+      pendingRefresh = mergePendingRefresh(pendingRefresh, request.source, request.watchEvent);
+      return;
+    }
     const id = repo();
     const ver = version;
     const nav = navigation;
     const epoch = epochOf(id);
     const hadWorkspaceError = !!workspaceError();
     const hadOverview = !!overview();
-    silentRefreshing = true;
+    const prevOverview = overview();
+    const prevHeadKey = prevOverview
+      ? `${prevOverview.head.kind}:${prevOverview.head.branch ?? ""}:${prevOverview.head.commit ?? ""}`
+      : "";
+    silentInFlight.set(true);
     try {
       if (!hadOverview) {
         const activated = await service.activateRepository(id);
@@ -590,6 +712,7 @@ export function createState(service: GitService) {
         ) {
           return;
         }
+        watchController.ensureWatching(id, false);
       }
       const restoring = !selections.has(id);
       const [ovResult, saved] = await Promise.all([
@@ -601,7 +724,11 @@ export function createState(service: GitService) {
         repo() !== id ||
         version !== ver ||
         navigation !== nav ||
-        epoch !== epochOf(id) ||
+        epoch !== epochOf(id)
+      ) {
+        return;
+      }
+      if (
         busy() ||
         loading() ||
         refreshing() ||
@@ -611,17 +738,38 @@ export function createState(service: GitService) {
         !!discardTarget() ||
         !!popup()
       ) {
+        // 刷新返回瞬间用户刚好打开弹层或启动写操作：回填挂起事件，待交互结束后再同步。
+        pendingRefresh = mergePendingRefresh(pendingRefresh, request.source, request.watchEvent);
+        dirtySeq++;
         return;
       }
       if (!ovResult.ok || (saved && !saved.ok)) {
-        markSynced();
+        // 遇到临时 Git 锁占用时保留一次短退避重试，避免锁释放事件被过滤后界面长期停留在旧态。
+        if (!ovResult.ok && ovResult.error.kind === "gitLocked") {
+          scheduleLockRetry(request);
+        }
         return;
       }
       markSynced();
       const nextOverview = ovResult.value;
-      const unchanged = !hadWorkspaceError && overviewEquals(overview(), nextOverview);
+      const unchanged = !hadWorkspaceError && overviewEquals(prevOverview, nextOverview);
+      const nextHeadKey = `${nextOverview.head.kind}:${nextOverview.head.branch ?? ""}:${nextOverview.head.commit ?? ""}`;
+      const branchesChanged =
+        !prevOverview ||
+        JSON.stringify(prevOverview.branches) !== JSON.stringify(nextOverview.branches);
+      const shouldRefreshRefs =
+        nextHeadKey === prevHeadKey &&
+        (branchesChanged || !!request.watchEvent?.gitRefsChanged);
+      const shouldRefreshDiff =
+        request.source === "focus"
+          ? true
+          : shouldRefreshDiffForWatch(request.watchEvent, activeOverviewFile());
+
       if (unchanged) {
-        diffRefreshSeq.update((n) => n + 1);
+        batch(() => {
+          if (shouldRefreshDiff) diffRefreshSeq.update((n) => n + 1);
+          if (shouldRefreshRefs) refsRefreshSeq.update((n) => n + 1);
+        });
         return;
       }
       const previous = restoring ? saved?.value?.selectedPaths : chosen();
@@ -665,7 +813,8 @@ export function createState(service: GitService) {
         }
         submission.refreshed(id);
         settledRepo.set(id);
-        diffRefreshSeq.update((n) => n + 1);
+        if (shouldRefreshDiff) diffRefreshSeq.update((n) => n + 1);
+        if (shouldRefreshRefs) refsRefreshSeq.update((n) => n + 1);
       });
       if (chosenChanged) {
         submission.setSelection(nextChosen);
@@ -673,10 +822,45 @@ export function createState(service: GitService) {
         selections.set(id, nextChosen);
       }
     } catch {
-      // 静默刷新遇到临时异常时保留当前工作区界面，等待下次刷新重试。
+      // 静默刷新遇到临时异常时保留当前工作区界面，不标记已同步，等待下次刷新重试。
     } finally {
-      silentRefreshing = false;
+      silentInFlight.set(false);
+      if (!disposed && pendingRefresh && dirtySeq > startedSeq) {
+        scheduleDrain();
+      }
     }
+  }
+
+  function refreshOnFocus() {
+    enqueueSilentRefresh("focus");
+  }
+
+  function setWindowMode(nextMode: WindowVisibilityMode) {
+    if (disposed) return;
+    const prevMode = windowMode();
+    if (prevMode === nextMode) return;
+    windowMode.set(nextMode);
+    const id = repo();
+    const canWatch = !capabilities.demoControls && !!id && !loading() && !workspaceError() && !!overview();
+    watchController.handleWindowModeChange(nextMode, id, canWatch);
+    if (prevMode === "background" && nextMode !== "background") {
+      // 从后台休眠恢复可见：绕过焦点冷却，确保补刷休眠期间发生的改动。
+      lastSyncedAt = 0;
+      enqueueSilentRefresh("focus");
+    } else if (nextMode === "active") {
+      enqueueSilentRefresh("focus");
+    }
+  }
+
+  function onSystemWake() {
+    if (disposed || capabilities.demoControls) return;
+    const id = repo();
+    if (!id) return;
+    if (windowMode() !== "background" && !loading() && !workspaceError() && !!overview()) {
+      watchController.ensureWatching(id, true);
+    }
+    lastSyncedAt = 0;
+    enqueueSilentRefresh("focus");
   }
 
   async function bootstrap() {
@@ -792,6 +976,9 @@ export function createState(service: GitService) {
     bumpEpoch(id);
     if (id === repo()) {
       clearSkeletonTimer();
+      clearPendingRefresh();
+      await watchController.stopAndWait();
+      if (disposed) return;
       version++;
       navigation++;
       batch(() => {
@@ -877,6 +1064,11 @@ export function createState(service: GitService) {
     submission.cancel();
     busy.set("remove");
     await submission.flush();
+    if (repo() === id) {
+      clearPendingRefresh();
+      await watchController.stopAndWait();
+      if (disposed) return;
+    }
     const removed = await service.removeRepository(id);
     if (disposed) return;
     busy.set("");
@@ -1568,7 +1760,14 @@ export function createState(service: GitService) {
     data,
     history,
     setHistory,
-    logState: createHistory(service, settledRepo, overview, history, () => data()?.commits ?? []),
+    logState: createHistory(
+      service,
+      settledRepo,
+      overview,
+      history,
+      () => data()?.commits ?? [],
+      refsRefreshSeq,
+    ),
     gitVersion,
     gitError,
     initError,
@@ -1609,6 +1808,9 @@ export function createState(service: GitService) {
     load,
     refresh,
     refreshOnFocus,
+    setWindowMode,
+    onSystemWake,
+    watchDegraded,
     openFolder,
     pickAndOpenFolder,
     relocateRepository,

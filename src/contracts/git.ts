@@ -4,6 +4,7 @@ import type { Comparison, DiffContent } from "./diff";
 import type { WorkspaceOverview } from "./overview";
 import type { RepositoryEntry, WorktreeInfo } from "./repository";
 import type { GitError, ServiceResult } from "./result";
+import type { WatchEvent, WatchMode } from "./watch";
 import type { Action, Workspace } from "./workspace";
 
 export interface DiscardResult {
@@ -85,6 +86,8 @@ export type {
 export type { Action, Workspace } from "./workspace";
 export type { RepositoryEntry, WorktreeInfo } from "./repository";
 export type { GitError, GitErrorKind, ServiceResult } from "./result";
+export { MAX_WATCH_TOUCHED_PATHS, mergeWatchEvents } from "./watch";
+export type { WatchEvent, WatchMode } from "./watch";
 
 export interface GitCapabilities {
   demoControls: boolean;
@@ -93,6 +96,7 @@ export interface GitCapabilities {
   discard: boolean;
   commit: boolean;
   history: boolean;
+  fileWatch: boolean;
 }
 
 export interface GitService {
@@ -126,6 +130,14 @@ export interface GitService {
   mergeBranch(id: string, branch: string): Promise<ServiceResult<MergeBranchResult>>;
   updateAndMergeBranch(id: string, branch: string): Promise<ServiceResult<MergeBranchResult>>;
   deleteBranch(id: string, branch: string, force: boolean): Promise<ServiceResult<DeleteBranchResult>>;
+  startWatch(
+    id: string,
+    mode: WatchMode,
+    onEvent: (event: WatchEvent) => void,
+  ): Promise<ServiceResult<void>>;
+  setWatchMode(id: string, mode: WatchMode): void;
+  stopWatch(): void;
+  stopWatchAndWait(): Promise<void>;
   read(id: string): Promise<ServiceResult<Workspace>>;
   execute(id: string, action: Action): Promise<ServiceResult<Workspace>>;
 }

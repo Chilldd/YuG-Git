@@ -10,6 +10,7 @@ mod git;
 mod history;
 mod paths;
 pub mod settings;
+mod watch;
 pub mod workspace;
 
 pub use changes::{DiffComparison, DiffContent, FileDiff, DIFF_PREVIEW_LIMIT_BYTES};
@@ -25,9 +26,10 @@ pub use history::{
     HistoryPage, HistoryRequest,
 };
 pub use settings::{CommitDraft, RepositoryEntry, RepositoryId, SettingsStore};
+pub use watch::{WatchConfig, WatchEvent, WatchMode, WorktreeWatcher, MAX_TOUCHED_PATHS};
 pub use workspace::{
     AheadBehind, BranchOpRefresh, CommitRefresh, CommitResult, DeleteBranchResult, DiscardRefresh,
     DiscardResult, FetchResult, FileKind, FileState, FileStatus, Head, LocalBranch,
     MergeBranchResult, OngoingOperation, PullResult, PushResult, RemoteSyncRefresh, StatusCode,
-    SwitchBranchResult, UpstreamTracking, WorkspaceOverview, Worktree, WorkspaceService,
+    SwitchBranchResult, UpstreamTracking, WorkspaceOverview, WorkspaceService, Worktree,
 };

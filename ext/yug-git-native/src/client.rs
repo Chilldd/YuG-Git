@@ -17,8 +17,10 @@ use yug_git_core::GitCli;
 use crate::bridge::{BridgeState, SharedBridge};
 use crate::model::{
     GitError, GitErrorKind, GitVersionResult, InitializeResult, OperationResult, OverviewResult,
-    PickFolderResult, RepositoriesResult, WorktreeResult, folder_dialog, single_folder,
+    PickFolderResult, RepositoriesResult, WatchEventDto, WatchModeDto, WatchStartResult,
+    WorktreeResult, folder_dialog, single_folder,
 };
+use crate::watch_slot::{CoalescedEventChannel, WatchSlot, drop_watcher_async};
 
 async fn run_blocking<T: Send + 'static>(
     operation: &'static str,
@@ -35,11 +37,12 @@ async fn run_blocking<T: Send + 'static>(
     }
 }
 
-/// 本机 Git 客户端，持有共享的设置服务和已打开工作树。
+/// 本机 Git 客户端，持有共享的设置服务、已打开工作树和单槽位文件监听器。
 #[class]
 pub struct GitClient {
     shared: SharedBridge,
     preview: PreviewSlot,
+    watch: WatchSlot,
 }
 
 #[class]
@@ -48,6 +51,7 @@ impl GitClient {
     pub fn new() -> Self {
         Self {
             preview: PreviewSlot::default(),
+            watch: WatchSlot::default(),
             shared: Arc::new(BridgeState::new(GitCli::new())),
         }
     }
@@ -127,10 +131,14 @@ impl GitClient {
 
     /// 从仓库列表移除工作树并清理草稿，不删除磁盘文件。
     pub async fn remove_repository(this: Instance<Self>, id: String) -> OperationResult {
-        let shared = this.with(|client| client.shared.clone());
+        let (shared, watcher) = this.with_mut(|client| {
+            let watcher = client.watch.stop_if_matching(&id);
+            (client.shared.clone(), watcher)
+        });
         let target = id.clone();
         OperationResult::from_result(
             run_blocking("从列表移除仓库", target, move || {
+                drop(watcher);
                 shared.remove_repository(&id)
             })
             .await,
@@ -143,10 +151,14 @@ impl GitClient {
         id: String,
         folder: String,
     ) -> WorktreeResult {
-        let shared = this.with(|client| client.shared.clone());
+        let (shared, watcher) = this.with_mut(|client| {
+            let watcher = client.watch.stop_if_matching(&id);
+            (client.shared.clone(), watcher)
+        });
         let target = id.clone();
         WorktreeResult::from_result(
             run_blocking("重新定位仓库", target, move || {
+                drop(watcher);
                 shared.relocate_repository(&id, &folder)
             })
             .await,
@@ -313,7 +325,14 @@ impl GitClient {
         let (shared, generation) = this.with_mut(|c| (c.shared.clone(), c.preview.invalidate()));
         let result = run_blocking("预览提交", id.clone(), move || {
             shared.with_tree(&id, "预览提交", |s, t| {
-                s.preview_commit(t, CommitSelection { message, paths, amend })
+                s.preview_commit(
+                    t,
+                    CommitSelection {
+                        message,
+                        paths,
+                        amend,
+                    },
+                )
             })
         })
         .await;
@@ -335,11 +354,7 @@ impl GitClient {
     }
 
     /// 撤销单个文件在暂存区与工作区的全部未提交改动，同时使既有提交预览失效。
-    pub async fn discard_file(
-        this: Instance<Self>,
-        id: String,
-        path: String,
-    ) -> DiscardOutcome {
+    pub async fn discard_file(this: Instance<Self>, id: String, path: String) -> DiscardOutcome {
         let shared = this.with_mut(|c| {
             c.preview.invalidate();
             c.shared.clone()
@@ -477,5 +492,68 @@ impl GitClient {
         })
         .await
         .into()
+    }
+
+    /// 为指定工作树启动文件系统实时监听；启动前先停止旧监听，并按代际防竞态安装。
+    pub async fn start_watch(
+        this: Instance<Self>,
+        id: String,
+        mode: WatchModeDto,
+        #[args(event)] listener: Callback<WatchEventDto>,
+    ) -> WatchStartResult {
+        let (shared, generation, old_watcher) = this.with_mut(|c| {
+            let (generation, old_watcher) = c.watch.begin_start();
+            (c.shared.clone(), generation, old_watcher)
+        });
+        if let Some(old) = old_watcher {
+            drop_watcher_async(old);
+        }
+
+        let channel = CoalescedEventChannel::new();
+        let send_channel = Arc::clone(&channel);
+        let target = id.clone();
+        let id_for_watch = id.clone();
+        let core_mode = mode.into();
+
+        let started = run_blocking("启动文件系统监听", target, move || {
+            shared.watch_worktree(&id_for_watch, core_mode, move |event| {
+                send_channel.send(event);
+            })
+        })
+        .await;
+
+        let watcher = match started {
+            Ok(watcher) => watcher,
+            Err(error) => {
+                channel.close();
+                return WatchStartResult::from_result(Err(error));
+            }
+        };
+
+        let stale = this.with_mut(|c| c.watch.install(generation, id, watcher, channel, listener));
+        if let Some(stale_watcher) = stale {
+            drop_watcher_async(stale_watcher);
+        }
+        WatchStartResult::from_result(Ok(()))
+    }
+
+    /// 同步切换当前工作树监听的调度档位，不重建底层 OS 监听器。
+    pub fn set_watch_mode(&mut self, id: String, mode: WatchModeDto) {
+        self.watch.set_mode(&id, mode.into());
+    }
+
+    /// 同步停止当前监听并移交后台释放 OS 句柄，绝不阻塞引擎线程。
+    pub fn stop_watch(&mut self) {
+        if let Some(watcher) = self.watch.stop_detach() {
+            drop_watcher_async(watcher);
+        }
+    }
+
+    /// 停止当前监听并在后台线程等待 OS 目录句柄彻底释放（用于移除或重定位仓库前）。
+    pub async fn stop_watch_and_wait(this: Instance<Self>) {
+        let old = this.with_mut(|c| c.watch.stop_detach());
+        if let Some(watcher) = old {
+            let _ = blocking(move || drop(watcher)).await;
+        }
     }
 }

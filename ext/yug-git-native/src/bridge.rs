@@ -11,7 +11,8 @@ use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use yug_git_core::{
     DeleteBranchResult, DiscardResult, FetchResult, GitCli, MergeBranchResult, PullResult,
-    PushResult, RepositoryId, SwitchBranchResult, WorkspaceService, Worktree,
+    PushResult, RepositoryId, SwitchBranchResult, WatchEvent, WatchMode, WorkspaceService,
+    Worktree, WorktreeWatcher,
 };
 
 use crate::model::{GitError, GitErrorKind, RepositoryDto, WorkspaceOverviewDto, WorktreeDto};
@@ -199,7 +200,9 @@ impl BridgeState {
 
     /// 获取远端最新引用并重新读取工作树概览。
     pub(crate) fn fetch(&self, id: &str) -> BridgeResult<FetchResult> {
-        self.with_tree(id, "获取远端状态", |service, tree| service.fetch(tree))
+        self.with_tree(id, "获取远端状态", |service, tree| {
+            service.fetch(tree)
+        })
     }
 
     /// 切换到指定本地分支。
@@ -243,6 +246,18 @@ impl BridgeState {
     ) -> BridgeResult<DeleteBranchResult> {
         self.with_tree(id, "删除分支", |service, tree| {
             service.delete_branch(tree, branch, force)
+        })
+    }
+
+    /// 为已激活工作树启动文件系统实时监听。
+    pub(crate) fn watch_worktree(
+        &self,
+        id: &str,
+        mode: WatchMode,
+        on_event: impl Fn(WatchEvent) + Send + 'static,
+    ) -> BridgeResult<WorktreeWatcher> {
+        self.with_tree(id, "启动文件系统监听", |service, tree| {
+            service.watch_worktree(tree, mode, on_event)
         })
     }
 

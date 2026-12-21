@@ -1,6 +1,11 @@
 import { expect, open, test } from "nsh/test";
 import { GitClient } from "yug-git-native";
-import type { GitService } from "./src/contracts/git";
+import {
+  mergeWatchEvents,
+  type GitService,
+  type WatchEvent,
+} from "./src/contracts/git";
+import { shouldRefreshDiffForWatch } from "./src/app/refresh";
 import contractSamples from "./src/contracts/samples.json";
 import { mockService } from "./src/services/mock/service";
 import { createNativeService, type NativeGitClient } from "./src/services/native/service";
@@ -290,6 +295,12 @@ function fakeClient(samples: ContractSamples): NativeGitClient {
       };
     },
     fileDiff: unexpected,
+    async startWatch() {
+      return { ok: true, error: null };
+    },
+    setWatchMode() {},
+    stopWatch() {},
+    async stopWatchAndWait() {},
     async overview() {
       return {
         ok: true,
@@ -354,6 +365,8 @@ test("真实服务适配器与 Mock 共用仓库列表、概览和结构化错�
   expect(native.capabilities.discard).toBe(true);
   expect(native.capabilities.remoteSync).toBe(true);
   expect(native.capabilities.branchWrite).toBe(true);
+  expect(native.capabilities.fileWatch).toBe(true);
+  expect(mock.capabilities.fileWatch).toBe(false);
   expect(await native.repositories()).toEqual(samples.repositoriesBeforeInitialize);
   expect((await native.initialize()).ok).toBe(true);
   expect(await native.repositories()).toEqual({ ok: true, value: samples.repositories });
@@ -444,6 +457,10 @@ test("桥接调用异常转换为通信错误", async () => {
     updateAndMergeBranch: () => Promise.reject(new Error("桥接断开")),
     deleteBranch: () => Promise.reject(new Error("桥接断开")),
     fileDiff: unexpected,
+    startWatch: () => Promise.reject(new Error("桥接断开")),
+    setWatchMode() {},
+    stopWatch() {},
+    stopWatchAndWait: () => Promise.resolve(),
     overview: () => Promise.reject(new Error("桥接断开")),
   } as NativeGitClient;
   const service = createNativeService(broken);
@@ -469,4 +486,62 @@ test("生产入口使用真实服务，不显示模拟数据和演示控件", as
   expect(app.texts()).not.toContain("工作区干净");
   expect(app.texts()).not.toContain("模拟受阻");
   expect(app.texts()).not.toContain("模拟冲突");
+});
+
+test("监听事件合并与保守 Diff 刷新判定规则准确", () => {
+  const base: WatchEvent = {
+    worktreeId: "wt-1",
+    worktreeChanged: true,
+    gitStateChanged: false,
+    gitRefsChanged: false,
+    rescan: false,
+    pathsOverflow: false,
+    hasDirEvent: false,
+    touchedPaths: ["src/a.ts"],
+    degradedReason: "句柄上限",
+  };
+  const next: WatchEvent = {
+    worktreeId: "wt-1",
+    worktreeChanged: false,
+    gitStateChanged: true,
+    gitRefsChanged: true,
+    rescan: false,
+    pathsOverflow: false,
+    hasDirEvent: false,
+    touchedPaths: Array.from({ length: 17 }, (_, i) => `src/f${i}.ts`),
+    degradedReason: null,
+  };
+  const merged = mergeWatchEvents(base, next);
+  expect(merged.worktreeChanged).toBe(true);
+  expect(merged.gitStateChanged).toBe(true);
+  expect(merged.gitRefsChanged).toBe(true);
+  expect(merged.pathsOverflow).toBe(true);
+  expect(merged.touchedPaths).toEqual([]);
+  expect(merged.degradedReason).toBe("句柄上限");
+
+  const activeFile = {
+    path: "src/new.ts",
+    originalPath: "src/old.ts",
+    state: { kind: "changed" as const, index: "renamed" as const, worktree: "unchanged" as const },
+    kind: "regular" as const,
+    eligibility: { allowed: true, blockReason: null, reasonMessage: null },
+  };
+  const unrelated: WatchEvent = {
+    worktreeId: "wt-1",
+    worktreeChanged: true,
+    gitStateChanged: false,
+    gitRefsChanged: false,
+    rescan: false,
+    pathsOverflow: false,
+    hasDirEvent: false,
+    touchedPaths: ["src/other.ts"],
+    degradedReason: null,
+  };
+  expect(shouldRefreshDiffForWatch(unrelated, activeFile)).toBe(false);
+  expect(shouldRefreshDiffForWatch({ ...unrelated, touchedPaths: ["src/new.ts"] }, activeFile)).toBe(true);
+  expect(shouldRefreshDiffForWatch({ ...unrelated, touchedPaths: ["src/old.ts"] }, activeFile)).toBe(true);
+  expect(shouldRefreshDiffForWatch({ ...unrelated, hasDirEvent: true }, activeFile)).toBe(true);
+  expect(shouldRefreshDiffForWatch({ ...unrelated, pathsOverflow: true, touchedPaths: [] }, activeFile)).toBe(true);
+  expect(shouldRefreshDiffForWatch({ ...unrelated, rescan: true }, activeFile)).toBe(true);
+  expect(shouldRefreshDiffForWatch({ ...unrelated, gitStateChanged: true }, activeFile)).toBe(true);
 });

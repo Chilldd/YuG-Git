@@ -651,3 +651,76 @@ test("窗口获焦静默刷新同步当前文件差异与文件列表，保留�
   expect(app.texts()).not.toContain("工作树读取失败");
   expect(app.texts()).not.toContain("Git 锁文件存在");
 });
+
+test("文件系统实时监听：保守 Diff 跳过、弹层挂起补刷、历史 refs 温和刷新与切仓库防串台", async () => {
+  const app = await openScenario("fileWatch");
+  await app.waitFor("id:overviewFile-src/app.ts");
+  await app.waitFor("watch-v1 (calls=1)");
+  await app.type("id:message", "实时监听期间草稿");
+
+  // 1. t=100ms 无关文件单文件事件：overview 未变且不命中当前文件，保守跳过 Diff 重读
+  await app.clock!.fastForward(120);
+  await app.wait(40);
+  expect(app.texts().join("\n")).toContain("watch-v1 (calls=1)");
+
+  // 2. t=300ms 当前文件修改事件：无需切窗自动重读 Diff 并保留草稿
+  await app.clock!.fastForward(220);
+  await app.waitFor("watch-v2 (calls=2)");
+  expect(app.value("id:message")).toBe("实时监听期间草稿");
+
+  // 3. 打开提交预览弹层，期间 t=700ms 新文件事件应挂起不打断，关闭弹层后自动补刷
+  await app.press("全选");
+  await app.waitFor("预览提交 (1)");
+  await app.press("预览提交 (1)");
+  await app.waitFor("id:confirmCommit");
+  await app.clock!.fastForward(420);
+  await app.wait(40);
+  expect(app.shows("id:confirmCommit")).toBe(true);
+  expect(app.shows("id:overviewFile-src/live.ts")).toBe(false);
+  await app.press("取消");
+  await app.waitUntil(() => !app.shows("id:confirmCommit"));
+  await app.waitFor("id:overviewFile-src/live.ts");
+  expect(app.value("id:message")).toBe("实时监听期间草稿");
+
+  // 4. 历史视图输入筛选词，t=1200ms 收到 gitRefsChanged（HEAD 未变）温和刷新并保留筛选词
+  await app.press("id:tabHistory");
+  await app.waitFor("合并主题");
+  await app.type("id:historySearch", "修改");
+  await app.waitFor("修改说明");
+  await app.clock!.fastForward(500);
+  await app.waitFor("feature-live");
+  expect(app.value("id:historySearch")).toBe("修改");
+  expect(app.texts()).toContain("修改说明");
+
+  // 5. 切回改动并切换到仓库 B，t=1600ms 旧仓库 A 延迟事件不得污染仓库 B
+  await app.press("id:tabChanges");
+  await app.press("watch-b");
+  await app.waitFor("工作区干净，暂无未提交改动");
+  await app.clock!.fastForward(450);
+  await app.wait(40);
+  expect(app.texts()).toContain("工作区干净，暂无未提交改动");
+  expect(app.shows("id:overviewFile-src/live.ts")).toBe(false);
+});
+
+test("文件系统实时监听：Git 锁失败后短退避自动重试，后台休眠期间不执行静默刷新并在恢复后补刷", async () => {
+  const app = await openScenario("fileWatchResilience");
+  await app.waitFor("id:overviewFile-src/app.ts");
+
+  // 1. t=150ms 事件撞上 gitLocked：首次失败后不显示新文件，650ms 自动重试后同步出现
+  await app.clock!.fastForward(200);
+  await app.wait(40);
+  expect(app.shows("id:overviewFile-src/after-lock.ts")).toBe(false);
+  await app.clock!.fastForward(700);
+  await app.waitFor("id:overviewFile-src/after-lock.ts");
+
+  // 2. 切入 background 后，2.5s 延迟停监听窗口内（t=1200ms）收到事件不执行静默刷新
+  await app.setLifecycle("background");
+  await app.wait(20);
+  await app.clock!.fastForward(400);
+  await app.wait(60);
+  expect(app.shows("id:overviewFile-src/from-bg.ts")).toBe(false);
+
+  // 3. 恢复前台后立刻自动排空并显示后台期间产生的新文件
+  await app.setLifecycle("active");
+  await app.waitFor("id:overviewFile-src/from-bg.ts");
+});

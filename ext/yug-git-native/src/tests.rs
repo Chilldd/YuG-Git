@@ -411,7 +411,9 @@ fn install_slow_git_wrapper(sandbox: &TempSandbox, name: &str, body: &str) -> Gi
 
     let script_path = sandbox.path(name);
     fs::write(&script_path, body).expect("写入自定义 Git 包装脚本");
-    let mut permissions = fs::metadata(&script_path).expect("读取脚本权限").permissions();
+    let mut permissions = fs::metadata(&script_path)
+        .expect("读取脚本权限")
+        .permissions();
     permissions.set_mode(0o755);
     fs::set_permissions(&script_path, permissions).expect("设置脚本可执行权限");
 
@@ -491,7 +493,10 @@ fn slow_repo_a_command_and_settings_write_do_not_block_repo_b_overview() {
 
     let deadline = Instant::now() + Duration::from_secs(5);
     while !started.exists() {
-        assert!(Instant::now() < deadline, "仓库 A 的 fetch 未在预期时间内启动");
+        assert!(
+            Instant::now() < deadline,
+            "仓库 A 的 fetch 未在预期时间内启动"
+        );
         thread::sleep(Duration::from_millis(5));
     }
 
@@ -520,10 +525,17 @@ fn slow_repo_a_command_and_settings_write_do_not_block_repo_b_overview() {
 
     let diff_b = state
         .with_tree(&wt_b.id, "读取文件差异", |service, tree| {
-            service.file_diff(tree, "README.md", yug_git_core::DiffComparison::HeadToWorktree)
+            service.file_diff(
+                tree,
+                "README.md",
+                yug_git_core::DiffComparison::HeadToWorktree,
+            )
         })
         .expect("仓库 B file_diff 不应被阻塞");
-    assert!(matches!(diff_b.content, yug_git_core::DiffContent::Text { .. }));
+    assert!(matches!(
+        diff_b.content,
+        yug_git_core::DiffContent::Text { .. }
+    ));
 
     let history_b = state
         .with_tree(&wt_b.id, "读取历史", |service, tree| {
@@ -670,6 +682,48 @@ fn repo_b_overview_and_save_draft_latency_under_500ms_slow_repo_a() {
         "save_draft 延迟过高: {:?}",
         draft_elapsed
     );
+}
+
+#[test]
+fn bridge_watches_opened_worktree_and_rejects_unopened_repository() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+    use yug_git_core::WatchMode;
+
+    let sandbox = TempSandbox::new();
+    let repo = sandbox.init_repo("watch-bridge");
+    fs::write(repo.join("hello.txt"), "v1\n").expect("写入初始文件");
+
+    let state = BridgeState::new(sandbox.git_cli());
+    state
+        .initialize(Some(sandbox.path("appdata")), sandbox.git_cli())
+        .expect("初始化设置");
+
+    let missing = state.watch_worktree("not-found", WatchMode::Active, |_| {});
+    assert_eq!(
+        missing.err().map(|e| e.kind),
+        Some(GitErrorKind::RepositoryNotRegistered)
+    );
+
+    let wt = state
+        .open_folder(repo.to_str().expect("UTF-8 路径"))
+        .expect("打开工作树");
+    let (tx, rx) = mpsc::channel();
+    let watcher = state
+        .watch_worktree(&wt.id, WatchMode::Active, move |event| {
+            let _ = tx.send(event);
+        })
+        .expect("桥接层启动监听");
+
+    std::thread::sleep(Duration::from_millis(80));
+    fs::write(repo.join("hello.txt"), "v2\n").expect("修改工作区文件");
+    let received = rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("桥接层应收到工作区修改事件");
+    assert_eq!(received.worktree_id.as_str(), wt.id);
+    assert!(received.worktree_changed || received.rescan);
+
+    watcher.stop();
 }
 
 #[path = "tests_workspace.rs"]

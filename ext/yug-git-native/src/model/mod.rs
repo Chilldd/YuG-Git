@@ -30,3 +30,5 @@ pub(crate) mod commit;
 pub(crate) mod discard;
 pub(crate) mod receipt;
 pub(crate) mod remote;
+mod watch;
+pub use watch::{WatchEventDto, WatchModeDto, WatchStartResult};

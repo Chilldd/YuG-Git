@@ -3,6 +3,7 @@ mod model;
 mod overview;
 mod remote;
 mod service;
+pub(crate) mod write_state;
 
 pub use model::{
     AheadBehind, BranchOpRefresh, CommitRefresh, CommitResult, DeleteBranchResult, DiscardRefresh,

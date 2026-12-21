@@ -1,6 +1,5 @@
-use std::collections::HashSet;
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::changes::{self, DiffComparison, FileDiff};
 use crate::commit::{self, CommitPreview, CommitRequest, CommitSelection, FileCommitEligibility};
@@ -8,8 +7,9 @@ use crate::error::{CoreError, ErrorKind};
 use crate::git::worktree;
 use crate::git::GitCli;
 use crate::history::{self, CommitDetail, CommitFileDiff, HistoryPage, HistoryRequest};
-use crate::paths::{path_key, same_path};
+use crate::paths::same_path;
 use crate::settings::{CommitDraft, RepositoryEntry, RepositoryId, SettingsStore};
+use crate::watch::{WatchConfig, WatchEvent, WatchMode, WatchPaths, WorktreeWatcher};
 
 use super::branch;
 use super::model::{
@@ -18,6 +18,7 @@ use super::model::{
 };
 use super::overview;
 use super::remote;
+use super::write_state::{write_state_for, WorktreeWriteState};
 
 /// 本机 Git 读取操作入口，显式绑定设置文件和 Git 执行器。
 #[derive(Debug)]
@@ -64,7 +65,9 @@ impl WorkspaceService {
     /// 切换到仓库列表中的工作树，确认目录仍指向原工作树根目录后更新最近打开顺序。
     pub fn activate_repository(&self, id: &RepositoryId) -> Result<Worktree, CoreError> {
         loop {
-            let stored = self.lock_settings().stored_repository_path(id, "切换仓库")?;
+            let stored = self
+                .lock_settings()
+                .stored_repository_path(id, "切换仓库")?;
             worktree::validate_worktree_root(&self.git, &stored, "切换仓库")?;
             let mut settings = self.lock_settings();
             let current = settings.stored_repository_path(id, "切换仓库")?;
@@ -97,8 +100,7 @@ impl WorkspaceService {
         self.lock_settings()
             .stored_repository_path(id, "重新定位仓库")?;
         let root = worktree::discover_worktree(&self.git, new_folder)?;
-        self.lock_settings()
-            .relocate_repository(id, root.clone())?;
+        self.lock_settings().relocate_repository(id, root.clone())?;
         Ok(Worktree::new(id.clone(), root))
     }
 
@@ -290,16 +292,50 @@ impl WorkspaceService {
         self.lock_settings().clear_draft(worktree.id())
     }
 
+    /// 为指定工作树启动文件系统实时监听，使用默认防抖与冷却参数。
+    pub fn watch_worktree(
+        &self,
+        worktree: &Worktree,
+        mode: WatchMode,
+        on_event: impl Fn(WatchEvent) + Send + 'static,
+    ) -> Result<WorktreeWatcher, CoreError> {
+        self.watch_worktree_with_config(worktree, mode, WatchConfig::default(), on_event)
+    }
+
+    /// 为指定工作树启动文件系统实时监听，允许调用方或测试自定义监听参数。
+    pub fn watch_worktree_with_config(
+        &self,
+        worktree: &Worktree,
+        mode: WatchMode,
+        config: WatchConfig,
+        on_event: impl Fn(WatchEvent) + Send + 'static,
+    ) -> Result<WorktreeWatcher, CoreError> {
+        const OPERATION: &str = "启动文件系统监听";
+        let resolved = worktree::validate_and_resolve_paths(&self.git, worktree.root(), OPERATION)?;
+        let write_state = write_state_for(&resolved.root);
+        let paths = WatchPaths {
+            root: resolved.root,
+            git_dir: resolved.git_dir,
+            git_common_dir: resolved.git_common_dir,
+        };
+        WorktreeWatcher::start(
+            self.git.clone(),
+            worktree.id().clone(),
+            paths,
+            mode,
+            config,
+            write_state,
+            on_event,
+        )
+    }
+
     fn acquire_write(
         &self,
         root: &Path,
         operation: &'static str,
     ) -> Result<ActiveWriteGuard, CoreError> {
-        let key = path_key(root);
-        let mut active = active_writes()
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if !active.insert(key.clone()) {
+        let state = write_state_for(root);
+        if !state.begin_write() {
             return Err(CoreError::new(
                 ErrorKind::CommitInProgress,
                 operation,
@@ -308,25 +344,17 @@ impl WorkspaceService {
                 "等待当前写入操作完成并刷新状态后再重试；不会并发执行",
             ));
         }
-        Ok(ActiveWriteGuard { key })
+        Ok(ActiveWriteGuard { state })
     }
 }
 
-fn active_writes() -> &'static Mutex<HashSet<String>> {
-    static ACTIVE_WRITES: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-    ACTIVE_WRITES.get_or_init(|| Mutex::new(HashSet::new()))
-}
-
 struct ActiveWriteGuard {
-    key: String,
+    state: Arc<WorktreeWriteState>,
 }
 
 impl Drop for ActiveWriteGuard {
     fn drop(&mut self) {
-        let mut active = active_writes()
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        active.remove(&self.key);
+        self.state.finish_write();
     }
 }
 

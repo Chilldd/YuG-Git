@@ -17,12 +17,19 @@ use super::model::{
 
 pub(crate) fn read_overview(git: &GitCli, root: &Path) -> Result<WorkspaceOverview, CoreError> {
     const OPERATION: &str = "刷新工作树概览";
-    worktree::validate_worktree_root(git, root, OPERATION)?;
-    let status = status::read_status(git, root)?;
-    let branch_list = branches::read_local_branches(git, root)?;
-    let git_dir = worktree::resolve_git_dir(git, root)?;
-    let operation = operations::detect_operation(&git_dir);
-    Ok(assemble_overview(status, branch_list, operation))
+    let paths = worktree::validate_and_resolve_paths(git, root, OPERATION)?;
+    let write_state = super::write_state::write_state_for(&paths.root);
+    let write_snapshot = write_state
+        .is_write_active()
+        .then(|| write_state.current_seq());
+    let status = status::read_status(git, &paths.root)?;
+    let branch_list = branches::read_local_branches(git, &paths.root)?;
+    let operation = operations::detect_operation(&paths.git_dir);
+    let assembled = assemble_overview(status, branch_list, operation);
+    if let Some(seq) = write_snapshot {
+        write_state.mark_consumed(seq);
+    }
+    Ok(assembled)
 }
 
 fn assemble_overview(

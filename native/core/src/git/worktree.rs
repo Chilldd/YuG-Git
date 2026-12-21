@@ -148,16 +148,24 @@ fn discover_worktree_for(
     Ok(root)
 }
 
-/// 确认记录的根目录仍是同一个工作树根目录。
+/// 单个工作树及其关联 Git 元数据目录的规范化绝对路径。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GitWorktreePaths {
+    pub root: PathBuf,
+    pub git_dir: PathBuf,
+    pub git_common_dir: PathBuf,
+}
+
+/// 确认记录的根目录仍是同一个工作树根目录，并单次解析工作树与 Git 元数据目录。
 ///
 /// Git 会从子目录向上查找仓库；如果原仓库的元数据被移走，直接在该目录执行
-/// Git 会读到父仓库。所有绑定工作树的读取入口都先经过这里，避免把父仓库
-/// 的状态误当成本工作树的状态。
-pub(crate) fn validate_worktree_root(
+/// Git 会读到父仓库。正常路径下仅执行 1 次 `git rev-parse`，失败时再回退探测以
+/// 保持裸仓库与非工作树的精确错误分类。
+pub(crate) fn validate_and_resolve_paths(
     git: &GitCli,
     root: &Path,
     operation: &'static str,
-) -> Result<PathBuf, CoreError> {
+) -> Result<GitWorktreePaths, CoreError> {
     let canonical = canonicalize_existing(root).map_err(|error| {
         CoreError::new(
             ErrorKind::RepositoryUnavailable,
@@ -174,7 +182,90 @@ pub(crate) fn validate_worktree_root(
             "工作树路径不是目录",
         ));
     }
-    let discovered = discover_worktree_for(git, &canonical, operation)?;
+
+    let target = canonical.display().to_string();
+    let output = execute(
+        git,
+        &canonical,
+        &[
+            "--no-optional-locks",
+            "rev-parse",
+            "--is-inside-work-tree",
+            "--is-bare-repository",
+            "--show-toplevel",
+            "--absolute-git-dir",
+            "--git-common-dir",
+        ],
+        operation,
+        &target,
+    )?;
+
+    if !output.success {
+        return match probe_repository(git, &canonical, operation)? {
+            RepoKind::Bare => Err(bare_unsupported(operation, &canonical)),
+            RepoKind::NotWorktree => Err(repository_unavailable(
+                operation,
+                &canonical,
+                "所选目录不在 Git 工作树中",
+            )),
+            RepoKind::Worktree => Err(CoreError::new(
+                ErrorKind::GitCommandFailed,
+                operation,
+                target,
+                format!("读取工作树元数据路径失败（{}）", output.exit_description()),
+                "确认仓库状态后重试",
+            )
+            .with_stderr(&output.stderr)),
+        };
+    }
+
+    let text = std::str::from_utf8(&output.stdout)
+        .map_err(|_| invalid_output(operation, &target, "Git 返回的工作树路径不是有效的 UTF-8"))?;
+    let lines: Vec<&str> = text
+        .lines()
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .collect();
+    if lines.len() != 5 {
+        return Err(invalid_output(
+            operation,
+            &target,
+            "Git 返回的工作树路径行数不符合预期",
+        ));
+    }
+
+    match (lines[0], lines[1]) {
+        ("true", "false") => {}
+        ("false", "true") => return Err(bare_unsupported(operation, &canonical)),
+        ("false", "false") => {
+            return Err(repository_unavailable(
+                operation,
+                &canonical,
+                "所选目录不在 Git 工作树中",
+            ));
+        }
+        _ => {
+            return Err(invalid_output(
+                operation,
+                &target,
+                "无法识别 Git 返回的仓库类型",
+            ));
+        }
+    }
+
+    let discovered = canonicalize_existing(Path::new(lines[2])).map_err(|error| {
+        repository_unavailable(
+            operation,
+            Path::new(lines[2]),
+            format!("无法访问 Git 返回的工作树根目录：{error}"),
+        )
+    })?;
+    if !discovered.is_dir() {
+        return Err(repository_unavailable(
+            operation,
+            &discovered,
+            "Git 返回的工作树根目录不是目录",
+        ));
+    }
     if !same_path(&discovered, &canonical) {
         return Err(CoreError::new(
             ErrorKind::RepositoryUnavailable,
@@ -187,11 +278,61 @@ pub(crate) fn validate_worktree_root(
             "请在仓库列表中重新定位该仓库，选择当前的工作树目录",
         ));
     }
-    Ok(discovered)
+
+    let git_dir = resolve_directory_path(&canonical, lines[3], operation, "仓库元数据目录")?;
+    let git_common_dir =
+        resolve_directory_path(&canonical, lines[4], operation, "仓库公共元数据目录")?;
+
+    Ok(GitWorktreePaths {
+        root: discovered,
+        git_dir,
+        git_common_dir,
+    })
 }
 
-pub(crate) fn resolve_git_dir(git: &GitCli, root: &Path) -> Result<PathBuf, CoreError> {
-    resolve_git_dir_with_operation(git, root, "读取仓库元数据目录")
+fn resolve_directory_path(
+    base: &Path,
+    raw: &str,
+    operation: &'static str,
+    label: &str,
+) -> Result<PathBuf, CoreError> {
+    if raw.is_empty() {
+        return Err(invalid_output(
+            operation,
+            &base.display().to_string(),
+            format!("Git 返回了空的{label}路径"),
+        ));
+    }
+    let path = Path::new(raw);
+    let joined = if path.is_relative() {
+        base.join(path)
+    } else {
+        path.to_path_buf()
+    };
+    let canonical = canonicalize_existing(&joined).map_err(|error| {
+        repository_unavailable(operation, base, format!("{label}不可访问：{error}"))
+    })?;
+    if !canonical.is_dir() {
+        return Err(repository_unavailable(
+            operation,
+            base,
+            format!("{label}不存在"),
+        ));
+    }
+    Ok(canonical)
+}
+
+/// 确认记录的根目录仍是同一个工作树根目录。
+///
+/// Git 会从子目录向上查找仓库；如果原仓库的元数据被移走，直接在该目录执行
+/// Git 会读到父仓库。所有绑定工作树的读取入口都先经过这里，避免把父仓库
+/// 的状态误当成本工作树的状态。
+pub(crate) fn validate_worktree_root(
+    git: &GitCli,
+    root: &Path,
+    operation: &'static str,
+) -> Result<PathBuf, CoreError> {
+    validate_and_resolve_paths(git, root, operation).map(|paths| paths.root)
 }
 
 pub(crate) fn resolve_git_dir_with_operation(

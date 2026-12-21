@@ -8,6 +8,7 @@ mod client;
 mod model;
 #[cfg(test)]
 mod tests;
+mod watch_slot;
 
 use nsh_core::prelude::*;
 

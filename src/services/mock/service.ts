@@ -22,6 +22,7 @@ const mockCapabilities: GitCapabilities = {
   discard: true,
   commit: true,
   history: true,
+  fileWatch: false,
 };
 
 function toFileStatus(file: Change): FileStatus {
@@ -365,6 +366,12 @@ export function mockService(): GitService {
     async deleteBranch(_id, branch, _force) {
       return mockError("unsupported", "删除分支", branch, "演示仓库请使用工作区演示操作", "使用本地仓库");
     },
+    async startWatch() {
+      return succeeded(undefined);
+    },
+    setWatchMode() {},
+    stopWatch() {},
+    async stopWatchAndWait() {},
     async read(id) {
       if (!ready) return notInitialized("读取工作区", id);
       return succeeded(workspace(id));
