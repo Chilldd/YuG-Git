@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::commit;
+use crate::commit::{self, FileCommitEligibility};
 use crate::error::CoreError;
 use crate::git::branches::{self, ParsedBranch};
 use crate::git::operations::{self, ParsedOperation};
@@ -15,6 +15,25 @@ use super::model::{
     UpstreamTracking, WorkspaceOverview,
 };
 use super::write_locks::ActiveWriteGuard;
+
+pub(crate) fn read_file_eligibility(
+    git: &GitCli,
+    root: &Path,
+    path: &str,
+) -> Result<FileCommitEligibility, CoreError> {
+    const OPERATION: &str = "读取文件提交资格";
+    if path.is_empty() {
+        return Err(super::write_ops::invalid_path(path, OPERATION, "未指定文件路径"));
+    }
+    read_overview(git, root)?
+        .files
+        .into_iter()
+        .find(|file| file.path == path)
+        .map(|file| file.eligibility)
+        .ok_or_else(|| {
+            super::write_ops::invalid_path(path, OPERATION, "当前工作树状态中没有该文件")
+        })
+}
 
 pub(crate) fn read_overview(git: &GitCli, root: &Path) -> Result<WorkspaceOverview, CoreError> {
     const OPERATION: &str = "刷新工作树概览";

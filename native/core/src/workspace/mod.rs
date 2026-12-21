@@ -3,6 +3,7 @@ mod failure;
 mod model;
 mod overview;
 mod remote;
+mod repository;
 mod service;
 mod stash;
 mod watch_api;

@@ -4,7 +4,7 @@ use crate::error::{CoreError, ErrorKind};
 use crate::git::branches;
 use crate::git::operations::{self, ParsedOperation};
 use crate::git::remote as git_remote;
-use crate::git::worktree::{self, WorktreeContext};
+use crate::git::worktree::WorktreeContext;
 use crate::git::worktree_manage;
 use crate::git::GitCli;
 
@@ -19,7 +19,7 @@ use super::{
 
 pub(crate) fn merge_branch(
     git: &GitCli,
-    root: &Path,
+    ctx: &WorktreeContext,
     branch: &str,
     write_guard: &ActiveWriteGuard,
 ) -> Result<MergeBranchResult, CoreError> {
@@ -32,7 +32,7 @@ pub(crate) fn merge_branch(
             "请选择一个本地分支后再合并",
         ));
     }
-    let (ctx, status) = preflight(git, root, OP_MERGE)?;
+    let status = preflight(git, ctx, OP_MERGE)?;
     let current_branch = require_normal_current_branch(&status.head, &ctx.root, OP_MERGE)?;
     if current_branch == branch {
         return Err(CoreError::new(
@@ -56,7 +56,7 @@ pub(crate) fn merge_branch(
 
     execute_merge(
         git,
-        &ctx,
+        ctx,
         &current_branch,
         branch,
         false,
@@ -67,7 +67,7 @@ pub(crate) fn merge_branch(
 
 pub(crate) fn update_and_merge_branch(
     git: &GitCli,
-    root: &Path,
+    ctx: &WorktreeContext,
     branch: &str,
     write_guard: &ActiveWriteGuard,
 ) -> Result<MergeBranchResult, CoreError> {
@@ -80,7 +80,7 @@ pub(crate) fn update_and_merge_branch(
             "请选择一个本地分支后再执行",
         ));
     }
-    let (ctx, status) = preflight(git, root, OP_UPDATE_AND_MERGE)?;
+    let status = preflight(git, ctx, OP_UPDATE_AND_MERGE)?;
     let current_branch =
         require_normal_current_branch(&status.head, &ctx.root, OP_UPDATE_AND_MERGE)?;
     if current_branch == branch {
@@ -112,7 +112,7 @@ pub(crate) fn update_and_merge_branch(
         git_remote::run_fetch_ref(git, &ctx.root, &remote, &remote_ref, OP_UPDATE_AND_MERGE)?;
     if !fetch_output.success {
         return Err(classify_target_fetch_failure(
-            &ctx,
+            ctx,
             &remote,
             branch,
             &fetch_output,
@@ -160,7 +160,7 @@ pub(crate) fn update_and_merge_branch(
         )?;
         if !update_output.success {
             return Err(classify_target_fetch_failure(
-                &ctx,
+                ctx,
                 &remote,
                 branch,
                 &update_output,
@@ -183,7 +183,7 @@ pub(crate) fn update_and_merge_branch(
 
     execute_merge(
         git,
-        &ctx,
+        ctx,
         &current_branch,
         branch,
         updated_target,
@@ -322,10 +322,9 @@ fn execute_merge(
 
 pub(crate) fn abort_merge(
     git: &GitCli,
-    root: &Path,
+    ctx: &WorktreeContext,
     write_guard: &ActiveWriteGuard,
 ) -> Result<AbortMergeResult, CoreError> {
-    let ctx = worktree::validate_and_resolve_paths(git, root, OP_ABORT_MERGE)?;
     let target = ctx.root.display().to_string();
     if operations::detect_operation(&ctx.git_dir) != Some(ParsedOperation::Merge) {
         return Err(CoreError::new(
@@ -347,6 +346,6 @@ pub(crate) fn abort_merge(
         )
         .with_stderr(&output.stderr));
     }
-    let refresh = refresh_overview(git, &ctx, write_guard);
+    let refresh = refresh_overview(git, ctx, write_guard);
     Ok(AbortMergeResult { refresh })
 }

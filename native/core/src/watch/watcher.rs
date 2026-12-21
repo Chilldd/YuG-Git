@@ -8,6 +8,7 @@ use notify::event::{CreateKind, EventKind, ModifyKind, RemoveKind};
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 
 use crate::error::{CoreError, ErrorKind};
+use crate::git::worktree;
 use crate::git::GitCli;
 use crate::history::{HistoryCache, RefsWatchRegistration};
 use crate::paths::{path_is_within, same_path};
@@ -428,7 +429,7 @@ fn run_coordinator(
             spawn_ignore_probe(&git, &shared, &paths, candidates);
         }
 
-        let lock_exists = has_git_lock_files(&paths);
+        let lock_exists = worktree::has_git_lock_files(&paths.git_dir, &paths.git_common_dir);
         match guard
             .coalescer
             .poll(Instant::now(), &write_state, lock_exists)
@@ -522,15 +523,4 @@ fn spawn_ignore_probe(
             shared.probe_in_flight.store(false, Ordering::Release);
         }
     }
-}
-
-fn has_git_lock_files(paths: &WatchPaths) -> bool {
-    paths.git_dir.join("index.lock").exists()
-        || paths.git_dir.join("HEAD.lock").exists()
-        || paths.git_common_dir.join("packed-refs.lock").exists()
-        || paths
-            .git_common_dir
-            .join("reftable")
-            .join("tables.list.lock")
-            .exists()
 }

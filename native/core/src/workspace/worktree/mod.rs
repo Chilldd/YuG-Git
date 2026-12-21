@@ -105,6 +105,15 @@ pub(crate) fn list_worktrees(
     Ok(items)
 }
 
+/// 从工作树根目录解析上下文并读取关联工作树列表，供服务门面复用。
+pub(crate) fn list_worktrees_for_root(
+    git: &GitCli,
+    root: &Path,
+) -> Result<Vec<LinkedWorktree>, CoreError> {
+    let ctx = git_worktree::validate_and_resolve_paths(git, root, OP_LIST)?;
+    list_worktrees(git, &ctx)
+}
+
 pub(crate) fn create_worktree(
     git: &GitCli,
     ctx: &WorktreeContext,

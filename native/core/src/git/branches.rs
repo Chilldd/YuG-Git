@@ -60,12 +60,7 @@ pub(crate) fn resolve_local_branch_commit(
         &target,
     )?;
     if output.success {
-        let text = std::str::from_utf8(&output.stdout)
-            .map_err(|_| invalid_output(operation, &target, "分支提交 ID 不是有效的 UTF-8"))?;
-        let oid = text.trim();
-        validate_oid(oid, "分支提交 ID")
-            .map_err(|error| invalid_output(operation, &target, error.message))?;
-        return Ok(Some(oid.to_owned()));
+        return decode_commit_oid(&output, operation, &target, "分支提交 ID").map(Some);
     }
     if output.exit_code == Some(1) {
         return Ok(None);
@@ -112,11 +107,19 @@ pub(crate) fn resolve_fetch_head_commit(
         )
         .with_stderr(&output.stderr));
     }
+    decode_commit_oid(&output, operation, &target, "FETCH_HEAD 提交 ID")
+}
+
+fn decode_commit_oid(
+    output: &CommandOutput,
+    operation: &'static str,
+    target: &str,
+    label: &str,
+) -> Result<String, CoreError> {
     let text = std::str::from_utf8(&output.stdout)
-        .map_err(|_| invalid_output(operation, &target, "FETCH_HEAD 提交 ID 不是有效的 UTF-8"))?;
+        .map_err(|_| invalid_output(operation, target, format!("{label}不是有效的 UTF-8")))?;
     let oid = text.trim();
-    validate_oid(oid, "FETCH_HEAD 提交 ID")
-        .map_err(|error| invalid_output(operation, &target, error.message))?;
+    validate_oid(oid, label).map_err(|error| invalid_output(operation, target, error.message))?;
     Ok(oid.to_owned())
 }
 
@@ -347,7 +350,7 @@ pub(crate) fn parse_branch_output(stdout: &[u8]) -> Result<Vec<ParsedBranch>, Pa
             continue;
         }
         let fields: Vec<&[u8]> = line.split(|&byte| byte == 0).collect();
-        if fields.len() != 3 && fields.len() != 4 {
+        if fields.len() != 3 {
             return Err(ParseError::new("本地分支记录字段数量不正确"));
         }
         let full_ref = decode_field(fields[0], "分支完整引用")?;
@@ -360,27 +363,14 @@ pub(crate) fn parse_branch_output(stdout: &[u8]) -> Result<Vec<ParsedBranch>, Pa
         let commit = decode_field(fields[1], "分支提交 ID")?;
         validate_oid(&commit, "分支提交 ID")?;
         let upstream_ref = decode_field(fields[2], "上游引用")?;
-        let track = if fields.len() == 4 {
-            Some(decode_field(fields[3], "上游跟踪状态")?)
-        } else {
-            None
-        };
-
         let upstream = if upstream_ref.is_empty() {
-            if track.as_deref().is_some_and(|value| !value.is_empty()) {
-                return Err(ParseError::new("没有上游名称但存在跟踪状态"));
-            }
             None
         } else {
             let upstream_name = short_ref_name(&upstream_ref)
                 .ok_or_else(|| ParseError::new("上游引用缺少可识别的命名空间前缀"))?;
-            let ahead_behind = match track.as_deref() {
-                Some(track_text) => parse_track(track_text)?,
-                None => None,
-            };
             Some(ParsedUpstream {
                 name: upstream_name.to_owned(),
-                ahead_behind,
+                ahead_behind: None,
             })
         };
         branches.push(ParsedBranch {
@@ -398,46 +388,6 @@ fn decode_field(bytes: &[u8], field_name: &str) -> Result<String, ParseError> {
         .map_err(|_| ParseError::new(format!("{field_name}不是有效的 UTF-8")))
 }
 
-fn parse_track(track: &str) -> Result<Option<(u32, u32)>, ParseError> {
-    if track.is_empty() {
-        return Ok(Some((0, 0)));
-    }
-    if track == "gone" {
-        return Ok(None);
-    }
-    let mut ahead: Option<u32> = None;
-    let mut behind: Option<u32> = None;
-    for part in track.split(',') {
-        let mut words = part.split_whitespace();
-        let direction = words.next();
-        let count = words.next();
-        if words.next().is_some() {
-            return Err(ParseError::new("上游跟踪状态包含多余字段"));
-        }
-        let count = count
-            .ok_or_else(|| ParseError::new("上游跟踪状态缺少数量"))?
-            .parse::<u32>()
-            .map_err(|_| ParseError::new("上游跟踪状态数量无效"))?;
-        match direction {
-            Some("ahead") => {
-                if ahead.replace(count).is_some() {
-                    return Err(ParseError::new("上游跟踪状态重复出现 ahead"));
-                }
-            }
-            Some("behind") => {
-                if behind.replace(count).is_some() {
-                    return Err(ParseError::new("上游跟踪状态重复出现 behind"));
-                }
-            }
-            _ => return Err(ParseError::new("无法识别的上游跟踪状态")),
-        }
-    }
-    if ahead.is_none() && behind.is_none() {
-        return Err(ParseError::new("上游跟踪状态为空记录"));
-    }
-    Ok(Some((ahead.unwrap_or(0), behind.unwrap_or(0))))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -447,9 +397,9 @@ mod tests {
     }
 
     #[test]
-    fn parses_upstream_states_and_no_upstream() {
+    fn parses_upstream_refs_and_no_upstream() {
         let output = format!(
-            "refs/heads/feature\0{}\0refs/heads/main\0ahead 2, behind 1\nrefs/heads/main\0{}\0\0\nrefs/heads/old\0{}\0refs/remotes/origin/old\0gone\n",
+            "refs/heads/feature\0{}\0refs/heads/main\nrefs/heads/main\0{}\0\nrefs/heads/old\0{}\0refs/remotes/origin/old\n",
             oid('a'),
             oid('b'),
             oid('c')
@@ -460,7 +410,7 @@ mod tests {
             branches[0].upstream,
             Some(ParsedUpstream {
                 name: "main".to_owned(),
-                ahead_behind: Some((2, 1))
+                ahead_behind: None
             })
         );
         assert_eq!(branches[1].upstream, None);
@@ -502,7 +452,7 @@ mod tests {
         assert!(parse_branch_output(b"refs/heads/main\0bad\0\0\n").is_err());
         assert!(parse_branch_output(b"refs/tags/x\0\0\n").is_err());
         assert!(parse_branch_output(
-            format!("refs/heads/main\0{}\0\0garbage\n", oid('a')).as_bytes()
+            format!("refs/heads/main\0{}\0\0ahead 1\n", oid('a')).as_bytes()
         )
         .is_err());
         assert!(

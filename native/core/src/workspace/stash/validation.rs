@@ -1,13 +1,10 @@
 use crate::error::{CoreError, ErrorKind};
-use crate::git::branches::parse_affected_paths_from_stderr;
 use crate::git::stash as git_stash;
-use crate::git::status::{self, ParsedFileState};
 use crate::git::worktree::{self as git_worktree, WorktreeContext};
 use crate::git::CommandOutput;
 use crate::git::GitCli;
 
 use super::super::failure;
-use super::support::invalid_request;
 
 pub(super) fn preflight_stash_write(
     ctx: &WorktreeContext,
@@ -31,25 +28,6 @@ pub(super) fn preflight_stash_write(
     } else {
         check_stash_lock(ctx)
     }
-}
-
-pub(super) fn ensure_no_conflicts(
-    files: &[status::ParsedFile],
-    ctx: &WorktreeContext,
-    operation: &'static str,
-) -> Result<(), CoreError> {
-    if files
-        .iter()
-        .any(|file| matches!(file.state, ParsedFileState::Unmerged { .. }))
-    {
-        return Err(invalid_request(
-            operation,
-            ctx.root.display().to_string(),
-            format!("工作树存在未解决冲突，暂不允许{operation}"),
-            "请先解决所有文件冲突后再试",
-        ));
-    }
-    Ok(())
 }
 
 pub(super) fn verify_stash_target(
@@ -93,7 +71,7 @@ pub(super) fn classify_stash_failure(
     if let Some(error) = failure::occupied_lock_error(output, operation, target, operation) {
         return error;
     }
-    let paths = parse_affected_paths_from_stderr(&output.stderr);
+    let paths = crate::git::branches::parse_affected_paths_from_stderr(&output.stderr);
     let error = failure::command_failure_error(
         output,
         operation,

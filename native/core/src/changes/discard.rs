@@ -8,7 +8,9 @@ use crate::git::entries;
 use crate::git::status::{self, ParsedCode, ParsedFile, ParsedFileState, ParsedHead};
 use crate::git::worktree::{self, WorktreeContext};
 use crate::git::GitCli;
-use crate::paths::{canonicalize_existing, path_is_within};
+use crate::paths::{
+    canonicalize_existing, path_is_within, validate_git_relative_path, GitRelativePathError,
+};
 
 const OPERATION: &str = "撤销文件改动";
 
@@ -196,42 +198,25 @@ fn validate_discardable(file: &ParsedFile) -> Result<(), CoreError> {
 }
 
 fn validate_request_path(path: &str) -> Result<(), CoreError> {
-    if path.is_empty() {
-        return Err(invalid_request(path, "未指定文件路径"));
-    }
-    if path.ends_with('/') {
-        // 目录路径由后续状态校验给出更明确说明，先拦截明显穿越。
-        if has_unsafe_segments(path.trim_end_matches('/')) {
-            return Err(invalid_request(path, "文件路径无效，包含不允许的路径片段"));
+    match validate_git_relative_path(path) {
+        Ok(()) => Ok(()),
+        Err(GitRelativePathError::Empty) => Err(invalid_request(path, "未指定文件路径")),
+        Err(GitRelativePathError::TrailingSlash) => {
+            // 目录路径由后续状态校验给出更明确说明，先拦截明显穿越。
+            if validate_git_relative_path(path.trim_end_matches('/')).is_err() {
+                return Err(invalid_request(path, "文件路径无效，包含不允许的路径片段"));
+            }
+            Ok(())
         }
-        return Ok(());
+        Err(_) => Err(invalid_request(path, "文件路径无效，包含不允许的路径片段")),
     }
-    validate_safe_file_path(path)
 }
 
 fn validate_safe_file_path(path: &str) -> Result<(), CoreError> {
-    if path.is_empty() || path.ends_with('/') || has_unsafe_segments(path) {
+    if validate_git_relative_path(path).is_err() {
         return Err(invalid_request(path, "文件路径无效，包含不允许的路径片段"));
     }
     Ok(())
-}
-
-fn has_unsafe_segments(path: &str) -> bool {
-    if path.is_empty()
-        || path.starts_with('/')
-        || path.contains('\\')
-        || path.contains('\0')
-        || has_drive_prefix(path)
-    {
-        return true;
-    }
-    path.split('/')
-        .any(|segment| segment.is_empty() || segment == "." || segment == "..")
-}
-
-fn has_drive_prefix(path: &str) -> bool {
-    let bytes = path.as_bytes();
-    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
 }
 
 fn safe_remove_worktree_file(root: &Path, relative_path: &str) -> Result<(), CoreError> {

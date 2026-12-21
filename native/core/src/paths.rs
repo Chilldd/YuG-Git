@@ -5,6 +5,61 @@ use std::path::{Component, Path, PathBuf};
 
 const MAX_SYMLINK_RESOLVE_DEPTH: usize = 32;
 
+/// Git 相对路径校验失败的结构化原因，由调用方按场景映射为各自错误文案。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GitRelativePathError {
+    Empty,
+    Nul,
+    TrailingSlash,
+    NotRelative,
+    UnsafeSegment,
+}
+
+impl GitRelativePathError {
+    /// 提交快照路径校验使用的细粒度提示。
+    pub(crate) fn snapshot_reason(self) -> &'static str {
+        match self {
+            Self::Empty => "未指定文件路径",
+            Self::Nul => "文件路径包含 NUL 字符",
+            Self::TrailingSlash => "路径是目录或不是普通文件",
+            Self::NotRelative => "路径不是工作树相对路径",
+            Self::UnsafeSegment => "路径包含越界或非法的目录部分",
+        }
+    }
+}
+
+/// 校验 Git 相对路径，统一拒绝反斜杠、盘符前缀、绝对路径、空路径段与越界片段。
+pub(crate) fn validate_git_relative_path(path: &str) -> Result<(), GitRelativePathError> {
+    if path.is_empty() {
+        return Err(GitRelativePathError::Empty);
+    }
+    if path.contains('\0') {
+        return Err(GitRelativePathError::Nul);
+    }
+    if path.ends_with('/') {
+        return Err(GitRelativePathError::TrailingSlash);
+    }
+    if path.starts_with('/')
+        || path.starts_with('\\')
+        || path.contains('\\')
+        || has_drive_prefix(path)
+    {
+        return Err(GitRelativePathError::NotRelative);
+    }
+    if path
+        .split('/')
+        .any(|segment| segment.is_empty() || segment == "." || segment == "..")
+    {
+        return Err(GitRelativePathError::UnsafeSegment);
+    }
+    Ok(())
+}
+
+fn has_drive_prefix(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+}
+
 /// 规范化已存在的路径，并去掉 Windows 扩展长度前缀，便于展示和持久化。
 pub(crate) fn canonicalize_existing(path: &Path) -> io::Result<PathBuf> {
     let canonical = fs::canonicalize(path)?;
@@ -233,6 +288,37 @@ mod tests {
         let resolved = canonicalize_with_existing_ancestor(&sub.join("missing/nested/../leaf"))
             .expect("resolve nonexistent nested path");
         assert_eq!(resolved, sub.join("missing").join("leaf"));
+    }
+
+    #[test]
+    fn validate_git_relative_path_rejects_cross_platform_unsafe_forms() {
+        validate_git_relative_path("src/app/state.ts").expect("safe relative path");
+        assert_eq!(
+            validate_git_relative_path(""),
+            Err(GitRelativePathError::Empty)
+        );
+        assert_eq!(
+            validate_git_relative_path("a\0b.txt"),
+            Err(GitRelativePathError::Nul)
+        );
+        assert_eq!(
+            validate_git_relative_path("dir/"),
+            Err(GitRelativePathError::TrailingSlash)
+        );
+        for path in ["/etc/passwd", "\\server\\share", "a\\b.txt", "C:/repo/a.txt", "c:relative"] {
+            assert_eq!(
+                validate_git_relative_path(path),
+                Err(GitRelativePathError::NotRelative),
+                "{path}"
+            );
+        }
+        for path in ["a//b.txt", "./a.txt", "a/./b.txt", "a/../b.txt", "../outside.txt"] {
+            assert_eq!(
+                validate_git_relative_path(path),
+                Err(GitRelativePathError::UnsafeSegment),
+                "{path}"
+            );
+        }
     }
 
     #[cfg(unix)]

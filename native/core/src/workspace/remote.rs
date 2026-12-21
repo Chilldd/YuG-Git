@@ -1,13 +1,11 @@
-use std::path::Path;
-
 use crate::error::{CoreError, ErrorKind};
-use crate::git::branches::parse_affected_paths_from_stderr;
 use crate::git::history;
 use crate::git::remote as git_remote;
-use crate::git::status::{self, ParsedFileState, ParsedHead};
+use crate::git::status::{self, ParsedHead};
 use crate::git::worktree::{self, WorktreeContext};
 use crate::git::{CommandOutput, GitCli};
 
+use super::failure;
 use super::model::{FetchResult, PullResult, PushResult, RemoteSyncRefresh};
 use super::overview;
 use super::write_locks::ActiveWriteGuard;
@@ -18,12 +16,17 @@ const OP_FETCH: &str = "获取远端状态";
 
 pub(crate) fn pull(
     git: &GitCli,
-    root: &Path,
+    ctx: &WorktreeContext,
     write_guard: &ActiveWriteGuard,
 ) -> Result<PullResult, CoreError> {
-    let ctx = preflight(git, root, OP_PULL)?;
+    preflight(ctx, OP_PULL)?;
     let status = status::read_status_with_operation(git, &ctx.root, OP_PULL)?;
-    ensure_no_conflicts(&status.files, &ctx.root, OP_PULL)?;
+    failure::ensure_no_conflicts(
+        &status.files,
+        ctx,
+        OP_PULL,
+        "请先解决所有文件冲突后再执行远程同步",
+    )?;
 
     let (branch, before_head, upstream) = match status.head {
         ParsedHead::Detached { .. } => {
@@ -66,7 +69,7 @@ pub(crate) fn pull(
 
     let output = git_remote::run_pull_ff_only(git, &ctx.root, OP_PULL)?;
     if !output.success {
-        return Err(classify_pull_failure(&ctx, &output));
+        return Err(classify_pull_failure(ctx, &output));
     }
 
     let after_head = history::resolve_head_commit(git, &ctx.root, OP_PULL)
@@ -74,7 +77,7 @@ pub(crate) fn pull(
         .flatten()
         .unwrap_or_else(|| before_head.clone());
     let updated = after_head != before_head;
-    let refresh = refresh_overview(git, &ctx, write_guard);
+    let refresh = refresh_overview(git, ctx, write_guard);
     Ok(PullResult {
         branch,
         upstream,
@@ -87,12 +90,17 @@ pub(crate) fn pull(
 
 pub(crate) fn push(
     git: &GitCli,
-    root: &Path,
+    ctx: &WorktreeContext,
     write_guard: &ActiveWriteGuard,
 ) -> Result<PushResult, CoreError> {
-    let ctx = preflight(git, root, OP_PUSH)?;
+    preflight(ctx, OP_PUSH)?;
     let status = status::read_status_with_operation(git, &ctx.root, OP_PUSH)?;
-    ensure_no_conflicts(&status.files, &ctx.root, OP_PUSH)?;
+    failure::ensure_no_conflicts(
+        &status.files,
+        ctx,
+        OP_PUSH,
+        "请先解决所有文件冲突后再执行远程同步",
+    )?;
 
     let (branch, upstream) = match status.head {
         ParsedHead::Detached { .. } => {
@@ -137,10 +145,10 @@ pub(crate) fn push(
     };
 
     if !output.success {
-        return Err(classify_push_failure(&ctx, &output));
+        return Err(classify_push_failure(ctx, &output));
     }
 
-    let refresh = refresh_overview(git, &ctx, write_guard);
+    let refresh = refresh_overview(git, ctx, write_guard);
     Ok(PushResult {
         branch,
         remote,
@@ -152,10 +160,10 @@ pub(crate) fn push(
 
 pub(crate) fn fetch(
     git: &GitCli,
-    root: &Path,
+    ctx: &WorktreeContext,
     write_guard: &ActiveWriteGuard,
 ) -> Result<FetchResult, CoreError> {
-    let ctx = preflight(git, root, OP_FETCH)?;
+    preflight(ctx, OP_FETCH)?;
     let remotes = git_remote::list_remotes(git, &ctx.root, OP_FETCH)?;
     if remotes.is_empty() {
         return Err(CoreError::new(
@@ -168,45 +176,20 @@ pub(crate) fn fetch(
     }
     let output = git_remote::run_fetch(git, &ctx.root, OP_FETCH)?;
     if !output.success {
-        return Err(classify_common_remote_failure(&ctx, OP_FETCH, &output));
+        return Err(failure::remote_failure_error(ctx, OP_FETCH, &output));
     }
-    let refresh = refresh_overview(git, &ctx, write_guard);
+    let refresh = refresh_overview(git, ctx, write_guard);
     Ok(FetchResult { refresh })
 }
 
-fn preflight(
-    git: &GitCli,
-    root: &Path,
-    operation: &'static str,
-) -> Result<WorktreeContext, CoreError> {
-    worktree::validate_write_preflight(
-        git,
-        root,
+fn preflight(ctx: &WorktreeContext, operation: &'static str) -> Result<(), CoreError> {
+    worktree::validate_write_preflight_with_context(
+        ctx,
         operation,
-        root.display().to_string(),
+        ctx.root.display().to_string(),
         "请先完成或中止当前 Git 操作后再执行远程同步",
         |_| Ok(()),
     )
-}
-
-fn ensure_no_conflicts(
-    files: &[status::ParsedFile],
-    root: &Path,
-    operation: &'static str,
-) -> Result<(), CoreError> {
-    if files
-        .iter()
-        .any(|file| matches!(file.state, ParsedFileState::Unmerged { .. }))
-    {
-        return Err(CoreError::new(
-            ErrorKind::InvalidRequest,
-            operation,
-            root.display().to_string(),
-            format!("工作树存在未解决冲突，暂不允许{operation}"),
-            "请先解决所有文件冲突后再执行远程同步",
-        ));
-    }
-    Ok(())
 }
 
 fn select_publish_remote(branch: &str, remotes: &[String]) -> Result<String, CoreError> {
@@ -248,10 +231,9 @@ fn refresh_overview(
 }
 
 fn classify_pull_failure(ctx: &WorktreeContext, output: &CommandOutput) -> CoreError {
-    if let Some(lock) = worktree::find_lock_file_in_context(ctx) {
-        return worktree::locked_error(OP_PULL, &lock).with_stderr(&output.stderr);
+    if let Some(error) = failure::context_lock_error(ctx, OP_PULL, output) {
+        return error;
     }
-    let paths = parse_affected_paths_from_stderr(&output.stderr);
     let lower = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
     let target = ctx.root.display().to_string();
 
@@ -270,29 +252,22 @@ fn classify_pull_failure(ctx: &WorktreeContext, output: &CommandOutput) -> CoreE
         .with_stderr(&output.stderr);
     }
 
-    if !paths.is_empty()
-        || lower.contains("would be overwritten by merge")
-        || lower.contains("would be overwritten by checkout")
-        || lower.contains("local changes to the following files")
-        || lower.contains("untracked working tree files would be overwritten")
-    {
-        return CoreError::new(
-            ErrorKind::LocalChangesBlocked,
-            OP_PULL,
-            target,
-            "本地未提交改动会被远端更新覆盖，已中止拉取",
-            "请先提交、暂存或撤销受影响的本地改动后再拉取",
-        )
-        .with_paths(paths)
-        .with_stderr(&output.stderr);
+    if let Some(error) = failure::local_changes_error(
+        output,
+        OP_PULL,
+        target.clone(),
+        "本地未提交改动会被远端更新覆盖，已中止拉取",
+        "请先提交、暂存或撤销受影响的本地改动后再拉取",
+    ) {
+        return error;
     }
 
-    classify_common_remote_failure(ctx, OP_PULL, output)
+    failure::remote_failure_error(ctx, OP_PULL, output)
 }
 
 fn classify_push_failure(ctx: &WorktreeContext, output: &CommandOutput) -> CoreError {
-    if let Some(lock) = worktree::find_lock_file_in_context(ctx) {
-        return worktree::locked_error(OP_PUSH, &lock).with_stderr(&output.stderr);
+    if let Some(error) = failure::context_lock_error(ctx, OP_PUSH, output) {
+        return error;
     }
     let lower = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
     let target = ctx.root.display().to_string();
@@ -327,77 +302,5 @@ fn classify_push_failure(ctx: &WorktreeContext, output: &CommandOutput) -> CoreE
         .with_stderr(&output.stderr);
     }
 
-    classify_common_remote_failure(ctx, OP_PUSH, output)
-}
-
-pub(crate) fn classify_common_remote_failure(
-    ctx: &WorktreeContext,
-    operation: &'static str,
-    output: &CommandOutput,
-) -> CoreError {
-    if let Some(lock) = worktree::find_lock_file_in_context(ctx) {
-        return worktree::locked_error(operation, &lock).with_stderr(&output.stderr);
-    }
-    let lower = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
-    let target = ctx.root.display().to_string();
-
-    if lower.contains("unable to create") && lower.contains(".lock") {
-        return CoreError::new(
-            ErrorKind::GitLocked,
-            operation,
-            target,
-            "Git 锁文件被占用，未能完成远程同步",
-            "等待其他 Git 操作结束后重试",
-        )
-        .with_stderr(&output.stderr);
-    }
-
-    if lower.contains("authentication failed")
-        || lower.contains("could not read username")
-        || lower.contains("could not read password")
-        || lower.contains("terminal prompts disabled")
-        || lower.contains("permission denied (publickey)")
-        || lower.contains("invalid username or token")
-        || lower.contains("access denied")
-        || lower.contains("returned error: 401")
-        || lower.contains("returned error: 403")
-    {
-        return CoreError::new(
-            ErrorKind::GitCommandFailed,
-            operation,
-            target,
-            "远端认证失败，非交互模式下无法提示输入凭据",
-            "请先在终端或系统凭据管理器中完成登录/配置 SSH 密钥后重试",
-        )
-        .with_stderr(&output.stderr);
-    }
-
-    if lower.contains("could not resolve host")
-        || lower.contains("unable to access")
-        || lower.contains("connection refused")
-        || lower.contains("timed out")
-        || lower.contains("network is unreachable")
-        || lower.contains("failed to connect")
-        || lower.contains("does not appear to be a git repository")
-        || lower.contains("repository not found")
-        || lower.contains("could not read from remote repository")
-    {
-        return CoreError::new(
-            ErrorKind::GitCommandFailed,
-            operation,
-            target,
-            "无法连接远端仓库或远端地址不可用",
-            "请检查网络连接、代理设置与远端仓库地址后重试",
-        )
-        .with_stderr(&output.stderr);
-    }
-
-    CoreError::new(
-        ErrorKind::GitCommandFailed,
-        operation,
-        target,
-        format!("{operation}失败（{}）", output.exit_description()),
-        "展开诊断输出查看 Git 原始错误并处理后重试",
-    )
-    .with_stderr(&output.stderr)
+    failure::remote_failure_error(ctx, OP_PUSH, output)
 }

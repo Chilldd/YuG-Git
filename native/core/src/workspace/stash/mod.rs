@@ -1,11 +1,12 @@
 use std::collections::HashSet;
+use std::path::Path;
 
 use crate::changes::{self, DiffContent, DIFF_PREVIEW_LIMIT_BYTES};
 use crate::error::{CoreError, ErrorKind};
 use crate::git::diff::{self, DiffMode};
 use crate::git::history;
 use crate::git::stash as git_stash;
-use crate::git::worktree::WorktreeContext;
+use crate::git::worktree::{self, WorktreeContext};
 use crate::git::GitCli;
 use crate::history::CommitFileStatus;
 
@@ -87,6 +88,14 @@ pub(crate) fn list_stashes(
     Ok(parsed.into_iter().map(map_entry).collect())
 }
 
+pub(crate) fn list_stashes_for_root(
+    git: &GitCli,
+    root: &Path,
+) -> Result<Vec<StashEntry>, CoreError> {
+    let ctx = worktree::validate_and_resolve_paths(git, root, OP_LIST)?;
+    list_stashes(git, &ctx)
+}
+
 pub(crate) fn stash_detail(
     git: &GitCli,
     ctx: &WorktreeContext,
@@ -143,6 +152,15 @@ pub(crate) fn stash_detail(
     }
 
     Ok(StashDetail { entry, files })
+}
+
+pub(crate) fn stash_detail_for_root(
+    git: &GitCli,
+    root: &Path,
+    commit_id: &str,
+) -> Result<StashDetail, CoreError> {
+    let ctx = worktree::validate_and_resolve_paths(git, root, OP_DETAIL)?;
+    stash_detail(git, &ctx, commit_id)
 }
 
 pub(crate) fn stash_file_diff(
@@ -241,4 +259,18 @@ pub(crate) fn stash_file_diff(
         OP_DIFF,
     )?;
     Ok(changes::raw_to_content(raw, renamed))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn stash_file_diff_for_root(
+    git: &GitCli,
+    root: &Path,
+    commit_id: &str,
+    path: &str,
+    original_path: Option<&str>,
+    source: StashFileSource,
+    full_context: bool,
+) -> Result<DiffContent, CoreError> {
+    let ctx = worktree::validate_and_resolve_paths(git, root, OP_DIFF)?;
+    stash_file_diff(git, &ctx, commit_id, path, original_path, source, full_context)
 }

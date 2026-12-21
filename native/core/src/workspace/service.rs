@@ -1,16 +1,13 @@
-use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::changes::{self, DiffComparison, DiffContent, FileDiff};
 use crate::commit::{self, CommitPreview, CommitRequest, CommitSelection, FileCommitEligibility};
 use crate::error::CoreError;
-use crate::git::worktree;
 use crate::git::GitCli;
 use crate::history::{
     self, CommitDetail, CommitFileDiff, HistoryCache, HistoryPage, HistoryRequest,
 };
-use crate::paths::same_path;
-use crate::settings::{CommitDraft, RepositoryEntry, RepositoryId, SettingsStore};
+use crate::settings::SettingsStore;
 use crate::watch::{WatchConfig, WatchEvent, WatchMode, WorktreeWatcher};
 
 use super::branch;
@@ -30,14 +27,14 @@ use super::worktree::{
     self as worktree_ops, CreateWorktreeRequest, LinkedWorktree, RemoveWorktreeRequest,
     RemoveWorktreeResult,
 };
-use super::write_ops::{invalid_path, run_repository_write, run_worktree_write};
+use super::write_ops::{run_repository_write, run_worktree_write};
 
 /// 本机 Git 读取操作入口，显式绑定设置文件和 Git 执行器。
 #[derive(Debug)]
 pub struct WorkspaceService {
-    git: GitCli,
-    settings: Mutex<SettingsStore>,
-    history_cache: Arc<HistoryCache>,
+    pub(super) git: GitCli,
+    pub(super) settings: Mutex<SettingsStore>,
+    pub(super) history_cache: Arc<HistoryCache>,
 }
 
 impl WorkspaceService {
@@ -59,63 +56,10 @@ impl WorkspaceService {
         })
     }
 
-    fn lock_settings(&self) -> MutexGuard<'_, SettingsStore> {
+    pub(super) fn lock_settings(&self) -> MutexGuard<'_, SettingsStore> {
         self.settings
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
-    pub fn git_version(&self) -> Result<String, CoreError> {
-        self.git.version()
-    }
-
-    /// 打开仓库目录或其任意子目录；按工作树根目录去重并更新最近打开顺序。
-    pub fn open_folder(&self, folder: &Path) -> Result<Worktree, CoreError> {
-        let root = worktree::discover_worktree(&self.git, folder)?;
-        let (id, root) = self.lock_settings().register_opened(root)?;
-        Ok(Worktree::new(id, root))
-    }
-
-    /// 切换到仓库列表中的工作树，确认目录仍指向原工作树根目录后更新最近打开顺序。
-    pub fn activate_repository(&self, id: &RepositoryId) -> Result<Worktree, CoreError> {
-        loop {
-            let stored = self
-                .lock_settings()
-                .stored_repository_path(id, "切换仓库")?;
-            worktree::validate_worktree_root(&self.git, &stored, "切换仓库")?;
-            let mut settings = self.lock_settings();
-            let current = settings.stored_repository_path(id, "切换仓库")?;
-            if same_path(&current, &stored) {
-                let path = settings.touch_opened(id)?;
-                return Ok(Worktree::new(id.clone(), path));
-            }
-        }
-    }
-
-    pub fn repositories(&self) -> Vec<RepositoryEntry> {
-        self.lock_settings().repositories()
-    }
-
-    pub fn set_pinned(&self, id: &RepositoryId, pinned: bool) -> Result<(), CoreError> {
-        self.lock_settings().set_pinned(id, pinned)
-    }
-
-    /// 从仓库列表移除并清理该工作树草稿，不删除磁盘上的任何文件。
-    pub fn remove_repository(&self, id: &RepositoryId) -> Result<(), CoreError> {
-        self.lock_settings().remove_repository(id)
-    }
-
-    /// 将失效条目重新绑定到新的仓库目录，保留标识、置顶偏好和草稿。
-    pub fn relocate_repository(
-        &self,
-        id: &RepositoryId,
-        new_folder: &Path,
-    ) -> Result<Worktree, CoreError> {
-        self.lock_settings()
-            .stored_repository_path(id, "重新定位仓库")?;
-        let root = worktree::discover_worktree(&self.git, new_folder)?;
-        self.lock_settings().relocate_repository(id, root.clone())?;
-        Ok(Worktree::new(id.clone(), root))
     }
 
     /// 按工作树重新读取状态；每次调用都会执行只读 Git 读取，不缓存结果。
@@ -140,17 +84,7 @@ impl WorkspaceService {
         worktree: &Worktree,
         path: &str,
     ) -> Result<FileCommitEligibility, CoreError> {
-        const OPERATION: &str = "读取文件提交资格";
-        if path.is_empty() {
-            return Err(invalid_path(path, OPERATION, "未指定文件路径"));
-        }
-        let overview = self.overview(worktree)?;
-        overview
-            .files
-            .iter()
-            .find(|file| file.path == path)
-            .map(|file| file.eligibility)
-            .ok_or_else(|| invalid_path(path, OPERATION, "当前工作树状态中没有该文件"))
+        overview::read_file_eligibility(&self.git, worktree.root(), path)
     }
 
     /// 按固定起始提交分页读取本地历史；不修改仓库。
@@ -260,7 +194,7 @@ impl WorkspaceService {
             &self.history_cache,
             worktree,
             "拉取更新",
-            |_, write_guard| remote::pull(&self.git, worktree.root(), write_guard),
+            |ctx, write_guard| remote::pull(&self.git, ctx, write_guard),
         )
     }
 
@@ -271,7 +205,7 @@ impl WorkspaceService {
             &self.history_cache,
             worktree,
             "推送提交",
-            |_, write_guard| remote::push(&self.git, worktree.root(), write_guard),
+            |ctx, write_guard| remote::push(&self.git, ctx, write_guard),
         )
     }
 
@@ -282,7 +216,7 @@ impl WorkspaceService {
             &self.history_cache,
             worktree,
             "获取远端状态",
-            |_, write_guard| remote::fetch(&self.git, worktree.root(), write_guard),
+            |ctx, write_guard| remote::fetch(&self.git, ctx, write_guard),
         )
     }
 
@@ -297,7 +231,7 @@ impl WorkspaceService {
             &self.history_cache,
             worktree,
             "切换分支",
-            |_, write_guard| branch::switch_branch(&self.git, worktree.root(), branch, write_guard),
+            |ctx, write_guard| branch::switch_branch(&self.git, ctx, branch, write_guard),
         )
     }
 
@@ -312,7 +246,7 @@ impl WorkspaceService {
             &self.history_cache,
             worktree,
             "新建分支",
-            |_, write_guard| branch::create_branch(&self.git, worktree.root(), name, write_guard),
+            |ctx, write_guard| branch::create_branch(&self.git, ctx, name, write_guard),
         )
     }
 
@@ -327,7 +261,7 @@ impl WorkspaceService {
             &self.history_cache,
             worktree,
             "合并分支",
-            |_, write_guard| branch::merge_branch(&self.git, worktree.root(), branch, write_guard),
+            |ctx, write_guard| branch::merge_branch(&self.git, ctx, branch, write_guard),
         )
     }
 
@@ -342,9 +276,7 @@ impl WorkspaceService {
             &self.history_cache,
             worktree,
             "更新并合入分支",
-            |_, write_guard| {
-                branch::update_and_merge_branch(&self.git, worktree.root(), branch, write_guard)
-            },
+            |ctx, write_guard| branch::update_and_merge_branch(&self.git, ctx, branch, write_guard),
         )
     }
 
@@ -355,7 +287,7 @@ impl WorkspaceService {
             &self.history_cache,
             worktree,
             "中止合并",
-            |_, write_guard| branch::abort_merge(&self.git, worktree.root(), write_guard),
+            |ctx, write_guard| branch::abort_merge(&self.git, ctx, write_guard),
         )
     }
 
@@ -379,9 +311,7 @@ impl WorkspaceService {
 
     /// 列出同一仓库的全部关联工作树及其状态。
     pub fn list_worktrees(&self, worktree: &Worktree) -> Result<Vec<LinkedWorktree>, CoreError> {
-        let ctx =
-            worktree::validate_and_resolve_paths(&self.git, worktree.root(), "读取工作树列表")?;
-        worktree_ops::list_worktrees(&self.git, &ctx)
+        worktree_ops::list_worktrees_for_root(&self.git, worktree.root())
     }
 
     /// 基于指定引用在目标路径新建关联工作树与新分支。
@@ -428,8 +358,7 @@ impl WorkspaceService {
 
     /// 列出仓库当前的全部 Stash 记录。
     pub fn list_stashes(&self, worktree: &Worktree) -> Result<Vec<StashEntry>, CoreError> {
-        let ctx = worktree::validate_and_resolve_paths(&self.git, worktree.root(), "读取暂存列表")?;
-        stash_ops::list_stashes(&self.git, &ctx)
+        stash_ops::list_stashes_for_root(&self.git, worktree.root())
     }
 
     /// 读取指定 Stash 记录的元信息与改动文件清单（拆分跟踪与未跟踪来源）。
@@ -438,8 +367,7 @@ impl WorkspaceService {
         worktree: &Worktree,
         commit_id: &str,
     ) -> Result<StashDetail, CoreError> {
-        let ctx = worktree::validate_and_resolve_paths(&self.git, worktree.root(), "读取暂存详情")?;
-        stash_ops::stash_detail(&self.git, &ctx, commit_id)
+        stash_ops::stash_detail_for_root(&self.git, worktree.root(), commit_id)
     }
 
     /// 读取指定 Stash 中单个文件的统一差异（支持完整上下文展开与 128 KiB 截断保护）。
@@ -452,11 +380,9 @@ impl WorkspaceService {
         source: StashFileSource,
         full_context: bool,
     ) -> Result<DiffContent, CoreError> {
-        let ctx =
-            worktree::validate_and_resolve_paths(&self.git, worktree.root(), "读取暂存文件差异")?;
-        stash_ops::stash_file_diff(
+        stash_ops::stash_file_diff_for_root(
             &self.git,
-            &ctx,
+            worktree.root(),
             commit_id,
             path,
             original_path,
@@ -532,18 +458,6 @@ impl WorkspaceService {
                 stash_ops::drop_stash(&self.git, ctx, reference, commit_id, write_guard)
             },
         )
-    }
-
-    pub fn save_draft(&self, worktree: &Worktree, draft: CommitDraft) -> Result<(), CoreError> {
-        self.lock_settings().save_draft(worktree.id(), draft)
-    }
-
-    pub fn load_draft(&self, worktree: &Worktree) -> Option<CommitDraft> {
-        self.lock_settings().load_draft(worktree.id())
-    }
-
-    pub fn clear_draft(&self, worktree: &Worktree) -> Result<(), CoreError> {
-        self.lock_settings().clear_draft(worktree.id())
     }
 
     /// 为指定工作树启动文件系统实时监听，使用默认防抖与冷却参数。

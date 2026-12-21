@@ -1,9 +1,9 @@
 use std::fs;
-use std::path::{Component, Path};
+use std::path::Path;
 
 use crate::error::{CoreError, ErrorKind};
 use crate::git::entries::GitFileEntry;
-use crate::paths::{canonicalize_existing, path_is_within};
+use crate::paths::{canonicalize_existing, path_is_within, validate_git_relative_path};
 
 use super::errors::invalid_request;
 use super::model::FileEntrySnapshot;
@@ -16,26 +16,7 @@ pub(crate) fn snapshot_from_git(entry: &GitFileEntry) -> FileEntrySnapshot {
 }
 
 pub(crate) fn validate_relative_path(path: &str) -> Result<(), &'static str> {
-    if path.is_empty() {
-        return Err("未指定文件路径");
-    }
-    if path.contains('\0') {
-        return Err("文件路径包含 NUL 字符");
-    }
-    if path.ends_with('/') {
-        return Err("路径是目录或不是普通文件");
-    }
-    let parsed = Path::new(path);
-    if parsed.is_absolute() {
-        return Err("路径不是工作树相对路径");
-    }
-    if parsed
-        .components()
-        .any(|component| !matches!(component, Component::Normal(_)))
-    {
-        return Err("路径包含越界或非法的目录部分");
-    }
-    Ok(())
+    validate_git_relative_path(path).map_err(|error| error.snapshot_reason())
 }
 
 pub(crate) fn ensure_regular_snapshot(

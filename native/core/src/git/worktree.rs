@@ -7,6 +7,7 @@ use super::executor::GitCli;
 use super::{execute, invalid_output, CommandOutput};
 
 const LOCK_FILES: &[&str] = &["index.lock", "HEAD.lock", "packed-refs.lock"];
+const REFTABLE_LOCK_FILE: &str = "reftable/tables.list.lock";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RepoKind {
@@ -52,15 +53,32 @@ pub(crate) fn find_lock_file_in_git_dir(git_dir: &Path) -> Option<PathBuf> {
 
 /// 同时检查当前工作树的 `git_dir` 与仓库共享的 `git_common_dir` 中的常见 Git 写锁。
 pub(crate) fn find_lock_file_in_context(ctx: &WorktreeContext) -> Option<PathBuf> {
-    if let Some(lock) = find_lock_file_in_git_dir(&ctx.git_dir) {
+    find_lock_file_in_dirs(&ctx.git_dir, &ctx.git_common_dir)
+}
+
+/// 按工作树元数据目录与公共元数据目录检查锁文件，覆盖 reftable 锁，供写前校验与监听退避共用。
+pub(crate) fn find_lock_file_in_dirs(
+    git_dir: &Path,
+    git_common_dir: &Path,
+) -> Option<PathBuf> {
+    if let Some(lock) = find_lock_file_in_git_dir(git_dir) {
         return Some(lock);
     }
-    if !same_path(&ctx.git_dir, &ctx.git_common_dir) {
-        if let Some(lock) = find_lock_file_in_git_dir(&ctx.git_common_dir) {
+    if !same_path(git_dir, git_common_dir) {
+        if let Some(lock) = find_lock_file_in_git_dir(git_common_dir) {
             return Some(lock);
         }
     }
+    let reftable_lock = git_common_dir.join(REFTABLE_LOCK_FILE);
+    if reftable_lock.exists() {
+        return Some(reftable_lock);
+    }
     None
+}
+
+/// 判断当前工作树或公共元数据目录是否存在任何 Git 锁文件。
+pub(crate) fn has_git_lock_files(git_dir: &Path, git_common_dir: &Path) -> bool {
+    find_lock_file_in_dirs(git_dir, git_common_dir).is_some()
 }
 
 /// 检查 Stash 写操作相关的所有锁文件：包含工作树与公共锁以及 `refs/stash.lock`。
@@ -451,4 +469,37 @@ pub(crate) fn validate_worktree_root(
     operation: &'static str,
 ) -> Result<PathBuf, CoreError> {
     validate_and_resolve_paths(git, root, operation).map(|paths| paths.root)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn lock_detection_covers_worktree_common_and_reftable_locks() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let worktree_git = dir.path().join("worktree-git");
+        let common = dir.path().join("common-git");
+        fs::create_dir_all(&worktree_git).expect("create worktree git dir");
+        fs::create_dir_all(common.join("reftable")).expect("create reftable dir");
+
+        assert!(!has_git_lock_files(&worktree_git, &common));
+
+        let index_lock = worktree_git.join("index.lock");
+        fs::write(&index_lock, b"").expect("create index.lock");
+        assert_eq!(
+            find_lock_file_in_dirs(&worktree_git, &common),
+            Some(index_lock.clone())
+        );
+        fs::remove_file(&index_lock).expect("remove index.lock");
+
+        let reftable_lock = common.join("reftable").join("tables.list.lock");
+        fs::write(&reftable_lock, b"").expect("create reftable lock");
+        assert_eq!(
+            find_lock_file_in_dirs(&worktree_git, &common),
+            Some(reftable_lock)
+        );
+        assert!(has_git_lock_files(&worktree_git, &common));
+    }
 }

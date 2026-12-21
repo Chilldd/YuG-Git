@@ -6,12 +6,13 @@ use crate::git::GitCli;
 
 use super::super::model::OverviewRefresh;
 use super::super::overview;
+use super::super::failure;
 use super::super::write_locks::ActiveWriteGuard;
 use super::support::{
     invalid_request, read_refresh, validate_stash_reference, validated_commit_id,
 };
 use super::validation::{
-    classify_stash_failure, ensure_no_conflicts, preflight_stash_write, verify_stash_target,
+    classify_stash_failure, preflight_stash_write, verify_stash_target,
 };
 use super::{CreateStashRequest, StashActionResult, OP_APPLY, OP_CREATE, OP_DROP, OP_POP};
 
@@ -31,7 +32,12 @@ pub(crate) fn create_stash(
             "请先创建首次提交后再使用暂存箱",
         ));
     }
-    ensure_no_conflicts(&status.files, ctx, OP_CREATE)?;
+    failure::ensure_no_conflicts(
+        &status.files,
+        ctx,
+        OP_CREATE,
+        "请先解决所有文件冲突后再试",
+    )?;
 
     let (before_count, before_oid) =
         git_stash::stash_reflog_snapshot(git, &ctx.root, OP_CREATE)?;
@@ -152,7 +158,12 @@ fn apply_or_pop_stash(
     let expected_commit = validated_commit_id(commit_id, operation)?;
     preflight_stash_write(ctx, operation, true)?;
     let status = status::read_status_with_operation(git, &ctx.root, operation)?;
-    ensure_no_conflicts(&status.files, ctx, operation)?;
+    failure::ensure_no_conflicts(
+        &status.files,
+        ctx,
+        operation,
+        "请先解决所有文件冲突后再试",
+    )?;
     verify_stash_target(git, ctx, reference, &expected_commit, operation)?;
 
     let output = if pop {

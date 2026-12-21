@@ -2,10 +2,11 @@ use std::path::Path;
 
 use crate::error::{CoreError, ErrorKind};
 use crate::git::branches;
-use crate::git::status::{self, ParsedFileState, ParsedHead, ParsedStatus};
+use crate::git::status::{self, ParsedHead, ParsedStatus};
 use crate::git::worktree::{self, WorktreeContext};
 use crate::git::GitCli;
 
+use super::failure;
 use super::model::{BranchOpRefresh, DeleteBranchResult, SwitchBranchResult};
 use super::overview;
 use super::write_locks::ActiveWriteGuard;
@@ -24,7 +25,7 @@ pub(super) const OP_DELETE: &str = "删除分支";
 
 pub(crate) fn switch_branch(
     git: &GitCli,
-    root: &Path,
+    ctx: &WorktreeContext,
     branch: &str,
     write_guard: &ActiveWriteGuard,
 ) -> Result<SwitchBranchResult, CoreError> {
@@ -37,7 +38,7 @@ pub(crate) fn switch_branch(
             "请选择一个本地分支后再切换",
         ));
     }
-    let (ctx, status) = preflight(git, root, OP_SWITCH)?;
+    let status = preflight(git, ctx, OP_SWITCH)?;
     if let ParsedHead::Branch { name, .. } = &status.head {
         if name == branch {
             return Err(CoreError::new(
@@ -65,7 +66,7 @@ pub(crate) fn switch_branch(
         return Err(classify_switch_failure(&ctx, branch, OP_SWITCH, &output));
     }
 
-    let refresh = refresh_overview(git, &ctx, write_guard);
+    let refresh = refresh_overview(git, ctx, write_guard);
     Ok(SwitchBranchResult {
         branch: branch.to_owned(),
         refresh,
@@ -74,7 +75,7 @@ pub(crate) fn switch_branch(
 
 pub(crate) fn create_branch(
     git: &GitCli,
-    root: &Path,
+    ctx: &WorktreeContext,
     name: &str,
     write_guard: &ActiveWriteGuard,
 ) -> Result<SwitchBranchResult, CoreError> {
@@ -98,7 +99,7 @@ pub(crate) fn create_branch(
         ));
     }
 
-    let (ctx, status) = preflight(git, root, OP_CREATE)?;
+    let status = preflight(git, ctx, OP_CREATE)?;
     if let ParsedHead::Unborn { branch } = status.head {
         return Err(CoreError::new(
             ErrorKind::InvalidRequest,
@@ -134,7 +135,7 @@ pub(crate) fn create_branch(
         return Err(classify_switch_failure(&ctx, name, OP_CREATE, &output));
     }
 
-    let refresh = refresh_overview(git, &ctx, write_guard);
+    let refresh = refresh_overview(git, ctx, write_guard);
     Ok(SwitchBranchResult {
         branch: name.to_owned(),
         refresh,
@@ -157,14 +158,7 @@ pub(crate) fn delete_branch_with_context(
             "请选择一个非当前分支后再删除",
         ));
     }
-    worktree::validate_write_preflight_with_context(
-        ctx,
-        OP_DELETE,
-        ctx.root.display().to_string(),
-        "请先完成或中止当前 Git 操作后再执行分支操作",
-        |_| Ok(()),
-    )?;
-    let status = preflight_with_context(git, ctx, OP_DELETE)?;
+    let status = preflight(git, ctx, OP_DELETE)?;
     let current_branch = match &status.head {
         ParsedHead::Branch { name, .. } | ParsedHead::Unborn { branch: name } => {
             Some(name.as_str())
@@ -206,19 +200,17 @@ pub(crate) fn delete_branch_with_context(
 
 pub(super) fn preflight(
     git: &GitCli,
-    root: &Path,
+    ctx: &WorktreeContext,
     operation: &'static str,
-) -> Result<(WorktreeContext, ParsedStatus), CoreError> {
-    let ctx = worktree::validate_write_preflight(
-        git,
-        root,
+) -> Result<ParsedStatus, CoreError> {
+    worktree::validate_write_preflight_with_context(
+        ctx,
         operation,
-        root.display().to_string(),
+        ctx.root.display().to_string(),
         "请先完成或中止当前 Git 操作后再执行分支操作",
         |_| Ok(()),
     )?;
-    let status = preflight_with_context(git, &ctx, operation)?;
-    Ok((ctx, status))
+    preflight_with_context(git, ctx, operation)
 }
 
 pub(super) fn preflight_with_context(
@@ -227,19 +219,12 @@ pub(super) fn preflight_with_context(
     operation: &'static str,
 ) -> Result<ParsedStatus, CoreError> {
     let status = status::read_status_with_operation(git, &ctx.root, operation)?;
-    if status
-        .files
-        .iter()
-        .any(|file| matches!(file.state, ParsedFileState::Unmerged { .. }))
-    {
-        return Err(CoreError::new(
-            ErrorKind::InvalidRequest,
-            operation,
-            ctx.root.display().to_string(),
-            format!("工作树存在未解决冲突，暂不允许{operation}"),
-            "请先在编辑器中解决所有冲突并完成当前操作后再试",
-        ));
-    }
+    failure::ensure_no_conflicts(
+        &status.files,
+        ctx,
+        operation,
+        "请先在编辑器中解决所有冲突并完成当前操作后再试",
+    )?;
     Ok(status)
 }
 

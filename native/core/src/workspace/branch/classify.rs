@@ -1,9 +1,8 @@
 use crate::error::{CoreError, ErrorKind};
-use crate::git::branches::parse_affected_paths_from_stderr;
-use crate::git::worktree::{self, WorktreeContext};
+use crate::git::worktree::WorktreeContext;
 use crate::git::CommandOutput;
 
-use super::super::remote::classify_common_remote_failure;
+use super::super::failure;
 use super::{OP_DELETE, OP_UPDATE_AND_MERGE};
 
 pub(super) fn classify_switch_failure(
@@ -12,41 +11,29 @@ pub(super) fn classify_switch_failure(
     operation: &'static str,
     output: &CommandOutput,
 ) -> CoreError {
-    if let Some(lock) = worktree::find_lock_file_in_context(ctx) {
-        return worktree::locked_error(operation, &lock).with_stderr(&output.stderr);
+    if let Some(error) = failure::context_lock_error(ctx, operation, output) {
+        return error;
     }
-    let paths = parse_affected_paths_from_stderr(&output.stderr);
-    let lower = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
-
-    if !paths.is_empty()
-        || lower.contains("would be overwritten by checkout")
-        || lower.contains("local changes to the following files")
-        || lower.contains("untracked working tree files would be overwritten")
-    {
-        return CoreError::new(
-            ErrorKind::LocalChangesBlocked,
-            operation,
-            branch,
-            "本地未提交改动或未跟踪文件会被切换操作覆盖，已中止切换",
-            "请先提交、暂存或撤销受影响文件的改动后再切换分支",
-        )
-        .with_paths(paths)
-        .with_stderr(&output.stderr);
-    }
-
-    if let Some(lock_error) = lock_error_from_stderr(operation, branch, &lower, &output.stderr) {
-        return lock_error;
-    }
-
-    CoreError::new(
-        ErrorKind::GitCommandFailed,
+    if let Some(error) = failure::local_changes_error(
+        output,
         operation,
         branch,
-        format!("{operation}失败（{}）", output.exit_description()),
+        "本地未提交改动或未跟踪文件会被切换操作覆盖，已中止切换",
+        "请先提交、暂存或撤销受影响文件的改动后再切换分支",
+    ) {
+        return error;
+    }
+
+    if let Some(error) = failure::occupied_lock_error(output, operation, branch, operation) {
+        return error;
+    }
+
+    failure::command_failure_error(
+        output,
+        operation,
+        branch,
         "展开诊断输出查看 Git 原始错误并处理后重试",
     )
-    .with_paths(paths)
-    .with_stderr(&output.stderr)
 }
 
 pub(super) fn classify_merge_failure(
@@ -55,26 +42,19 @@ pub(super) fn classify_merge_failure(
     operation: &'static str,
     output: &CommandOutput,
 ) -> CoreError {
-    if let Some(lock) = worktree::find_lock_file_in_context(ctx) {
-        return worktree::locked_error(operation, &lock).with_stderr(&output.stderr);
+    if let Some(error) = failure::context_lock_error(ctx, operation, output) {
+        return error;
     }
-    let paths = parse_affected_paths_from_stderr(&output.stderr);
     let lower = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
 
-    if !paths.is_empty()
-        || lower.contains("would be overwritten by merge")
-        || lower.contains("local changes to the following files")
-        || lower.contains("untracked working tree files would be overwritten")
-    {
-        return CoreError::new(
-            ErrorKind::LocalChangesBlocked,
-            operation,
-            branch,
-            "本地未提交改动或未跟踪文件会被合并操作覆盖，已中止合并",
-            "请先提交、暂存或撤销受影响文件的改动后再执行合并",
-        )
-        .with_paths(paths)
-        .with_stderr(&output.stderr);
+    if let Some(error) = failure::local_changes_error(
+        output,
+        operation,
+        branch,
+        "本地未提交改动或未跟踪文件会被合并操作覆盖，已中止合并",
+        "请先提交、暂存或撤销受影响文件的改动后再执行合并",
+    ) {
+        return error;
     }
 
     if lower.contains("refusing to merge unrelated histories") {
@@ -88,19 +68,16 @@ pub(super) fn classify_merge_failure(
         .with_stderr(&output.stderr);
     }
 
-    if let Some(lock_error) = lock_error_from_stderr(operation, branch, &lower, &output.stderr) {
-        return lock_error;
+    if let Some(error) = failure::occupied_lock_error(output, operation, branch, operation) {
+        return error;
     }
 
-    CoreError::new(
-        ErrorKind::GitCommandFailed,
+    failure::command_failure_error(
+        output,
         operation,
         branch,
-        format!("{operation}失败（{}）", output.exit_description()),
         "展开诊断输出查看 Git 原始错误并处理后重试",
     )
-    .with_paths(paths)
-    .with_stderr(&output.stderr)
 }
 
 pub(super) fn classify_target_fetch_failure(
@@ -109,8 +86,8 @@ pub(super) fn classify_target_fetch_failure(
     branch: &str,
     output: &CommandOutput,
 ) -> CoreError {
-    if let Some(lock) = worktree::find_lock_file_in_context(ctx) {
-        return worktree::locked_error(OP_UPDATE_AND_MERGE, &lock).with_stderr(&output.stderr);
+    if let Some(error) = failure::context_lock_error(ctx, OP_UPDATE_AND_MERGE, output) {
+        return error;
     }
     let lower = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
 
@@ -153,7 +130,7 @@ pub(super) fn classify_target_fetch_failure(
         .with_stderr(&output.stderr);
     }
 
-    classify_common_remote_failure(ctx, OP_UPDATE_AND_MERGE, output)
+    failure::remote_failure_error(ctx, OP_UPDATE_AND_MERGE, output)
 }
 
 pub(super) fn classify_delete_failure(
@@ -162,8 +139,8 @@ pub(super) fn classify_delete_failure(
     force: bool,
     output: &CommandOutput,
 ) -> CoreError {
-    if let Some(lock) = worktree::find_lock_file_in_context(ctx) {
-        return worktree::locked_error(OP_DELETE, &lock).with_stderr(&output.stderr);
+    if let Some(error) = failure::context_lock_error(ctx, OP_DELETE, output) {
+        return error;
     }
     let lower = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
 
@@ -189,40 +166,16 @@ pub(super) fn classify_delete_failure(
         .with_stderr(&output.stderr);
     }
 
-    if let Some(lock_error) = lock_error_from_stderr(OP_DELETE, branch, &lower, &output.stderr) {
-        return lock_error;
+    if let Some(error) = failure::occupied_lock_error(output, OP_DELETE, branch, OP_DELETE) {
+        return error;
     }
 
-    CoreError::new(
-        ErrorKind::GitCommandFailed,
+    failure::command_failure_error(
+        output,
         OP_DELETE,
         branch,
-        format!("删除分支失败（{}）", output.exit_description()),
         "展开诊断输出查看 Git 原始错误并处理后重试",
     )
-    .with_stderr(&output.stderr)
-}
-
-fn lock_error_from_stderr(
-    operation: &'static str,
-    branch: &str,
-    lower_stderr: &str,
-    stderr: &[u8],
-) -> Option<CoreError> {
-    if lower_stderr.contains("unable to create") && lower_stderr.contains(".lock") {
-        Some(
-            CoreError::new(
-                ErrorKind::GitLocked,
-                operation,
-                branch,
-                format!("Git 锁文件被占用，未能完成{operation}"),
-                "等待其他 Git 操作结束后重试",
-            )
-            .with_stderr(stderr),
-        )
-    } else {
-        None
-    }
 }
 
 #[cfg(test)]
