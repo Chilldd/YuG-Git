@@ -383,3 +383,55 @@ fn watches_linked_worktree_shared_info_exclude_and_reftable_refs() {
 
     watcher.stop();
 }
+
+#[test]
+fn watched_history_cache_invalidates_on_external_nested_ref_update_and_after_stop() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("watch-history-refs-repo");
+    sandbox.init_repo(&repo);
+    let c1 = sandbox.commit_file(&repo, "a.txt", "1\n", "c1");
+    let c2 = sandbox.commit_file(&repo, "a.txt", "2\n", "c2");
+    // 预先创建一个嵌套目录标签，确保嵌套分支/标签更新不改变顶层 refs/tags mtime，
+    // 从而真实覆盖监听器驱动的 refs_epoch 失效链路。
+    sandbox.git_ok(&repo, &["tag", "release/v1", &c1]);
+
+    let service = WorkspaceService::with_git(sandbox.path("settings.json"), sandbox.git_cli())
+        .expect("创建服务");
+    let wt = service.open_folder(&repo).expect("打开仓库");
+
+    let (tx, rx) = mpsc::channel();
+    let watcher = service
+        .watch_worktree_with_config(&wt, WatchMode::Active, fast_watch_config(), move |ev| {
+            let _ = tx.send(ev);
+        })
+        .expect("启动监听");
+    std::thread::sleep(Duration::from_millis(80));
+    drain_events(&rx, Duration::from_millis(50));
+
+    // 在健康监听期间填充 refs 缓存。
+    let detail1 = service
+        .commit_detail(&wt, &c1, None)
+        .expect("initial commit detail");
+    assert_eq!(detail1.commit.tags, vec!["release/v1".to_owned()]);
+
+    // 外部更新嵌套标签指向 c2：监听事件到达后 HistoryCache 纪元推进并立即失效。
+    sandbox.git_ok(&repo, &["tag", "-f", "release/v1", &c2]);
+    let ref_ev = recv_matching(&rx, Duration::from_secs(3), |ev| {
+        ev.git_refs_changed || ev.rescan
+    })
+    .expect("嵌套标签更新应触发 git_refs_changed");
+    assert!(ref_ev.git_refs_changed || ref_ev.rescan);
+
+    let detail2 = service
+        .commit_detail(&wt, &c2, None)
+        .expect("commit detail after watched ref update");
+    assert_eq!(detail2.commit.tags, vec!["release/v1".to_owned()]);
+
+    // 停止监听后自动回退完整指纹校验，外部标签更新依然立即生效。
+    watcher.stop();
+    sandbox.git_ok(&repo, &["tag", "release/v2", &c1]);
+    let detail3 = service
+        .commit_detail(&wt, &c1, None)
+        .expect("commit detail after watcher stop");
+    assert_eq!(detail3.commit.tags, vec!["release/v2".to_owned()]);
+}

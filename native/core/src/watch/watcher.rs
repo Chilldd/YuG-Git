@@ -1,6 +1,6 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
@@ -9,6 +9,7 @@ use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 
 use crate::error::{CoreError, ErrorKind};
 use crate::git::GitCli;
+use crate::history::{HistoryCache, RefsWatchRegistration};
 use crate::paths::{path_is_within, same_path};
 use crate::settings::RepositoryId;
 use crate::write_state::WorktreeWriteState;
@@ -25,6 +26,7 @@ struct SharedState {
     probe_in_flight: AtomicBool,
     probe_handle: Mutex<Option<JoinHandle<()>>>,
     ignore_cache: IgnoredDirCache,
+    refs_watch: OnceLock<Arc<RefsWatchRegistration>>,
 }
 
 struct CoordinatorState {
@@ -51,6 +53,7 @@ impl WorktreeWatcher {
         mode: WatchMode,
         config: WatchConfig,
         write_state: Arc<WorktreeWriteState>,
+        history_cache: Arc<HistoryCache>,
         on_event: impl Fn(WatchEvent) + Send + 'static,
     ) -> Result<Self, CoreError> {
         let shared = Arc::new(SharedState {
@@ -63,6 +66,7 @@ impl WorktreeWatcher {
             probe_in_flight: AtomicBool::new(false),
             probe_handle: Mutex::new(None),
             ignore_cache: IgnoredDirCache::default(),
+            refs_watch: OnceLock::new(),
         });
 
         let wake_shared = Arc::clone(&shared);
@@ -91,7 +95,11 @@ impl WorktreeWatcher {
             )
         })?;
 
-        register_watch_targets(&mut watcher, &paths)?;
+        let refs_watched = register_watch_targets(&mut watcher, &paths)?;
+        if refs_watched {
+            let registration = Arc::new(history_cache.register_healthy_watcher(&paths.git_common_dir));
+            let _ = shared.refs_watch.set(registration);
+        }
 
         let coord_shared = Arc::clone(&shared);
         let coord_paths = paths.clone();
@@ -143,6 +151,9 @@ impl WorktreeWatcher {
     /// 非阻塞触发停止信号，立即中断事件发射并唤醒协调线程准备退出。
     pub fn signal_stop(&self) {
         self.shared.stopped.store(true, Ordering::Release);
+        if let Some(reg) = self.shared.refs_watch.get() {
+            reg.mark_degraded();
+        }
         let mut guard = self
             .shared
             .coalescer
@@ -187,7 +198,7 @@ impl Drop for WorktreeWatcher {
 fn register_watch_targets(
     watcher: &mut RecommendedWatcher,
     paths: &WatchPaths,
-) -> Result<(), CoreError> {
+) -> Result<bool, CoreError> {
     watch_dir(watcher, &paths.root, RecursiveMode::Recursive, "工作树目录")?;
 
     if !path_is_within(&paths.root, &paths.git_dir) {
@@ -203,6 +214,7 @@ fn register_watch_targets(
         || path_is_within(&paths.root, &paths.git_common_dir)
         || path_is_within(&paths.git_dir, &paths.git_common_dir);
 
+    let mut refs_watched = common_already_watched;
     if !common_already_watched {
         // linked worktree 的公共元数据目录只监听根目录（packed-refs/config）与
         // refs/、reftable/、info/，避免递归进入庞大的 objects/ 与 logs/。
@@ -215,6 +227,7 @@ fn register_watch_targets(
         let refs_dir = paths.git_common_dir.join("refs");
         if refs_dir.is_dir() {
             watch_dir(watcher, &refs_dir, RecursiveMode::Recursive, "仓库引用目录")?;
+            refs_watched = true;
         }
         let reftable_dir = paths.git_common_dir.join("reftable");
         if reftable_dir.is_dir() {
@@ -224,6 +237,7 @@ fn register_watch_targets(
                 RecursiveMode::Recursive,
                 "仓库引用表目录",
             )?;
+            refs_watched = true;
         }
         let info_dir = paths.git_common_dir.join("info");
         if info_dir.is_dir() {
@@ -236,7 +250,7 @@ fn register_watch_targets(
         }
     }
 
-    Ok(())
+    Ok(refs_watched)
 }
 
 fn watch_dir(
@@ -280,10 +294,16 @@ fn handle_notify_result(
                 error.kind,
                 notify::ErrorKind::MaxFilesWatch | notify::ErrorKind::PathNotFound
             ) {
+                if let Some(reg) = shared.refs_watch.get() {
+                    reg.mark_degraded();
+                }
                 guard
                     .coalescer
                     .record_degraded(now, seq, format!("文件系统监听已降级：{error}"));
             } else {
+                if let Some(reg) = shared.refs_watch.get() {
+                    reg.notify_refs_changed();
+                }
                 shared.ignore_cache.invalidate();
                 guard.coalescer.clear_dir_hits();
                 guard.coalescer.record_rescan(now, seq);
@@ -296,6 +316,9 @@ fn handle_notify_result(
                 return;
             }
             if event.need_rescan() || event.paths.is_empty() {
+                if let Some(reg) = shared.refs_watch.get() {
+                    reg.notify_refs_changed();
+                }
                 let seq = write_state.next_event_seq();
                 shared.ignore_cache.invalidate();
                 let mut guard = shared
@@ -334,6 +357,11 @@ fn handle_notify_result(
                         let signal = classify_git_rel(&rel);
                         if signal == GitSignal::Ignore {
                             continue;
+                        }
+                        if signal == GitSignal::Refs {
+                            if let Some(reg) = shared.refs_watch.get() {
+                                reg.notify_refs_changed();
+                            }
                         }
                         if matches!(signal, GitSignal::Index | GitSignal::IgnoreRules) {
                             shared.ignore_cache.invalidate();

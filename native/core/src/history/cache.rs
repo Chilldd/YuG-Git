@@ -1,7 +1,8 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::io::ErrorKind as IoErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -32,6 +33,42 @@ struct HistoryCacheInner {
     refs_entries: VecDeque<RefsCacheEntry>,
     commit_files_entries: VecDeque<CommitFilesCacheEntry>,
     total_cached_commit_files: usize,
+    watch_states: HashMap<String, RepoWatchState>,
+    next_refs_epoch: u64,
+}
+
+#[derive(Debug, Default)]
+struct RepoWatchState {
+    healthy_watchers: usize,
+    refs_epoch: u64,
+}
+
+/// 活跃工作树监听器在 `HistoryCache` 中的引用健康监听注册句柄；
+/// Drop 或降级时自动递减健康计数并推进纪元，触发回退完整指纹校验。
+#[derive(Debug)]
+pub(crate) struct RefsWatchRegistration {
+    cache: Arc<HistoryCache>,
+    git_common_dir_key: String,
+    active: AtomicBool,
+}
+
+impl RefsWatchRegistration {
+    pub(crate) fn notify_refs_changed(&self) {
+        self.cache.bump_refs_epoch_by_key(&self.git_common_dir_key);
+    }
+
+    pub(crate) fn mark_degraded(&self) {
+        if self.active.swap(false, Ordering::AcqRel) {
+            self.cache
+                .unregister_healthy_watcher(&self.git_common_dir_key);
+        }
+    }
+}
+
+impl Drop for RefsWatchRegistration {
+    fn drop(&mut self) {
+        self.mark_degraded();
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -75,13 +112,50 @@ struct CommitFilesCacheEntry {
     files: Arc<Vec<ParsedCommitFile>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FileMetaStamp {
+    exists: bool,
+    len: u64,
+    modified_nanos: u64,
+}
+
+impl FileMetaStamp {
+    fn capture(path: &Path) -> Option<Self> {
+        match fs::metadata(path) {
+            Ok(meta) => Some(Self {
+                exists: true,
+                len: meta.len(),
+                modified_nanos: modified_nanos(meta.modified().ok()),
+            }),
+            Err(err) if err.kind() == IoErrorKind::NotFound => Some(Self {
+                exists: false,
+                len: 0,
+                modified_nanos: 0,
+            }),
+            Err(_) => None,
+        }
+    }
+}
+
 /// 共享元数据目录中 `refs/heads` / `refs/tags` / `packed-refs` 的轻量指纹，用于检测内外引用变更。
-/// 不包含单工作树专属 `HEAD`，使同一仓库的多个 linked worktree 可共享 refs 缓存。
+/// - 无健康监听或监听已降级时使用 `Full`（递归检查松散引用与 packed-refs/reftable）；
+/// - 健康监听期间使用 `Watched`（监听纪元 + O(1) HEAD / packed-refs / reftable / refs 根目录元数据），
+///   避免每次分页与详情命中触发全量松散引用递归 stat 遍历。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RefsFingerprint {
-    hash_a: u64,
-    hash_b: u64,
-    loose_count: usize,
+pub(crate) enum RefsFingerprint {
+    Full {
+        hash_a: u64,
+        hash_b: u64,
+        loose_count: usize,
+    },
+    Watched {
+        epoch: u64,
+        packed_refs: FileMetaStamp,
+        reftable_list: FileMetaStamp,
+        head: FileMetaStamp,
+        loose_heads_dir: FileMetaStamp,
+        loose_tags_dir: FileMetaStamp,
+    },
 }
 
 impl HistoryCache {
@@ -294,6 +368,68 @@ impl HistoryCache {
         });
     }
 
+    /// 注册一个已成功建立引用监听的健康监听器，并推进该仓库引用纪元。
+    pub(crate) fn register_healthy_watcher(
+        self: &Arc<Self>,
+        git_common_dir: &Path,
+    ) -> RefsWatchRegistration {
+        let common_key = path_key(git_common_dir);
+        let mut inner = self.lock();
+        inner.next_refs_epoch = inner.next_refs_epoch.wrapping_add(1);
+        let epoch = inner.next_refs_epoch;
+        let state = inner.watch_states.entry(common_key.clone()).or_default();
+        state.healthy_watchers = state.healthy_watchers.saturating_add(1);
+        state.refs_epoch = epoch;
+        RefsWatchRegistration {
+            cache: Arc::clone(self),
+            git_common_dir_key: common_key,
+            active: AtomicBool::new(true),
+        }
+    }
+
+    fn bump_refs_epoch_by_key(&self, common_key: &str) {
+        let mut inner = self.lock();
+        inner.next_refs_epoch = inner.next_refs_epoch.wrapping_add(1);
+        let epoch = inner.next_refs_epoch;
+        if let Some(state) = inner.watch_states.get_mut(common_key) {
+            state.refs_epoch = epoch;
+        }
+    }
+
+    fn unregister_healthy_watcher(&self, common_key: &str) {
+        let mut inner = self.lock();
+        inner.next_refs_epoch = inner.next_refs_epoch.wrapping_add(1);
+        let epoch = inner.next_refs_epoch;
+        let remove = if let Some(state) = inner.watch_states.get_mut(common_key) {
+            state.healthy_watchers = state.healthy_watchers.saturating_sub(1);
+            state.refs_epoch = epoch;
+            state.healthy_watchers == 0
+        } else {
+            false
+        };
+        if remove {
+            inner.watch_states.remove(common_key);
+        }
+    }
+
+    /// 采集当前仓库的引用指纹：健康监听期间走 O(1) 纪元+元数据校验，否则回退完整松散引用指纹。
+    pub(crate) fn capture_refs_fingerprint(&self, git_common_dir: &Path) -> Option<RefsFingerprint> {
+        let watched_epoch = {
+            let common_key = path_key(git_common_dir);
+            let inner = self.lock();
+            inner
+                .watch_states
+                .get(&common_key)
+                .filter(|state| state.healthy_watchers > 0)
+                .map(|state| state.refs_epoch)
+        };
+        if let Some(epoch) = watched_epoch {
+            RefsFingerprint::capture_watched(git_common_dir, epoch)
+        } else {
+            RefsFingerprint::capture(git_common_dir)
+        }
+    }
+
     /// 写入操作完成后清理所有 ref 快照与全分支拓扑缓存，确保后续读取立即反映最新分支与标签状态。
     pub(crate) fn invalidate_refs(&self) {
         let mut inner = self.lock();
@@ -308,11 +444,35 @@ impl HistoryCache {
             }
         });
         inner.total_cached_oids = inner.total_cached_oids.saturating_sub(removed_oids);
+        inner.next_refs_epoch = inner.next_refs_epoch.wrapping_add(1);
+        let epoch = inner.next_refs_epoch;
+        for state in inner.watch_states.values_mut() {
+            state.refs_epoch = epoch;
+        }
     }
 }
 
 impl RefsFingerprint {
-    /// 采集共享元数据目录中本地分支/标签引用的轻量指纹；
+    /// 健康监听期间的 O(1) 轻量指纹校验：只 stat 关键元数据与引用根目录，跳过全量松散引用遍历。
+    pub(crate) fn capture_watched(git_common_dir: &Path, epoch: u64) -> Option<Self> {
+        let packed_refs = FileMetaStamp::capture(&git_common_dir.join("packed-refs"))?;
+        let reftable_list =
+            FileMetaStamp::capture(&git_common_dir.join("reftable").join("tables.list"))?;
+        let head = FileMetaStamp::capture(&git_common_dir.join("HEAD"))?;
+        let loose_heads_dir =
+            FileMetaStamp::capture(&git_common_dir.join("refs").join("heads"))?;
+        let loose_tags_dir = FileMetaStamp::capture(&git_common_dir.join("refs").join("tags"))?;
+        Some(Self::Watched {
+            epoch,
+            packed_refs,
+            reftable_list,
+            head,
+            loose_heads_dir,
+            loose_tags_dir,
+        })
+    }
+
+    /// 采集共享元数据目录中本地分支/标签引用的完整指纹；
     /// 遇到无法读取的异常 IO 时返回 `None`（调用方直接跳过缓存读取权威数据）。
     pub(crate) fn capture(git_common_dir: &Path) -> Option<Self> {
         let mut hasher = DualHasher::new();
@@ -375,7 +535,7 @@ impl RefsFingerprint {
         }
 
         let (hash_a, hash_b) = hasher.finish();
-        Some(Self {
+        Some(Self::Full {
             hash_a,
             hash_b,
             loose_count: loose_refs.len(),
@@ -555,5 +715,73 @@ mod tests {
         let one = format!("{:040x}", 1);
         assert!(cache.get_commit_files(root, common, &zero, &base).is_some());
         assert!(cache.get_commit_files(root, common, &one, &base).is_none());
+    }
+
+    #[test]
+    fn watched_refs_fingerprint_uses_epoch_and_falls_back_on_degrade_without_aba() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let common_dir = dir.path().join(".git");
+        let heads_dir = common_dir.join("refs").join("heads");
+        fs::create_dir_all(&heads_dir).unwrap();
+        fs::write(common_dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        fs::write(heads_dir.join("main"), format!("{}\n", "1".repeat(40))).unwrap();
+
+        let cache = Arc::new(HistoryCache::default());
+        let refs = Arc::new(ParsedRefs {
+            branches: HashMap::new(),
+            tags: HashMap::new(),
+        });
+
+        // 无监听时回退完整指纹。
+        let fp_unwatched = cache
+            .capture_refs_fingerprint(&common_dir)
+            .expect("unwatched fp");
+        assert!(matches!(fp_unwatched, RefsFingerprint::Full { .. }));
+
+        // 健康监听期间使用 Watched 轻量指纹。
+        let reg1 = cache.register_healthy_watcher(&common_dir);
+        let fp_watched_1 = cache
+            .capture_refs_fingerprint(&common_dir)
+            .expect("watched fp 1");
+        assert!(matches!(fp_watched_1, RefsFingerprint::Watched { .. }));
+        cache.put_refs(&common_dir, fp_watched_1.clone(), Arc::clone(&refs));
+        assert!(cache.get_refs(&common_dir, &fp_watched_1).is_some());
+
+        // 监听器收到 refs 变更信号后立即推进纪元并使旧指纹失效。
+        reg1.notify_refs_changed();
+        let fp_watched_2 = cache
+            .capture_refs_fingerprint(&common_dir)
+            .expect("watched fp 2");
+        assert_ne!(fp_watched_1, fp_watched_2);
+        assert!(cache.get_refs(&common_dir, &fp_watched_2).is_none());
+        cache.put_refs(&common_dir, fp_watched_2.clone(), Arc::clone(&refs));
+
+        // 即使尚未收到异步事件，packed-refs 变化也通过 O(1) 元数据校验立即失效。
+        fs::write(common_dir.join("packed-refs"), "# pack-refs\n").unwrap();
+        let fp_after_packed = cache
+            .capture_refs_fingerprint(&common_dir)
+            .expect("watched fp after packed-refs");
+        assert_ne!(fp_watched_2, fp_after_packed);
+        assert!(cache.get_refs(&common_dir, &fp_after_packed).is_none());
+
+        // 监听降级或停止后立即回退完整指纹校验。
+        reg1.mark_degraded();
+        let fp_degraded = cache
+            .capture_refs_fingerprint(&common_dir)
+            .expect("degraded fp");
+        assert!(matches!(fp_degraded, RefsFingerprint::Full { .. }));
+
+        // 重新启动新监听器后纪元单调递增，不会与旧 Watched 条目发生 ABA 碰撞。
+        let reg2 = cache.register_healthy_watcher(&common_dir);
+        let fp_watched_3 = cache
+            .capture_refs_fingerprint(&common_dir)
+            .expect("watched fp 3");
+        assert_ne!(fp_watched_1, fp_watched_3);
+        assert_ne!(fp_watched_2, fp_watched_3);
+        drop(reg2);
+        assert!(matches!(
+            cache.capture_refs_fingerprint(&common_dir),
+            Some(RefsFingerprint::Full { .. })
+        ));
     }
 }

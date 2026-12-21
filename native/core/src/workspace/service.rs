@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::changes::{self, DiffComparison, DiffContent, FileDiff};
 use crate::commit::{self, CommitPreview, CommitRequest, CommitSelection, FileCommitEligibility};
@@ -36,7 +36,7 @@ use super::write_ops::{invalid_path, run_repository_write, run_worktree_write};
 pub struct WorkspaceService {
     git: GitCli,
     settings: Mutex<SettingsStore>,
-    history_cache: HistoryCache,
+    history_cache: Arc<HistoryCache>,
 }
 
 impl WorkspaceService {
@@ -54,7 +54,7 @@ impl WorkspaceService {
         Ok(Self {
             git,
             settings: Mutex::new(settings),
-            history_cache: HistoryCache::default(),
+            history_cache: Arc::new(HistoryCache::default()),
         })
     }
 
@@ -552,6 +552,13 @@ impl WorkspaceService {
         config: WatchConfig,
         on_event: impl Fn(WatchEvent) + Send + 'static,
     ) -> Result<WorktreeWatcher, CoreError> {
-        watch_api::watch_worktree_with_config(&self.git, worktree, mode, config, on_event)
+        watch_api::watch_worktree_with_config(
+            &self.git,
+            Arc::clone(&self.history_cache),
+            worktree,
+            mode,
+            config,
+            on_event,
+        )
     }
 }

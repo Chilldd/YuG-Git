@@ -8,7 +8,7 @@ use crate::git::status::validate_oid;
 use crate::git::worktree::WorktreeContext;
 use crate::git::GitCli;
 
-use super::super::cache::{HistoryCache, RefsFingerprint};
+use super::super::cache::HistoryCache;
 use super::super::model::{CommitBase, CommitSummary};
 use super::OPERATION_HISTORY;
 
@@ -18,7 +18,7 @@ fn read_with_refs(
     ctx: &WorktreeContext,
     read_commits: impl FnOnce() -> Result<Vec<ParsedCommit>, CoreError>,
 ) -> Result<(Vec<ParsedCommit>, Arc<ParsedRefs>), CoreError> {
-    let fingerprint = RefsFingerprint::capture(&ctx.git_common_dir);
+    let fingerprint = cache.capture_refs_fingerprint(&ctx.git_common_dir);
     if let Some(cached_refs) = fingerprint
         .as_ref()
         .and_then(|fp| cache.get_refs(&ctx.git_common_dir, fp))

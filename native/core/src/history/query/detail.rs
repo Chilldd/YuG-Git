@@ -8,7 +8,7 @@ use crate::git::history::{self, ParsedCommitFile};
 use crate::git::worktree::{self, WorktreeContext};
 use crate::git::GitCli;
 
-use super::super::cache::{HistoryCache, RefsFingerprint};
+use super::super::cache::HistoryCache;
 use super::super::model::{CommitDetail, CommitFileChange, CommitFileDiff};
 use super::shared::{
     base_object_id, invalid_request, map_summary, select_base, validated_commit_id,
@@ -25,7 +25,7 @@ pub(crate) fn read_commit_detail(
     let ctx = worktree::validate_and_resolve_paths(git, root, OPERATION_DETAIL)?;
     let commit_id = validated_commit_id(commit_id, OPERATION_DETAIL)?;
 
-    let fingerprint = RefsFingerprint::capture(&ctx.git_common_dir);
+    let fingerprint = cache.capture_refs_fingerprint(&ctx.git_common_dir);
     let cached_refs = fingerprint
         .as_ref()
         .and_then(|fp| cache.get_refs(&ctx.git_common_dir, fp));

@@ -4,7 +4,7 @@ use crate::git::history;
 use crate::git::worktree::WorktreeContext;
 use crate::git::GitCli;
 
-use super::super::cache::{HistoryCache, RefsFingerprint, TopoCacheKey, MAX_TOPO_OIDS_PER_ENTRY};
+use super::super::cache::{HistoryCache, TopoCacheKey, MAX_TOPO_OIDS_PER_ENTRY};
 use super::super::model::HistoryPage;
 use super::shared::{
     map_summary, read_all_branches_window_commits_and_refs, read_page_commits_and_refs,
@@ -86,7 +86,7 @@ pub(super) fn read_all_branches_history(
         );
     }
 
-    let fingerprint = RefsFingerprint::capture(&ctx.git_common_dir);
+    let fingerprint = cache.capture_refs_fingerprint(&ctx.git_common_dir);
     let cache_key = fingerprint.map(|refs_fingerprint| TopoCacheKey::AllBranches {
         refs_fingerprint,
         head_commit: head.clone(),

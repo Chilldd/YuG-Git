@@ -1,6 +1,9 @@
+use std::sync::Arc;
+
 use crate::error::CoreError;
 use crate::git::worktree;
 use crate::git::GitCli;
+use crate::history::HistoryCache;
 use crate::watch::{WatchConfig, WatchEvent, WatchMode, WatchPaths, WorktreeWatcher};
 use crate::write_state::write_state_for;
 
@@ -8,6 +11,7 @@ use super::model::Worktree;
 
 pub(crate) fn watch_worktree_with_config(
     git: &GitCli,
+    history_cache: Arc<HistoryCache>,
     worktree: &Worktree,
     mode: WatchMode,
     config: WatchConfig,
@@ -28,6 +32,7 @@ pub(crate) fn watch_worktree_with_config(
         mode,
         config,
         write_state,
+        history_cache,
         on_event,
     )
 }
