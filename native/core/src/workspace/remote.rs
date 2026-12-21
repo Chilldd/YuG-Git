@@ -210,7 +210,9 @@ fn select_publish_remote(branch: &str, remotes: &[String]) -> Result<String, Cor
         return Ok("origin".to_owned());
     }
     if remotes.len() == 1 {
-        return Ok(remotes[0].clone());
+        let remote = &remotes[0];
+        git_remote::validate_remote_name(remote, OP_PUSH, branch)?;
+        return Ok(remote.clone());
     }
     Err(CoreError::new(
         ErrorKind::InvalidRequest,

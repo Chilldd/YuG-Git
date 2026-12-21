@@ -369,3 +369,42 @@ fn remote_sync_rejects_lock_file_and_shares_write_lock_with_commit() {
     handle.join().unwrap();
     assert!(commit_res.is_ok());
 }
+
+#[test]
+fn push_rejects_option_like_remote_name_to_prevent_git_option_injection() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo-opt-inject");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "a.txt", "v1\n", "init");
+
+    let bare = sandbox.path("bare.git");
+    fs::create_dir_all(&bare).unwrap();
+    sandbox.git_ok(&bare, &["init", "--bare", "-b", "main"]);
+    let bare_url = bare.to_string_lossy().replace('\\', "/");
+
+    let marker = sandbox.path("push-opt-pwned");
+    let marker_str = marker.to_string_lossy().replace('\\', "/");
+    let evil_remote = format!("--receive-pack=sh -c \"echo pwned > '{marker_str}'\"");
+    sandbox.git_ok(
+        &repo,
+        &["config", &format!("remote.{evil_remote}.url"), &bare_url],
+    );
+
+    let service =
+        WorkspaceService::with_git(sandbox.path("settings.json"), sandbox.git_cli()).unwrap();
+    let wt = service.open_folder(&repo).unwrap();
+
+    let err = service
+        .push(&wt)
+        .expect_err("option-like remote must be rejected before running git push");
+    assert_eq!(err.kind(), ErrorKind::InvalidRequest);
+    assert!(
+        err.reason().contains("远端名称"),
+        "unexpected reason: {}",
+        err.reason()
+    );
+    assert!(
+        !marker.exists(),
+        "injected --receive-pack must never execute"
+    );
+}

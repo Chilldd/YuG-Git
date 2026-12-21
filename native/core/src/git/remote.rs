@@ -73,6 +73,49 @@ pub(crate) fn run_push(
     )
 }
 
+/// 校验远端名称，拒绝空值、首尾空白、控制字符以及以连字符开头的名称，防止 Git CLI 选项注入。
+pub(crate) fn validate_remote_name(
+    remote: &str,
+    operation: &'static str,
+    target: &str,
+) -> Result<(), CoreError> {
+    if remote.trim().is_empty()
+        || remote != remote.trim()
+        || remote.starts_with('-')
+        || remote.contains(['\0', '\r', '\n'])
+    {
+        return Err(CoreError::new(
+            ErrorKind::InvalidRequest,
+            operation,
+            target,
+            format!("远端名称“{remote}”无效，不能以连字符开头或包含非法字符"),
+            "请先在 Git 配置中修正远端名称后重试",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_remote_ref(
+    remote_ref: &str,
+    operation: &'static str,
+    target: &str,
+) -> Result<(), CoreError> {
+    if remote_ref.trim().is_empty()
+        || remote_ref != remote_ref.trim()
+        || remote_ref.starts_with('-')
+        || remote_ref.contains(['\0', '\r', '\n'])
+    {
+        return Err(CoreError::new(
+            ErrorKind::InvalidRequest,
+            operation,
+            target,
+            format!("远端引用“{remote_ref}”无效，不能以连字符开头或包含非法字符"),
+            "请先在 Git 配置中修正分支上游引用后重试",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn run_push_set_upstream(
     git: &GitCli,
     root: &Path,
@@ -81,11 +124,21 @@ pub(crate) fn run_push_set_upstream(
     operation: &'static str,
 ) -> Result<CommandOutput, CoreError> {
     let target = root.display().to_string();
+    validate_remote_name(remote, operation, &target)?;
+    if branch.trim().is_empty() || branch.contains(['\0', '\r', '\n']) {
+        return Err(CoreError::new(
+            ErrorKind::InvalidRequest,
+            operation,
+            &target,
+            format!("分支名称“{branch}”无效，无法推送到远端"),
+            "请确认当前分支状态后重试",
+        ));
+    }
     let refspec = format!("HEAD:refs/heads/{branch}");
     execute_with_env(
         git,
         root,
-        &["push", "-u", remote, refspec.as_str()],
+        &["push", "-u", "--end-of-options", remote, refspec.as_str()],
         REMOTE_NON_INTERACTIVE_ENV,
         operation,
         &target,
@@ -116,12 +169,50 @@ pub(crate) fn run_fetch_ref(
     operation: &'static str,
 ) -> Result<CommandOutput, CoreError> {
     let target = root.display().to_string();
+    validate_remote_name(remote, operation, &target)?;
+    validate_remote_ref(remote_ref, operation, &target)?;
     execute_with_env(
         git,
         root,
-        &["fetch", remote, remote_ref],
+        &["fetch", "--end-of-options", remote, remote_ref],
         REMOTE_NON_INTERACTIVE_ENV,
         operation,
         &target,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_option_like_remote_names_in_push_and_fetch() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let git = GitCli::new();
+
+        for bad_remote in [
+            "--receive-pack=evil",
+            "--upload-pack=evil",
+            "--force",
+            "-u",
+            "-",
+            "",
+            "  ",
+            " origin",
+            "origin\n--force",
+        ] {
+            let push_err = run_push_set_upstream(&git, dir.path(), bad_remote, "main", "推送测试")
+                .expect_err("push must reject option-like remote");
+            assert_eq!(push_err.kind(), ErrorKind::InvalidRequest);
+
+            let fetch_err =
+                run_fetch_ref(&git, dir.path(), bad_remote, "refs/heads/main", "拉取测试")
+                    .expect_err("fetch must reject option-like remote");
+            assert_eq!(fetch_err.kind(), ErrorKind::InvalidRequest);
+        }
+
+        let bad_ref_err = run_fetch_ref(&git, dir.path(), "origin", "--upload-pack=evil", "拉取测试")
+            .expect_err("fetch must reject option-like ref");
+        assert_eq!(bad_ref_err.kind(), ErrorKind::InvalidRequest);
+    }
 }

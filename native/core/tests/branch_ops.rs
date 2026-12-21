@@ -661,3 +661,41 @@ fn linked_worktree_branch_ops_detect_shared_packed_refs_lock() {
 
     let _ = fs::remove_file(&shared_lock);
 }
+
+#[test]
+fn update_and_merge_branch_rejects_option_like_remote_name() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo-fetch-inject");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "a.txt", "v1\n", "init");
+    sandbox.git_ok(&repo, &["checkout", "-b", "feature"]);
+    sandbox.commit_file(&repo, "f.txt", "feat\n", "feat commit");
+    sandbox.git_ok(&repo, &["checkout", "main"]);
+
+    let marker = sandbox.path("fetch-opt-pwned");
+    let marker_str = marker.to_string_lossy().replace('\\', "/");
+    let evil_remote = format!("--upload-pack=sh -c \"echo pwned > '{marker_str}'\"");
+    sandbox.git_ok(&repo, &["config", "branch.feature.remote", &evil_remote]);
+    sandbox.git_ok(
+        &repo,
+        &["config", "branch.feature.merge", "refs/heads/feature"],
+    );
+
+    let service =
+        WorkspaceService::with_git(sandbox.path("settings.json"), sandbox.git_cli()).unwrap();
+    let wt = service.open_folder(&repo).unwrap();
+
+    let err = service
+        .update_and_merge_branch(&wt, "feature")
+        .expect_err("option-like branch.<name>.remote must be rejected");
+    assert_eq!(err.kind(), ErrorKind::InvalidRequest);
+    assert!(
+        err.reason().contains("远端名称"),
+        "unexpected reason: {}",
+        err.reason()
+    );
+    assert!(
+        !marker.exists(),
+        "injected --upload-pack must never execute"
+    );
+}

@@ -191,6 +191,7 @@ fn resolve_target_upstream(
     let configured_merge = branches::read_branch_config(git, root, &merge_key, operation)?;
 
     if let (Some(remote), Some(merge)) = (configured_remote, configured_merge) {
+        git_remote::validate_remote_name(&remote, operation, branch)?;
         let remote_ref = if merge.starts_with("refs/") {
             merge
         } else {
