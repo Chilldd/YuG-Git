@@ -256,3 +256,62 @@ fn stash_pop_conflict_partial_warning_and_stash_lock_file() {
     assert_eq!(lock_err.kind(), ErrorKind::GitLocked);
     fs::remove_file(&stash_lock).unwrap();
 }
+
+#[test]
+fn create_stash_handles_noop_phrase_in_message_and_same_second_identical_stash() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "tracked.txt", "base\n", "init");
+
+    // 固定时间戳确保两次完全相同的暂存生成相同提交 OID。
+    let fixed_git = sandbox
+        .git_cli()
+        .with_env("GIT_AUTHOR_DATE", "1700000000 +0000")
+        .with_env("GIT_COMMITTER_DATE", "1700000000 +0000");
+    let service =
+        WorkspaceService::with_git(sandbox.path("settings.json"), fixed_git).expect("service");
+    let wt = service.open_folder(&repo).expect("open");
+
+    // 1. 说明中包含 "No local changes to save" 短语时不应误报失败
+    fs::write(repo.join("tracked.txt"), "edited-1\n").unwrap();
+    let with_phrase = service
+        .create_stash(
+            &wt,
+            CreateStashRequest {
+                message: Some("Investigate: No local changes to save".to_owned()),
+                include_untracked: false,
+            },
+        )
+        .expect("stash with no-op phrase in message must succeed");
+    assert_eq!(with_phrase.reference, "stash@{0}");
+    assert!(with_phrase.overview.as_ref().is_some_and(|ov| ov.is_clean()));
+    assert_eq!(fs::read_to_string(repo.join("tracked.txt")).unwrap(), "base\n");
+
+    // 2. 同一秒内连续创建完全相同的改动与说明也不应误报失败
+    fs::write(repo.join("tracked.txt"), "same-edit\n").unwrap();
+    let first = service
+        .create_stash(
+            &wt,
+            CreateStashRequest {
+                message: Some("same-second".to_owned()),
+                include_untracked: false,
+            },
+        )
+        .expect("first same-second stash");
+    assert!(first.overview.as_ref().is_some_and(|ov| ov.is_clean()));
+
+    fs::write(repo.join("tracked.txt"), "same-edit\n").unwrap();
+    let second = service
+        .create_stash(
+            &wt,
+            CreateStashRequest {
+                message: Some("same-second".to_owned()),
+                include_untracked: false,
+            },
+        )
+        .expect("second identical stash within same second must succeed");
+    assert_eq!(second.reference, "stash@{0}");
+    assert!(second.overview.as_ref().is_some_and(|ov| ov.is_clean()));
+    assert_eq!(fs::read_to_string(repo.join("tracked.txt")).unwrap(), "base\n");
+}

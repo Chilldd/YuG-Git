@@ -43,6 +43,38 @@ pub(crate) fn list_stashes(
         .map_err(|error| invalid_output(operation, &target, error.message))
 }
 
+/// 读取 `refs/stash` 的条目数与栈顶提交 OID，用于无损判断 `git stash push` 是否实际写入。
+pub(crate) fn stash_reflog_snapshot(
+    git: &GitCli,
+    root: &Path,
+    operation: &'static str,
+) -> Result<(usize, Option<String>), CoreError> {
+    let target = root.display().to_string();
+    let output = run_in_worktree(
+        git,
+        root,
+        &["--no-optional-locks", "stash", "list", "--format=%H"],
+        operation,
+    )?;
+    let text = std::str::from_utf8(&output.stdout)
+        .map_err(|_| invalid_output(operation, &target, "暂存列表输出不是有效的 UTF-8"))?;
+    let mut count = 0usize;
+    let mut top_oid: Option<String> = None;
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if top_oid.is_none() {
+            validate_oid(line, "暂存提交 ID")
+                .map_err(|error| invalid_output(operation, &target, error.message))?;
+            top_oid = Some(line.to_ascii_lowercase());
+        }
+        count += 1;
+    }
+    Ok((count, top_oid))
+}
+
 /// 解析指定 stash 引用（如 `refs/stash` 或 `stash@{0}`）当前指向的提交 OID。
 pub(crate) fn resolve_stash_ref(
     git: &GitCli,

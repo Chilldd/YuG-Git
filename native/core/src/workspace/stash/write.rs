@@ -31,7 +31,8 @@ pub(crate) fn create_stash(
     }
     ensure_no_conflicts(&status.files, ctx, OP_CREATE)?;
 
-    let before_oid = git_stash::resolve_stash_ref(git, &ctx.root, "refs/stash", OP_CREATE)?;
+    let (before_count, before_oid) =
+        git_stash::stash_reflog_snapshot(git, &ctx.root, OP_CREATE)?;
     let message = request
         .message
         .as_deref()
@@ -54,9 +55,16 @@ pub(crate) fn create_stash(
         ));
     }
 
-    let after_oid = git_stash::resolve_stash_ref(git, &ctx.root, "refs/stash", OP_CREATE)?;
-    let stdout_lower = String::from_utf8_lossy(&output.stdout).to_ascii_lowercase();
-    if after_oid == before_oid || stdout_lower.contains("no local changes to save") {
+    let (after_count, after_oid) = git_stash::stash_reflog_snapshot(git, &ctx.root, OP_CREATE)?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    // 优先通过 reflog 条目数或栈顶 OID 变化判定已写入；同一秒内推送完全相同的改动与说明时，
+    // Git 在新旧 OID 相等下会复用现有 reflog 条目但仍清空工作区，此时以固定英文前缀确认已保存。
+    let saved = after_count > before_count
+        || after_oid != before_oid
+        || stdout
+            .lines()
+            .any(|line| line.starts_with("Saved working directory and index state "));
+    if !saved {
         let reason = if request.include_untracked {
             "当前工作树没有可暂存的改动或未跟踪文件"
         } else {
