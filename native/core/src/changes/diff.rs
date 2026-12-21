@@ -109,7 +109,7 @@ fn tracked_diff_content(
     mode: &DiffMode,
 ) -> Result<DiffContent, CoreError> {
     let paths = diff_paths(file);
-    let raw = diff::diff_tracked(git, root, mode, &paths, OPERATION)?;
+    let raw = diff::diff_tracked(git, root, mode, &paths, DIFF_PREVIEW_LIMIT_BYTES, OPERATION)?;
     Ok(raw_to_content(raw, file.original_path.is_some()))
 }
 
@@ -118,7 +118,13 @@ fn added_file_content(
     root: &Path,
     file: &ParsedFile,
 ) -> Result<DiffContent, CoreError> {
-    let raw = diff::diff_added_file(git, root, &file.path, OPERATION)?;
+    let raw = diff::diff_added_file(
+        git,
+        root,
+        &file.path,
+        DIFF_PREVIEW_LIMIT_BYTES,
+        OPERATION,
+    )?;
     Ok(raw_to_content(raw, false))
 }
 
@@ -141,11 +147,11 @@ pub(crate) fn raw_to_content(raw: RawDiff, renamed: bool) -> DiffContent {
         };
         return DiffContent::Binary { summary };
     }
-    text_content(&raw.bytes)
+    text_content(&raw.bytes, raw.truncated)
 }
 
-fn text_content(bytes: &[u8]) -> DiffContent {
-    let truncated = bytes.len() > DIFF_PREVIEW_LIMIT_BYTES;
+fn text_content(bytes: &[u8], already_truncated: bool) -> DiffContent {
+    let truncated = already_truncated || bytes.len() > DIFF_PREVIEW_LIMIT_BYTES;
     let slice = &bytes[..bytes.len().min(DIFF_PREVIEW_LIMIT_BYTES)];
     match std::str::from_utf8(slice) {
         Ok(text) => DiffContent::Text {

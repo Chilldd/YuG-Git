@@ -127,7 +127,7 @@ export function Diff(p: {
           language={path}
           layout={split() ? "split" : "unified"}
           softWrap={s.pref().wrap}
-          indicators="bars"
+          indicators="classic"
           fontFamily={mono}
           fontSize={dim.code}
           lineHeight={dim.line}
@@ -142,8 +142,8 @@ export function Diff(p: {
             lineDeleted: { backgroundColor: c().delBg },
             wordAdded: { backgroundColor: c().addHi, borderRadius: 3 },
             wordDeleted: { backgroundColor: c().delHi, borderRadius: 3 },
-            indicatorAdded: { backgroundColor: c().addBar },
-            indicatorDeleted: { backgroundColor: c().delBar },
+            indicatorAdded: { color: c().addInk },
+            indicatorDeleted: { color: c().delInk },
             separator: { color: c().ink3, backgroundColor: c().surface },
             filler: { backgroundColor: c().chrome },
           }}

@@ -5,7 +5,7 @@ use std::fs;
 use common::TestSandbox;
 use yug_git_core::{
     CommitBase, CommitDetail, CommitFileDiff, CommitFileStatus, CommitSummary, DiffContent,
-    ErrorKind, HistoryPage, HistoryRequest, WorkspaceService, Worktree,
+    ErrorKind, HistoryPage, HistoryRequest, WorkspaceService, Worktree, DIFF_PREVIEW_LIMIT_BYTES,
 };
 
 fn service_and_settings(sandbox: &TestSandbox) -> WorkspaceService {
@@ -600,4 +600,108 @@ fn history_keeps_index_unchanged_for_renames_and_option_like_paths() {
         index_before
     );
     assert!(!repo.join(".git").join("index.lock").exists());
+}
+
+#[test]
+fn truncates_large_commit_diffs_and_handles_boundaries_and_split_utf8() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("历史大文件截断");
+    sandbox.init_repo(&repo);
+    let _base = sandbox.commit_file(&repo, "big.txt", "a\n", "初始");
+
+    let mut large = String::from("COMMIT_HEAD_SENTINEL\n");
+    large.push_str(&"z".repeat(DIFF_PREVIEW_LIMIT_BYTES * 2));
+    large.push_str("\nCOMMIT_TAIL_SENTINEL\n");
+    let large_commit = sandbox.commit_file(&repo, "big.txt", &large, "大文件提交");
+
+    let mut service = service_and_settings(&sandbox);
+    let worktree = service.open_folder(&repo).expect("open repo");
+
+    let large_diff = service
+        .commit_file_diff(&worktree, &large_commit, None, "big.txt")
+        .expect("large commit diff");
+    match &large_diff.content {
+        DiffContent::Text { patch, truncated } => {
+            assert!(*truncated);
+            assert_eq!(patch.len(), DIFF_PREVIEW_LIMIT_BYTES);
+            assert!(patch.contains("COMMIT_HEAD_SENTINEL"));
+            assert!(!patch.contains("COMMIT_TAIL_SENTINEL"));
+        }
+        other => panic!("expected truncated text diff, got {other:?}"),
+    }
+
+    // Measure exact diff header + hunk overhead for single-line commit diff.
+    let probe_base = sandbox.commit_file(&repo, "exact.txt", "a\n", "基准");
+    let probe_commit = sandbox.commit_file(&repo, "exact.txt", "x\n", "探测");
+    let probe_diff = service
+        .commit_file_diff(&worktree, &probe_commit, Some(&probe_base), "exact.txt")
+        .expect("probe commit diff");
+    let overhead = text_patch(&probe_diff).len() - 1;
+
+    // Exact DIFF_PREVIEW_LIMIT_BYTES commit diff.
+    let exact_base = sandbox.commit_file(&repo, "exact.txt", "a\n", "复位1");
+    let exact_commit = sandbox.commit_file(
+        &repo,
+        "exact.txt",
+        &format!("{}\n", "x".repeat(DIFF_PREVIEW_LIMIT_BYTES - overhead)),
+        "精确上限",
+    );
+    let exact_diff = service
+        .commit_file_diff(&worktree, &exact_commit, Some(&exact_base), "exact.txt")
+        .expect("exact commit diff");
+    match exact_diff.content {
+        DiffContent::Text { patch, truncated } => {
+            assert!(!truncated);
+            assert_eq!(patch.len(), DIFF_PREVIEW_LIMIT_BYTES);
+        }
+        other => panic!("expected non-truncated text diff, got {other:?}"),
+    }
+
+    // DIFF_PREVIEW_LIMIT_BYTES + 1 commit diff.
+    let plus_one_base = sandbox.commit_file(&repo, "exact.txt", "a\n", "复位2");
+    let plus_one_commit = sandbox.commit_file(
+        &repo,
+        "exact.txt",
+        &format!("{}\n", "x".repeat(DIFF_PREVIEW_LIMIT_BYTES - overhead + 1)),
+        "超出1字节",
+    );
+    let plus_one_diff = service
+        .commit_file_diff(
+            &worktree,
+            &plus_one_commit,
+            Some(&plus_one_base),
+            "exact.txt",
+        )
+        .expect("plus-one commit diff");
+    match plus_one_diff.content {
+        DiffContent::Text { patch, truncated } => {
+            assert!(truncated);
+            assert_eq!(patch.len(), DIFF_PREVIEW_LIMIT_BYTES);
+        }
+        other => panic!("expected truncated text diff, got {other:?}"),
+    }
+
+    // Split multi-byte UTF-8 character ('中', 3 bytes) at DIFF_PREVIEW_LIMIT_BYTES.
+    let utf8_base = sandbox.commit_file(&repo, "exact.txt", "a\n", "复位3");
+    let utf8_commit = sandbox.commit_file(
+        &repo,
+        "exact.txt",
+        &format!(
+            "{}中tail\n",
+            "x".repeat(DIFF_PREVIEW_LIMIT_BYTES - overhead)
+        ),
+        "多字节UTF-8边界",
+    );
+    let utf8_diff = service
+        .commit_file_diff(&worktree, &utf8_commit, Some(&utf8_base), "exact.txt")
+        .expect("split utf8 commit diff");
+    match utf8_diff.content {
+        DiffContent::Text { patch, truncated } => {
+            assert!(truncated);
+            assert_eq!(patch.len(), DIFF_PREVIEW_LIMIT_BYTES - 1);
+            assert!(patch.ends_with('x'));
+            assert!(!patch.contains('中'));
+        }
+        other => panic!("expected truncated utf8 text diff, got {other:?}"),
+    }
 }

@@ -1,8 +1,11 @@
 use std::ffi::{OsStr, OsString};
 use std::fmt;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+/// 限制后台线程捕获的 stderr 最大字节数，避免超长警告占用过多内存，同时继续排空管道防止死锁。
+const MAX_CAPTURED_STDERR_BYTES: u64 = 64 * 1024;
 
 /// 这些环境变量会把 Git 指向调用方进程当前的仓库，必须移除，
 /// 保证每次调用只使用显式指定的工作目录。
@@ -67,13 +70,13 @@ impl GitCli {
         self.run_with_env(cwd, args, stdin, &[])
     }
 
-    pub(crate) fn run_with_env<S: AsRef<OsStr>>(
+    fn build_command<S: AsRef<OsStr>>(
         &self,
         cwd: &Path,
         args: &[S],
-        stdin: Option<&[u8]>,
+        piped_stdin: bool,
         extra_env: &[(&str, &str)],
-    ) -> Result<CommandOutput, ExecutorError> {
+    ) -> Result<Command, ExecutorError> {
         if !cwd.is_dir() {
             return Err(ExecutorError::WorkingDirectoryUnavailable {
                 path: cwd.to_path_buf(),
@@ -84,7 +87,7 @@ impl GitCli {
         command
             .current_dir(cwd)
             .args(args)
-            .stdin(if stdin.is_some() {
+            .stdin(if piped_stdin {
                 Stdio::piped()
             } else {
                 Stdio::null()
@@ -98,6 +101,17 @@ impl GitCli {
         for (key, value) in extra_env {
             command.env(key, value);
         }
+        Ok(command)
+    }
+
+    pub(crate) fn run_with_env<S: AsRef<OsStr>>(
+        &self,
+        cwd: &Path,
+        args: &[S],
+        stdin: Option<&[u8]>,
+        extra_env: &[(&str, &str)],
+    ) -> Result<CommandOutput, ExecutorError> {
+        let mut command = self.build_command(cwd, args, stdin.is_some(), extra_env)?;
 
         let mut child = command.spawn().map_err(|source| ExecutorError::Spawn {
             program: self.program.clone(),
@@ -133,6 +147,95 @@ impl GitCli {
             exit_code: output.status.code(),
             stdout: output.stdout,
             stderr: output.stderr,
+            stdout_truncated: false,
+        })
+    }
+
+    pub(crate) fn run_with_stdout_limit<S: AsRef<OsStr>>(
+        &self,
+        cwd: &Path,
+        args: &[S],
+        max_stdout_bytes: usize,
+    ) -> Result<CommandOutput, ExecutorError> {
+        let mut command = self.build_command(cwd, args, false, &[])?;
+
+        let mut child = command.spawn().map_err(|source| ExecutorError::Spawn {
+            program: self.program.clone(),
+            source,
+        })?;
+
+        let mut stdout = child
+            .stdout
+            .take()
+            .expect("piped stdout must be available on spawned child");
+        let mut stderr = child
+            .stderr
+            .take()
+            .expect("piped stderr must be available on spawned child");
+
+        let stderr_reader = std::thread::spawn(move || -> io::Result<Vec<u8>> {
+            let mut captured = Vec::new();
+            stderr
+                .by_ref()
+                .take(MAX_CAPTURED_STDERR_BYTES)
+                .read_to_end(&mut captured)?;
+            let _ = io::copy(&mut stderr, &mut io::sink());
+            Ok(captured)
+        });
+
+        let read_limit = max_stdout_bytes.saturating_add(1) as u64;
+        let mut stdout_buf = Vec::new();
+        if let Err(source) = stdout
+            .by_ref()
+            .take(read_limit)
+            .read_to_end(&mut stdout_buf)
+        {
+            drop(stdout);
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = stderr_reader.join();
+            return Err(ExecutorError::Stdout { source });
+        }
+
+        let stdout_truncated = stdout_buf.len() > max_stdout_bytes;
+        if stdout_truncated {
+            stdout_buf.truncate(max_stdout_bytes);
+        }
+        drop(stdout);
+
+        if stdout_truncated {
+            if let Err(source) = child.kill() {
+                if source.kind() != io::ErrorKind::InvalidInput {
+                    let _ = child.wait();
+                    let _ = stderr_reader.join();
+                    return Err(ExecutorError::Kill { source });
+                }
+            }
+        }
+
+        let status = match child.wait() {
+            Ok(status) => status,
+            Err(source) => {
+                let _ = stderr_reader.join();
+                return Err(ExecutorError::Wait { source });
+            }
+        };
+
+        let stderr_join = stderr_reader
+            .join()
+            .map_err(|_| ExecutorError::StderrReaderPanicked)?;
+        let stderr_bytes = if stdout_truncated {
+            stderr_join.unwrap_or_default()
+        } else {
+            stderr_join.map_err(|source| ExecutorError::Stderr { source })?
+        };
+
+        Ok(CommandOutput {
+            success: status.success(),
+            exit_code: status.code(),
+            stdout: stdout_buf,
+            stderr: stderr_bytes,
+            stdout_truncated,
         })
     }
 }
@@ -143,6 +246,7 @@ pub(crate) struct CommandOutput {
     pub exit_code: Option<i32>,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
+    pub stdout_truncated: bool,
 }
 
 impl CommandOutput {
@@ -166,10 +270,20 @@ pub(crate) enum ExecutorError {
     Stdin {
         source: io::Error,
     },
+    Stdout {
+        source: io::Error,
+    },
+    Stderr {
+        source: io::Error,
+    },
+    Kill {
+        source: io::Error,
+    },
     Wait {
         source: io::Error,
     },
     StdinWriterPanicked,
+    StderrReaderPanicked,
 }
 
 impl fmt::Display for ExecutorError {
@@ -182,10 +296,59 @@ impl fmt::Display for ExecutorError {
                 write!(f, "无法启动 {}：{source}", program.to_string_lossy())
             }
             Self::Stdin { source } => write!(f, "写入标准输入失败：{source}"),
+            Self::Stdout { source } => write!(f, "读取标准输出失败：{source}"),
+            Self::Stderr { source } => write!(f, "读取标准错误输出失败：{source}"),
+            Self::Kill { source } => write!(f, "终止 Git 进程失败：{source}"),
             Self::Wait { source } => write!(f, "等待 Git 进程结束失败：{source}"),
             Self::StdinWriterPanicked => write!(f, "写入标准输入的后台任务异常结束"),
+            Self::StderrReaderPanicked => write!(f, "读取标准错误输出的后台任务异常结束"),
         }
     }
 }
 
 impl std::error::Error for ExecutorError {}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::{GitCli, MAX_CAPTURED_STDERR_BYTES};
+
+    #[test]
+    fn run_with_stdout_limit_handles_exact_exceeded_and_large_stderr() {
+        let dir = std::env::temp_dir();
+        let sh = GitCli::with_program("/bin/sh");
+
+        let exact = sh
+            .run_with_stdout_limit(&dir, &["-c", "printf '12345'"], 5)
+            .expect("exact stdout");
+        assert!(exact.success);
+        assert!(!exact.stdout_truncated);
+        assert_eq!(exact.stdout, b"12345");
+
+        let truncated = sh
+            .run_with_stdout_limit(&dir, &["-c", "printf '123456'"], 5)
+            .expect("truncated stdout");
+        assert!(truncated.stdout_truncated);
+        assert_eq!(truncated.stdout, b"12345");
+
+        let infinite = sh
+            .run_with_stdout_limit(&dir, &["-c", "yes abcdefghij"], 1024)
+            .expect("infinite stream terminated early");
+        assert!(infinite.stdout_truncated);
+        assert_eq!(infinite.stdout.len(), 1024);
+
+        let noisy_stderr = sh
+            .run_with_stdout_limit(
+                &dir,
+                &[
+                    "-c",
+                    "dd if=/dev/zero bs=1024 count=128 2>/dev/null | tr '\\0' 'e' >&2; printf 'ok'",
+                ],
+                16,
+            )
+            .expect("large stderr drained without deadlock");
+        assert!(noisy_stderr.success);
+        assert!(!noisy_stderr.stdout_truncated);
+        assert_eq!(noisy_stderr.stdout, b"ok");
+        assert_eq!(noisy_stderr.stderr.len(), MAX_CAPTURED_STDERR_BYTES as usize);
+    }
+}

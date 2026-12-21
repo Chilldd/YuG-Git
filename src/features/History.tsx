@@ -12,9 +12,34 @@ function Graph(p: { items: Commit[]; activeSha?: string }) {
       style={{ width: Math.max(66, ...p.items.map((item) => 24 + item.lane * 16)), height: p.items.length * dim.row }}
       draw={(ctx) => {
         const colors = [c().accent, "#5b9a92", "#7ca173", "#a88cbe"];
+        const dashPatterns: number[][] = [[], [6, 4], [1.5, 3.5], [7, 3, 1.5, 3]];
+        const traceNode = (shape: number, cx: number, cy: number, r: number) => {
+          if (shape === 1) {
+            const half = r * 0.85;
+            ctx.rect(cx - half, cy - half, half * 2, half * 2);
+          } else if (shape === 2) {
+            const d = r * 1.15;
+            ctx.moveTo(cx, cy - d);
+            ctx.lineTo(cx + d, cy);
+            ctx.lineTo(cx, cy + d);
+            ctx.lineTo(cx - d, cy);
+            ctx.closePath();
+          } else if (shape === 3) {
+            const top = r * 1.2;
+            const bot = r * 0.85;
+            const halfW = r * 1.12;
+            ctx.moveTo(cx, cy - top);
+            ctx.lineTo(cx + halfW, cy + bot);
+            ctx.lineTo(cx - halfW, cy + bot);
+            ctx.closePath();
+          } else {
+            ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          }
+        };
         const x = (item: Commit) => 12 + item.lane * 16,
           y = (i: number) => (i + 0.5) * dim.row;
         ctx.lineCap = "round";
+        ctx.lineJoin = "round";
         ctx.lineWidth = 1.75;
         const positions = new Map(p.items.map((item, i) => [item.fullSha, i]));
         p.items.forEach((item, i) =>
@@ -22,7 +47,9 @@ function Graph(p: { items: Commit[]; activeSha?: string }) {
             const j = positions.get(sha);
             if (j === undefined) return;
             const target = p.items[j];
-            ctx.strokeStyle = colors[Math.max(item.lane, target.lane) % colors.length];
+            const laneIndex = Math.max(item.lane, target.lane) % colors.length;
+            ctx.strokeStyle = colors[laneIndex];
+            ctx.setLineDash(dashPatterns[laneIndex]);
             ctx.beginPath();
             ctx.moveTo(x(item), y(i));
             const dy = Math.min(24, (y(j) - y(i)) * 0.5);
@@ -30,10 +57,12 @@ function Graph(p: { items: Commit[]; activeSha?: string }) {
             ctx.stroke();
           }),
         );
+        ctx.setLineDash([]);
         p.items.forEach((item, i) => {
           const cx = x(item),
             cy = y(i);
-          const color = colors[item.lane % colors.length];
+          const laneIndex = item.lane % colors.length;
+          const color = colors[laneIndex];
           const isActive = item.fullSha === p.activeSha;
           if (isActive) {
             ctx.beginPath();
@@ -43,12 +72,12 @@ function Graph(p: { items: Commit[]; activeSha?: string }) {
           }
           ctx.beginPath();
           ctx.fillStyle = c().chrome;
-          ctx.arc(cx, cy, isActive ? 6 : 5.5, 0, Math.PI * 2);
+          traceNode(laneIndex, cx, cy, isActive ? 6 : 5.5);
           ctx.fill();
 
           ctx.beginPath();
           ctx.fillStyle = color;
-          ctx.arc(cx, cy, isActive ? 4.4 : 3.6, 0, Math.PI * 2);
+          traceNode(laneIndex, cx, cy, isActive ? 4.4 : 3.6);
           ctx.fill();
         });
       }}
@@ -85,10 +114,28 @@ export function History(props: { s: State; h: State["logState"] }) {
             {h.commits().map((item) => {
               const active = () => h.current() === item;
               const isHead = () => s.capabilities.demoControls ? item === s.data()?.commits[0] : item.fullSha === h.start();
+              const refLabel = () =>
+                isHead()
+                  ? s.capabilities.demoControls
+                    ? "HEAD → " + (s.data()?.branch ?? "")
+                    : ["HEAD", ...item.refs].join(" · ")
+                  : item.refs.join(" · ");
+              const rowLabel = () =>
+                [
+                  item.subject,
+                  refLabel() ? `分支 ${refLabel()}` : null,
+                  `轨道 ${item.lane + 1}`,
+                  item.author,
+                  item.time,
+                  item.sha,
+                ]
+                  .filter(Boolean)
+                  .join("，");
               return (
                 <View
                   role="button"
                   focusable
+                  accessibilityLabel={rowLabel()}
                   onPress={() => {
                     h.sha.set(item.fullSha);
                     if (s.capabilities.demoControls) h.path.set("");

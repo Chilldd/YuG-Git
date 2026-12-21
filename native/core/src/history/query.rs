@@ -161,7 +161,14 @@ pub(crate) fn read_commit_file_diff(
         base: base_oid,
         commit: commit_id.clone(),
     };
-    let raw = diff::diff_tracked(git, root, &mode, &paths, OPERATION_DIFF)?;
+    let raw = diff::diff_tracked(
+        git,
+        root,
+        &mode,
+        &paths,
+        changes::DIFF_PREVIEW_LIMIT_BYTES,
+        OPERATION_DIFF,
+    )?;
     let content = changes::raw_to_content(raw, file.original_path.is_some());
     Ok(CommitFileDiff {
         commit_id,

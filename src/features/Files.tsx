@@ -526,8 +526,16 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
     const on = () => s.chosen().includes(f.path);
     const active = () => isActive(f);
     const subtitle = f.originalPath ? `${f.originalPath} → ${f.path}` : display.dir || "根目录";
+    const restriction = !f.eligibility.allowed
+      ? f.eligibility.reasonMessage
+        ? `暂不可提交：${f.eligibility.reasonMessage}`
+        : "暂不可提交"
+      : undefined;
     const tooltip = f.eligibility.reasonMessage
       ? `${f.path} · ${status.summary} · ${f.eligibility.reasonMessage}`
+      : `${f.path} · ${status.summary}`;
+    const accessibilityLabel = restriction
+      ? `${f.path} · ${status.summary} · ${restriction}`
       : `${f.path} · ${status.summary}`;
 
     return (
@@ -576,6 +584,7 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
         />
         <View
           testID={"overviewFile-" + f.path}
+          accessibilityLabel={accessibilityLabel}
           role="button"
           focusable
           onPress={() => {
@@ -600,7 +609,12 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
               <Text style={{ ...monoFont(11, c().ink3), opacity: 0.82, numberOfLines: 1 }}>{subtitle}</Text>
             ) : null}
           </View>
-          <StatusCodeMark label={status.label} tone={status.tone} emphasize={f.state.kind === "unmerged"} />
+          <StatusCodeMark
+            label={status.label}
+            tone={status.tone}
+            emphasize={f.state.kind === "unmerged"}
+            blocked={!f.eligibility.allowed}
+          />
         </View>
       </View>
     );
