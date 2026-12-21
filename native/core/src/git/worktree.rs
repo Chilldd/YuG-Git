@@ -4,7 +4,7 @@ use crate::error::{CoreError, ErrorKind};
 use crate::paths::{canonicalize_existing, same_path};
 
 use super::executor::GitCli;
-use super::{execute, invalid_output};
+use super::{execute, invalid_output, CommandOutput};
 
 const LOCK_FILES: &[&str] = &["index.lock", "HEAD.lock", "packed-refs.lock"];
 
@@ -181,107 +181,123 @@ pub(crate) fn probe_repository(
     }
 }
 
-/// 从任意目录（含仓库子目录）识别工作树根目录。
-pub(crate) fn discover_worktree(git: &GitCli, folder: &Path) -> Result<PathBuf, CoreError> {
-    discover_worktree_for(git, folder, "打开工作树")
-}
+const REPO_STATUS_FLAGS: [&str; 4] = [
+    "--no-optional-locks",
+    "rev-parse",
+    "--is-inside-work-tree",
+    "--is-bare-repository",
+];
 
-fn discover_worktree_for(
-    git: &GitCli,
-    folder: &Path,
+fn canonical_worktree_directory(
+    path: &Path,
     operation: &'static str,
+    access_label: &str,
+    not_dir_reason: &str,
+    next_step: &'static str,
 ) -> Result<PathBuf, CoreError> {
-    let canonical = canonicalize_existing(folder).map_err(|error| {
+    let canonical = canonicalize_existing(path).map_err(|error| {
         CoreError::new(
             ErrorKind::RepositoryUnavailable,
             operation,
-            folder.display().to_string(),
-            format!("无法访问所选目录：{error}"),
-            "确认目录存在且有读取权限，或重新选择目录",
+            path.display().to_string(),
+            format!("无法访问{access_label}：{error}"),
+            next_step,
         )
     })?;
     if !canonical.is_dir() {
         return Err(repository_unavailable(
             operation,
             &canonical,
-            "所选路径不是目录",
+            not_dir_reason,
         ));
     }
+    Ok(canonical)
+}
 
+fn rev_parse_worktree(
+    git: &GitCli,
+    canonical: &Path,
+    operation: &'static str,
+    extra_args: &[&str],
+    failure_label: &str,
+) -> Result<CommandOutput, CoreError> {
     let target = canonical.display().to_string();
-    let output = execute(
-        git,
-        &canonical,
-        &[
-            "--no-optional-locks",
-            "rev-parse",
-            "--is-inside-work-tree",
-            "--is-bare-repository",
-            "--show-toplevel",
-        ],
-        operation,
-        &target,
-    )?;
+    let mut args: Vec<&str> = REPO_STATUS_FLAGS.to_vec();
+    args.extend_from_slice(extra_args);
+    let output = execute(git, canonical, &args, operation, &target)?;
     if !output.success {
-        return match probe_repository(git, &canonical, operation)? {
-            RepoKind::Bare => Err(bare_unsupported(operation, &canonical)),
+        return match probe_repository(git, canonical, operation)? {
+            RepoKind::Bare => Err(bare_unsupported(operation, canonical)),
             RepoKind::NotWorktree => Err(repository_unavailable(
                 operation,
-                &canonical,
+                canonical,
                 "所选目录不在 Git 工作树中",
             )),
             RepoKind::Worktree => Err(CoreError::new(
                 ErrorKind::GitCommandFailed,
                 operation,
                 target,
-                format!("读取工作树根目录失败（{}）", output.exit_description()),
+                format!("{failure_label}（{}）", output.exit_description()),
                 "确认仓库状态后重试",
             )
             .with_stderr(&output.stderr)),
         };
     }
+    Ok(output)
+}
 
+fn parse_rev_parse_lines<'a>(
+    output: &'a CommandOutput,
+    expected: usize,
+    operation: &'static str,
+    target: &str,
+) -> Result<Vec<&'a str>, CoreError> {
     let text = std::str::from_utf8(&output.stdout)
-        .map_err(|_| invalid_output(operation, &target, "Git 返回的工作树路径不是有效的 UTF-8"))?;
+        .map_err(|_| invalid_output(operation, target, "Git 返回的工作树路径不是有效的 UTF-8"))?;
     let lines: Vec<&str> = text
         .lines()
         .map(|line| line.strip_suffix('\r').unwrap_or(line))
         .collect();
-    if lines.len() != 3 {
+    if lines.len() != expected {
         return Err(invalid_output(
             operation,
-            &target,
+            target,
             "Git 返回的工作树路径行数不符合预期",
         ));
     }
+    Ok(lines)
+}
 
+fn ensure_worktree_repo(
+    lines: &[&str],
+    operation: &'static str,
+    canonical: &Path,
+    target: &str,
+) -> Result<(), CoreError> {
     match (lines[0], lines[1]) {
-        ("true", "false") => {}
-        ("false", "true") => return Err(bare_unsupported(operation, &canonical)),
-        ("false", "false") => {
-            return Err(repository_unavailable(
-                operation,
-                &canonical,
-                "所选目录不在 Git 工作树中",
-            ));
-        }
-        _ => {
-            return Err(invalid_output(
-                operation,
-                &target,
-                "无法识别 Git 返回的仓库类型",
-            ));
-        }
+        ("true", "false") => Ok(()),
+        ("false", "true") => Err(bare_unsupported(operation, canonical)),
+        ("false", "false") => Err(repository_unavailable(
+            operation,
+            canonical,
+            "所选目录不在 Git 工作树中",
+        )),
+        _ => Err(invalid_output(
+            operation,
+            target,
+            "无法识别 Git 返回的仓库类型",
+        )),
     }
+}
 
-    let root_text = lines[2];
-    if root_text.is_empty() {
-        return Err(invalid_output(operation, &target, "Git 返回了空路径"));
-    }
-    let root = canonicalize_existing(Path::new(root_text)).map_err(|error| {
+fn canonical_discovered_worktree_root(
+    raw: &str,
+    operation: &'static str,
+) -> Result<PathBuf, CoreError> {
+    let root = canonicalize_existing(Path::new(raw)).map_err(|error| {
         repository_unavailable(
             operation,
-            Path::new(root_text),
+            Path::new(raw),
             format!("无法访问 Git 返回的工作树根目录：{error}"),
         )
     })?;
@@ -293,6 +309,40 @@ fn discover_worktree_for(
         ));
     }
     Ok(root)
+}
+
+/// 从任意目录（含仓库子目录）识别工作树根目录。
+pub(crate) fn discover_worktree(git: &GitCli, folder: &Path) -> Result<PathBuf, CoreError> {
+    discover_worktree_for(git, folder, "打开工作树")
+}
+
+fn discover_worktree_for(
+    git: &GitCli,
+    folder: &Path,
+    operation: &'static str,
+) -> Result<PathBuf, CoreError> {
+    let canonical = canonical_worktree_directory(
+        folder,
+        operation,
+        "所选目录",
+        "所选路径不是目录",
+        "确认目录存在且有读取权限，或重新选择目录",
+    )?;
+    let target = canonical.display().to_string();
+    let output = rev_parse_worktree(
+        git,
+        &canonical,
+        operation,
+        &["--show-toplevel"],
+        "读取工作树根目录失败",
+    )?;
+    let lines = parse_rev_parse_lines(&output, 3, operation, &target)?;
+    ensure_worktree_repo(&lines, operation, &canonical, &target)?;
+    let root_text = lines[2];
+    if root_text.is_empty() {
+        return Err(invalid_output(operation, &target, "Git 返回了空路径"));
+    }
+    canonical_discovered_worktree_root(root_text, operation)
 }
 
 /// 单个工作树及其关联 Git 元数据目录的规范化绝对路径。
@@ -316,106 +366,24 @@ pub(crate) fn validate_and_resolve_paths(
     root: &Path,
     operation: &'static str,
 ) -> Result<GitWorktreePaths, CoreError> {
-    let canonical = canonicalize_existing(root).map_err(|error| {
-        CoreError::new(
-            ErrorKind::RepositoryUnavailable,
-            operation,
-            root.display().to_string(),
-            format!("无法访问工作树目录：{error}"),
-            "确认目录存在且有读取权限，或在仓库列表中重新定位",
-        )
-    })?;
-    if !canonical.is_dir() {
-        return Err(repository_unavailable(
-            operation,
-            &canonical,
-            "工作树路径不是目录",
-        ));
-    }
-
+    let canonical = canonical_worktree_directory(
+        root,
+        operation,
+        "工作树目录",
+        "工作树路径不是目录",
+        "确认目录存在且有读取权限，或在仓库列表中重新定位",
+    )?;
     let target = canonical.display().to_string();
-    let output = execute(
+    let output = rev_parse_worktree(
         git,
         &canonical,
-        &[
-            "--no-optional-locks",
-            "rev-parse",
-            "--is-inside-work-tree",
-            "--is-bare-repository",
-            "--show-toplevel",
-            "--absolute-git-dir",
-            "--git-common-dir",
-        ],
         operation,
-        &target,
+        &["--show-toplevel", "--absolute-git-dir", "--git-common-dir"],
+        "读取工作树元数据路径失败",
     )?;
-
-    if !output.success {
-        return match probe_repository(git, &canonical, operation)? {
-            RepoKind::Bare => Err(bare_unsupported(operation, &canonical)),
-            RepoKind::NotWorktree => Err(repository_unavailable(
-                operation,
-                &canonical,
-                "所选目录不在 Git 工作树中",
-            )),
-            RepoKind::Worktree => Err(CoreError::new(
-                ErrorKind::GitCommandFailed,
-                operation,
-                target,
-                format!("读取工作树元数据路径失败（{}）", output.exit_description()),
-                "确认仓库状态后重试",
-            )
-            .with_stderr(&output.stderr)),
-        };
-    }
-
-    let text = std::str::from_utf8(&output.stdout)
-        .map_err(|_| invalid_output(operation, &target, "Git 返回的工作树路径不是有效的 UTF-8"))?;
-    let lines: Vec<&str> = text
-        .lines()
-        .map(|line| line.strip_suffix('\r').unwrap_or(line))
-        .collect();
-    if lines.len() != 5 {
-        return Err(invalid_output(
-            operation,
-            &target,
-            "Git 返回的工作树路径行数不符合预期",
-        ));
-    }
-
-    match (lines[0], lines[1]) {
-        ("true", "false") => {}
-        ("false", "true") => return Err(bare_unsupported(operation, &canonical)),
-        ("false", "false") => {
-            return Err(repository_unavailable(
-                operation,
-                &canonical,
-                "所选目录不在 Git 工作树中",
-            ));
-        }
-        _ => {
-            return Err(invalid_output(
-                operation,
-                &target,
-                "无法识别 Git 返回的仓库类型",
-            ));
-        }
-    }
-
-    let discovered = canonicalize_existing(Path::new(lines[2])).map_err(|error| {
-        repository_unavailable(
-            operation,
-            Path::new(lines[2]),
-            format!("无法访问 Git 返回的工作树根目录：{error}"),
-        )
-    })?;
-    if !discovered.is_dir() {
-        return Err(repository_unavailable(
-            operation,
-            &discovered,
-            "Git 返回的工作树根目录不是目录",
-        ));
-    }
+    let lines = parse_rev_parse_lines(&output, 5, operation, &target)?;
+    ensure_worktree_repo(&lines, operation, &canonical, &target)?;
+    let discovered = canonical_discovered_worktree_root(lines[2], operation)?;
     if !same_path(&discovered, &canonical) {
         return Err(CoreError::new(
             ErrorKind::RepositoryUnavailable,
