@@ -2,9 +2,10 @@ import {
   Text,
   View,
   reduceMotion,
-  signal,
-  windowSize,
+  type AccessibilityRole,
+  type AccessibilityState,
   type JSX,
+  type KeyEvent,
   type Signal,
   type ViewStyle,
 } from "nsh";
@@ -14,6 +15,7 @@ import {
   controlSize,
   dim,
   fill,
+  focusRingStyle,
   font,
   monoFont,
   palette as c,
@@ -57,7 +59,8 @@ export function Btn(p: {
         justifyContent: "center",
         gap: 6,
         height: density()?.height ?? dim.control,
-        minHeight: 0,
+        minWidth: dim.minTarget,
+        minHeight: dim.minTarget,
         paddingHorizontal: density()?.paddingHorizontal ?? (p.label ? 10 : 7),
         paddingVertical: 0,
         borderRadius: density()?.radius ?? dim.radius,
@@ -89,7 +92,7 @@ export function Btn(p: {
               transform: reduceMotion() ? undefined : p.label ? "scale(0.975)" : "scale(0.94)",
             }
       }
-      focusVisibleStyle={{ outlineWidth: 1.5, outlineOffset: 1, outlineColor: c().accentBorder }}
+      focusVisibleStyle={focusRingStyle()}
     >
       {p.dot ? (
         <View
@@ -169,7 +172,10 @@ export function Search(p: {
         ...feedback("field", "border-color, background-color"),
       }}
       focusWithinStyle={{
-        borderColor: c().accent,
+        borderColor: c().focusRing,
+        outlineWidth: 1,
+        outlineColor: c().focusRing,
+        outlineOffset: 0,
       }}
     >
       <Icon name="search" size={13} color={c().ink3} />
@@ -233,6 +239,23 @@ export function Check(p: {
       disabled={p.disabled}
       onChange={p.disabled ? undefined : p.toggle}
       style={{
+        width: dim.minTarget,
+        height: dim.minTarget,
+        minWidth: dim.minTarget,
+        minHeight: dim.minTarget,
+        alignItems: "center",
+        justifyContent: "center",
+        borderRadius: dim.radiusSm,
+        borderCurve: "continuous",
+        opacity: p.disabled ? 0.42 : 1,
+        cursor: p.disabled ? "not-allowed" : "pointer",
+        flexShrink: 0,
+        ...feedback("field", "background-color, transform"),
+      }}
+      hoverStyle={p.disabled ? undefined : { backgroundColor: c().hover }}
+      activeStyle={p.disabled || reduceMotion() ? undefined : { transform: "scale(0.9)" }}
+      focusVisibleStyle={focusRingStyle()}
+      indicatorStyle={{
         width: 14,
         height: 14,
         alignItems: "center",
@@ -242,12 +265,8 @@ export function Check(p: {
         borderWidth: 1,
         borderColor: checked() ? c().cbBg : c().cbBorder,
         backgroundColor: checked() ? c().cbBg : "transparent",
-        opacity: p.disabled ? 0.42 : 1,
-        cursor: p.disabled ? "not-allowed" : "pointer",
-        ...feedback("field", "background-color, border-color, transform"),
+        ...feedback("field", "background-color, border-color"),
       }}
-      hoverStyle={p.disabled ? undefined : { borderColor: checked() ? c().cbBg : c().ink3 }}
-      activeStyle={p.disabled || reduceMotion() ? undefined : { transform: "scale(0.88)" }}
       indicator={
         <View
           style={{
@@ -269,5 +288,53 @@ export function Check(p: {
         </View>
       }
     />
+  );
+}
+
+export function FocusableRow(p: {
+  id?: string;
+  role?: AccessibilityRole;
+  focusable?: boolean;
+  disabled?: boolean;
+  selected?: boolean;
+  expanded?: boolean;
+  accessibilityLabel?: string;
+  accessibilityHint?: string;
+  accessibilityState?: AccessibilityState;
+  tooltip?: string;
+  onPress?: () => void;
+  onFocus?: () => void;
+  onBlur?: () => void;
+  onKeyDown?: (e: KeyEvent) => void;
+  style?: ViewStyle;
+  hoverStyle?: ViewStyle;
+  children: JSX.Element | (JSX.Element | null)[];
+}) {
+  const state = (): AccessibilityState | undefined => {
+    const merged: AccessibilityState = { ...(p.accessibilityState ?? {}) };
+    if (p.disabled !== undefined) merged.disabled = p.disabled;
+    if (p.selected !== undefined) merged.selected = p.selected;
+    if (p.expanded !== undefined) merged.expanded = p.expanded;
+    return Object.keys(merged).length ? merged : undefined;
+  };
+  return (
+    <View
+      testID={p.id}
+      role={p.role ?? "button"}
+      focusable={p.focusable ?? !p.disabled}
+      accessibilityLabel={p.accessibilityLabel}
+      accessibilityHint={p.accessibilityHint}
+      accessibilityState={state()}
+      tooltip={p.tooltip}
+      onPress={p.onPress}
+      onFocus={p.onFocus}
+      onBlur={p.onBlur}
+      onKeyDown={p.onKeyDown}
+      style={p.style}
+      hoverStyle={p.hoverStyle}
+      focusVisibleStyle={focusRingStyle()}
+    >
+      {p.children}
+    </View>
   );
 }

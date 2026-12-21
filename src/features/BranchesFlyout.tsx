@@ -1,7 +1,7 @@
 import { Collapse, Motion, feedback } from "../ui/motion";
 import { computed, linkedSignal, signal, Scroll, View, Text, windowSize } from "nsh";
 import { formatHeadSummary, shortSha, type LocalBranch, type UpstreamTracking } from "../contracts/git";
-import { Badge, Btn, EmptyState, Flyout, Icon, Search } from "../ui/controls";
+import { Badge, Btn, EmptyState, Flyout, FocusableRow, Icon, Search } from "../ui/controls";
 import { palette as c, row, fill, font, monoFont, controlSize, dim } from "../design/theme";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
@@ -186,8 +186,8 @@ export function BranchesFlyout(props: { s: State }) {
               onMouseLeave={() => hover.set("")}
               hoverStyle={{ backgroundColor: isCurrent() ? c().selectedSoft : c().hover }}
             >
-              <View
-                testID={"branch-" + b.name}
+              <FocusableRow
+                id={"branch-" + b.name}
                 focusable={!branchBlocked()}
                 role="button"
                 tooltip={
@@ -249,7 +249,7 @@ export function BranchesFlyout(props: { s: State }) {
                     />
                   </View>
                 </View>
-              </View>
+              </FocusableRow>
               {!isCurrent() && s.capabilities.branchWrite && isHover() ? (
                 <View style={{ ...row, gap: 4, flexShrink: 0 }}>
                   <Btn

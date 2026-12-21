@@ -1,7 +1,7 @@
 import { feedback } from "./motion";
 import { Text, View } from "nsh";
 import { dim, monoFont, palette as c, row } from "../design/theme";
-import { Icon } from "./controls";
+import { FocusableRow, Icon } from "./controls";
 import { TREE_BASE_PAD, TREE_INDENT_STEP, treeRow } from "./fileTree";
 
 export function TreeGuides(p: { depth: number }) {
@@ -40,8 +40,8 @@ export function TreeDirRow(p: {
   onToggle: () => void;
 }) {
   return (
-    <View
-      testID={"treeDir-" + p.dirKey}
+    <FocusableRow
+      id={"treeDir-" + p.dirKey}
       role="button"
       focusable
       onPress={p.onToggle}
@@ -58,12 +58,11 @@ export function TreeDirRow(p: {
         ...feedback("row", "background-color"),
       }}
       hoverStyle={{ backgroundColor: c().hover }}
-      focusVisibleStyle={{ outlineColor: c().accentBorder, outlineWidth: 1.5, outlineOffset: 1 }}
     >
       <TreeGuides depth={p.depth} />
       <Icon name="down" size={11} color={c().ink3} rotate={p.collapsed} />
       <Icon name="folder" size={13} color={c().ink3} />
       <Text style={{ ...monoFont(12, c().ink3), numberOfLines: 1, flex: 1 }}>{p.name}</Text>
-    </View>
+    </FocusableRow>
   );
 }

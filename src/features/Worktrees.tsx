@@ -9,6 +9,7 @@ import {
   Btn,
   Check,
   EmptyState,
+  FocusableRow,
   Icon,
   PanelHeader,
   Select,
@@ -119,8 +120,8 @@ export function WorktreeList(props: { s: State }) {
               const title = () => (wt.branch ? wt.branch : wt.detached ? "分离 HEAD" : "无分支");
               const badges = () => worktreeStatusBadges(wt);
               return (
-                <View
-                  testID={"worktreeItem-" + repoName(wt.path)}
+                <FocusableRow
+                  id={"worktreeItem-" + repoName(wt.path)}
                   role="button"
                   focusable
                   onPress={() => w.select(wt.path)}
@@ -139,7 +140,6 @@ export function WorktreeList(props: { s: State }) {
                     ...feedback("row", "background-color"),
                   }}
                   hoverStyle={{ backgroundColor: active() ? c().selected : c().hover }}
-                  focusVisibleStyle={{ outlineColor: c().accentBorder, outlineWidth: 1.5, outlineOffset: 1 }}
                 >
                   <View style={{ ...row, gap: 6, minWidth: 0 }}>
                     <Icon name={wt.locked ? "lock" : "worktree"} size={12.5} color={active() ? c().ink : c().ink3} />
@@ -164,7 +164,7 @@ export function WorktreeList(props: { s: State }) {
                         <Badge label={badge.label} tone={badge.tone} size={10} />
                       ))}
                   </View>
-                </View>
+                </FocusableRow>
               );
             })}
             <SlidingActiveBar index={activeIndex()} row={WORKTREE_ROW} inset={10} />

@@ -12,6 +12,7 @@ import { formatVisibleCounter, TreeDirRow, TreeGuides } from "../ui/fileTreeView
 import {
   Check,
   EmptyState,
+  FocusableRow,
   Icon,
   Btn,
   PanelHeader,
@@ -239,8 +240,8 @@ export function Files(p: FileListProps<Change>) {
         }
       >
         {tree() ? <TreeGuides depth={depth} /> : null}
-        <View
-          testID={"file-" + f.name}
+        <FocusableRow
+          id={"file-" + f.name}
           role="button"
           focusable
           onPress={() => {
@@ -249,7 +250,6 @@ export function Files(p: FileListProps<Change>) {
           }}
           tooltip={f.originalPath ? f.originalPath + " → " + path : path}
           style={{ ...row, ...fill, height: "100%", gap: 8, cursor: "pointer" }}
-          focusVisibleStyle={{ outlineColor: c().accentBorder, outlineWidth: 1.5, outlineOffset: 1 }}
         >
           <View style={{ ...fill, gap: 2, justifyContent: "center" }}>
             <Text
@@ -268,7 +268,7 @@ export function Files(p: FileListProps<Change>) {
             ) : null}
           </View>
           <StatusCodeMark label={f.status} tone={badgeTone()} />
-        </View>
+        </FocusableRow>
       </View>
     );
   }
@@ -324,11 +324,11 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
           ...row,
           ...(tree() ? treeRow : flatRow),
           marginHorizontal: 8,
-          paddingLeft: tree() ? TREE_BASE_PAD + depth * TREE_INDENT_STEP : 10,
+          paddingLeft: tree() ? TREE_BASE_PAD + depth * TREE_INDENT_STEP : 6,
           paddingRight: 10,
           borderRadius: dim.radius,
           borderCurve: "continuous",
-          gap: 8,
+          gap: 4,
           backgroundColor: active() ? c().selected : "transparent",
           ...feedback("row", "background-color, opacity"),
         }}
@@ -362,8 +362,8 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
             s.submission.setSelection(on() ? s.chosen().filter((v) => v !== f.path) : [...s.chosen(), f.path])
           }
         />
-        <View
-          testID={"overviewFile-" + f.path}
+        <FocusableRow
+          id={"overviewFile-" + f.path}
           accessibilityLabel={accessibilityLabel}
           role="button"
           focusable
@@ -373,7 +373,6 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
           }}
           tooltip={tooltip}
           style={{ ...row, ...fill, height: "100%", gap: 8, cursor: "pointer" }}
-          focusVisibleStyle={{ outlineColor: c().accentBorder, outlineWidth: 1.5, outlineOffset: 1 }}
         >
           <View style={{ ...fill, gap: 2, justifyContent: "center" }}>
             <Text
@@ -395,7 +394,7 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
             emphasize={f.state.kind === "unmerged"}
             blocked={!f.eligibility.allowed}
           />
-        </View>
+        </FocusableRow>
       </View>
     );
   }

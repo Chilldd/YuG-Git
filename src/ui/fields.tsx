@@ -1,6 +1,6 @@
 import { Text, View, computed, reduceMotion, windowSize, type Signal, type ViewStyle } from "nsh";
 import { Input, Select as BaseSelect, type SelectItem } from "nsh/base";
-import { border, controlSize, dim, fill, font, monoFont, palette as c, row } from "../design/theme";
+import { border, controlSize, dim, fill, focusRingStyle, font, monoFont, palette as c, row } from "../design/theme";
 import { feedback } from "./motion";
 import { Icon } from "./icons";
 
@@ -32,7 +32,10 @@ export function TextField(p: {
         p.disabled
           ? undefined
           : {
-              borderColor: c().accent,
+              borderColor: c().focusRing,
+              outlineWidth: 1,
+              outlineColor: c().focusRing,
+              outlineOffset: 0,
             }
       }
     >
@@ -158,7 +161,7 @@ export function Select(p: {
             ...p.style,
           }}
           hoverStyle={p.disabled ? undefined : { borderColor: c().ink2, backgroundColor: c().hover }}
-          focusVisibleStyle={{ outlineWidth: 1.5, outlineOffset: 1, outlineColor: c().accentBorder }}
+          focusVisibleStyle={focusRingStyle()}
         >
           <Text
             style={{

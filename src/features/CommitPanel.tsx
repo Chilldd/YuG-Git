@@ -2,7 +2,7 @@ import { feedback } from "../ui/motion";
 import { cleanup, keymap, signal, Text, View, type JSX } from "nsh";
 import { Input } from "nsh/base";
 import { palette as c, border, row, fill, font, monoFont, dim, controlSize, tabular } from "../design/theme";
-import { Badge, Btn, Flyout, Kbd } from "../ui/controls";
+import { Badge, Btn, Flyout, FocusableRow, Kbd } from "../ui/controls";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 
@@ -149,7 +149,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
             />
           </View>
           {latest() ? (
-            <View
+            <FocusableRow
               role="button"
               focusable
               accessibilityLabel={"复制最新提交 SHA " + latest()!.fullSha}
@@ -165,7 +165,6 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                 ...feedback("row", "background-color"),
               }}
               hoverStyle={{ backgroundColor: c().hover }}
-              focusVisibleStyle={{ outlineColor: c().accentBorder, outlineWidth: 1.5, outlineOffset: 1 }}
             >
               <View style={{ ...row, gap: 6 }}>
                 <Text style={{ ...font(11.5, c().ink3), fontWeight: 500 }}>最新提交</Text>
@@ -181,7 +180,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                   {[latest()!.author, latest()!.date].filter(Boolean).join(" · ")}
                 </Text>
               ) : null}
-            </View>
+            </FocusableRow>
           ) : null}
         </View>
       ) : (
@@ -196,7 +195,10 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
           ...feedback("field", "border-color"),
         }}
         focusWithinStyle={{
-          borderColor: c().accent,
+          borderColor: c().focusRing,
+          outlineWidth: 1,
+          outlineColor: c().focusRing,
+          outlineOffset: 0,
         }}
       >
         <View

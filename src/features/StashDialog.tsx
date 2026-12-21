@@ -13,6 +13,7 @@ import {
   Check,
   CodeDiffView,
   EmptyState,
+  FocusableRow,
   Icon,
   Skeleton,
   StatusCodeMark,
@@ -247,11 +248,11 @@ export function StashDialog(props: { s: State }) {
                         }}
                         hoverStyle={{ backgroundColor: active() ? c().selected : c().hover }}
                       >
-                        <View
+                        <FocusableRow
                           role="button"
                           focusable
                           onPress={() => st.selectEntry(entry.commitId)}
-                          style={{ gap: 3, cursor: "pointer" }}
+                          style={{ gap: 3, cursor: "pointer", borderRadius: dim.radiusSm }}
                         >
                           <View style={{ ...row, gap: 6, justifyContent: "space-between" }}>
                             <Text style={{ ...monoFont(11.5, c().accent), fontWeight: 600 }}>
@@ -276,7 +277,7 @@ export function StashDialog(props: { s: State }) {
                               分支 · {entry.branch}
                             </Text>
                           ) : null}
-                        </View>
+                        </FocusableRow>
                         <View style={{ ...row, gap: 4 }}>
                           <Btn
                             id={"applyStash-" + entry.index}
@@ -345,8 +346,8 @@ export function StashDialog(props: { s: State }) {
                           const active = () => st.selectedFile() && stashFileKey(st.selectedFile()!) === key;
                           const parts = splitGitPath(file.path);
                           return (
-                            <View
-                              testID={"stashFile-" + parts.name}
+                            <FocusableRow
+                              id={"stashFile-" + parts.name}
                               role="button"
                               focusable
                               onPress={() => st.selectFile(file)}
@@ -382,7 +383,7 @@ export function StashDialog(props: { s: State }) {
                                 label={file.status}
                                 tone={file.status === "A" ? "add" : file.status === "D" ? "del" : "accent"}
                               />
-                            </View>
+                            </FocusableRow>
                           );
                         })
                       )}

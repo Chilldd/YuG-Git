@@ -6,7 +6,7 @@ import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import { palette as c, border, controlSize, font, monoFont, dim, row, fill } from "../design/theme";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
-import { Banner, Btn, CodeDiffView, DiffStat, Icon, PanelHeader, Segmented } from "../ui/controls";
+import { Banner, Btn, CodeDiffView, DiffStat, FocusableRow, Icon, PanelHeader, Segmented } from "../ui/controls";
 
 const willDeleteOnDiscard = (file?: FileStatus) =>
   !!file && (file.state.kind === "untracked" || file.state.index === "added");
@@ -26,27 +26,26 @@ function DiscardConfirmBanner(p: { s: State; path: string; willDelete?: boolean 
 function PathButton(p: { s: State; path: string; testID?: string }) {
   const parts = () => splitGitPath(p.path);
   return (
-    <View
-      testID={p.testID ?? "diffPath"}
+    <FocusableRow
+      id={p.testID ?? "diffPath"}
       role="button"
       focusable={!!p.path}
       accessibilityLabel={"复制路径 " + p.path}
       tooltip={p.path || undefined}
       onPress={() => { if (p.path) void p.s.copy(p.path); }}
       style={{
-        ...row, paddingHorizontal: 5, paddingVertical: 3, marginLeft: -5,
+        ...row, minHeight: dim.minTarget, paddingHorizontal: 5, paddingVertical: 3, marginLeft: -5,
         borderRadius: dim.radiusSm, borderCurve: "continuous",
         cursor: p.path ? "pointer" : "default", flexShrink: 1, minWidth: 0,
         ...feedback("row", "background-color"),
       }}
       hoverStyle={p.path ? { backgroundColor: c().hover } : undefined}
-      focusVisibleStyle={{ outlineColor: c().accentBorder, outlineWidth: 1.5, outlineOffset: 1 }}
     >
       <Text style={{ ...monoFont(12, c().ink3), lineHeight: 17, numberOfLines: 1, textOverflow: "ellipsis-middle", flexShrink: 1 }}>
         {parts().dir ? parts().dir + "/" : ""}
         <Text style={{ fontSize: 13, lineHeight: 17, color: c().ink, fontWeight: 600 }}>{parts().name}</Text>
       </Text>
-    </View>
+    </FocusableRow>
   );
 }
 
@@ -175,7 +174,7 @@ export function Diff(p: {
             <View
               style={{
                 ...row,
-                height: dim.line + 4,
+                height: Math.max(dim.line + 4, 28),
                 paddingHorizontal: 16,
                 backgroundColor: c().chrome,
                 borderTopWidth: 1,
@@ -191,7 +190,7 @@ export function Diff(p: {
                 <Btn
                   label="展开省略的上下文"
                   size={11.5}
-                  density="xs" style={{ height: controlSize.xs.height - 1 }}
+                  density="xs"
                   onPress={toggleExpand}
                 />
               ) : null}

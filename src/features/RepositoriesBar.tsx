@@ -1,6 +1,6 @@
 import { feedback } from "../ui/motion";
 import { computed, effect, reduceMotion, signal, Scroll, View, Text, windowSize, type ScrollRef } from "nsh";
-import { ActiveBar, Btn, EmptyState, Flyout, Icon, Search, SlidingUnderline, indicatorSelection } from "../ui/controls";
+import { ActiveBar, Btn, EmptyState, Flyout, FocusableRow, Icon, Search, SlidingUnderline, indicatorSelection } from "../ui/controls";
 import { palette as c, row, fill, font, monoFont, controlSize, dim } from "../design/theme";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
@@ -223,8 +223,8 @@ export function RepositoriesBar(props: { s: State }) {
                       hoverStyle={{ backgroundColor: active() ? c().selectedSoft : c().hover }}
                     >
                       {active() ? <ActiveBar inset={11} /> : null}
-                      <View
-                        testID={"repoItem-" + r.id}
+                      <FocusableRow
+                        id={"repoItem-" + r.id}
                         role="button"
                         focusable={!(!active() && !!s.activeOperation()?.blocksRepoSwitch)}
                         onPress={() => {
@@ -250,7 +250,7 @@ export function RepositoriesBar(props: { s: State }) {
                           {s.displayName(r)}
                         </Text>
                         <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 1 }}>{r.path}</Text>
-                      </View>
+                      </FocusableRow>
                       <Btn
                         id={(pin ? "unpin-" : "pin-") + r.id}
                         tip={pin ? "取消置顶" : "置顶"}

@@ -12,6 +12,7 @@ import {
   Banner,
   Btn,
   EmptyState,
+  FocusableRow,
   PanelHeader,
   Search,
   Select,
@@ -125,7 +126,7 @@ export function History(props: { s: State; h: State["logState"] }) {
                     .filter(Boolean)
                     .join("，");
                 return (
-                  <View
+                  <FocusableRow
                     role="button"
                     focusable
                     accessibilityLabel={rowLabel()}
@@ -175,7 +176,7 @@ export function History(props: { s: State; h: State["logState"] }) {
                       {item.time}
                     </Text>
                     <Text style={{ ...monoFont(11.5, c().ink3), width: 56, textAlign: "right" }}>{item.sha}</Text>
-                  </View>
+                  </FocusableRow>
                 );
               })}
               {win().bottomSpacer > 0 ? <View style={{ height: win().bottomSpacer }} /> : null}
@@ -271,7 +272,7 @@ export function SidebarCommitCard(props: { s: State }) {
           }}
         >
           <Scroll style={{ maxHeight: 140 }} smoothWheel>
-            <View
+            <FocusableRow
               role="button"
               focusable
               tooltip="点击复制提交说明"
@@ -285,13 +286,12 @@ export function SidebarCommitCard(props: { s: State }) {
                 ...feedback("row", "background-color"),
               }}
               hoverStyle={{ backgroundColor: c().hover }}
-              focusVisibleStyle={{ outlineColor: c().accentBorder, outlineWidth: 1.5, outlineOffset: 1 }}
             >
               <Text style={{ ...font(13.5, c().ink), fontWeight: 600, lineHeight: 19 }}>
                 {message().subject || "(无提交说明)"}
               </Text>
               {message().body ? <Text style={{ ...font(12, c().ink2), lineHeight: 18 }}>{message().body}</Text> : null}
-            </View>
+            </FocusableRow>
           </Scroll>
           <View style={{ ...row, gap: 6, justifyContent: "space-between" }}>
             <View style={{ ...row, ...fill, gap: 5 }}>
