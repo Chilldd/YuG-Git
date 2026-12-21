@@ -314,3 +314,72 @@ fn global_excludes_directory_is_not_cached() {
 
     watcher.stop();
 }
+
+#[test]
+fn watches_linked_worktree_shared_info_exclude_and_reftable_refs() {
+    let sandbox = TestSandbox::new();
+    let main_repo = sandbox.path("reftable-main");
+    fs::create_dir_all(&main_repo).expect("创建目录");
+    // 优先使用 reftable 格式初始化，若当前 Git 版本不支持则回退普通格式以继续验证 info/exclude
+    let init_reftable = sandbox.git(
+        &main_repo,
+        &["init", "--ref-format=reftable", "-b", "main"],
+    );
+    let is_reftable = init_reftable.status.success();
+    if !is_reftable {
+        sandbox.init_repo(&main_repo);
+    } else {
+        sandbox.git_ok(&main_repo, &["config", "user.name", "YuG Test"]);
+        sandbox.git_ok(&main_repo, &["config", "user.email", "test@yug.local"]);
+    }
+    sandbox.commit_file(&main_repo, "README.md", "hello\n", "初始提交");
+
+    let linked_dir = sandbox.path("reftable-linked");
+    sandbox.git_ok(
+        &main_repo,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "linked-branch",
+            linked_dir.to_str().unwrap(),
+        ],
+    );
+
+    let service = WorkspaceService::with_git(sandbox.path("settings.json"), sandbox.git_cli())
+        .expect("创建服务");
+    let wt = service.open_folder(&linked_dir).expect("打开关联工作树");
+
+    let (tx, rx) = mpsc::channel();
+    let watcher = service
+        .watch_worktree_with_config(&wt, WatchMode::Active, fast_watch_config(), move |ev| {
+            let _ = tx.send(ev);
+        })
+        .expect("启动监听");
+
+    std::thread::sleep(Duration::from_millis(80));
+    drain_events(&rx, Duration::from_millis(50));
+
+    // 1. 修改主仓库共享的 .git/info/exclude，关联工作树监听必须收到 git_state_changed
+    let exclude_path = main_repo.join(".git").join("info").join("exclude");
+    fs::create_dir_all(exclude_path.parent().unwrap()).expect("确保 info 目录存在");
+    fs::write(&exclude_path, "*.local-exclude\n").expect("写入 info/exclude");
+    let exclude_ev = recv_matching(&rx, Duration::from_secs(3), |ev| {
+        ev.git_state_changed || ev.rescan
+    })
+    .expect("关联工作树应感知共享 .git/info/exclude 修改");
+    assert!(exclude_ev.git_state_changed || exclude_ev.rescan);
+
+    // 2. 在 reftable 仓库中创建新分支与标签，关联工作树监听必须收到 git_refs_changed
+    if is_reftable {
+        drain_events(&rx, Duration::from_millis(120));
+        sandbox.git_ok(&main_repo, &["branch", "reftable-branch"]);
+        let ref_ev = recv_matching(&rx, Duration::from_secs(3), |ev| {
+            ev.git_refs_changed || ev.rescan
+        })
+        .expect("reftable 仓库分支更新应触发关联工作树引用事件");
+        assert!(ref_ev.git_refs_changed || ref_ev.rescan);
+    }
+
+    watcher.stop();
+}

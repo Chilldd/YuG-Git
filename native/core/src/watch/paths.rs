@@ -64,7 +64,7 @@ pub(crate) fn classify_git_rel(rel: &str) -> GitSignal {
         "objects" | "logs" | "hooks" | "rr-cache" | "fsmonitor--daemon" | "modules" => {
             return GitSignal::Ignore;
         }
-        "refs" => return GitSignal::Refs,
+        "refs" | "reftable" => return GitSignal::Refs,
         "rebase-merge" | "rebase-apply" | "sequencer" => return GitSignal::State,
         _ => {}
     }
@@ -217,6 +217,15 @@ mod tests {
         assert_eq!(
             classify_git_rel("refs/remotes/origin/main"),
             GitSignal::Refs
+        );
+        assert_eq!(classify_git_rel("reftable/tables.list"), GitSignal::Refs);
+        assert_eq!(
+            classify_git_rel("reftable/0x000000000001-0x000000000002-12345678.ref"),
+            GitSignal::Refs
+        );
+        assert_eq!(
+            classify_git_rel("reftable/tables.list.lock"),
+            GitSignal::Ignore
         );
         assert_eq!(classify_git_rel("info/exclude"), GitSignal::IgnoreRules);
         assert_eq!(classify_git_rel("config"), GitSignal::IgnoreRules);

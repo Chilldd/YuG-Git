@@ -204,8 +204,8 @@ fn register_watch_targets(
         || path_is_within(&paths.git_dir, &paths.git_common_dir);
 
     if !common_already_watched {
-        // linked worktree 的公共元数据目录只监听根目录（packed-refs/config）与 refs/，
-        // 避免递归进入庞大的 objects/ 与 logs/。
+        // linked worktree 的公共元数据目录只监听根目录（packed-refs/config）与
+        // refs/、reftable/、info/，避免递归进入庞大的 objects/ 与 logs/。
         watch_dir(
             watcher,
             &paths.git_common_dir,
@@ -215,6 +215,24 @@ fn register_watch_targets(
         let refs_dir = paths.git_common_dir.join("refs");
         if refs_dir.is_dir() {
             watch_dir(watcher, &refs_dir, RecursiveMode::Recursive, "仓库引用目录")?;
+        }
+        let reftable_dir = paths.git_common_dir.join("reftable");
+        if reftable_dir.is_dir() {
+            watch_dir(
+                watcher,
+                &reftable_dir,
+                RecursiveMode::Recursive,
+                "仓库引用表目录",
+            )?;
+        }
+        let info_dir = paths.git_common_dir.join("info");
+        if info_dir.is_dir() {
+            watch_dir(
+                watcher,
+                &info_dir,
+                RecursiveMode::NonRecursive,
+                "仓库排除规则目录",
+            )?;
         }
     }
 
@@ -482,4 +500,9 @@ fn has_git_lock_files(paths: &WatchPaths) -> bool {
     paths.git_dir.join("index.lock").exists()
         || paths.git_dir.join("HEAD.lock").exists()
         || paths.git_common_dir.join("packed-refs.lock").exists()
+        || paths
+            .git_common_dir
+            .join("reftable")
+            .join("tables.list.lock")
+            .exists()
 }
