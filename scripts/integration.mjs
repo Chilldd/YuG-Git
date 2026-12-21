@@ -5,7 +5,7 @@ import { once } from "node:events";
 import {
   existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync,
 } from "node:fs";
-import { createServer } from "node:net";
+import { createConnection, createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -126,16 +126,45 @@ function verify(parent, staged) {
   console.log("提交树、索引、工作区、关联分支、置顶与草稿核对通过");
 }
 
+async function acquireGuard(server, pipePath) {
+  const tryListen = () => {
+    server.listen(pipePath);
+    return once(server, "listening");
+  };
+  try {
+    await tryListen();
+  } catch (error) {
+    if (error.code !== "EADDRINUSE") throw error;
+    if (process.platform === "win32") {
+      throw new Error("当前工作树已有集成测试在运行。");
+    }
+    // Unix 域套接字在进程异常终止后可能残留文件，先探测是否仍有活跃监听者。
+    const alive = await new Promise((resolve) => {
+      const probe = createConnection(pipePath);
+      probe.once("connect", () => {
+        probe.destroy();
+        resolve(true);
+      });
+      probe.once("error", (probeError) => {
+        probe.destroy();
+        resolve(probeError.code !== "ECONNREFUSED" && probeError.code !== "ENOENT");
+      });
+    });
+    if (alive) throw new Error("当前工作树已有集成测试在运行。");
+    rmSync(pipePath, { force: true });
+    await tryListen().catch((retryError) => {
+      if (retryError.code === "EADDRINUSE") throw new Error("当前工作树已有集成测试在运行。");
+      throw retryError;
+    });
+  }
+}
+
 // 同一工作树只允许一轮测试操作构建副本。进程退出后系统自动释放管道。
 const guard = createServer();
 const id = createHash("sha256").update(app).digest("hex").slice(0, 16);
 const pipe = process.platform === "win32" ? "\\\\.\\pipe\\yug-git-" + id : join(tmpdir(), "yug-git-" + id + ".sock");
 try {
-  guard.listen(pipe);
-  await once(guard, "listening").catch(error => {
-    if (error.code === "EADDRINUSE") throw new Error("当前工作树已有集成测试在运行。");
-    throw error;
-  });
+  await acquireGuard(guard, pipe);
   prepare();
   syncApp();
   const parent = git(main, "rev-parse", "HEAD");

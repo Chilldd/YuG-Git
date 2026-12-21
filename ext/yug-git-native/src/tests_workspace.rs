@@ -251,7 +251,7 @@ fn linked_worktrees_relocate_invalid_dir_and_remove_clears_draft() {
 
     // 写入草稿，随后移除条目并验证草稿被清理且磁盘目录仍存在
     {
-        let mut core =
+        let core =
             WorkspaceService::with_git(appdata.join(SETTINGS_FILE_NAME), sandbox.git_cli())
                 .expect("打开设置核对草稿");
         let worktree = core.open_folder(&linked_wt).expect("定位关联工作树");

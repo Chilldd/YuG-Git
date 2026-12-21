@@ -14,11 +14,10 @@ use crate::paths::{canonicalize_existing, path_is_within};
 const OPERATION: &str = "撤销文件改动";
 
 pub(crate) fn discard_file(git: &GitCli, root: &Path, path: &str) -> Result<String, CoreError> {
-    worktree::validate_worktree_root(git, root, OPERATION)?;
+    let ctx = worktree::validate_and_resolve_paths(git, root, OPERATION)?;
     validate_request_path(path)?;
 
-    let git_dir = worktree::resolve_git_dir_with_operation(git, root, OPERATION)?;
-    if let Some(op) = operations::detect_operation(&git_dir) {
+    if let Some(op) = operations::detect_operation(&ctx.git_dir) {
         return Err(CoreError::new(
             ErrorKind::InvalidRequest,
             OPERATION,
@@ -28,11 +27,11 @@ pub(crate) fn discard_file(git: &GitCli, root: &Path, path: &str) -> Result<Stri
         ));
     }
 
-    if let Some(lock_path) = git_commit::find_lock_file(git, root, OPERATION)? {
+    if let Some(lock_path) = git_commit::find_lock_file_in_git_dir(&ctx.git_dir) {
         return Err(git_discard::locked_for_discard(OPERATION, &lock_path));
     }
 
-    let status = status::read_status_with_operation(git, root, OPERATION)?;
+    let status = status::read_status_with_operation(git, &ctx.root, OPERATION)?;
     let file = status
         .files
         .iter()
@@ -79,35 +78,35 @@ pub(crate) fn discard_file(git: &GitCli, root: &Path, path: &str) -> Result<Stri
     }
 
     let head_entries = match head_commit {
-        Some(commit) => entries::read_tree_entries(git, root, commit, &check_paths, OPERATION)?,
+        Some(commit) => entries::read_tree_entries(git, &ctx.root, commit, &check_paths, OPERATION)?,
         None => Default::default(),
     };
 
     // 在任何 Git 写操作前先校验磁盘元数据，避免 restore/删除覆盖或删除未选中的目录内容。
-    let canonical_root = canonicalize_worktree_root(root)?;
+    let canonical_root = &ctx.root;
     if let Some(entry) = head_entries.get(&file.path) {
-        preflight_worktree_path(&canonical_root, &file.path, expected_restore_kind(entry))?;
+        preflight_worktree_path(canonical_root, &file.path, expected_restore_kind(entry))?;
     } else {
-        preflight_worktree_path(&canonical_root, &file.path, ExpectedDiskKind::File)?;
+        preflight_worktree_path(canonical_root, &file.path, ExpectedDiskKind::File)?;
     }
     if let Some(orig) = renamed_original {
         if let Some(entry) = head_entries.get(orig) {
-            preflight_worktree_path(&canonical_root, orig, expected_restore_kind(entry))?;
+            preflight_worktree_path(canonical_root, orig, expected_restore_kind(entry))?;
         }
     }
 
     if head_entries.contains_key(&file.path) {
-        git_discard::restore_from_head(git, root, &file.path, OPERATION)?;
+        git_discard::restore_from_head(git, &ctx.root, &file.path, OPERATION)?;
     } else {
         if !matches!(file.state, ParsedFileState::Untracked) {
-            git_discard::remove_from_index(git, root, &file.path, OPERATION)?;
+            git_discard::remove_from_index(git, &ctx.root, &file.path, OPERATION)?;
         }
-        safe_remove_worktree_file(root, &file.path)?;
+        safe_remove_worktree_file(&ctx.root, &file.path)?;
     }
 
     if let Some(orig) = renamed_original {
         if head_entries.contains_key(orig) {
-            git_discard::restore_from_head(git, root, orig, OPERATION)?;
+            git_discard::restore_from_head(git, &ctx.root, orig, OPERATION)?;
         }
     }
 

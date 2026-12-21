@@ -81,25 +81,23 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
       }
       return undefined;
     }
-    const current = s.logState.current();
-    if (current) {
-      return {
-        sha: current.sha,
-        fullSha: current.fullSha,
-        subject: current.subject,
-        author: current.author,
-        date: current.date,
-      };
-    }
     const head = s.overview()?.head;
-    if (head?.commit) {
+    if (!head?.commit) return undefined;
+    const headRow = s.logState.headCommitRow();
+    if (headRow) {
       return {
-        sha: head.commit.slice(0, 7),
-        fullSha: head.commit,
-        subject: "",
+        sha: headRow.sha,
+        fullSha: headRow.fullSha,
+        subject: headRow.subject,
+        author: headRow.author,
+        date: headRow.date,
       };
     }
-    return undefined;
+    return {
+      sha: head.commit.slice(0, 7),
+      fullSha: head.commit,
+      subject: "",
+    };
   };
   const isSubmitting = () => {
     const kind = s.activeOperation()?.kind;

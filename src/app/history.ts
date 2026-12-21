@@ -60,6 +60,10 @@ class BoundedLru<V> {
     }
     this.entries.set(key, value);
   }
+
+  clear(): void {
+    this.entries.clear();
+  }
 }
 
 export function createHistory(
@@ -175,12 +179,13 @@ export function createHistory(
     void fetchPage(id, null, 0, ticket, true, clearTimer, scope);
   });
 
-  // HEAD 未变但分支/标签/远端引用变化时，温和刷新 refs，保留筛选词、超过 200 条的翻页列表和当前选中提交。
+  // HEAD 未变但分支/标签/远端引用变化时，清理提交详情中的旧 refs 缓存并温和刷新列表。
   let lastRefsSeq = 0;
   effect(() => {
     const seq = refsRefreshSeq ? refsRefreshSeq() : 0;
     const isPending = pending();
     if (seq === 0 || seq === lastRefsSeq) return;
+    detailCache.clear();
     if (demo || !visible() || !headKey()) return;
     if (isPending) return;
     const id = repo();
@@ -404,7 +409,12 @@ export function createHistory(
       }
     });
   });
-  return { query, all, sha, path, commits, current, currentSummary, files, file, info, detail, detailError, detailLoading, patch,
+  const headCommitRow = computed(() => {
+    const headId = overview()?.head.commit;
+    if (!headId || start() !== headId) return undefined;
+    return list().find((item) => item.fullSha === headId);
+  });
+  return { query, all, sha, path, commits, current, currentSummary, headCommitRow, files, file, info, detail, detailError, detailLoading, patch,
     pending, start, next, pageError, more,
     retryDetail: () => retryDetail.update((n) => n + 1),
     retryPatch: () => retryPatch.update((n) => n + 1) };

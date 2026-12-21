@@ -9,6 +9,7 @@ use crate::git::history::ParsedRefs;
 use crate::paths::path_key;
 
 const MAX_TOPO_CACHE_ENTRIES: usize = 16;
+pub(crate) const MAX_TOPO_OIDS_PER_ENTRY: usize = 100_000;
 const MAX_TOTAL_CACHED_OIDS: usize = 500_000;
 const MAX_REFS_CACHE_ENTRIES: usize = 16;
 const LOOSE_REF_CONTENT_THRESHOLD: usize = 64;
@@ -29,12 +30,20 @@ struct HistoryCacheInner {
     refs_entries: VecDeque<RefsCacheEntry>,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct CachedTopoOids {
+    pub(crate) oids: Arc<Vec<String>>,
+    /// `true` 表示包含从 `start_commit` 可达的全部提交；`false` 表示仅缓存了前 `MAX_TOPO_OIDS_PER_ENTRY` 条前缀。
+    pub(crate) complete: bool,
+}
+
 #[derive(Debug)]
 struct TopoCacheEntry {
     worktree_key: String,
     start_commit: String,
     git_common_dir_key: String,
     oids: Arc<Vec<String>>,
+    complete: bool,
 }
 
 #[derive(Debug)]
@@ -44,10 +53,10 @@ struct RefsCacheEntry {
     refs: Arc<ParsedRefs>,
 }
 
-/// 本地 HEAD 与 `refs/heads` / `refs/tags` / `packed-refs` 的轻量指纹，用于检测内外引用变更。
+/// 共享元数据目录中 `refs/heads` / `refs/tags` / `packed-refs` 的轻量指纹，用于检测内外引用变更。
+/// 不包含单工作树专属 `HEAD`，使同一仓库的多个 linked worktree 可共享 refs 缓存。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RefsFingerprint {
-    head_bytes: Vec<u8>,
     hash_a: u64,
     hash_b: u64,
     loose_count: usize,
@@ -65,7 +74,7 @@ impl HistoryCache {
         root: &Path,
         git_common_dir: &Path,
         start_commit: &str,
-    ) -> Option<Arc<Vec<String>>> {
+    ) -> Option<CachedTopoOids> {
         let worktree_key = path_key(root);
         let common_key = path_key(git_common_dir);
         let mut inner = self.lock();
@@ -75,9 +84,12 @@ impl HistoryCache {
                 && entry.git_common_dir_key == common_key
         })?;
         let entry = inner.topo_entries.remove(pos)?;
-        let oids = Arc::clone(&entry.oids);
+        let result = CachedTopoOids {
+            oids: Arc::clone(&entry.oids),
+            complete: entry.complete,
+        };
         inner.topo_entries.push_back(entry);
-        Some(oids)
+        Some(result)
     }
 
     pub(crate) fn put_topo_oids(
@@ -86,6 +98,7 @@ impl HistoryCache {
         git_common_dir: &Path,
         start_commit: String,
         oids: Arc<Vec<String>>,
+        complete: bool,
     ) {
         if oids.len() > MAX_TOTAL_CACHED_OIDS {
             return;
@@ -117,6 +130,7 @@ impl HistoryCache {
             start_commit,
             git_common_dir_key: common_key,
             oids,
+            complete,
         });
     }
 
@@ -186,13 +200,10 @@ impl HistoryCache {
 }
 
 impl RefsFingerprint {
-    /// 采集当前工作树 `HEAD` 与共享元数据目录中本地分支/标签引用的轻量指纹；
+    /// 采集共享元数据目录中本地分支/标签引用的轻量指纹；
     /// 遇到无法读取的异常 IO 时返回 `None`（调用方直接跳过缓存读取权威数据）。
-    pub(crate) fn capture(git_dir: &Path, git_common_dir: &Path) -> Option<Self> {
-        let head_bytes = fs::read(git_dir.join("HEAD")).ok()?;
+    pub(crate) fn capture(git_common_dir: &Path) -> Option<Self> {
         let mut hasher = DualHasher::new();
-        hasher.write_bytes(b"HEAD\0");
-        hasher.write_bytes(&head_bytes);
 
         let packed_path = git_common_dir.join("packed-refs");
         match fs::metadata(&packed_path) {
@@ -253,7 +264,6 @@ impl RefsFingerprint {
 
         let (hash_a, hash_b) = hasher.finish();
         Some(Self {
-            head_bytes,
             hash_a,
             hash_b,
             loose_count: loose_refs.len(),
@@ -346,5 +356,65 @@ impl DualHasher {
 
     fn finish(self) -> (u64, u64) {
         (self.a, self.b)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[test]
+    fn topo_cache_preserves_complete_flag_for_bounded_prefix() {
+        let cache = HistoryCache::default();
+        let root = Path::new("repo-a");
+        let common = Path::new("repo-a/.git");
+        let oids = Arc::new(vec!["a".repeat(40), "b".repeat(40)]);
+        cache.put_topo_oids(root, common, "a".repeat(40), Arc::clone(&oids), false);
+
+        let hit = cache
+            .get_topo_oids(root, common, &"a".repeat(40))
+            .expect("prefix entry should be cached");
+        assert!(!hit.complete);
+        assert_eq!(hit.oids.len(), 2);
+    }
+
+    #[test]
+    fn refs_fingerprint_ignores_head_and_shares_cache_across_worktrees() {
+        let unique = format!(
+            "yug-git-refs-fp-test-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let common_dir = std::env::temp_dir().join(unique);
+        let heads_dir = common_dir.join("refs").join("heads");
+        fs::create_dir_all(&heads_dir).unwrap();
+        fs::write(common_dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        fs::write(heads_dir.join("main"), format!("{}\n", "1".repeat(40))).unwrap();
+
+        let fp_before = RefsFingerprint::capture(&common_dir).expect("capture initial");
+        let cache = HistoryCache::default();
+        let refs = Arc::new(ParsedRefs {
+            branches: HashMap::new(),
+            tags: HashMap::new(),
+        });
+        cache.put_refs(&common_dir, fp_before.clone(), Arc::clone(&refs));
+
+        // 修改 HEAD 不影响共享 refs 指纹，多工作树可共享同一份 refs 缓存。
+        fs::write(common_dir.join("HEAD"), "ref: refs/heads/feature\n").unwrap();
+        let fp_after_head = RefsFingerprint::capture(&common_dir).expect("capture after HEAD edit");
+        assert_eq!(fp_before, fp_after_head);
+        assert!(cache.get_refs(&common_dir, &fp_after_head).is_some());
+
+        // 修改实际分支引用后指纹立即变化并触发失效。
+        fs::write(heads_dir.join("main"), format!("{}\n", "2".repeat(40))).unwrap();
+        let fp_after_ref = RefsFingerprint::capture(&common_dir).expect("capture after ref edit");
+        assert_ne!(fp_before, fp_after_ref);
+        assert!(cache.get_refs(&common_dir, &fp_after_ref).is_none());
+
+        let _ = fs::remove_dir_all(&common_dir);
     }
 }

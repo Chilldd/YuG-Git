@@ -31,9 +31,9 @@ function headSummary(head: HeadInfo | undefined, hasRepo: boolean, loading: bool
   return head.branch ?? "…";
 }
 
-function branchUpstreamBadge(upstream: UpstreamTracking | null): string {
+function branchUpstreamBadge(upstream: UpstreamTracking | null, isCurrent: boolean): string {
   if (!upstream) return "无上游";
-  if (!upstream.aheadBehind) return `${upstream.name} · ?`;
+  if (!upstream.aheadBehind) return isCurrent ? `${upstream.name} · ?` : upstream.name;
   return `${upstream.name} ↑${upstream.aheadBehind.ahead} ↓${upstream.aheadBehind.behind}`;
 }
 
@@ -283,7 +283,7 @@ function Branches(props: { s: State }) {
                   {!s.capabilities.demoControls ? (
                     <View style={{ ...row, gap: 4, minWidth: 0 }}>
                       <Badge
-                        label={branchUpstreamBadge(b.upstream)}
+                        label={branchUpstreamBadge(b.upstream, isCurrent())}
                         tone={upstreamHasDelta(b.upstream) ? "accent" : "neutral"}
                         mono
                         size={10.5}

@@ -100,6 +100,7 @@ export function createPatchReader(
     response: ServiceResult<DiffContent>;
   }>();
   const retry = signal(0);
+  let lastRetry = 0;
   effect(() => {
     const target = file();
     const id = repo();
@@ -110,10 +111,12 @@ export function createPatchReader(
       result.set(undefined);
       return;
     }
+    const isRetry = retryCount !== lastRetry;
+    lastRetry = retryCount;
     const prev = untracked(result);
     const isSameTarget = prev?.repoId === id && prev.file.path === target.path && prev.comparison === mode;
     const prefetched =
-      retryCount === 0 && !isSameTarget && takePrefetched
+      !isRetry && !isSameTarget && takePrefetched
         ? takePrefetched(id, target.path, mode)
         : undefined;
     if (prefetched?.ready) {

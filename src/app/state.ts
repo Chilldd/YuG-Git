@@ -1388,10 +1388,22 @@ export function createState(service: GitService) {
   function applyWorkspaceOverview(
     id: string,
     nextOverview: WorkspaceOverview,
-    options?: { focusPath?: string; refreshDiff?: boolean },
+    options?: { focusPath?: string; refreshDiff?: boolean; refreshRefs?: boolean },
   ) {
     const focusPath = options?.focusPath;
-    const prevFiles = overview()?.files;
+    const prevOverview = overview();
+    const prevHeadKey = prevOverview
+      ? `${prevOverview.head.kind}:${prevOverview.head.branch ?? ""}:${prevOverview.head.commit ?? ""}`
+      : "";
+    const nextHeadKey = `${nextOverview.head.kind}:${nextOverview.head.branch ?? ""}:${nextOverview.head.commit ?? ""}`;
+    const branchesChanged =
+      !prevOverview ||
+      JSON.stringify(prevOverview.branches) !== JSON.stringify(nextOverview.branches);
+    const shouldRefreshRefs =
+      prevHeadKey !== "" &&
+      nextHeadKey === prevHeadKey &&
+      (branchesChanged || !!options?.refreshRefs);
+    const prevFiles = prevOverview?.files;
     const preservedFiles =
       options?.refreshDiff === false &&
       prevFiles &&
@@ -1427,6 +1439,7 @@ export function createState(service: GitService) {
       }
       submission.refreshed(id);
       if (shouldRefreshDiff) diffRefreshSeq.update((n) => n + 1);
+      if (shouldRefreshRefs) refsRefreshSeq.update((n) => n + 1);
     });
     if (chosenChanged) {
       submission.setSelection(nextChosen);
@@ -1438,9 +1451,12 @@ export function createState(service: GitService) {
   function applyRemoteOverview(
     id: string,
     nextOverview: WorkspaceOverview,
-    options?: { refreshDiff?: boolean },
+    options?: { refreshDiff?: boolean; refreshRefs?: boolean },
   ) {
-    applyWorkspaceOverview(id, nextOverview, { refreshDiff: options?.refreshDiff ?? false });
+    applyWorkspaceOverview(id, nextOverview, {
+      refreshDiff: options?.refreshDiff ?? false,
+      refreshRefs: options?.refreshRefs ?? true,
+    });
   }
 
   async function switchBranch(branch: string) {

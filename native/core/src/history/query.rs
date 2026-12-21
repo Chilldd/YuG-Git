@@ -9,7 +9,7 @@ use crate::git::status::validate_oid;
 use crate::git::worktree::{self, WorktreeContext};
 use crate::git::GitCli;
 
-use super::cache::{HistoryCache, RefsFingerprint};
+use super::cache::{CachedTopoOids, HistoryCache, RefsFingerprint, MAX_TOPO_OIDS_PER_ENTRY};
 use super::model::{
     CommitBase, CommitDetail, CommitFileChange, CommitFileDiff, CommitFileStatus, CommitSummary,
     HistoryPage, HistoryRequest,
@@ -82,26 +82,60 @@ pub(crate) fn read_history(
         });
     };
 
-    let (oids, from_cache) = match cached_oids {
-        Some(oids) => (oids, true),
+    let (topo, from_cache) = match cached_oids {
+        Some(cached) => (cached, true),
         None => {
-            let fresh = Arc::new(history::read_topo_commit_ids(
+            let (raw_oids, complete) = history::read_topo_commit_ids(
                 git,
                 &ctx.root,
                 &start_commit,
+                MAX_TOPO_OIDS_PER_ENTRY,
                 OPERATION_HISTORY,
-            )?);
+            )?;
+            let fresh = Arc::new(raw_oids);
             cache.put_topo_oids(
                 &ctx.root,
                 &ctx.git_common_dir,
                 start_commit.clone(),
                 Arc::clone(&fresh),
+                complete,
             );
-            (fresh, false)
+            (
+                CachedTopoOids {
+                    oids: fresh,
+                    complete,
+                },
+                false,
+            )
         }
     };
 
-    let (page_oids, has_more) = slice_oids(&oids, offset, limit);
+    // 超大仓库超过有界前缀上限的深分页，回退到 --skip / --max-count 直接读取该页。
+    if !topo.complete && next_offset > topo.oids.len() {
+        let (mut parsed, refs) = read_window_commits_and_refs(
+            git,
+            cache,
+            &ctx,
+            &start_commit,
+            offset,
+            limit + 1,
+        )?;
+        let has_more = parsed.len() > limit;
+        if has_more {
+            parsed.truncate(limit);
+        }
+        let commits = parsed
+            .into_iter()
+            .map(|commit| map_summary(commit, &refs))
+            .collect();
+        return Ok(HistoryPage {
+            start_commit: Some(start_commit),
+            commits,
+            next_offset: has_more.then_some(next_offset),
+        });
+    }
+
+    let (page_oids, has_more) = slice_oids(&topo.oids, offset, limit, topo.complete);
     if page_oids.is_empty() {
         return Ok(HistoryPage {
             start_commit: Some(start_commit),
@@ -116,19 +150,45 @@ pub(crate) fn read_history(
             // 若缓存中的提交因外部 GC/重写失效，清除该条缓存并重新读取权威历史。
             cache.remove_topo_oids(&ctx.root, &start_commit);
             history::ensure_commit(git, &ctx.root, &start_commit, OPERATION_HISTORY)?;
-            let fresh = Arc::new(history::read_topo_commit_ids(
+            let (raw_oids, complete) = history::read_topo_commit_ids(
                 git,
                 &ctx.root,
                 &start_commit,
+                MAX_TOPO_OIDS_PER_ENTRY,
                 OPERATION_HISTORY,
-            )?);
+            )?;
+            let fresh = Arc::new(raw_oids);
             cache.put_topo_oids(
                 &ctx.root,
                 &ctx.git_common_dir,
                 start_commit.clone(),
                 Arc::clone(&fresh),
+                complete,
             );
-            let (retry_oids, retry_has_more) = slice_oids(&fresh, offset, limit);
+            if !complete && next_offset > fresh.len() {
+                let (mut retry_parsed, retry_refs) = read_window_commits_and_refs(
+                    git,
+                    cache,
+                    &ctx,
+                    &start_commit,
+                    offset,
+                    limit + 1,
+                )?;
+                let retry_has_more = retry_parsed.len() > limit;
+                if retry_has_more {
+                    retry_parsed.truncate(limit);
+                }
+                let commits = retry_parsed
+                    .into_iter()
+                    .map(|commit| map_summary(commit, &retry_refs))
+                    .collect();
+                return Ok(HistoryPage {
+                    start_commit: Some(start_commit),
+                    commits,
+                    next_offset: retry_has_more.then_some(next_offset),
+                });
+            }
+            let (retry_oids, retry_has_more) = slice_oids(&fresh, offset, limit, complete);
             if retry_oids.is_empty() {
                 return Ok(HistoryPage {
                     start_commit: Some(start_commit),
@@ -162,12 +222,60 @@ pub(crate) fn read_history(
     })
 }
 
-fn slice_oids(oids: &[String], offset: usize, limit: usize) -> (&[String], bool) {
+fn slice_oids(oids: &[String], offset: usize, limit: usize, complete: bool) -> (&[String], bool) {
     if offset >= oids.len() {
         return (&[], false);
     }
     let end = offset.saturating_add(limit).min(oids.len());
-    (&oids[offset..end], end < oids.len())
+    (&oids[offset..end], end < oids.len() || !complete)
+}
+
+fn read_window_commits_and_refs(
+    git: &GitCli,
+    cache: &HistoryCache,
+    ctx: &WorktreeContext,
+    start_commit: &str,
+    offset: usize,
+    max_count: usize,
+) -> Result<(Vec<ParsedCommit>, Arc<ParsedRefs>), CoreError> {
+    let fingerprint = RefsFingerprint::capture(&ctx.git_common_dir);
+    if let Some(cached_refs) = fingerprint
+        .as_ref()
+        .and_then(|fp| cache.get_refs(&ctx.git_common_dir, fp))
+    {
+        let parsed = history::read_commits_window(
+            git,
+            &ctx.root,
+            start_commit,
+            offset,
+            max_count,
+            OPERATION_HISTORY,
+        )?;
+        return Ok((parsed, cached_refs));
+    }
+
+    let (commits_res, refs_res) = std::thread::scope(|scope| {
+        let refs_handle = scope.spawn(|| history::read_refs(git, &ctx.root, OPERATION_HISTORY));
+        let commits_res = history::read_commits_window(
+            git,
+            &ctx.root,
+            start_commit,
+            offset,
+            max_count,
+            OPERATION_HISTORY,
+        );
+        let refs_res = match refs_handle.join() {
+            Ok(res) => res,
+            Err(payload) => std::panic::resume_unwind(payload),
+        };
+        (commits_res, refs_res)
+    });
+    let parsed = commits_res?;
+    let refs = Arc::new(refs_res?);
+    if let Some(fp) = fingerprint {
+        cache.put_refs(&ctx.git_common_dir, fp, Arc::clone(&refs));
+    }
+    Ok((parsed, refs))
 }
 
 fn read_page_commits_and_refs(
@@ -176,7 +284,7 @@ fn read_page_commits_and_refs(
     ctx: &WorktreeContext,
     page_oids: &[String],
 ) -> Result<(Vec<ParsedCommit>, Arc<ParsedRefs>), CoreError> {
-    let fingerprint = RefsFingerprint::capture(&ctx.git_dir, &ctx.git_common_dir);
+    let fingerprint = RefsFingerprint::capture(&ctx.git_common_dir);
     if let Some(cached_refs) = fingerprint
         .as_ref()
         .and_then(|fp| cache.get_refs(&ctx.git_common_dir, fp))
@@ -213,7 +321,7 @@ pub(crate) fn read_commit_detail(
     let ctx = worktree::validate_and_resolve_paths(git, root, OPERATION_DETAIL)?;
     let commit_id = validated_commit_id(commit_id, OPERATION_DETAIL)?;
 
-    let fingerprint = RefsFingerprint::capture(&ctx.git_dir, &ctx.git_common_dir);
+    let fingerprint = RefsFingerprint::capture(&ctx.git_common_dir);
     let cached_refs = fingerprint
         .as_ref()
         .and_then(|fp| cache.get_refs(&ctx.git_common_dir, fp));

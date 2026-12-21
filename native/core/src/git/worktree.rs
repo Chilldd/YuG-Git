@@ -4,7 +4,7 @@ use crate::error::{CoreError, ErrorKind};
 use crate::paths::{canonicalize_existing, same_path};
 
 use super::executor::GitCli;
-use super::{execute, invalid_output, run_in_worktree};
+use super::{execute, invalid_output};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RepoKind {
@@ -375,43 +375,4 @@ pub(crate) fn validate_worktree_root(
     operation: &'static str,
 ) -> Result<PathBuf, CoreError> {
     validate_and_resolve_paths(git, root, operation).map(|paths| paths.root)
-}
-
-pub(crate) fn resolve_git_dir_with_operation(
-    git: &GitCli,
-    root: &Path,
-    operation: &'static str,
-) -> Result<PathBuf, CoreError> {
-    let output = run_in_worktree(
-        git,
-        root,
-        &["--no-optional-locks", "rev-parse", "--absolute-git-dir"],
-        operation,
-    )?;
-    let target = root.display().to_string();
-    let git_dir_text = decode_path_line(&output.stdout, operation, &target)?;
-    let git_dir = PathBuf::from(git_dir_text);
-    if !git_dir.is_dir() {
-        return Err(repository_unavailable(
-            operation,
-            root,
-            "仓库元数据目录不存在",
-        ));
-    }
-    Ok(git_dir)
-}
-
-fn decode_path_line(
-    bytes: &[u8],
-    operation: &'static str,
-    target: &str,
-) -> Result<String, CoreError> {
-    let text = std::str::from_utf8(bytes)
-        .map_err(|_| invalid_output(operation, target, "Git 返回的路径不是有效的 UTF-8"))?;
-    let trimmed = text.strip_suffix('\n').unwrap_or(text);
-    let trimmed = trimmed.strip_suffix('\r').unwrap_or(trimmed);
-    if trimmed.is_empty() {
-        return Err(invalid_output(operation, target, "Git 返回了空路径"));
-    }
-    Ok(trimmed.to_owned())
 }

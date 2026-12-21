@@ -139,14 +139,18 @@ pub(crate) fn resolve_head_commit(
     .with_stderr(&exists.stderr))
 }
 
-/// 读取从 `start_commit` 可达的全部提交 ID（严格按 `--topo-order` 排序）。
+/// 读取从 `start_commit` 可达的至多 `max_entries` 条提交 ID（严格按 `--topo-order` 排序）。
+/// 返回 `(oids, complete)`：`complete == true` 表示已包含全部可达提交，`false` 表示历史超出上限仅截断返回前缀。
 pub(crate) fn read_topo_commit_ids(
     git: &GitCli,
     root: &Path,
     start_commit: &str,
+    max_entries: usize,
     operation: &'static str,
-) -> Result<Vec<String>, CoreError> {
+) -> Result<(Vec<String>, bool), CoreError> {
     let target = root.display().to_string();
+    let probe_limit = max_entries.saturating_add(1);
+    let max_arg = format!("--max-count={probe_limit}");
     let output = run_in_worktree(
         git,
         root,
@@ -154,6 +158,7 @@ pub(crate) fn read_topo_commit_ids(
             "--no-optional-locks",
             "rev-list",
             "--topo-order",
+            max_arg.as_str(),
             start_commit,
             "--",
         ],
@@ -171,7 +176,47 @@ pub(crate) fn read_topo_commit_ids(
             .map_err(|error| invalid_output(operation, &target, error.message))?;
         oids.push(oid.to_owned());
     }
-    Ok(oids)
+    let complete = oids.len() <= max_entries;
+    if !complete {
+        oids.truncate(max_entries);
+    }
+    Ok((oids, complete))
+}
+
+/// 当分页偏移量超过有界拓扑前缀缓存上限时，按 `--topo-order --skip --max-count` 直接读取一页提交。
+pub(crate) fn read_commits_window(
+    git: &GitCli,
+    root: &Path,
+    start_commit: &str,
+    offset: usize,
+    max_count: usize,
+    operation: &'static str,
+) -> Result<Vec<ParsedCommit>, CoreError> {
+    let target = root.display().to_string();
+    let format_arg = format!("--format={LOG_FORMAT}");
+    let skip_arg = format!("--skip={offset}");
+    let max_arg = format!("--max-count={max_count}");
+    let args: Vec<&str> = vec![
+        "-c",
+        "i18n.logOutputEncoding=UTF-8",
+        "--no-optional-locks",
+        "log",
+        "--topo-order",
+        "--no-color",
+        "--no-show-signature",
+        "--no-decorate",
+        "--no-notes",
+        "--encoding=UTF-8",
+        "-z",
+        format_arg.as_str(),
+        skip_arg.as_str(),
+        max_arg.as_str(),
+        start_commit,
+        "--",
+    ];
+    let output = run_in_worktree(git, root, &args, operation)?;
+    parse_log_output(&output.stdout)
+        .map_err(|error| invalid_output(operation, &target, error.message))
 }
 
 /// 按调用方给定的提交 ID 顺序读取提交元数据（`--no-walk=unsorted --stdin`），不遍历提交图。

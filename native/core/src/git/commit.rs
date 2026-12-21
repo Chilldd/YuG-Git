@@ -6,7 +6,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::error::{CoreError, ErrorKind};
 
 use super::executor::GitCli;
-use super::worktree;
 use super::{execute, execute_with_input, CommandOutput};
 
 const LOCK_FILES: &[&str] = &["index.lock", "HEAD.lock", "packed-refs.lock"];
@@ -21,16 +20,6 @@ pub(crate) fn find_lock_file_in_git_dir(git_dir: &Path) -> Option<PathBuf> {
         }
     }
     None
-}
-
-/// 检查常见 Git 写锁；发现锁时只报告，不删除也不覆盖锁文件。
-pub(crate) fn find_lock_file(
-    git: &GitCli,
-    root: &Path,
-    operation: &'static str,
-) -> Result<Option<PathBuf>, CoreError> {
-    let git_dir = worktree::resolve_git_dir_with_operation(git, root, operation)?;
-    Ok(find_lock_file_in_git_dir(&git_dir))
 }
 
 pub(crate) fn locked_error(operation: &'static str, _root: &Path, lock_path: &Path) -> CoreError {
