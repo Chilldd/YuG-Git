@@ -257,3 +257,126 @@ fn amend_sets_rewrite_published_warning_based_on_ahead_count() {
         .unwrap();
     assert!(!preview_local.rewrite_published_warning);
 }
+
+#[test]
+fn amend_verification_detects_hook_edits_and_selected_reverts() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("amend-hook-mismatch");
+    sandbox.init_repo(&repo);
+    let first = sandbox.commit_file(&repo, "base.txt", "base\n", "首次提交");
+    sandbox.commit_file(&repo, "target.txt", "v1\n", "第二次提交");
+
+    let base_target_oid = sandbox
+        .git_ok(&repo, &["rev-parse", "HEAD:target.txt"])
+        .trim()
+        .to_owned();
+
+    let hooks_dir = sandbox.path("hooks-amend-msg-only");
+    sandbox.install_hook(
+        &hooks_dir,
+        "pre-commit",
+        "#!/bin/sh\nprintf 'hook amended\\n' > target.txt\ngit add -- target.txt\nexit 0\n",
+    );
+    let hooks_arg = hooks_dir.to_string_lossy().replace('\\', "/");
+    sandbox.git_ok(&repo, &["config", "core.hooksPath", &hooks_arg]);
+
+    let mut service =
+        WorkspaceService::with_git(sandbox.path("settings.json"), sandbox.git_cli()).unwrap();
+    let wt = service.open_folder(&repo).unwrap();
+
+    // 1) Message-only amend where hook edits an unselected file
+    let preview = service
+        .preview_commit(
+            &wt,
+            CommitSelection {
+                message: "仅改说明但钩子改了文件".to_owned(),
+                paths: vec![],
+                amend: true,
+            },
+        )
+        .unwrap();
+    let result = service.commit(&wt, CommitRequest::new(preview)).unwrap();
+    let commit_id = result.commit_id().to_owned();
+    let actual_target_oid = sandbox
+        .git_ok(&repo, &["rev-parse", &format!("{commit_id}:target.txt")])
+        .trim()
+        .to_owned();
+
+    match &result.committed.verification {
+        CommitVerification::Mismatched(mismatch) => {
+            assert_eq!(mismatch.expected_parents, vec![first.clone()]);
+            assert_eq!(mismatch.actual_parents, vec![first.clone()]);
+            assert_eq!(mismatch.differences.len(), 1);
+            assert_eq!(mismatch.differences[0].path, "target.txt");
+            assert_eq!(
+                mismatch.differences[0].expected,
+                Some(yug_git_core::FileEntrySnapshot {
+                    mode: "100644".to_owned(),
+                    object_id: base_target_oid,
+                })
+            );
+            assert_eq!(
+                mismatch.differences[0].actual,
+                Some(yug_git_core::FileEntrySnapshot {
+                    mode: "100644".to_owned(),
+                    object_id: actual_target_oid,
+                })
+            );
+        }
+        other => panic!("expected amend mismatch, got {other:?}"),
+    }
+
+    // 2) Selected-file amend where hook reverts selected file back to preview.head
+    let repo_revert = sandbox.path("amend-hook-revert");
+    sandbox.init_repo(&repo_revert);
+    let first_revert = sandbox.commit_file(&repo_revert, "base.txt", "base\n", "首次提交");
+    sandbox.commit_file(&repo_revert, "target.txt", "v1\n", "第二次提交");
+    let head_target_oid = sandbox
+        .git_ok(&repo_revert, &["rev-parse", "HEAD:target.txt"])
+        .trim()
+        .to_owned();
+
+    let hooks_dir_revert = sandbox.path("hooks-amend-revert");
+    sandbox.install_hook(
+        &hooks_dir_revert,
+        "pre-commit",
+        "#!/bin/sh\nprintf 'v1\\n' > target.txt\ngit add -- target.txt\nexit 0\n",
+    );
+    let hooks_revert_arg = hooks_dir_revert.to_string_lossy().replace('\\', "/");
+    sandbox.git_ok(&repo_revert, &["config", "core.hooksPath", &hooks_revert_arg]);
+
+    let wt_revert = service.open_folder(&repo_revert).unwrap();
+    fs::write(repo_revert.join("target.txt"), "v2 previewed\n").unwrap();
+    let preview = service
+        .preview_commit(
+            &wt_revert,
+            CommitSelection {
+                message: "追加文件但被钩子回退".to_owned(),
+                paths: vec!["target.txt".to_owned()],
+                amend: true,
+            },
+        )
+        .unwrap();
+    let expected_target = preview.files[0].paths[0].worktree.clone().unwrap();
+    let result = service
+        .commit(&wt_revert, CommitRequest::new(preview))
+        .unwrap();
+
+    match &result.committed.verification {
+        CommitVerification::Mismatched(mismatch) => {
+            assert_eq!(mismatch.expected_parents, vec![first_revert.clone()]);
+            assert_eq!(mismatch.actual_parents, vec![first_revert]);
+            assert_eq!(mismatch.differences.len(), 1);
+            assert_eq!(mismatch.differences[0].path, "target.txt");
+            assert_eq!(mismatch.differences[0].expected, Some(expected_target));
+            assert_eq!(
+                mismatch.differences[0].actual,
+                Some(yug_git_core::FileEntrySnapshot {
+                    mode: "100644".to_owned(),
+                    object_id: head_target_oid,
+                })
+            );
+        }
+        other => panic!("expected amend revert mismatch, got {other:?}"),
+    }
+}

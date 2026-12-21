@@ -56,18 +56,6 @@ pub(crate) fn execute_with_input(
         .map_err(|error| executor_error(error, operation, target))
 }
 
-pub(crate) fn execute_with_stdout_limit(
-    git: &GitCli,
-    cwd: &Path,
-    args: &[&str],
-    max_stdout_bytes: usize,
-    operation: &'static str,
-    target: &str,
-) -> Result<CommandOutput, CoreError> {
-    git.run_with_stdout_limit(cwd, args, max_stdout_bytes)
-        .map_err(|error| executor_error(error, operation, target))
-}
-
 fn executor_error(error: ExecutorError, operation: &'static str, target: &str) -> CoreError {
     match error {
         ExecutorError::WorkingDirectoryUnavailable { path } => CoreError::new(
@@ -104,31 +92,18 @@ pub(crate) fn run_in_worktree(
     args: &[&str],
     operation: &'static str,
 ) -> Result<CommandOutput, CoreError> {
-    let target = root.display().to_string();
-    let output = execute(git, root, args, operation, &target)?;
-    check_worktree_output(git, root, output, operation, target)
+    run_in_worktree_with_env(git, root, args, &[], operation)
 }
 
-/// 在已绑定的工作树中执行带标准输入的 Git 命令；失败时重新核验目录，区分仓库失效与命令失败。
-pub(crate) fn run_in_worktree_with_input(
+pub(crate) fn run_in_worktree_with_env(
     git: &GitCli,
     root: &Path,
     args: &[&str],
-    input: &[u8],
+    extra_env: &[(&str, &str)],
     operation: &'static str,
 ) -> Result<CommandOutput, CoreError> {
     let target = root.display().to_string();
-    let output = execute_with_input(git, root, args, input, operation, &target)?;
-    check_worktree_output(git, root, output, operation, target)
-}
-
-fn check_worktree_output(
-    git: &GitCli,
-    root: &Path,
-    output: CommandOutput,
-    operation: &'static str,
-    target: String,
-) -> Result<CommandOutput, CoreError> {
+    let output = execute_with_env(git, root, args, extra_env, operation, &target)?;
     if output.success {
         return Ok(output);
     }
