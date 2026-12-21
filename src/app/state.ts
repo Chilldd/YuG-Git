@@ -10,6 +10,7 @@ import {
   type NoticeRetry,
   type OperationKind,
   type OperationReport,
+  type WriteCoordinator,
 } from "./operations";
 import {
   createWatchController,
@@ -189,6 +190,28 @@ export function createState(service: GitService) {
   function endOperation(op: ActiveOperation | undefined) {
     if (!op) return;
     if (activeOperation()?.id === op.id) activeOperation.set(undefined);
+  }
+  async function runWrite<T>(
+    kind: OperationKind,
+    label: string,
+    execute: (id: string) => Promise<ServiceResult<T>>,
+    detail?: string,
+  ): Promise<ServiceResult<T> | undefined> {
+    const id = settledRepo();
+    if (!id) return undefined;
+    const op = beginOperation(kind, label, { repoId: id, detail });
+    if (!op) return undefined;
+    const ticket = navigation;
+    const epoch = epochOf(id);
+    status.set(label);
+    let result: ServiceResult<T>;
+    try {
+      result = await execute(id);
+    } finally {
+      if (!disposed) endOperation(op);
+    }
+    if (!isCurrentRequest(id, epoch, ticket)) return undefined;
+    return result;
   }
   async function runRepoOperation<T>(options: {
     kind: OperationKind;
@@ -1781,7 +1804,6 @@ export function createState(service: GitService) {
       chosen.set(nextChosen);
       selections.set(id, nextChosen);
       diffRefreshSeq.update((n) => n + 1);
-      refsRefreshSeq.update((n) => n + 1);
     });
   }
 
@@ -1850,11 +1872,12 @@ export function createState(service: GitService) {
   };
   const commitGate = { canAmend, commitBusy, canSubmit, submitBlockReason, submitLabel };
 
+  const writeCoordinator: WriteCoordinator = { activeOperation, runWrite };
   const worktreeState = createWorktrees({
     service,
     repo: settledRepo,
     visible: worktreesTab,
-    refsRefreshSeq,
+    coordinator: writeCoordinator,
     onOpenPath: async (path) => {
       await openFolder(path);
       setTab("changes");
@@ -1878,7 +1901,12 @@ export function createState(service: GitService) {
     open: stashOpen,
     repo: settledRepo,
     refsRefreshSeq,
+    coordinator: writeCoordinator,
     onOverviewUpdated: applyOverviewFromStash,
+    onRefreshError: (id, error) => {
+      if (repo() !== id) return;
+      setNotice(error, { label: "重新读取", run: () => void refresh() });
+    },
     onStatus: (text) => status.set(text),
   });
 

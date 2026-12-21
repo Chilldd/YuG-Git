@@ -11,13 +11,16 @@ import {
   type WorkspaceOverview,
 } from "../contracts/git";
 import { errorMessage } from "../contracts/result";
+import type { WriteCoordinator } from "./operations";
 
 export interface StashStateOptions {
   service: GitService;
   open?: Signal<boolean>;
   repo: () => string;
   refsRefreshSeq: () => number;
+  coordinator: WriteCoordinator;
   onOverviewUpdated: (repoId: string, overview: WorkspaceOverview) => void;
+  onRefreshError: (repoId: string, error: GitError) => void;
   onStatus: (text: string) => void;
 }
 
@@ -41,13 +44,26 @@ export function createStash(options: StashStateOptions) {
   const selectedFileKey = signal("");
   const fileDiff = signal<ServiceResult<DiffContent> | undefined>(undefined);
   const fileDiffLoading = signal(false);
-  const busy = signal(false);
   const feedback = signal<StashFeedback | undefined>(undefined);
   const dropTarget = signal<StashEntry | undefined>(undefined);
+
+  const operation = computed(() => options.coordinator.activeOperation());
+  const busy = computed(() => operation()?.kind === "stash");
+  const blocked = computed(() => !!operation());
 
   let listSeq = 0;
   let detailSeq = 0;
   let diffSeq = 0;
+
+  function reportRefreshError(id: string, value: { refreshError: GitError | null }): string | undefined {
+    if (!value.refreshError) return undefined;
+    options.onRefreshError(id, value.refreshError);
+    return `刷新工作树概览失败：${value.refreshError.reason}`;
+  }
+
+  function combineWarnings(partialWarning: string | null, refreshWarning?: string): string | undefined {
+    return [partialWarning, refreshWarning].filter(Boolean).join("；") || undefined;
+  }
 
   const selectedEntry = computed(() => {
     const list = entries();
@@ -243,12 +259,15 @@ export function createStash(options: StashStateOptions) {
 
   async function create(message: string, includeUntracked: boolean): Promise<boolean> {
     const id = repo();
-    if (!id || busy() || !service.capabilities.stash) return false;
-    busy.set(true);
+    if (!id || blocked() || !service.capabilities.stash) return false;
     feedback.set(undefined);
-    const result = await service.createStash(id, message.trim() || null, includeUntracked);
-    busy.set(false);
-    if (repo() !== id) return false;
+    const result = await options.coordinator.runWrite(
+      "stash",
+      "正在创建暂存…",
+      (repoId) => service.createStash(repoId, message.trim() || null, includeUntracked),
+      message.trim() || undefined,
+    );
+    if (!result) return false;
     if (!result.ok) {
       feedback.set({
         tone: "danger",
@@ -258,29 +277,37 @@ export function createStash(options: StashStateOptions) {
       options.onStatus(errorMessage(result.error));
       return false;
     }
+    const refreshWarning = reportRefreshError(id, result.value);
     if (result.value.overview) options.onOverviewUpdated(id, result.value.overview);
     feedback.set({
-      tone: result.value.partialWarning ? "warn" : "success",
+      tone: result.value.partialWarning || refreshWarning ? "warn" : "success",
       title: `已创建暂存 ${result.value.reference}`,
-      detail: result.value.partialWarning ?? undefined,
+      detail: combineWarnings(result.value.partialWarning, refreshWarning),
     });
-    options.onStatus(`已暂存当前改动 (${result.value.reference})`);
+    options.onStatus(
+      refreshWarning
+        ? `已暂存当前改动 (${result.value.reference})（状态刷新失败）`
+        : `已暂存当前改动 (${result.value.reference})`,
+    );
     await refreshList(false);
     return true;
   }
 
   async function applyOrPop(kind: "apply" | "pop", entry: StashEntry): Promise<boolean> {
     const id = repo();
-    if (!id || busy() || !service.capabilities.stash) return false;
-    busy.set(true);
+    if (!id || blocked() || !service.capabilities.stash) return false;
     feedback.set(undefined);
     dropTarget.set(undefined);
-    const result =
-      kind === "apply"
-        ? await service.applyStash(id, entry.reference, entry.commitId)
-        : await service.popStash(id, entry.reference, entry.commitId);
-    busy.set(false);
-    if (repo() !== id) return false;
+    const result = await options.coordinator.runWrite(
+      "stash",
+      kind === "apply" ? "正在应用暂存…" : "正在弹出暂存…",
+      (repoId) =>
+        kind === "apply"
+          ? service.applyStash(repoId, entry.reference, entry.commitId)
+          : service.popStash(repoId, entry.reference, entry.commitId),
+      entry.reference,
+    );
+    if (!result) return false;
     if (!result.ok) {
       feedback.set({
         tone: "danger",
@@ -292,12 +319,16 @@ export function createStash(options: StashStateOptions) {
       if (result.error.kind === "versionChanged") await refreshList(false);
       return false;
     }
+    const refreshWarning = reportRefreshError(id, result.value);
     if (result.value.overview) options.onOverviewUpdated(id, result.value.overview);
     if (result.value.conflicted) {
       feedback.set({
         tone: "danger",
         title: `${kind === "pop" ? "弹出" : "应用"} ${entry.reference} 产生冲突`,
-        detail: result.value.partialWarning ?? "请在编辑器中解决冲突文件后刷新状态",
+        detail: combineWarnings(
+          result.value.partialWarning ?? "请在编辑器中解决冲突文件后刷新状态",
+          refreshWarning,
+        ),
         paths: result.value.conflictedPaths,
       });
       options.onStatus(`暂存${kind === "pop" ? "弹出" : "应用"}产生冲突`);
@@ -305,13 +336,17 @@ export function createStash(options: StashStateOptions) {
       feedback.set({
         tone: "warn",
         title: `${kind === "pop" ? "弹出" : "应用"} ${entry.reference} 部分完成`,
-        detail: result.value.partialWarning,
+        detail: combineWarnings(result.value.partialWarning, refreshWarning),
       });
       options.onStatus(result.value.partialWarning);
     } else {
       const label = kind === "pop" ? `已弹出暂存 ${entry.reference}` : `已应用暂存 ${entry.reference}`;
-      feedback.set({ tone: "success", title: label });
-      options.onStatus(label);
+      feedback.set({
+        tone: refreshWarning ? "warn" : "success",
+        title: label,
+        detail: refreshWarning,
+      });
+      options.onStatus(refreshWarning ? `${label}（状态刷新失败）` : label);
     }
     await refreshList(false);
     return true;
@@ -320,12 +355,15 @@ export function createStash(options: StashStateOptions) {
   async function confirmDrop(): Promise<boolean> {
     const target = dropTarget();
     const id = repo();
-    if (!target || !id || busy() || !service.capabilities.stash) return false;
-    busy.set(true);
+    if (!target || !id || blocked() || !service.capabilities.stash) return false;
     feedback.set(undefined);
-    const result = await service.dropStash(id, target.reference, target.commitId);
-    busy.set(false);
-    if (repo() !== id) return false;
+    const result = await options.coordinator.runWrite(
+      "stash",
+      "正在删除暂存…",
+      (repoId) => service.dropStash(repoId, target.reference, target.commitId),
+      target.reference,
+    );
+    if (!result) return false;
     dropTarget.set(undefined);
     if (!result.ok) {
       feedback.set({
@@ -337,9 +375,18 @@ export function createStash(options: StashStateOptions) {
       if (result.error.kind === "versionChanged") await refreshList(false);
       return false;
     }
+    const refreshWarning = reportRefreshError(id, result.value);
     if (result.value.overview) options.onOverviewUpdated(id, result.value.overview);
-    feedback.set({ tone: "success", title: `已删除暂存 ${target.reference}` });
-    options.onStatus(`已删除暂存 ${target.reference}`);
+    feedback.set({
+      tone: refreshWarning ? "warn" : "success",
+      title: `已删除暂存 ${target.reference}`,
+      detail: refreshWarning,
+    });
+    options.onStatus(
+      refreshWarning
+        ? `已删除暂存 ${target.reference}（状态刷新失败）`
+        : `已删除暂存 ${target.reference}`,
+    );
     await refreshList(false);
     return true;
   }
@@ -360,6 +407,7 @@ export function createStash(options: StashStateOptions) {
     fileDiff,
     fileDiffLoading,
     busy,
+    blocked,
     feedback,
     dropTarget,
     openDialog,

@@ -52,7 +52,7 @@ export function StashDialog(props: { s: State }) {
   });
 
   function create() {
-    if (st.busy()) return;
+    if (st.blocked()) return;
     void st.create(message(), includeUntracked()).then((ok) => {
       if (ok) message.set("");
     });
@@ -100,7 +100,7 @@ export function StashDialog(props: { s: State }) {
               icon="refresh"
               tip="刷新暂存列表"
               busy={st.loading()}
-              disabled={st.loading() || st.busy()}
+              disabled={st.loading() || (st.busy() || st.blocked())}
               density="sm"
               style={{ width: 26, paddingHorizontal: 0 }}
               onPress={() => void st.refreshList(false)}
@@ -133,7 +133,7 @@ export function StashDialog(props: { s: State }) {
                 accessibilityLabel="暂存说明"
                 value={message}
                 hint="暂存说明（可选）"
-                disabled={st.busy()}
+                disabled={(st.busy() || st.blocked())}
                 submit={create}
               />
             </View>
@@ -141,7 +141,7 @@ export function StashDialog(props: { s: State }) {
               <Check
                 label="包含未跟踪文件"
                 on={includeUntracked()}
-                disabled={st.busy()}
+                disabled={(st.busy() || st.blocked())}
                 toggle={() => includeUntracked.set(!includeUntracked())}
               />
               <Text style={{ ...font(12, c().ink2), numberOfLines: 1 }}>包含未跟踪文件</Text>
@@ -151,7 +151,7 @@ export function StashDialog(props: { s: State }) {
               main
               label={st.busy() ? "处理中…" : "暂存当前改动"}
               density="lg"
-              disabled={st.busy()}
+              disabled={(st.busy() || st.blocked())}
               onPress={create}
             />
           </View>
@@ -195,7 +195,7 @@ export function StashDialog(props: { s: State }) {
                 framed
                 color={c().delInk}
                 density="sm"
-                disabled={st.busy()}
+                disabled={(st.busy() || st.blocked())}
                 style={{ backgroundColor: c().delBg, borderColor: c().delBar }}
                 onPress={() => void st.confirmDrop()}
               />
@@ -203,7 +203,7 @@ export function StashDialog(props: { s: State }) {
                 label="取消"
                 framed
                 density="sm"
-                disabled={st.busy()}
+                disabled={(st.busy() || st.blocked())}
                 style={{ backgroundColor: c().surface }}
                 onPress={st.cancelDrop}
               />
@@ -289,7 +289,7 @@ export function StashDialog(props: { s: State }) {
                             label="应用"
                             framed
                             density="xs"
-                            disabled={st.busy()}
+                            disabled={(st.busy() || st.blocked())}
                             style={{ backgroundColor: c().canvas }}
                             onPress={() => void st.apply(entry)}
                           />
@@ -298,7 +298,7 @@ export function StashDialog(props: { s: State }) {
                             label="弹出"
                             framed
                             density="xs"
-                            disabled={st.busy()}
+                            disabled={(st.busy() || st.blocked())}
                             style={{ backgroundColor: c().canvas }}
                             onPress={() => void st.pop(entry)}
                           />
@@ -308,7 +308,7 @@ export function StashDialog(props: { s: State }) {
                             label="删除"
                             color={c().delInk}
                             density="xs"
-                            disabled={st.busy()}
+                            disabled={(st.busy() || st.blocked())}
                             onPress={() => st.requestDrop(entry)}
                           />
                         </View>

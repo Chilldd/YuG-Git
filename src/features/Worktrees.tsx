@@ -75,7 +75,7 @@ export function WorktreeList(props: { s: State }) {
           icon="refresh"
           tip="刷新工作树列表"
           busy={w.loading()}
-          disabled={w.loading() || w.busy()}
+          disabled={w.loading() || (w.busy() || w.blocked())}
           density="sm"
           style={{ width: 26, paddingHorizontal: 0 }}
           onPress={() => void w.refresh()}
@@ -85,7 +85,7 @@ export function WorktreeList(props: { s: State }) {
           icon="plus"
           label="新建"
           tip="基于指定分支新建关联工作树"
-          disabled={w.busy() || !s.repo()}
+          disabled={(w.busy() || w.blocked()) || !s.repo()}
           framed
           density="sm"
           style={{ backgroundColor: c().surface }}
@@ -208,7 +208,7 @@ function CreateWorktreeForm(props: { s: State }) {
   }
 
   function submit() {
-    if (!branchName().trim() || !targetPath().trim() || !baseRef().trim() || w.busy()) return;
+    if (!branchName().trim() || !targetPath().trim() || !baseRef().trim() || w.busy() || w.blocked()) return;
     void w.create(branchName(), baseRef(), targetPath());
   }
 
@@ -218,7 +218,7 @@ function CreateWorktreeForm(props: { s: State }) {
         <Icon name="worktree" size={14} color={c().ink} />
         <Text style={{ ...font(13.5, c().ink), fontWeight: 600 }}>新建关联工作树</Text>
         <View style={fill} />
-        <Btn label="取消" framed density="sm" disabled={w.busy()} onPress={w.cancelCreate} />
+        <Btn label="取消" framed density="sm" disabled={(w.busy() || w.blocked())} onPress={w.cancelCreate} />
       </PanelHeader>
       <Scroll style={{ ...fill, padding: 24 }} smoothWheel>
         <View style={{ maxWidth: 520, gap: 16 }}>
@@ -244,7 +244,7 @@ function CreateWorktreeForm(props: { s: State }) {
               value={baseRef() || null}
               placeholder="选择基分支"
               density="lg"
-              disabled={w.busy() || !baseItems().length}
+              disabled={(w.busy() || w.blocked()) || !baseItems().length}
               onChange={(v) => baseRef.set(v)}
             />
           </View>
@@ -257,7 +257,7 @@ function CreateWorktreeForm(props: { s: State }) {
               hint="例如 feat/worktree-ui"
               mono
               focus
-              disabled={w.busy()}
+              disabled={(w.busy() || w.blocked())}
               submit={submit}
             />
           </View>
@@ -271,7 +271,7 @@ function CreateWorktreeForm(props: { s: State }) {
                   value={targetPath}
                   hint="选择或输入不存在的新目录路径"
                   mono
-                  disabled={w.busy()}
+                  disabled={(w.busy() || w.blocked())}
                   submit={submit}
                 />
               </View>
@@ -281,7 +281,7 @@ function CreateWorktreeForm(props: { s: State }) {
                 label="选择目录…"
                 framed
                 density="lg"
-                disabled={w.busy()}
+                disabled={(w.busy() || w.blocked())}
                 style={{ backgroundColor: c().surface }}
                 onPress={() => void pickTargetDir()}
               />
@@ -293,10 +293,10 @@ function CreateWorktreeForm(props: { s: State }) {
               main
               label={w.busy() ? "正在创建…" : "创建并打开"}
               density="lg"
-              disabled={w.busy() || !branchName().trim() || !targetPath().trim() || !baseRef().trim()}
+              disabled={(w.busy() || w.blocked()) || !branchName().trim() || !targetPath().trim() || !baseRef().trim()}
               onPress={submit}
             />
-            <Btn label="取消" framed density="lg" disabled={w.busy()} onPress={w.cancelCreate} />
+            <Btn label="取消" framed density="lg" disabled={(w.busy() || w.blocked())} onPress={w.cancelCreate} />
           </View>
         </View>
       </Scroll>
@@ -364,7 +364,7 @@ export function WorktreeDetail(props: { s: State }) {
                   framed={wt().isCurrent || wt().prunable}
                   label={wt().isCurrent ? "当前工作树" : "切换至此工作树"}
                   density="sm"
-                  disabled={wt().isCurrent || wt().prunable || w.busy()}
+                  disabled={wt().isCurrent || wt().prunable || (w.busy() || w.blocked())}
                   tip={wt().prunable ? "目录已缺失，无法切换" : undefined}
                   onPress={() => void w.switchTo(wt().path)}
                 />
@@ -375,7 +375,7 @@ export function WorktreeDetail(props: { s: State }) {
                   color={removeDisabledReason() ? c().ink3 : c().delInk}
                   framed
                   density="sm"
-                  disabled={!!removeDisabledReason() || w.busy()}
+                  disabled={!!removeDisabledReason() || (w.busy() || w.blocked())}
                   tip={removeDisabledReason() ?? "清理该关联工作树"}
                   style={{ backgroundColor: c().surface }}
                   onPress={() => confirmingRemove.set(!confirmingRemove())}
@@ -403,7 +403,7 @@ export function WorktreeDetail(props: { s: State }) {
                           framed
                           color={c().delInk}
                           density="sm"
-                          disabled={w.busy()}
+                          disabled={(w.busy() || w.blocked())}
                           style={{ backgroundColor: c().delBg, borderColor: c().delBar }}
                           onPress={() => {
                             const req = dirtyPending()!;
@@ -414,7 +414,7 @@ export function WorktreeDetail(props: { s: State }) {
                           label="取消"
                           framed
                           density="sm"
-                          disabled={w.busy()}
+                          disabled={(w.busy() || w.blocked())}
                           style={{ backgroundColor: c().surface }}
                           onPress={() => {
                             w.dirtyConfirm.set(undefined);
@@ -459,7 +459,7 @@ export function WorktreeDetail(props: { s: State }) {
                           main
                           label={w.busy() ? "正在清理…" : "确认清理"}
                           density="sm"
-                          disabled={w.busy()}
+                          disabled={(w.busy() || w.blocked())}
                           onPress={() => {
                             confirmingRemove.set(false);
                             void w.remove(wt().path, false, !wt().prunable && !!wt().branch && deleteBranch());
@@ -469,7 +469,7 @@ export function WorktreeDetail(props: { s: State }) {
                           label="取消"
                           framed
                           density="sm"
-                          disabled={w.busy()}
+                          disabled={(w.busy() || w.blocked())}
                           style={{ backgroundColor: c().surface }}
                           onPress={() => confirmingRemove.set(false)}
                         />

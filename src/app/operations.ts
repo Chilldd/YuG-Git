@@ -1,3 +1,5 @@
+import type { ServiceResult } from "../contracts/git";
+
 export type OperationKind =
   | "commit"
   | "amend"
@@ -16,6 +18,16 @@ export type OperationKind =
   | "remove"
   | "worktree"
   | "stash";
+
+export interface WriteCoordinator {
+  activeOperation: () => ActiveOperation | undefined;
+  runWrite<T>(
+    kind: OperationKind,
+    label: string,
+    execute: (id: string) => Promise<ServiceResult<T>>,
+    detail?: string,
+  ): Promise<ServiceResult<T> | undefined>;
+}
 
 export interface ActiveOperation {
   id: number;

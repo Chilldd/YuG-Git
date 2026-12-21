@@ -6,28 +6,32 @@ import type {
   RemoveWorktreeResult,
 } from "../contracts/git";
 import { errorMessage } from "../contracts/result";
+import type { WriteCoordinator } from "./operations";
 
 export interface WorktreeStateOptions {
   service: GitService;
   repo: () => string;
   visible: () => boolean;
-  refsRefreshSeq: () => number;
+  coordinator: WriteCoordinator;
   onOpenPath: (path: string) => Promise<void>;
   onRemoved: (result: RemoveWorktreeResult) => Promise<void>;
   onStatus: (text: string) => void;
 }
 
 export function createWorktrees(options: WorktreeStateOptions) {
-  const { service, repo, visible, refsRefreshSeq } = options;
+  const { service, repo, visible } = options;
   const items = signal<LinkedWorktree[]>([]);
   const loading = signal(false);
   const error = signal<GitError | undefined>(undefined);
   const selectedPath = signal("");
   const creating = signal(false);
-  const busy = signal(false);
   const actionError = signal<GitError | undefined>(undefined);
   const actionNotice = signal<string | undefined>(undefined);
   const dirtyConfirm = signal<{ path: string; deleteBranch: boolean } | undefined>(undefined);
+
+  const operation = computed(() => options.coordinator.activeOperation());
+  const busy = computed(() => operation()?.kind === "worktree");
+  const blocked = computed(() => !!operation());
 
   let requestSeq = 0;
 
@@ -76,7 +80,6 @@ export function createWorktrees(options: WorktreeStateOptions) {
   effect(() => {
     const id = repo();
     const isVisible = visible();
-    void refsRefreshSeq();
     if (!isVisible || !id || !service.capabilities.worktreeManage) return;
     let active = true;
     cleanup(() => {
@@ -139,13 +142,16 @@ export function createWorktrees(options: WorktreeStateOptions) {
 
   async function create(branchName: string, baseRef: string, targetPath: string): Promise<boolean> {
     const id = repo();
-    if (!id || busy() || !service.capabilities.worktreeManage) return false;
-    busy.set(true);
+    if (!id || blocked() || !service.capabilities.worktreeManage) return false;
     actionError.set(undefined);
     actionNotice.set(undefined);
-    const result = await service.createWorktree(id, branchName.trim(), baseRef.trim(), targetPath.trim());
-    busy.set(false);
-    if (repo() !== id) return false;
+    const result = await options.coordinator.runWrite(
+      "worktree",
+      "正在创建工作树…",
+      (repoId) => service.createWorktree(repoId, branchName.trim(), baseRef.trim(), targetPath.trim()),
+      branchName.trim(),
+    );
+    if (!result) return false;
     if (!result.ok) {
       actionError.set(result.error);
       options.onStatus(errorMessage(result.error));
@@ -161,13 +167,16 @@ export function createWorktrees(options: WorktreeStateOptions) {
 
   async function remove(path: string, force: boolean, deleteBranch: boolean): Promise<boolean> {
     const id = repo();
-    if (!id || busy() || !service.capabilities.worktreeManage) return false;
-    busy.set(true);
+    if (!id || blocked() || !service.capabilities.worktreeManage) return false;
     actionError.set(undefined);
     actionNotice.set(undefined);
-    const result = await service.removeWorktree(id, path, force, deleteBranch);
-    busy.set(false);
-    if (repo() !== id) return false;
+    const result = await options.coordinator.runWrite(
+      "worktree",
+      "正在移除工作树…",
+      (repoId) => service.removeWorktree(repoId, path, force, deleteBranch),
+      path,
+    );
+    if (!result) return false;
     if (!result.ok) {
       if (result.error.kind === "worktreeDirty" && !force) {
         dirtyConfirm.set({ path, deleteBranch });
@@ -192,7 +201,7 @@ export function createWorktrees(options: WorktreeStateOptions) {
   }
 
   async function switchTo(path: string) {
-    if (!path || busy()) return;
+    if (!path || blocked()) return;
     await options.onOpenPath(path);
   }
 
@@ -204,6 +213,7 @@ export function createWorktrees(options: WorktreeStateOptions) {
     selectedPath,
     creating,
     busy,
+    blocked,
     actionError,
     actionNotice,
     dirtyConfirm,
