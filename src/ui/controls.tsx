@@ -3,7 +3,7 @@ export { BrandLogo, Icon } from "./icons";
 export { Btn, Kbd, Search, Check, FocusableRow } from "./inputs";
 export { FormField, TextField, Select } from "./fields";
 export { CodeDiffView } from "./diff";
-export { Flyout, ModalDialog } from "./overlay";
+export { Flyout, ModalDialog, RowActionMenu, type RowActionItem } from "./overlay";
 export {
   Badge,
   DiffStat,

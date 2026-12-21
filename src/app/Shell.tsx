@@ -1,5 +1,5 @@
 import { Motion, feedback, pulse } from "../ui/motion";
-import { computed, effect, lifecycle, linkedSignal, signal, untracked, wakeCount, Scroll, Text, View, type JSX } from "nsh";
+import { cleanup, computed, effect, keymap, lifecycle, linkedSignal, signal, untracked, wakeCount, Scroll, Text, View, type JSX } from "nsh";
 import { ResizablePanelGroup, ResizablePanel } from "nsh/base";
 import { Window } from "nsh/desktop";
 import {
@@ -76,6 +76,107 @@ function Footer(props: { s: State }) {
           {s.status()}
         </Text>
       </View>
+      <View style={{ width: 1, height: 12, backgroundColor: c().line }} />
+      <Flyout
+        open={s.popup}
+        id="layout"
+        width={216}
+        end
+        above
+        trigger={
+          <Btn
+            id="layoutTrigger"
+            label="布局"
+            tip="调整分栏尺寸（支持键盘与单击操作）"
+            hasPopup
+            expanded={s.popup() === "layout"}
+            size={11}
+            density="xs"
+          />
+        }
+      >
+        <View style={{ gap: 6 }}>
+          <SectionHeading level={3} style={{ ...font(11.5, c().ink3), fontWeight: 500, paddingHorizontal: 4 }}>
+            侧栏宽度（{s.left()}px）
+          </SectionHeading>
+          <View style={{ ...row, gap: 4 }}>
+            <Btn
+              id="narrowSidebar"
+              label="收窄"
+              tip="减小侧边栏宽度（Alt+Shift+[）"
+              framed
+              size={11.5}
+              density="dense"
+              disabled={s.left() <= Math.round(s.minLeft())}
+              style={fill}
+              onPress={() => s.save({ left: Math.max(s.minLeft(), s.left() - 24) })}
+            />
+            <Btn
+              id="widenSidebar"
+              label="加宽"
+              tip="增大侧边栏宽度（Alt+Shift+]）"
+              framed
+              size={11.5}
+              density="dense"
+              disabled={s.left() >= Math.round(s.maxLeft())}
+              style={fill}
+              onPress={() => s.save({ left: Math.min(s.maxLeft(), s.left() + 24) })}
+            />
+            <Btn
+              id="resetSidebar"
+              label="重置"
+              tip="重置侧边栏默认宽度（Alt+Shift+0）"
+              framed
+              size={11.5}
+              density="dense"
+              style={fill}
+              onPress={() => s.save({ left: dim.left })}
+            />
+          </View>
+          {s.history() ? (
+            <>
+              <View style={{ height: 1, backgroundColor: c().line, marginVertical: 2 }} />
+              <SectionHeading level={3} style={{ ...font(11.5, c().ink3), fontWeight: 500, paddingHorizontal: 4 }}>
+                历史列表高度（{s.log()}px）
+              </SectionHeading>
+              <View style={{ ...row, gap: 4 }}>
+                <Btn
+                  id="shrinkHistoryPane"
+                  label="降低"
+                  tip="减小历史列表高度"
+                  framed
+                  size={11.5}
+                  density="dense"
+                  disabled={s.log() <= 140}
+                  style={fill}
+                  onPress={() => s.save({ log: Math.max(140, s.log() - 24) })}
+                />
+                <Btn
+                  id="growHistoryPane"
+                  label="增高"
+                  tip="增大历史列表高度"
+                  framed
+                  size={11.5}
+                  density="dense"
+                  disabled={s.log() >= Math.round(s.maxLog())}
+                  style={fill}
+                  onPress={() => s.save({ log: Math.min(s.maxLog(), s.log() + 24) })}
+                />
+                <Btn
+                  id="resetHistoryPane"
+                  label="重置"
+                  tip="重置历史列表默认高度"
+                  framed
+                  size={11.5}
+                  density="dense"
+                  style={fill}
+                  onPress={() => s.save({ log: dim.log })}
+                />
+              </View>
+            </>
+          ) : null}
+        </View>
+      </Flyout>
       <View style={{ width: 1, height: 12, backgroundColor: c().line }} />
       <Flyout
         open={s.popup}
@@ -234,6 +335,16 @@ function Workspace(props: { s: State }) {
   const listScope = computed(() => `${s.settledRepo()}:${view()}:${hasFiles() ? "1" : "0"}`);
   const historyCommit = () => h.info()?.commit.id;
   const handle = () => ({ backgroundColor: c().line });
+  cleanup(
+    keymap.bind(
+      {
+        "alt+shift+[": () => s.save({ left: Math.max(s.minLeft(), s.left() - 24) }),
+        "alt+shift+]": () => s.save({ left: Math.min(s.maxLeft(), s.left() + 24) }),
+        "alt+shift+0": () => s.save(s.history() ? { left: dim.left, log: dim.log } : { left: dim.left }),
+      },
+      { when: "notEditing" },
+    ),
+  );
   let lastAxis = "";
   let lastTime = 0;
 
@@ -262,6 +373,7 @@ function Workspace(props: { s: State }) {
         style={fill}
         handleStyle={handle()}
         handleThumbStyle={{ opacity: 0 }}
+        handleAccessibilityLabel="调整侧边栏宽度"
       >
         <ResizablePanel
           testID="sidebar"
@@ -384,6 +496,7 @@ function Workspace(props: { s: State }) {
                   style={fill}
                   handleStyle={handle()}
                   handleThumbStyle={{ opacity: 0 }}
+                  handleAccessibilityLabel="调整历史列表高度"
                 >
                   <ResizablePanel
                     testID="log"

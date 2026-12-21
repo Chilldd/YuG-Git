@@ -4,7 +4,7 @@ import { TitleBar } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { formatHeadSummary } from "../contracts/git";
 import { BrandLogo, Btn, Icon, SlidingUnderline, indicatorSelection } from "../ui/controls";
-import { palette as c, row, fill, font, border, dim, tabular } from "../design/theme";
+import { palette as c, row, fill, focusRingStyle, font, border, dim, tabular } from "../design/theme";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 
@@ -155,7 +155,32 @@ export function TopBar(props: { s: State; branches: JSX.Element; repositories: J
         </View>
         <View
           testID="titleResize"
+          role="adjustable"
+          focusable
+          accessibilityLabel="调整侧边栏宽度"
+          accessibilityHint="按左右方向键调整侧栏宽度，按 Enter 或 0 重置默认宽度"
+          accessibilityValue={{
+            min: Math.round(s.minLeft()),
+            max: Math.round(s.maxLeft()),
+            now: s.left(),
+            text: `${s.left()} 像素`,
+          }}
           style={{ position: "absolute", right: -4, width: 8, height: "100%", cursor: "col-resize" }}
+          focusVisibleStyle={focusRingStyle(0)}
+          onKeyDown={(e) => {
+            const step = e.modifiers.shift ? 40 : 16;
+            if (e.key === "ArrowLeft") {
+              s.save({ left: Math.max(s.minLeft(), s.left() - step) });
+            } else if (e.key === "ArrowRight") {
+              s.save({ left: Math.min(s.maxLeft(), s.left() + step) });
+            } else if (e.key === "Home") {
+              s.save({ left: Math.round(s.minLeft()) });
+            } else if (e.key === "End") {
+              s.save({ left: Math.round(s.maxLeft()) });
+            } else if (e.key === "Enter" || e.key === "0") {
+              s.save({ left: dim.left });
+            }
+          }}
           onStartShouldSetResponder={() => true}
           onResponderMove={(e) => s.dragged.set(e.pageX)}
           onResponderRelease={() => {

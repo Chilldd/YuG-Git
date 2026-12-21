@@ -27,6 +27,8 @@ export function BranchesFlyout(props: { s: State }) {
     return "";
   });
   const hover = signal("");
+  const focusedBranch = signal("");
+  let focusToken = 0;
   const head = () => s.overview()?.head;
   const branchLabel = () =>
     formatHeadSummary(head(), !!s.repo(), s.skeleton(), !!s.workspaceError());
@@ -182,6 +184,8 @@ export function BranchesFlyout(props: { s: State }) {
         {localBranches().map((b) => {
           const isCurrent = () => b.isCurrent;
           const isHover = () => hover() === b.name;
+          const isFocused = () => focusedBranch() === b.name;
+          const showActions = () => isHover() || isFocused();
           return (
             <View
               style={{
@@ -198,7 +202,21 @@ export function BranchesFlyout(props: { s: State }) {
                 ...feedback("row", "background-color"),
               }}
               onMouseEnter={() => hover.set(b.name)}
-              onMouseLeave={() => hover.set("")}
+              onMouseLeave={() => {
+                if (hover() === b.name) hover.set("");
+              }}
+              onFocusIn={() => {
+                focusToken++;
+                focusedBranch.set(b.name);
+              }}
+              onFocusOut={() => {
+                const token = ++focusToken;
+                queueMicrotask(() => {
+                  if (focusToken === token && focusedBranch() === b.name) {
+                    focusedBranch.set("");
+                  }
+                });
+              }}
               hoverStyle={{ backgroundColor: isCurrent() ? c().selectedSoft : c().hover }}
             >
               <FocusableRow
@@ -215,7 +233,10 @@ export function BranchesFlyout(props: { s: State }) {
                       ? b.name
                       : "暂不支持切换分支"
                 }
-                onFocus={() => hover.set(b.name)}
+                onFocus={() => {
+                  focusToken++;
+                  focusedBranch.set(b.name);
+                }}
                 onPress={() => {
                   if (branchBlocked()) return;
                   if (isCurrent()) s.popup.set("");
@@ -247,7 +268,7 @@ export function BranchesFlyout(props: { s: State }) {
                   <View style={{ ...row, gap: 6, minWidth: 0 }}>
                     <Text
                       style={{
-                        ...monoFont(12.5, isCurrent() || isHover() ? c().ink : c().ink2),
+                        ...monoFont(12.5, isCurrent() || showActions() ? c().ink : c().ink2),
                         fontWeight: isCurrent() ? 500 : 400,
                         numberOfLines: 1,
                         flexShrink: 1,
@@ -268,7 +289,7 @@ export function BranchesFlyout(props: { s: State }) {
                   </View>
                 </View>
               </FocusableRow>
-              {!isCurrent() && s.capabilities.branchWrite && isHover() ? (
+              {!isCurrent() && s.capabilities.branchWrite && showActions() ? (
                 <View style={{ ...row, gap: 4, flexShrink: 0 }}>
                   <Btn
                     id={"updateBranch-" + b.name}

@@ -16,6 +16,7 @@ import {
   Icon,
   Btn,
   PanelHeader,
+  RowActionMenu,
   Search,
   SectionHeading,
   SlidingActiveBar,
@@ -274,6 +275,11 @@ export function Files(p: FileListProps<Change>) {
           </View>
           <StatusCodeMark label={f.status} tone={badgeTone()} />
         </FocusableRow>
+        <RowActionMenu
+          id={"fileMenu-" + f.name}
+          accessibilityLabel={"更多操作 · " + path}
+          items={[{ label: t("copy"), onSelect: () => void s.copy(path) }]}
+        />
       </View>
     );
   }
@@ -402,6 +408,23 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
             accessibilityLabel={restriction ? `${status.summary}，${restriction}` : status.summary}
           />
         </FocusableRow>
+        <RowActionMenu
+          id={"overviewFileMenu-" + f.path}
+          accessibilityLabel={"更多操作 · " + f.path}
+          items={[
+            { label: t("copy"), onSelect: () => void s.copy(f.path) },
+            s.capabilities.discard ? { type: "separator" as const } : null,
+            s.capabilities.discard
+              ? {
+                  label: "撤销改动",
+                  destructive: true,
+                  disabled: !!s.discardBlockReason(f) || !!s.busy(),
+                  tip: s.discardBlockReason(f) ?? undefined,
+                  onSelect: () => s.requestDiscard(f.path),
+                }
+              : null,
+          ]}
+        />
       </View>
     );
   }
