@@ -30,6 +30,13 @@ export function Btn(p: {
   label?: string;
   labelLineHeight?: number;
   tip?: string;
+  accessibilityLabel?: string;
+  accessibilityHint?: string;
+  role?: AccessibilityRole;
+  expanded?: boolean;
+  hasPopup?: boolean;
+  pressed?: boolean;
+  accessibilityState?: AccessibilityState;
   icon?: IconName;
   dot?: string;
   weight?: number;
@@ -47,10 +54,31 @@ export function Btn(p: {
 }) {
   const ink = () => p.color ?? (p.main ? c().ctaInk : p.selected ? c().ink : c().ink2);
   const density = () => (p.density ? controlSize[p.density] : undefined);
+  // 显式无障碍名称优先于可见 label，仅纯图标按钮回退到 tip，避免提示语覆盖可见文字。
+  const resolvedLabel = () => p.accessibilityLabel ?? p.label ?? p.tip;
+  const resolvedHint = () => {
+    if (p.accessibilityHint !== undefined) return p.accessibilityHint;
+    const name = resolvedLabel();
+    return p.tip && p.tip !== name ? p.tip : undefined;
+  };
+  const resolvedState = (): AccessibilityState | undefined => {
+    if (p.pressed === undefined && !p.accessibilityState) return undefined;
+    return {
+      ...(p.accessibilityState ?? {}),
+      ...(p.pressed !== undefined ? { pressed: p.pressed } : {}),
+    };
+  };
   return (
     <Button
       testID={p.id ?? p.tip}
-      accessibilityLabel={p.tip ?? p.label}
+      accessibilityLabel={resolvedLabel()}
+      accessibilityHint={resolvedHint()}
+      role={p.role}
+      selected={p.selected}
+      busy={p.busy}
+      expanded={p.expanded}
+      hasPopup={p.hasPopup}
+      accessibilityState={resolvedState()}
       tooltip={p.tip}
       onPress={p.onPress}
       disabled={p.disabled}

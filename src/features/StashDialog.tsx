@@ -15,6 +15,7 @@ import {
   EmptyState,
   FocusableRow,
   Icon,
+  SectionHeading,
   Skeleton,
   StatusCodeMark,
   TextField,
@@ -87,7 +88,7 @@ export function StashDialog(props: { s: State }) {
             }}
           >
             <Icon name="stash" size={14} color={c().ink} />
-            <Text style={{ ...font(14, c().ink), fontWeight: 600 }}>暂存箱</Text>
+            <SectionHeading level={2} style={{ ...font(14, c().ink), fontWeight: 600 }}>暂存箱</SectionHeading>
             <Badge label={String(st.count())} mono />
             <View style={fill} />
             <Btn
@@ -251,6 +252,8 @@ export function StashDialog(props: { s: State }) {
                         <FocusableRow
                           role="button"
                           focusable
+                          selected={active()}
+                          accessibilityLabel={`${entry.reference}，${entry.message || "无说明"}${entry.branch ? `，分支 ${entry.branch}` : ""}`}
                           onPress={() => st.selectEntry(entry.commitId)}
                           style={{ gap: 3, cursor: "pointer", borderRadius: dim.radiusSm }}
                         >
@@ -350,6 +353,8 @@ export function StashDialog(props: { s: State }) {
                               id={"stashFile-" + parts.name}
                               role="button"
                               focusable
+                              selected={!!active()}
+                              accessibilityLabel={file.originalPath ? `${file.originalPath} 重命名为 ${file.path}` : file.path}
                               onPress={() => st.selectFile(file)}
                               style={{
                                 ...row,

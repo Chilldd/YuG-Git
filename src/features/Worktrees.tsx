@@ -12,6 +12,7 @@ import {
   FocusableRow,
   Icon,
   PanelHeader,
+  SectionHeading,
   Select,
   Skeleton,
   SlidingActiveBar,
@@ -57,7 +58,7 @@ export function WorktreeList(props: { s: State }) {
     <View testID="worktreeList" style={fill}>
       <PanelHeader style={{ paddingHorizontal: dim.barInset, gap: 8 }}>
         <View style={{ ...row, ...fill, gap: 7 }}>
-          <Text style={{ ...font(12.5, c().ink2), lineHeight: 16, fontWeight: 500, numberOfLines: 1 }}>工作树</Text>
+          <SectionHeading level={2} style={{ ...font(12.5, c().ink2), lineHeight: 16, fontWeight: 500, numberOfLines: 1 }}>工作树</SectionHeading>
           <Text
             style={{
               ...font(11.5, c().ink3),
@@ -124,6 +125,8 @@ export function WorktreeList(props: { s: State }) {
                   id={"worktreeItem-" + repoName(wt.path)}
                   role="button"
                   focusable
+                  selected={active()}
+                  accessibilityLabel={`${title()}，${repoName(wt.path)}${badges().length ? "，" + badges().map((b) => b.label).join("、") : ""}`}
                   onPress={() => w.select(wt.path)}
                   style={{
                     height: WORKTREE_ROW.height,
@@ -216,7 +219,7 @@ export function CreateWorktreeForm(props: { s: State }) {
     <View testID="createWorktreeForm" style={{ ...fill, backgroundColor: c().canvas }}>
       <PanelHeader>
         <Icon name="worktree" size={14} color={c().ink} />
-        <Text style={{ ...font(13.5, c().ink), fontWeight: 600 }}>新建关联工作树</Text>
+        <SectionHeading level={2} style={{ ...font(13.5, c().ink), fontWeight: 600 }}>新建关联工作树</SectionHeading>
         <View style={fill} />
         <Btn label="取消" framed density="sm" disabled={(w.busy() || w.blocked())} onPress={w.cancelCreate} />
       </PanelHeader>

@@ -145,6 +145,8 @@ export function createIncrementalGraphLayout(items: () => readonly GraphCommit[]
 export function HistoryGraph(p: { layout: GraphLayout; start: number; end: number; activeSha?: string }) {
   return (
     <Canvas
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
       style={{
         width: Math.max(66, 24 + p.layout.maxLane * 16),
         height: Math.max(0, p.end - p.start) * dim.row,

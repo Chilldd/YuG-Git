@@ -1,4 +1,4 @@
-import { Text, View, type JSX, type ViewStyle } from "nsh";
+import { Text, View, type JSX, type TextStyle, type ViewStyle } from "nsh";
 import { dim, fill, font, palette as c, row } from "../design/theme";
 import { Motion, pulse } from "./motion";
 import { Icon } from "./icons";
@@ -151,6 +151,28 @@ export function EmptyState(p: {
         />
       ) : null}
     </View>
+  );
+}
+
+export function SectionHeading(p: {
+  level?: number;
+  testID?: string;
+  tooltip?: string;
+  accessibilityLabel?: string;
+  style?: TextStyle;
+  children: JSX.Element | string | (string | number | JSX.Element | null)[];
+}) {
+  return (
+    <Text
+      testID={p.testID}
+      role="header"
+      accessibilityLevel={p.level ?? 2}
+      accessibilityLabel={p.accessibilityLabel}
+      tooltip={p.tooltip}
+      style={p.style}
+    >
+      {p.children}
+    </Text>
   );
 }
 

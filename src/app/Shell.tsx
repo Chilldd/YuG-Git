@@ -10,7 +10,7 @@ import {
   type GitService,
 } from "../contracts/git";
 import { dim, fill, font, monoFont, palette as c, row, border, tabular } from "../design/theme";
-import { BrandLogo, Btn, EmptyState, Flyout, PanelHeader, Skeleton } from "../ui/controls";
+import { BrandLogo, Btn, EmptyState, Flyout, PanelHeader, SectionHeading, Skeleton } from "../ui/controls";
 import { Files, OverviewFiles } from "../features/Files";
 import { OverviewDetail, HistoryDetail } from "./DiffViews";
 import { TopBar } from "../features/Navigation";
@@ -83,7 +83,7 @@ function Footer(props: { s: State }) {
         width={148}
         end
         above
-        trigger={<Btn label={t("theme")} size={11} density="xs" />}
+        trigger={<Btn label={t("theme")} hasPopup expanded={s.popup() === "theme"} size={11} density="xs" />}
       >
         {(["system", "light", "dark"] as const).map((theme, i) => (
           <Btn
@@ -123,9 +123,9 @@ function ErrorPanel(props: {
           borderColor: c().line,
         }}
       >
-        <Text style={{ ...font(14.5, c().ink), fontWeight: 600 }}>
+        <SectionHeading level={2} style={{ ...font(14.5, c().ink), fontWeight: 600 }}>
           {props.error.operation}失败
-        </Text>
+        </SectionHeading>
         <Text style={{ ...font(13, c().ink2), lineHeight: 20 }}>{props.error.reason}</Text>
         {props.error.target ? (
           <Text style={{ ...monoFont(11.5, c().ink3), numberOfLines: 2 }}>{props.error.target}</Text>
@@ -167,9 +167,9 @@ function EmptyRepoPanel(props: { s: State }) {
     <View style={{ ...fill, alignItems: "center", justifyContent: "center", gap: 12, padding: 36 }}>
       <BrandLogo size={28} color={c().ink} />
       <View style={{ width: 28, height: 1, backgroundColor: c().lineStrong, marginVertical: 2 }} />
-      <Text style={{ ...font(17, c().ink), fontWeight: 500, letterSpacing: -0.25 }}>
+      <SectionHeading level={2} style={{ ...font(17, c().ink), fontWeight: 500, letterSpacing: -0.25 }}>
         尚未打开本地 Git 仓库
-      </Text>
+      </SectionHeading>
       <Text style={{ ...font(12.5, c().ink3), lineHeight: 19, maxWidth: 320, textAlign: "center" }}>
         选择任意本地工作树目录或其子目录以开始查看状态
       </Text>
@@ -200,6 +200,7 @@ function Workspace(props: { s: State }) {
     <Btn
       id="stashTrigger"
       icon="stash"
+      accessibilityLabel={s.stashState.count() > 0 ? `暂存箱 ${s.stashState.count()}` : "打开暂存箱"}
       tip="打开暂存箱 (Stash)"
       density="sm"
       style={{ paddingHorizontal: 6, gap: 4, height: 26 }}

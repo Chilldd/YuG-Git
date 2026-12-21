@@ -62,22 +62,61 @@ export function Badge(p: {
   );
 }
 
-export function DiffStat(p: { added: number; deleted: number; size?: number }) {
+export function DiffStat(p: { added: number; deleted: number; size?: number; accessibilityLabel?: string }) {
   const size = () => p.size ?? 12;
   const lineHeight = () => Math.max(17, Math.round(size() * 1.3));
   return (
-    <View style={{ ...row, gap: 6, flexShrink: 0 }}>
-      <Text style={{ ...monoFont(size(), c().addInk), lineHeight: lineHeight(), fontWeight: 500, numberOfLines: 1 }}>
+    <View
+      accessible
+      accessibilityLabel={p.accessibilityLabel ?? `新增 ${p.added} 行，删除 ${p.deleted} 行`}
+      style={{ ...row, gap: 6, flexShrink: 0 }}
+    >
+      <Text
+        accessibilityElementsHidden
+        style={{ ...monoFont(size(), c().addInk), lineHeight: lineHeight(), fontWeight: 500, numberOfLines: 1 }}
+      >
         {"+" + p.added}
       </Text>
-      <Text style={{ ...monoFont(size(), c().delInk), lineHeight: lineHeight(), fontWeight: 500, numberOfLines: 1 }}>
+      <Text
+        accessibilityElementsHidden
+        style={{ ...monoFont(size(), c().delInk), lineHeight: lineHeight(), fontWeight: 500, numberOfLines: 1 }}
+      >
         {"−" + p.deleted}
       </Text>
     </View>
   );
 }
 
-export function StatusCodeMark(p: { label: string; tone?: Tone; emphasize?: boolean; blocked?: boolean }) {
+const statusCodeLabels: Record<string, string> = {
+  M: "已修改",
+  A: "已新增",
+  D: "已删除",
+  R: "已重命名",
+  C: "已复制",
+  T: "类型变更",
+  U: "未跟踪的新文件",
+  "!": "存在合并冲突",
+  "?": "未跟踪",
+  "·": "无改动",
+};
+
+export function describeStatusCode(label: string, blocked?: boolean): string {
+  let base: string;
+  if (label.length === 2 && statusCodeLabels[label[0]!] && statusCodeLabels[label[1]!]) {
+    base = `暂存区${statusCodeLabels[label[0]!]}，工作区${statusCodeLabels[label[1]!]}`;
+  } else {
+    base = statusCodeLabels[label] ?? `状态 ${label}`;
+  }
+  return blocked ? `${base}，暂不可提交` : base;
+}
+
+export function StatusCodeMark(p: {
+  label: string;
+  tone?: Tone;
+  emphasize?: boolean;
+  blocked?: boolean;
+  accessibilityLabel?: string;
+}) {
   const tone = () => p.tone ?? "neutral";
   const fg = () =>
     ({
@@ -88,6 +127,8 @@ export function StatusCodeMark(p: { label: string; tone?: Tone; emphasize?: bool
     })[tone()];
   return (
     <View
+      accessible
+      accessibilityLabel={p.accessibilityLabel ?? describeStatusCode(p.label, p.blocked)}
       style={{
         ...row,
         width: p.blocked ? undefined : 22,
@@ -107,6 +148,7 @@ export function StatusCodeMark(p: { label: string; tone?: Tone; emphasize?: bool
     >
       {p.blocked ? <Icon name="blocked" size={10} color={fg()} /> : null}
       <Text
+        accessibilityElementsHidden
         style={{
           ...monoFont(11, fg()),
           lineHeight: 13,
@@ -171,13 +213,28 @@ export function SlidingUnderline(p: {
   );
 }
 
-export function Segmented(p: { options: readonly string[]; active: number; onSelect: (index: number) => void }) {
+export function Segmented(p: {
+  options: readonly string[];
+  active: number;
+  onSelect: (index: number) => void;
+  accessibilityLabel?: string;
+}) {
   const rects = signal<Record<number, { x: number; width: number }>>({});
   const selection = indicatorSelection(() => p.active, (i) => p.onSelect(i));
   const activeRect = computed(() => rects()[p.active]);
   const baseWidth = () => rects()[0]?.width || activeRect()?.width || 1;
   return (
     <View
+      role="radiogroup"
+      accessibilityLabel={p.accessibilityLabel}
+      onKeyDown={(e) => {
+        if (!p.options.length) return;
+        if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+          selection.select((p.active + 1) % p.options.length);
+        } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+          selection.select((p.active - 1 + p.options.length) % p.options.length);
+        }
+      }}
       style={{
         ...row,
         backgroundColor: c().hover,
@@ -220,8 +277,10 @@ export function Segmented(p: { options: readonly string[]; active: number; onSel
           >
             <Btn
               label={label}
+              role="radio"
               size={12}
               density="xs"
+              accessibilityState={{ checked: p.active === i, selected: p.active === i }}
               style={{
                 paddingHorizontal: 9,
                 borderWidth: 0,

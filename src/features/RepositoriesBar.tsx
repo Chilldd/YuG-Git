@@ -1,6 +1,6 @@
 import { feedback } from "../ui/motion";
 import { computed, effect, reduceMotion, signal, Scroll, View, Text, windowSize, type ScrollRef } from "nsh";
-import { ActiveBar, Btn, EmptyState, Flyout, FocusableRow, Icon, Search, SlidingUnderline, indicatorSelection } from "../ui/controls";
+import { ActiveBar, Btn, EmptyState, Flyout, FocusableRow, Icon, Search, SectionHeading, SlidingUnderline, indicatorSelection } from "../ui/controls";
 import { palette as c, row, fill, font, monoFont, controlSize, dim } from "../design/theme";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
@@ -88,7 +88,22 @@ export function RepositoriesBar(props: { s: State }) {
             height: dim.bar,
           }}
         >
-          <View style={{ ...row, gap: 2, height: dim.bar }}>
+          <View
+            role="tablist"
+            accessibilityLabel="已置顶仓库"
+            onKeyDown={(e) => {
+              if (s.activeOperation()?.blocksRepoSwitch) return;
+              const list = visible();
+              const pos = list.findIndex((entry) => entry.id === s.repo());
+              if (pos < 0 || list.length <= 1) return;
+              if (e.key === "ArrowRight") {
+                selection.select(list[(pos + 1) % list.length]!.id);
+              } else if (e.key === "ArrowLeft") {
+                selection.select(list[(pos - 1 + list.length) % list.length]!.id);
+              }
+            }}
+            style={{ ...row, gap: 2, height: dim.bar }}
+          >
             {visible().map((item) => {
               const active = () => s.repo() === item.id;
               return (
@@ -105,6 +120,8 @@ export function RepositoriesBar(props: { s: State }) {
                 >
                   <Btn
                     id={"repoTab-" + item.id}
+                    role="tab"
+                    selected={active()}
                     label={s.displayName(item)}
                     labelLineHeight={18}
                     weight={500}
@@ -155,6 +172,9 @@ export function RepositoriesBar(props: { s: State }) {
           <Btn
             id="repos"
             label={"全部 " + s.repos().length}
+            accessibilityHint="切换或管理仓库"
+            hasPopup
+            expanded={s.popup() === "repos"}
             size={12}
             density="sm"
             style={{ paddingHorizontal: 8 }}
@@ -193,7 +213,8 @@ export function RepositoriesBar(props: { s: State }) {
             return (
               <View>
                 {group().length ? (
-                  <Text
+                  <SectionHeading
+                    level={3}
                     style={{
                       ...font(11, c().ink3),
                       fontWeight: 500,
@@ -203,7 +224,7 @@ export function RepositoriesBar(props: { s: State }) {
                     }}
                   >
                     {pin ? "常用置顶" : "最近仓库"}
-                  </Text>
+                  </SectionHeading>
                 ) : null}
                 {group().map((r) => {
                   const active = () => s.repo() === r.id;
@@ -227,6 +248,9 @@ export function RepositoriesBar(props: { s: State }) {
                         id={"repoItem-" + r.id}
                         role="button"
                         focusable={!(!active() && !!s.activeOperation()?.blocksRepoSwitch)}
+                        selected={active()}
+                        disabled={!active() && !!s.activeOperation()?.blocksRepoSwitch}
+                        accessibilityLabel={`${s.displayName(r)}，${r.path}${active() ? "，当前仓库" : ""}`}
                         onPress={() => {
                           if (!active() && s.activeOperation()?.blocksRepoSwitch) return;
                           q.set("");
@@ -253,7 +277,9 @@ export function RepositoriesBar(props: { s: State }) {
                       </FocusableRow>
                       <Btn
                         id={(pin ? "unpin-" : "pin-") + r.id}
+                        accessibilityLabel={(pin ? "取消置顶 " : "置顶 ") + s.displayName(r)}
                         tip={pin ? "取消置顶" : "置顶"}
+                        pressed={pin}
                         disabled={!!s.activeOperation()}
                         style={{ width: controlSize.sm.height, height: controlSize.sm.height, paddingHorizontal: 0 }}
                         onPress={() => void s.togglePin(r.id)}

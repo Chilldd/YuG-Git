@@ -42,8 +42,10 @@ export function TreeDirRow(p: {
   return (
     <FocusableRow
       id={"treeDir-" + p.dirKey}
-      role="button"
+      role="treeitem"
       focusable
+      expanded={!p.collapsed}
+      accessibilityLabel={`${p.name}，目录，${p.collapsed ? "已折叠" : "已展开"}`}
       onPress={p.onToggle}
       style={{
         ...row,

@@ -57,7 +57,12 @@ export function BranchesFlyout(props: { s: State }) {
       trigger={
         <Btn
           id="branch"
+          accessibilityLabel={branchLabel()}
+          accessibilityHint={branchBlocked() ? s.activeOperation()!.label : "切换或管理分支"}
           tip={branchBlocked() ? s.activeOperation()!.label : branchLabel()}
+          hasPopup
+          expanded={s.popup() === "branches"}
+          busy={s.isBranchBusy()}
           framed
           disabled={!s.repo() || branchBlocked()}
           style={{
@@ -189,7 +194,10 @@ export function BranchesFlyout(props: { s: State }) {
               <FocusableRow
                 id={"branch-" + b.name}
                 focusable={!branchBlocked()}
+                disabled={branchBlocked() && !isCurrent()}
+                selected={isCurrent()}
                 role="button"
+                accessibilityLabel={`${b.name}${isCurrent() ? "，当前分支" : ""}，${branchUpstreamBadge(b.upstream, isCurrent())}`}
                 tooltip={
                   branchBlocked()
                     ? s.activeOperation()!.label

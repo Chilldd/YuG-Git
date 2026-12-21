@@ -63,7 +63,29 @@ export function TopBar(props: { s: State; branches: JSX.Element; repositories: J
           <BrandLogo id="brandLogo" size={18} />
           <View style={{ width: 1, height: 14, backgroundColor: c().line }} />
         </View>
-        <View style={{ ...row, height: "100%", gap: tabGap, flexShrink: 1, minWidth: 0 }}>
+        <View
+          role="tablist"
+          accessibilityLabel="工作区视图"
+          onKeyDown={(e) => {
+            const enabledTabs = tabs.filter(
+              (entry) =>
+                !(entry.key === "history" && !s.capabilities.history) &&
+                !(entry.key === "worktrees" && !s.capabilities.worktreeManage),
+            );
+            const pos = enabledTabs.findIndex((entry) => entry.key === s.tab());
+            if (pos < 0 || enabledTabs.length <= 1) return;
+            if (e.key === "ArrowRight") {
+              tabSelection.select(enabledTabs[(pos + 1) % enabledTabs.length]!.key);
+            } else if (e.key === "ArrowLeft") {
+              tabSelection.select(enabledTabs[(pos - 1 + enabledTabs.length) % enabledTabs.length]!.key);
+            } else if (e.key === "Home") {
+              tabSelection.select(enabledTabs[0]!.key);
+            } else if (e.key === "End") {
+              tabSelection.select(enabledTabs[enabledTabs.length - 1]!.key);
+            }
+          }}
+          style={{ ...row, height: "100%", gap: tabGap, flexShrink: 1, minWidth: 0 }}
+        >
           {tabs.map((item) => {
             const active = () => s.tab() === item.key;
             const disabled = () =>
@@ -89,8 +111,11 @@ export function TopBar(props: { s: State; branches: JSX.Element; repositories: J
               >
                 <Btn
                   id={item.id}
+                  role="tab"
                   label={item.label}
+                  accessibilityLabel={item.key === "changes" ? `${item.label} ${changesCount()}` : item.label}
                   tip={tip()}
+                  selected={active()}
                   disabled={disabled()}
                   size={13}
                   weight={active() ? 600 : 400}

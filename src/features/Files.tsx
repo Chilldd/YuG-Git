@@ -17,6 +17,7 @@ import {
   Btn,
   PanelHeader,
   Search,
+  SectionHeading,
   SlidingActiveBar,
   StatusCodeMark,
 } from "../ui/controls";
@@ -105,9 +106,9 @@ function FileList<T>(p: {
       <PanelHeader style={{ paddingHorizontal: 14, gap: 8 }}>
         {p.selectAll}
         <View style={{ ...row, ...fill, gap: 7 }}>
-          <Text style={{ ...font(12.5, c().ink2), lineHeight: 16, fontWeight: 500, numberOfLines: 1 }}>
+          <SectionHeading level={2} style={{ ...font(12.5, c().ink2), lineHeight: 16, fontWeight: 500, numberOfLines: 1 }}>
             改动文件
-          </Text>
+          </SectionHeading>
           <Motion
             scene="label"
             value={counterLabel()}
@@ -134,6 +135,7 @@ function FileList<T>(p: {
             tip="切换目录树 / 扁平列表"
             icon="tree"
             selected={tree()}
+            pressed={tree()}
             style={{ width: controlSize.sm.height, height: controlSize.sm.height, paddingHorizontal: 0 }}
             onPress={() => model.s.save(model.readOnly ? { historyTree: !tree() } : { tree: !tree() })}
           />
@@ -141,6 +143,7 @@ function FileList<T>(p: {
             tip="按文件名过滤"
             icon="search"
             selected={search()}
+            pressed={search()}
             style={{ width: controlSize.sm.height, height: controlSize.sm.height, paddingHorizontal: 0 }}
             onPress={() => {
               search.set(!search());
@@ -168,7 +171,7 @@ function FileList<T>(p: {
             onLayout={viewport.onLayout}
             onScroll={viewport.onScroll}
           >
-            <View>
+            <View role={tree() ? "tree" : "list"} accessibilityLabel="改动文件列表">
               {!filtered().length && emptyLabel() ? (
                 <EmptyState
                   label={emptyLabel()}
@@ -242,7 +245,9 @@ export function Files(p: FileListProps<Change>) {
         {tree() ? <TreeGuides depth={depth} /> : null}
         <FocusableRow
           id={"file-" + f.name}
-          role="button"
+          role={tree() ? "treeitem" : "button"}
+          selected={active()}
+          accessibilityLabel={f.originalPath ? `${f.originalPath} 重命名为 ${path}` : path}
           focusable
           onPress={() => {
             if (active()) return;
@@ -365,7 +370,8 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
         <FocusableRow
           id={"overviewFile-" + f.path}
           accessibilityLabel={accessibilityLabel}
-          role="button"
+          role={tree() ? "treeitem" : "button"}
+          selected={active()}
           focusable
           onPress={() => {
             if (active()) return;
@@ -393,6 +399,7 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
             tone={status.tone}
             emphasize={f.state.kind === "unmerged"}
             blocked={!f.eligibility.allowed}
+            accessibilityLabel={restriction ? `${status.summary}，${restriction}` : status.summary}
           />
         </FocusableRow>
       </View>

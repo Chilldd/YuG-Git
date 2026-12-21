@@ -2,7 +2,7 @@ import { feedback } from "../ui/motion";
 import { computed, linkedSignal, Scroll, Text, View, type JSX } from "nsh";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
-import { splitCommitMessage, type GitError } from "../contracts/git";
+import { shortSha, splitCommitMessage, type GitError } from "../contracts/git";
 import { border, controlSize, dim, fill, font, monoFont, palette as c, row, tabular } from "../design/theme";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import { createIncrementalGraphLayout, HistoryGraph } from "../ui/historyGraph";
@@ -15,6 +15,7 @@ import {
   FocusableRow,
   PanelHeader,
   Search,
+  SectionHeading,
   Select,
   Skeleton,
   SlidingActiveBar,
@@ -114,11 +115,19 @@ export function History(props: { s: State; h: State["logState"] }) {
                   isHead()
                     ? ["HEAD", ...item.refs].join(" · ")
                     : item.refs.join(" · ");
+                const topologyLabel = () => {
+                  if (item.parents.length === 0) return "根提交";
+                  if (item.parents.length > 1) {
+                    return `合并提交，${item.parents.length} 个父提交（${item.parents.map((sha) => shortSha(sha)).join("、")}）`;
+                  }
+                  return `父提交 ${shortSha(item.parents[0])}`;
+                };
                 const rowLabel = () =>
                   [
                     item.subject,
                     refLabel() ? `分支 ${refLabel()}` : null,
                     `轨道 ${lane() + 1}`,
+                    topologyLabel(),
                     item.author,
                     item.time,
                     item.sha,
@@ -129,6 +138,7 @@ export function History(props: { s: State; h: State["logState"] }) {
                   <FocusableRow
                     role="button"
                     focusable
+                    selected={active()}
                     accessibilityLabel={rowLabel()}
                     onPress={() => {
                       h.sha.set(item.fullSha);
@@ -305,7 +315,8 @@ export function SidebarCommitCard(props: { s: State }) {
             </View>
             <Btn
               id="copyCommitSha"
-              tip="点击复制完整提交 ID"
+              accessibilityLabel={"复制提交 " + h.current()!.sha}
+              tip="复制完整提交 SHA"
               density="xs"
               style={{
                 paddingHorizontal: 5,
@@ -329,9 +340,9 @@ export function SidebarHistoryDetailError(props: { s: State; error: GitError; fo
   return (
     <View style={fill}>
       <PanelHeader style={{ paddingHorizontal: dim.barInset, gap: 8 }}>
-        <Text style={{ ...font(12.5, c().ink2), lineHeight: 16, fontWeight: 500, numberOfLines: 1 }}>
+        <SectionHeading level={2} style={{ ...font(12.5, c().ink2), lineHeight: 16, fontWeight: 500, numberOfLines: 1 }}>
           改动文件
-        </Text>
+        </SectionHeading>
       </PanelHeader>
       <EmptyState
         testID="sidebarHistoryDetailError"

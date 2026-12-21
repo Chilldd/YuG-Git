@@ -4,7 +4,7 @@ import { repoName } from "../contracts/git";
 import { CreateWorktreeForm, worktreeStatusBadges } from "../features/Worktrees";
 import type { State } from "./state";
 import { border, dim, fill, font, monoFont, palette as c, row, tabular } from "../design/theme";
-import { Badge, Banner, Btn, Check, EmptyState, Icon, PanelHeader } from "../ui/controls";
+import { Badge, Banner, Btn, Check, EmptyState, Icon, PanelHeader, SectionHeading } from "../ui/controls";
 
 export function WorktreeDetail(props: { s: State }) {
   const s = props.s;
@@ -51,9 +51,9 @@ export function WorktreeDetail(props: { s: State }) {
             <View testID="worktreeDetail" style={{ ...fill, backgroundColor: c().canvas }}>
               <PanelHeader>
                 <Icon name={wt().locked ? "lock" : "worktree"} size={14} color={c().ink} />
-                <Text style={{ ...monoFont(13.5, c().ink), fontWeight: 600, numberOfLines: 1, flexShrink: 1 }}>
+                <SectionHeading level={2} style={{ ...monoFont(13.5, c().ink), fontWeight: 600, numberOfLines: 1, flexShrink: 1 }}>
                   {wt().branch ?? (wt().detached ? "分离 HEAD" : repoName(wt().path))}
-                </Text>
+                </SectionHeading>
                 <View style={{ ...row, gap: 5, flexShrink: 0 }}>
                   {worktreeStatusBadges(wt()).map((badge) => (
                     <Badge label={badge.label} tone={badge.tone} />

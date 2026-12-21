@@ -6,7 +6,7 @@ import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import { palette as c, border, controlSize, font, monoFont, dim, row, fill } from "../design/theme";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
-import { Banner, Btn, CodeDiffView, DiffStat, FocusableRow, Icon, PanelHeader, Segmented } from "../ui/controls";
+import { Banner, Btn, CodeDiffView, DiffStat, FocusableRow, Icon, PanelHeader, SectionHeading, Segmented } from "../ui/controls";
 
 const willDeleteOnDiscard = (file?: FileStatus) =>
   !!file && (file.state.kind === "untracked" || file.state.index === "added");
@@ -79,12 +79,13 @@ function DiffChrome(p: {
         <PanelHeader>
           {p.commit ? (
             <View style={{ ...row, flexShrink: 1, minWidth: 0, gap: 8 }}>
-              <Text style={{ flexShrink: 1, ...font(13.5, c().ink), fontWeight: 600, numberOfLines: 1 }}>
+              <SectionHeading level={2} style={{ flexShrink: 1, ...font(13.5, c().ink), fontWeight: 600, numberOfLines: 1 }}>
                 {p.commit.subject}
-              </Text>
+              </SectionHeading>
               <Btn
                 id="copyCommitSha"
-                tip="复制完整 Commit SHA"
+                accessibilityLabel={"复制提交 " + p.commit.sha}
+                tip="复制完整提交 SHA"
                 style={{ height: controlSize.xs.height, paddingHorizontal: 6, borderRadius: dim.radiusSm, flexShrink: 0 }}
                 onPress={() => void s.copy(p.commit!.fullSha)}
               >
@@ -217,10 +218,10 @@ export function Diff(p: {
             <DiffStat added={stats().added} deleted={stats().deleted} />
             {showLoading() ? <Text style={font(12, c().ink2)}>正在读取差异…</Text> : null}
             <View style={fill} />
-            {p.comparisonTabs ? <Segmented options={p.comparisonTabs.options} active={p.comparisonTabs.active} onSelect={p.comparisonTabs.onSelect} /> : null}
-            {supportsSplit() ? <Segmented options={[t("split"), t("unified")]} active={split() ? 0 : 1} onSelect={(i) => s.save({ split: i === 0 })} /> : null}
-            {canExpand() ? <Btn id="toggleFullContext" icon="expand" label={isExpanded() ? "默认上下文" : "完整上下文"} size={12} selected={isExpanded()} density="sm" style={{ paddingHorizontal: 9 }} onPress={toggleExpand} /> : null}
-            <Btn label={t("wrap")} size={12} selected={s.pref().wrap} density="sm" style={{ paddingHorizontal: 9 }} onPress={() => s.save({ wrap: !s.pref().wrap })} />
+            {p.comparisonTabs ? <Segmented accessibilityLabel="差异比较范围" options={p.comparisonTabs.options} active={p.comparisonTabs.active} onSelect={p.comparisonTabs.onSelect} /> : null}
+            {supportsSplit() ? <Segmented accessibilityLabel="差异视图布局" options={[t("split"), t("unified")]} active={split() ? 0 : 1} onSelect={(i) => s.save({ split: i === 0 })} /> : null}
+            {canExpand() ? <Btn id="toggleFullContext" icon="expand" label={isExpanded() ? "默认上下文" : "完整上下文"} size={12} selected={isExpanded()} pressed={isExpanded()} density="sm" style={{ paddingHorizontal: 9 }} onPress={toggleExpand} /> : null}
+            <Btn label={t("wrap")} size={12} selected={s.pref().wrap} pressed={s.pref().wrap} density="sm" style={{ paddingHorizontal: 9 }} onPress={() => s.save({ wrap: !s.pref().wrap })} />
           </>
         )}
       >
@@ -327,9 +328,9 @@ export function Diff(p: {
         <View style={{ ...fill, alignItems: "center", justifyContent: "center", gap: 12, padding: 36 }}>
           <Icon name="check" size={16} color={c().accent} />
           <View style={{ width: 24, height: 1, backgroundColor: c().lineStrong, marginVertical: 2 }} />
-          <Text style={{ ...font(16.5, c().ink), fontWeight: 500, letterSpacing: -0.2 }}>
+          <SectionHeading level={2} style={{ ...font(16.5, c().ink), fontWeight: 500, letterSpacing: -0.2 }}>
             {s.history() ? "暂无可预览的改动" : t("empty")}
-          </Text>
+          </SectionHeading>
           {!s.history() && s.overview()?.head ? (
             <Text style={{ ...font(12, c().ink3), textAlign: "center" }}>
               {(() => {
@@ -417,6 +418,7 @@ export function Patch(p: {
               <View style={fill} />
               {p.comparisonTabs ? (
                 <Segmented
+                  accessibilityLabel="差异比较范围"
                   options={p.comparisonTabs.options}
                   active={p.comparisonTabs.active}
                   onSelect={p.comparisonTabs.onSelect}

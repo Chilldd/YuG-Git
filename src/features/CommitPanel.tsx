@@ -139,6 +139,8 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                   icon="down"
                   label="更多提交方式"
                   tip="更多提交方式"
+                  hasPopup
+                  expanded={s.popup() === "commit"}
                   framed
                   size={11.5}
                   density="dense"
@@ -288,6 +290,8 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                   main
                   icon="down"
                   tip={s.capabilities.commit ? "更多提交方式" : "暂不支持其他提交方式"}
+                  hasPopup
+                  expanded={s.popup() === "commit"}
                   disabled={!s.capabilities.commit || s.commitGate.commitBusy() || s.submission.preparing()}
                   style={{
                     height: controlSize.sm.height,

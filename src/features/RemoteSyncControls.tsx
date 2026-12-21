@@ -53,10 +53,14 @@ export function RemoteSyncControls(props: { s: State }) {
           return unpublished() ? "发布当前分支到远端" : "推送当前分支到远端";
         };
         const highlightColor = () => (highlight() ? c().ink : c().ink2);
+        const accessibleName = () => (showCount() ? `${label()} ${count()}` : label());
         return (
           <Btn
             id={kind}
+            accessibilityLabel={accessibleName()}
+            accessibilityHint={tip()}
             tip={tip()}
+            busy={s.busy() === kind}
             style={{
               height: dim.control - 2,
               paddingHorizontal: 9,

@@ -27,6 +27,7 @@ const paths = {
   copy: "M9 9h10v10H9zM5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1",
   lock: "M7 11V8a5 5 0 0 1 10 0v3M5 11h14v9H5z",
   expand: "m7 9 5-5 5 5M7 15l5 5 5-5",
+  more: "M6.2 12a1.2 1.2 0 1 1-2.4 0 1.2 1.2 0 1 1 2.4 0M13.2 12a1.2 1.2 0 1 1-2.4 0 1.2 1.2 0 1 1 2.4 0M20.2 12a1.2 1.2 0 1 1-2.4 0 1.2 1.2 0 1 1 2.4 0",
 };
 
 export type IconName = keyof typeof paths;
@@ -39,6 +40,7 @@ export function BrandLogo(p: { size?: number; color?: string; id?: string }) {
   return (
     <Canvas
       testID={p.id}
+      role="image"
       accessibilityLabel="Yug Git"
       style={{
         width: dimSize(),
@@ -62,10 +64,16 @@ export function Icon(p: {
   rotate?: boolean;
   solid?: boolean;
   busy?: boolean;
+  accessibilityLabel?: string;
 }) {
   const dimSize = () => p.size ?? (p.name === "check" ? 10 : 14);
+  const informative = () => !!p.accessibilityLabel;
   return (
     <Canvas
+      role={informative() ? "image" : undefined}
+      accessibilityLabel={p.accessibilityLabel}
+      accessibilityElementsHidden={!informative()}
+      importantForAccessibility={informative() ? "yes" : "no-hide-descendants"}
       style={{
         width: dimSize(),
         height: dimSize(),
