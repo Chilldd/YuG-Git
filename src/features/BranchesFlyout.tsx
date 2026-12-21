@@ -190,14 +190,14 @@ export function BranchesFlyout(props: { s: State }) {
             <View
               style={{
                 ...row,
-                height: 48,
+                minHeight: 48,
                 marginBottom: 2,
                 marginRight: 4,
                 borderRadius: dim.radiusMd,
                 borderCurve: "continuous",
                 backgroundColor: isCurrent() ? c().selectedSoft : "transparent",
                 paddingHorizontal: 10,
-                paddingVertical: 5,
+                paddingVertical: 6,
                 gap: 8,
                 ...feedback("row", "background-color"),
               }}
@@ -230,7 +230,7 @@ export function BranchesFlyout(props: { s: State }) {
                   branchBlocked()
                     ? s.activeOperation()!.label
                     : s.capabilities.branchWrite || isCurrent()
-                      ? b.name
+                      ? `${b.name} · ${branchUpstreamBadge(b.upstream, isCurrent())}`
                       : "暂不支持切换分支"
                 }
                 onFocus={() => {
@@ -270,7 +270,7 @@ export function BranchesFlyout(props: { s: State }) {
                       style={{
                         ...monoFont(12.5, isCurrent() || showActions() ? c().ink : c().ink2),
                         fontWeight: isCurrent() ? 500 : 400,
-                        numberOfLines: 1,
+                        numberOfLines: 2,
                         flexShrink: 1,
                       }}
                     >

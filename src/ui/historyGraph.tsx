@@ -142,20 +142,28 @@ export function createIncrementalGraphLayout(items: () => readonly GraphCommit[]
   });
 }
 
-export function HistoryGraph(p: { layout: GraphLayout; start: number; end: number; activeSha?: string }) {
+export function HistoryGraph(p: {
+  layout: GraphLayout;
+  start: number;
+  end: number;
+  activeSha?: string;
+  rowHeight?: number;
+}) {
+  const step = () => p.rowHeight ?? dim.row;
   return (
     <Canvas
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
       style={{
         width: Math.max(66, 24 + p.layout.maxLane * 16),
-        height: Math.max(0, p.end - p.start) * dim.row,
+        height: Math.max(0, p.end - p.start) * step(),
       }}
       draw={(ctx) => {
         const layout = p.layout;
         const start = p.start;
         const end = Math.min(p.end, layout.count);
         const activeSha = p.activeSha;
+        const rowHeight = step();
         if (end <= start) return;
 
   const colors = [c().graphLane1, c().graphLane2, c().graphLane3, c().graphLane4];
@@ -184,7 +192,7 @@ export function HistoryGraph(p: { layout: GraphLayout; start: number; end: numbe
           }
         };
         const x = (lane: number) => 12 + lane * 16;
-        const y = (i: number) => (i - start + 0.5) * dim.row;
+        const y = (i: number) => (i - start + 0.5) * rowHeight;
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
         ctx.lineWidth = 1.75;

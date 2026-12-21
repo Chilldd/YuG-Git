@@ -13,6 +13,8 @@ export function Badge(p: {
   bordered?: boolean;
   size?: number;
   weight?: number;
+  tooltip?: string;
+  accessibilityLabel?: string;
   style?: ViewStyle;
 }) {
   const tone = () => p.tone ?? "neutral";
@@ -35,6 +37,9 @@ export function Badge(p: {
     p.mono ? monoFont(p.size ?? 11, fg()) : { ...font(p.size ?? 11, fg()), ...tabular };
   return (
     <View
+      accessible={p.accessibilityLabel ? true : undefined}
+      accessibilityLabel={p.accessibilityLabel}
+      tooltip={p.tooltip ?? p.label}
       style={{
         paddingHorizontal: 6.5,
         paddingVertical: 2,
@@ -49,6 +54,7 @@ export function Badge(p: {
       }}
     >
       <Text
+        accessibilityElementsHidden={p.accessibilityLabel ? true : undefined}
         style={{
           ...textStyle(),
           lineHeight: Math.round((p.size ?? 11) * 1.2),

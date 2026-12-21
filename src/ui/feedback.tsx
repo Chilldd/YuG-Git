@@ -198,8 +198,9 @@ export function PanelHeader(p: { style?: ViewStyle; children: JSX.Element | (JSX
     <View
       style={{
         ...row,
-        height: dim.subbar,
+        minHeight: dim.subbar,
         paddingHorizontal: dim.pad,
+        paddingVertical: 6,
         gap: 8,
         borderBottomWidth: 1,
         borderColor: c().line,

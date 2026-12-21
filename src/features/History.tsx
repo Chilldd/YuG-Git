@@ -1,5 +1,5 @@
 import { feedback } from "../ui/motion";
-import { computed, linkedSignal, Scroll, Text, View, type JSX } from "nsh";
+import { computed, fontScale, linkedSignal, Scroll, Text, View, type JSX } from "nsh";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import { shortSha, splitCommitMessage, type GitError } from "../contracts/git";
@@ -12,6 +12,7 @@ import {
   Banner,
   Btn,
   EmptyState,
+  Flyout,
   FocusableRow,
   PanelHeader,
   Search,
@@ -29,9 +30,10 @@ export function History(props: { s: State; h: State["logState"] }) {
   const viewport = createVirtualViewport();
   const { scrollTop, viewportHeight } = viewport;
   const graphLayout = createIncrementalGraphLayout(h.commits);
+  const rowHeight = computed(() => Math.round(dim.row * Math.max(1, fontScale())));
   const win = createVirtualWindow(
     () => h.commits().length,
-    () => dim.row,
+    rowHeight,
     scrollTop,
     viewportHeight,
   );
@@ -100,6 +102,7 @@ export function History(props: { s: State; h: State["logState"] }) {
                 start={win().start}
                 end={win().end}
                 activeSha={h.current()?.fullSha}
+                rowHeight={rowHeight()}
               />
               {win().bottomSpacer > 0 ? <View style={{ height: win().bottomSpacer }} /> : null}
             </View>
@@ -134,18 +137,29 @@ export function History(props: { s: State; h: State["logState"] }) {
                   ]
                     .filter(Boolean)
                     .join("，");
+                const rowTooltip = () =>
+                  [
+                    item.subject,
+                    `${item.author} · ${item.date} · ${item.fullSha}`,
+                    refLabel() || null,
+                    topologyLabel(),
+                  ]
+                    .filter(Boolean)
+                    .join("\n");
                 return (
                   <FocusableRow
                     role="button"
                     focusable
                     selected={active()}
                     accessibilityLabel={rowLabel()}
+                    tooltip={rowTooltip()}
                     onPress={() => {
                       h.sha.set(item.fullSha);
                     }}
                     style={{
                       ...row,
-                      height: dim.row,
+                      minHeight: rowHeight(),
+                      height: rowHeight(),
                       gap: 10,
                       paddingHorizontal: 10,
                       borderRadius: dim.radius,
@@ -161,7 +175,7 @@ export function History(props: { s: State; h: State["logState"] }) {
                         ...fill,
                         ...font(13, active() ? c().ink : c().ink2),
                         fontWeight: active() ? 500 : 400,
-                        numberOfLines: 1,
+                        numberOfLines: fontScale() > 1.15 ? 2 : 1,
                       }}
                     >
                       {item.subject}
@@ -181,11 +195,24 @@ export function History(props: { s: State; h: State["logState"] }) {
                         }}
                       />
                     ) : null}
-                    <Text style={{ ...font(12, c().ink3), width: 58, numberOfLines: 1 }}>{item.author}</Text>
-                    <Text style={{ ...font(11.5, c().ink3), ...tabular, width: 76, textAlign: "right" }}>
+                    <Text
+                      tooltip={item.author}
+                      style={{ ...font(12, c().ink3), minWidth: 58, maxWidth: 112, flexShrink: 1, numberOfLines: 1 }}
+                    >
+                      {item.author}
+                    </Text>
+                    <Text
+                      tooltip={item.date}
+                      style={{ ...font(11.5, c().ink3), ...tabular, minWidth: 72, textAlign: "right", flexShrink: 0 }}
+                    >
                       {item.time}
                     </Text>
-                    <Text style={{ ...monoFont(11.5, c().ink3), width: 56, textAlign: "right" }}>{item.sha}</Text>
+                    <Text
+                      tooltip={item.fullSha}
+                      style={{ ...monoFont(11.5, c().ink3), minWidth: 56, textAlign: "right", flexShrink: 0 }}
+                    >
+                      {item.sha}
+                    </Text>
                   </FocusableRow>
                 );
               })}
@@ -198,7 +225,7 @@ export function History(props: { s: State; h: State["logState"] }) {
                   style={{ padding: 28 }}
                 />
               ) : null}
-              <SlidingActiveBar index={activeIndex()} row={{ height: dim.row }} inset={8} left={0} />
+              <SlidingActiveBar index={activeIndex()} row={{ height: rowHeight() }} inset={8} left={0} />
             </View>
           </View>
           {h.pending() ? (
@@ -291,6 +318,7 @@ export function SidebarCommitCard(props: { s: State }) {
             <FocusableRow
               role="button"
               focusable
+              accessibilityLabel={`复制提交说明：${fullMessage() || "(无提交说明)"}`}
               tooltip="点击复制提交说明"
               onPress={() => void props.s.copy(fullMessage())}
               style={{
@@ -309,8 +337,11 @@ export function SidebarCommitCard(props: { s: State }) {
               {message().body ? <Text style={{ ...font(12, c().ink2), lineHeight: 18 }}>{message().body}</Text> : null}
             </FocusableRow>
           </Scroll>
-          <View style={{ ...row, gap: 6, justifyContent: "space-between" }}>
-            <View style={{ ...row, ...fill, gap: 5 }}>
+          <View style={{ ...row, gap: 6, justifyContent: "space-between", flexWrap: "wrap" }}>
+            <View
+              tooltip={`${h.current()!.author} · ${h.current()!.date}`}
+              style={{ ...row, ...fill, gap: 5, minWidth: 120 }}
+            >
               <Text style={{ ...font(11.5, c().ink2), fontWeight: 500, numberOfLines: 1, flexShrink: 1 }}>
                 {h.current()!.author}
               </Text>
@@ -319,21 +350,73 @@ export function SidebarCommitCard(props: { s: State }) {
                 {h.current()!.date}
               </Text>
             </View>
-            <Btn
-              id="copyCommitSha"
-              accessibilityLabel={"复制提交 " + h.current()!.sha}
-              tip="复制完整提交 SHA"
-              density="xs"
-              style={{
-                paddingHorizontal: 5,
-                flexShrink: 0,
-              }}
-              onPress={() => void props.s.copy(h.current()!.fullSha)}
-            >
-              <Text style={{ ...monoFont(11, c().ink3), fontWeight: 400, numberOfLines: 1 }}>
-                {h.current()!.sha}
-              </Text>
-            </Btn>
+            <View style={{ ...row, gap: 4, flexShrink: 0 }}>
+              <Flyout
+                id="commitMeta"
+                open={props.s.popup}
+                above
+                end
+                width={340}
+                trigger={
+                  <Btn
+                    id="commitMetaDetail"
+                    label="详情"
+                    tip="查看完整提交元数据"
+                    hasPopup
+                    expanded={props.s.popup() === "commitMeta"}
+                    density="xs"
+                    size={11}
+                    style={{ paddingHorizontal: 6 }}
+                  />
+                }
+              >
+                <View style={{ gap: 8 }}>
+                  <SectionHeading level={3} style={{ ...font(13, c().ink), fontWeight: 600 }}>
+                    提交元数据
+                  </SectionHeading>
+                  <Text style={{ ...font(12.5, c().ink), lineHeight: 18 }}>{message().subject || "(无提交说明)"}</Text>
+                  {message().body ? (
+                    <Text style={{ ...font(12, c().ink2), lineHeight: 18 }}>{message().body}</Text>
+                  ) : null}
+                  <Text style={{ ...font(11.5, c().ink2) }}>作者：{h.current()!.author}</Text>
+                  <Text style={{ ...monoFont(11.5, c().ink2) }}>时间：{h.current()!.date}</Text>
+                  <Text style={{ ...monoFont(11.5, c().ink2), userSelect: "text" }}>
+                    SHA：{h.current()!.fullSha}
+                  </Text>
+                  {h.current()!.refs.length ? (
+                    <Text style={{ ...monoFont(11.5, c().ink2) }}>
+                      引用：{h.current()!.refs.join("、")}
+                    </Text>
+                  ) : null}
+                  <View style={{ ...row, justifyContent: "flex-end", gap: 6 }}>
+                    <Btn
+                      label="复制 SHA"
+                      framed
+                      density="xs"
+                      onPress={() => {
+                        void props.s.copy(h.current()!.fullSha);
+                        props.s.popup.set("");
+                      }}
+                    />
+                  </View>
+                </View>
+              </Flyout>
+              <Btn
+                id="copyCommitSha"
+                accessibilityLabel={"复制提交 " + h.current()!.sha}
+                tip="复制完整提交 SHA"
+                density="xs"
+                style={{
+                  paddingHorizontal: 5,
+                  flexShrink: 0,
+                }}
+                onPress={() => void props.s.copy(h.current()!.fullSha)}
+              >
+                <Text style={{ ...monoFont(11, c().ink3), fontWeight: 400, numberOfLines: 1 }}>
+                  {h.current()!.sha}
+                </Text>
+              </Btn>
+            </View>
           </View>
         </View>
       ) : null}

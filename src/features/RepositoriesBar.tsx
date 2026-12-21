@@ -233,7 +233,8 @@ export function RepositoriesBar(props: { s: State }) {
                       style={{
                         ...row,
                         paddingHorizontal: 10,
-                        height: 48,
+                        paddingVertical: 6,
+                        minHeight: 48,
                         borderRadius: dim.radiusMd,
                         borderCurve: "continuous",
                         marginBottom: 2,
@@ -251,6 +252,7 @@ export function RepositoriesBar(props: { s: State }) {
                         selected={active()}
                         disabled={!active() && !!s.activeOperation()?.blocksRepoSwitch}
                         accessibilityLabel={`${s.displayName(r)}，${r.path}${active() ? "，当前仓库" : ""}`}
+                        tooltip={`${s.displayName(r)}\n${r.path}`}
                         onPress={() => {
                           if (!active() && s.activeOperation()?.blocksRepoSwitch) return;
                           q.set("");
@@ -268,12 +270,12 @@ export function RepositoriesBar(props: { s: State }) {
                           style={{
                             ...font(13, active() ? c().ink : c().ink2),
                             fontWeight: active() ? 500 : 400,
-                            numberOfLines: 1,
+                            numberOfLines: 2,
                           }}
                         >
                           {s.displayName(r)}
                         </Text>
-                        <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 1 }}>{r.path}</Text>
+                        <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 2 }}>{r.path}</Text>
                       </FocusableRow>
                       <Btn
                         id={(pin ? "unpin-" : "pin-") + r.id}

@@ -328,7 +328,7 @@ test("结果未知时跨工作树保留原目标与说明，核对前不允许�
   expect(app.shows("确认提交")).toBe(false);
   expect(app.texts().join(" ")).toContain("D:/Repos/worktree-a");
   await app.press("已人工核对");
-  await app.press("id:message");
+  await app.type("id:message", "");
   await app.keyboard.press("Control+Enter");
   await app.waitFor("确认提交");
   await app.waitFor("通信中断");

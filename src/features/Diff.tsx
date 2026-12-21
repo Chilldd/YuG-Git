@@ -79,7 +79,12 @@ function DiffChrome(p: {
         <PanelHeader>
           {p.commit ? (
             <View style={{ ...row, flexShrink: 1, minWidth: 0, gap: 8 }}>
-              <SectionHeading level={2} style={{ flexShrink: 1, ...font(13.5, c().ink), fontWeight: 600, numberOfLines: 1 }}>
+              <SectionHeading
+                level={2}
+                accessibilityLabel={p.commit.subject}
+                tooltip={p.commit.subject}
+                style={{ flexShrink: 1, ...font(13.5, c().ink), fontWeight: 600, numberOfLines: 2 }}
+              >
                 {p.commit.subject}
               </SectionHeading>
               <Btn
@@ -236,22 +241,32 @@ export function Diff(p: {
                 style={{
                   ...row,
                   paddingHorizontal: 16,
-                  height: 32,
+                  paddingVertical: 4,
+                  minHeight: 32,
                   gap: 10,
+                  flexWrap: "wrap",
                   backgroundColor: c().chrome,
                   borderBottomWidth: 1,
                   borderColor: c().lineSoft,
                 }}
               >
-                <Text style={{ ...font(12, c().ink2), fontWeight: 500, flexShrink: 0 }}>
+                <Text
+                  tooltip={p.commit.author}
+                  accessibilityLabel={"作者 " + p.commit.author}
+                  style={{ ...font(12, c().ink2), fontWeight: 500, flexShrink: 0 }}
+                >
                   {p.commit.author}
                 </Text>
                 <Text style={{ ...font(11.5, c().ink3), flexShrink: 0 }}>·</Text>
-                <Text style={{ ...monoFont(11.5, c().ink3), flexShrink: 0 }}>
+                <Text
+                  tooltip={p.commit.date}
+                  accessibilityLabel={"提交时间 " + p.commit.date}
+                  style={{ ...monoFont(11.5, c().ink3), flexShrink: 0 }}
+                >
                   {p.commit.date}
                 </Text>
                 <View style={{ width: 1, height: 11, backgroundColor: c().line, flexShrink: 0 }} />
-                <View style={{ ...row, ...fill, minWidth: 0 }}>
+                <View style={{ ...row, ...fill, minWidth: 120 }}>
                   <PathButton s={s} path={fileKey()} testID="diffCommitPath" />
                 </View>
               </View>
@@ -432,7 +447,11 @@ export function Patch(p: {
           )}
         >
           <View style={{ ...fill, alignItems: "center", justifyContent: "center", padding: 28, gap: 8 }}>
-            <Text style={{ ...monoFont(11.5, c().ink3), numberOfLines: 1, maxWidth: "85%", textOverflow: "ellipsis-middle" }}>
+            <Text
+              tooltip={p.path}
+              accessibilityLabel={p.path}
+              style={{ ...monoFont(11.5, c().ink3), numberOfLines: 2, maxWidth: "85%", textOverflow: "ellipsis-middle", textAlign: "center" }}
+            >
               {p.path}
             </Text>
             <View style={{ width: 22, height: 1, backgroundColor: c().lineStrong, marginVertical: 1 }} />

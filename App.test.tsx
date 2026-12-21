@@ -139,7 +139,7 @@ test("追加提交需要确认，提交并推送清空领先数", async () => {
   expect(app.shows("id:commitPreview")).toBe(false);
   expect(app.texts()).toContain("预览追加提交 (0)");
   await app.press("勾选 src/WebApi/Controllers/BidController.cs");
-  await app.press("id:message");
+  await app.type("id:message", "");
   await app.keyboard.press("Control+Shift+Enter");
   await app.waitFor("id:confirmCommit");
   expect(app.texts()).toContain("提交并推送到 Tender_2");
