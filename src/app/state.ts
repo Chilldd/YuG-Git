@@ -13,8 +13,11 @@ import {
   type WriteCoordinator,
 } from "./operations";
 import {
+  branchesEqual,
   createWatchController,
+  filesEqual,
   mergePendingRefresh,
+  overviewEquals,
   shouldRefreshDiffForWatch,
   type PendingRefresh,
   type RefreshTriggerSource,
@@ -84,10 +87,6 @@ function parentTail(path: string): string {
 }
 
 const FOCUS_REFRESH_COOLDOWN_MS = 1500;
-
-function overviewEquals(a: WorkspaceOverview | undefined, b: WorkspaceOverview): boolean {
-  return a !== undefined && JSON.stringify(a) === JSON.stringify(b);
-}
 
 export function createState(service: GitService) {
   const capabilities = service.capabilities;
@@ -741,10 +740,14 @@ export function createState(service: GitService) {
     return !isSilentRefreshBlocked();
   }
 
-  function enqueueSilentRefresh(source: RefreshTriggerSource, watchEvent?: WatchEvent) {
+  function enqueueSilentRefresh(
+    source: RefreshTriggerSource,
+    watchEvent?: WatchEvent,
+    forceDiffRefresh = false,
+  ) {
     if (disposed || !repo()) return;
     if (source === "focus" && !watchEvent && !canSilentRefresh()) return;
-    pendingRefresh = mergePendingRefresh(pendingRefresh, source, watchEvent);
+    pendingRefresh = mergePendingRefresh(pendingRefresh, source, watchEvent, forceDiffRefresh);
     dirtySeq++;
     scheduleDrain();
   }
@@ -770,7 +773,12 @@ export function createState(service: GitService) {
 
   function scheduleLockRetry(request: PendingRefresh) {
     if (disposed || request.lockRetryUsed || !request.watchEvent) return;
-    pendingRefresh = mergePendingRefresh(pendingRefresh, request.source, request.watchEvent);
+    pendingRefresh = mergePendingRefresh(
+      pendingRefresh,
+      request.source,
+      request.watchEvent,
+      !!request.forceDiffRefresh,
+    );
     pendingRefresh.lockRetryUsed = true;
     dirtySeq++;
     clearCooldownTimer();
@@ -790,7 +798,12 @@ export function createState(service: GitService) {
 
   async function runSilentRefresh(request: PendingRefresh, startedSeq: number) {
     if (!canSilentRefresh()) {
-      pendingRefresh = mergePendingRefresh(pendingRefresh, request.source, request.watchEvent);
+      pendingRefresh = mergePendingRefresh(
+        pendingRefresh,
+        request.source,
+        request.watchEvent,
+        !!request.forceDiffRefresh,
+      );
       return;
     }
     const id = repo();
@@ -835,7 +848,12 @@ export function createState(service: GitService) {
       }
       if (isSilentRefreshBlocked({ ignoreInFlight: true })) {
         // 刷新返回瞬间用户刚好打开弹层或启动写操作：回填挂起事件，待交互结束后再同步。
-        pendingRefresh = mergePendingRefresh(pendingRefresh, request.source, request.watchEvent);
+        pendingRefresh = mergePendingRefresh(
+          pendingRefresh,
+          request.source,
+          request.watchEvent,
+          !!request.forceDiffRefresh,
+        );
         dirtySeq++;
         return;
       }
@@ -851,14 +869,18 @@ export function createState(service: GitService) {
       const unchanged = !hadWorkspaceError && overviewEquals(prevOverview, nextOverview);
       const nextHeadKey = `${nextOverview.head.kind}:${nextOverview.head.branch ?? ""}:${nextOverview.head.commit ?? ""}`;
       const branchesChanged =
-        !prevOverview ||
-        JSON.stringify(prevOverview.branches) !== JSON.stringify(nextOverview.branches);
+        !prevOverview || !branchesEqual(prevOverview.branches, nextOverview.branches);
       const shouldRefreshRefs =
         nextHeadKey === prevHeadKey &&
         (branchesChanged || !!request.watchEvent?.gitRefsChanged);
+      const watchOnline = watchController.isOnlineFor(id) && !watchDegraded();
       const shouldRefreshDiff =
         request.source === "focus"
-          ? true
+          ? !!request.forceDiffRefresh ||
+            !watchOnline ||
+            !unchanged ||
+            (request.watchEvent !== undefined &&
+              shouldRefreshDiffForWatch(request.watchEvent, activeOverviewFile()))
           : shouldRefreshDiffForWatch(request.watchEvent, activeOverviewFile());
 
       if (unchanged) {
@@ -938,9 +960,9 @@ export function createState(service: GitService) {
     const canWatch = !!id && !loading() && !workspaceError() && !!overview();
     watchController.handleWindowModeChange(nextMode, id, canWatch);
     if (prevMode === "background" && nextMode !== "background") {
-      // 从后台休眠恢复可见：绕过焦点冷却，确保补刷休眠期间发生的改动。
+      // 从后台休眠恢复可见：绕过焦点冷却并强制补刷 Diff，确保覆盖休眠期间停监听导致的改动。
       lastSyncedAt = 0;
-      enqueueSilentRefresh("focus");
+      enqueueSilentRefresh("focus", undefined, true);
     } else if (nextMode === "active") {
       enqueueSilentRefresh("focus");
     }
@@ -954,7 +976,7 @@ export function createState(service: GitService) {
       watchController.ensureWatching(id, true);
     }
     lastSyncedAt = 0;
-    enqueueSilentRefresh("focus");
+    enqueueSilentRefresh("focus", undefined, true);
   }
 
   async function bootstrap() {
@@ -1335,18 +1357,14 @@ export function createState(service: GitService) {
       : "";
     const nextHeadKey = `${nextOverview.head.kind}:${nextOverview.head.branch ?? ""}:${nextOverview.head.commit ?? ""}`;
     const branchesChanged =
-      !prevOverview ||
-      JSON.stringify(prevOverview.branches) !== JSON.stringify(nextOverview.branches);
+      !prevOverview || !branchesEqual(prevOverview.branches, nextOverview.branches);
     const shouldRefreshRefs =
       prevHeadKey !== "" &&
       nextHeadKey === prevHeadKey &&
       (branchesChanged || !!options?.refreshRefs);
     const prevFiles = prevOverview?.files;
     const preservedFiles =
-      options?.refreshDiff === false &&
-      prevFiles &&
-      prevFiles.length === nextOverview.files.length &&
-      JSON.stringify(prevFiles) === JSON.stringify(nextOverview.files)
+      options?.refreshDiff === false && prevFiles && filesEqual(prevFiles, nextOverview.files)
         ? prevFiles
         : nextOverview.files;
     const resolvedOverview =

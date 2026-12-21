@@ -18,6 +18,7 @@ import type { Detail, HistoryPage, Summary } from "./src/contracts/history";
 import { failed, succeeded } from "./src/contracts/result";
 import { createState, type State } from "./src/app/state";
 import { commitRows, CommitRowStore } from "./src/app/historyModel";
+import { branchesEqual, filesEqual, overviewEquals } from "./src/app/refresh";
 
 interface Deferred<T> {
   promise: Promise<T>;
@@ -947,6 +948,92 @@ test("chosenSet 与 chosen 同步更新并在批量刷新时保持顺序与集�
     expect(state.chosenSet().has("src/f0.ts")).toBe(false);
     expect(state.chosenSet().has("src/f20.ts")).toBe(true);
   } finally {
+    dispose();
+  }
+});
+
+test("结构化比较精确识别 WorkspaceOverview、branches 与 FileStatus 差异", () => {
+  const base = makeOverview("main", "1".repeat(40), [makeFile("a.txt"), makeFile("b.txt")]);
+  const clone = makeOverview("main", "1".repeat(40), [makeFile("a.txt"), makeFile("b.txt")]);
+  expect(overviewEquals(base, clone)).toBe(true);
+  expect(branchesEqual(base.branches, clone.branches)).toBe(true);
+  expect(filesEqual(base.files, clone.files)).toBe(true);
+
+  const branchEdited = makeOverview("main", "1".repeat(40), [makeFile("a.txt"), makeFile("b.txt")]);
+  branchEdited.branches[0] = {
+    ...branchEdited.branches[0]!,
+    upstream: { name: "origin/main", aheadBehind: { ahead: 1, behind: 0 } },
+  };
+  expect(branchesEqual(base.branches, branchEdited.branches)).toBe(false);
+  expect(overviewEquals(base, branchEdited)).toBe(false);
+
+  const fileEdited = makeOverview("main", "1".repeat(40), [
+    makeFile("a.txt"),
+    makeFile("b.txt", false, true),
+  ]);
+  expect(filesEqual(base.files, fileEdited.files)).toBe(false);
+  expect(overviewEquals(base, fileEdited)).toBe(false);
+
+  const opEdited = makeOverview("main", "1".repeat(40), [makeFile("a.txt"), makeFile("b.txt")], "merge");
+  expect(overviewEquals(base, opEdited)).toBe(false);
+});
+
+test("焦点切回在监听在线且概览未变时跳过冗余 fileDiff，监听离线或系统唤醒时保持补刷", async () => {
+  const realNow = Date.now;
+  let nowMs = 1_700_000_000_000;
+  Date.now = () => nowMs;
+  let diffCalls = 0;
+  let watchAvailable = true;
+
+  const { state, dispose } = createTestHarness([{ id: "repo-a", path: "/repos/a", pinned: false }], {
+    overview: async () => succeeded(makeOverview("main", "1".repeat(40), [makeFile("a.txt")])),
+    fileDiff: async () => {
+      diffCalls++;
+      return succeeded<DiffContent>({ kind: "text", text: "@@ -1 +1 @@\n-a\n+b\n", truncated: false });
+    },
+    startWatch: async () =>
+      watchAvailable
+        ? succeeded(undefined)
+        : failed(makeError("启动监听", "repo-a", "监听不可用")),
+  });
+
+  let reader!: ReturnType<State["createPatchReader"]>;
+  const unmountReader = mount(() => {
+    reader = state.createPatchReader();
+    return <View />;
+  });
+
+  try {
+    await flushMicrotasks();
+    expect(reader.result()).toBeDefined();
+    const callsAfterInitial = diffCalls;
+
+    // 1. 监听健康在线且概览未变：超过冷却期后切回焦点，不应触发冗余 fileDiff。
+    nowMs += 2000;
+    state.refreshOnFocus();
+    await flushMicrotasks();
+    expect(diffCalls).toBe(callsAfterInitial);
+
+    // 2. 系统唤醒：必须兜底刷新 Diff。
+    nowMs += 2000;
+    state.onSystemWake();
+    await flushMicrotasks();
+    expect(diffCalls).toBe(callsAfterInitial + 1);
+
+    // 3. 监听重启失败进入降级态后切回焦点：必须保守刷新 Diff。
+    watchAvailable = false;
+    nowMs += 2000;
+    state.onSystemWake();
+    await flushMicrotasks();
+    expect(state.watchDegraded()).toBeDefined();
+    const callsBeforeOfflineFocus = diffCalls;
+    nowMs += 2000;
+    state.refreshOnFocus();
+    await flushMicrotasks();
+    expect(diffCalls).toBe(callsBeforeOfflineFocus + 1);
+  } finally {
+    Date.now = realNow;
+    unmountReader();
     dispose();
   }
 });
