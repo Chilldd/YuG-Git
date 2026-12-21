@@ -44,3 +44,16 @@ export function splitCommitMessage(message: string): { subject: string; body: st
   const body = lines.slice(1).join("\n").trim();
   return { subject, body };
 }
+
+function localIso(unixSeconds: number): string {
+  const date = new Date(unixSeconds * 1000);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString();
+}
+
+export function formatLocalDate(unixSeconds: number): string {
+  return localIso(unixSeconds).slice(0, 10);
+}
+
+export function formatLocalDateTime(unixSeconds: number): string {
+  return localIso(unixSeconds).slice(0, 16).replace("T", " ");
+}

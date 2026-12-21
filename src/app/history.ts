@@ -1,90 +1,8 @@
 import { batch, cleanup, computed, effect, signal, untracked } from "nsh";
-import {
-  pathOf,
-  splitGitPath,
-  type Change,
-  type GitError,
-  type GitService,
-  type HistoryScope,
-  type ServiceResult,
-  type WorkspaceOverview,
-} from "../contracts/git";
-import type { Commit, Detail, Summary } from "../contracts/history";
-import { hasTextPatch, type DiffContent } from "../contracts/diff";
-
-// 保留尚未遇到的父提交所在列，翻页后沿用已绘制的分支位置。
-function rows(commits: Summary[]): Commit[] {
-  const lanes: (string | undefined)[] = [];
-  return commits.map((item) => {
-    let lane = lanes.indexOf(item.id);
-    if (lane < 0) lane = lanes.length;
-    lanes[lane] = undefined;
-    for (const parent of item.parentIds) {
-      if (lanes.includes(parent)) continue;
-      const free = lanes[lane] ? lanes.indexOf(undefined) : lane;
-      lanes[free < 0 ? lanes.length : free] = parent;
-    }
-    const date = new Date(item.authorTime * 1000);
-    const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString();
-    return {
-      fullSha: item.id,
-      sha: item.id.slice(0, 7),
-      parents: item.parentIds,
-      lane,
-      author: item.authorName,
-      subject: item.message.split("\n")[0],
-      refs: [...item.branches, ...item.tags],
-      time: local.slice(0, 10),
-      date: local.slice(0, 16).replace("T", " "),
-      current: true,
-      files: [],
-    };
-  });
-}
-
-function fileRow(file: Detail["files"][number]): Change {
-  const code = file.status;
-  return {
-    ...splitGitPath(file.path),
-    path: file.path,
-    originalPath: file.originalPath,
-    status: code === "A" || code === "D" || code === "R" || code === "C" || code === "T" ? code : "M",
-    checked: false,
-    patch: "",
-  };
-}
-
-const COMMIT_DETAIL_CACHE_MAX = 64;
-const COMMIT_DIFF_CACHE_MAX = 64;
-const SEARCH_DEBOUNCE_MS = 220;
-
-class BoundedLru<V> {
-  private readonly entries = new Map<string, V>();
-
-  constructor(private readonly maxEntries: number) {}
-
-  get(key: string): V | undefined {
-    if (!this.entries.has(key)) return undefined;
-    const value = this.entries.get(key)!;
-    this.entries.delete(key);
-    this.entries.set(key, value);
-    return value;
-  }
-
-  set(key: string, value: V): void {
-    if (this.entries.has(key)) {
-      this.entries.delete(key);
-    } else if (this.entries.size >= this.maxEntries) {
-      const oldest = this.entries.keys().next().value;
-      if (oldest !== undefined) this.entries.delete(oldest);
-    }
-    this.entries.set(key, value);
-  }
-
-  clear(): void {
-    this.entries.clear();
-  }
-}
+import type { GitError, GitService, HistoryScope, ServiceResult, WorkspaceOverview } from "../contracts/git";
+import type { Detail, Summary } from "../contracts/history";
+import { createHistoryDetail } from "./historyDetail";
+import { commitRows, SEARCH_DEBOUNCE_MS } from "./historyModel";
 
 export function createHistory(
   service: GitService,
@@ -114,11 +32,7 @@ export function createHistory(
     if (!ov) return "";
     return `${ov.head.kind}:${ov.head.branch ?? ""}:${ov.head.commit ?? ""}`;
   });
-  const detailCache = new BoundedLru<Detail>(COMMIT_DETAIL_CACHE_MAX);
-  const diffCache = new BoundedLru<DiffContent>(COMMIT_DIFF_CACHE_MAX);
   let generation = 0;
-  let loadedDetailEpoch = -1;
-  let loadedPatchEpoch = -1;
   let loadedQueryKey = "";
   let lastRepo = "";
   let lastHeadKey = "";
@@ -131,6 +45,9 @@ export function createHistory(
     branch: string | null;
     query: string | null;
   } | undefined;
+
+  let resetDetailForEpoch = () => {};
+  let clearDetailCache = () => {};
 
   // 220ms 搜索防抖；清空输入时通过微任务立即生效。
   effect(() => {
@@ -163,11 +80,7 @@ export function createHistory(
     const headChanged = lastHeadKey !== "" && head !== "" && lastHeadKey !== head;
     if (epochChanged) {
       generation++;
-      detailCache.clear();
-      diffCache.clear();
-      loadedDetailEpoch = -1;
-      loadedPatchEpoch = -1;
-      hasDetail = false;
+      resetDetailForEpoch();
       loadedQueryKey = "";
     }
     if (repoChanged) {
@@ -333,7 +246,7 @@ export function createHistory(
     const seq = refsRefreshSeq ? refsRefreshSeq() : 0;
     const isPending = pending();
     if (seq === 0 || seq === lastRefsSeq) return;
-    detailCache.clear();
+    clearDetailCache();
     if (!visible() || !headKey()) return;
     if (isPending) return;
     const id = repo();
@@ -414,7 +327,7 @@ export function createHistory(
     );
   }
 
-  const commits = computed(() => rows(summaries()));
+  const commits = computed(() => commitRows(summaries()));
   const current = computed(() => commits().find((item) => item.fullSha === sha()) ?? commits()[0]);
   const selectedId = computed(() => current()?.fullSha);
   const summaryById = computed(() => new Map(summaries().map((item) => [item.id, item])));
@@ -444,263 +357,19 @@ export function createHistory(
     return commit.parents.includes(picked) ? picked : null;
   });
 
-  const detail = signal<ServiceResult<Detail>>();
-  const detailRepo = signal("");
-  const detailCommit = signal("");
-  const detailParent = signal("");
-  const retryDetail = signal(0);
-  const retryPatch = signal(0);
-  let hasDetail = false;
-  let lastDetailRetry = 0;
-
-  effect(() => {
-    const commit = selectedId();
-    const parent = activeParent();
-    const parentKey = parent ?? "";
-    const id = repo();
-    const current = currentEpoch();
-    const retryCount = retryDetail();
-    if (!visible()) return;
-    if (!headKey() || !commit) {
-      hasDetail = false;
-      let active = true;
-      cleanup(() => {
-        active = false;
-      });
-      queueMicrotask(() => {
-        if (!active) return;
-        batch(() => {
-          path.set("");
-          detail.set(undefined);
-          detailRepo.set("");
-          detailCommit.set("");
-          detailParent.set("");
-        });
-        loadedDetailEpoch = -1;
-      });
-      return;
-    }
-    const isRetry = retryCount !== lastDetailRetry;
-    lastDetailRetry = retryCount;
-    const alreadyLoaded = untracked(
-      () =>
-        detailRepo() === id &&
-        detailCommit() === commit &&
-        detailParent() === parentKey &&
-        detail()?.ok === true &&
-        loadedDetailEpoch === current,
-    );
-    if (alreadyLoaded && !isRetry) return;
-
-    const cacheKey = `${id}\0${current}\0${commit}\0${parentKey}`;
-    if (!isRetry) {
-      const cached = detailCache.get(cacheKey);
-      if (cached) {
-        const sameSelection = untracked(
-          () => detailRepo() === id && detailCommit() === commit && detailParent() === parentKey,
-        );
-        hasDetail = true;
-        let active = true;
-        cleanup(() => {
-          active = false;
-        });
-        queueMicrotask(() => {
-          if (!active) return;
-          batch(() => {
-            if (!sameSelection) path.set("");
-            detailRepo.set(id);
-            detailCommit.set(commit);
-            detailParent.set(parentKey);
-            detail.set({ ok: true, value: cached });
-          });
-          loadedDetailEpoch = current;
-        });
-        return;
-      }
-    }
-
-    const sameRepo = untracked(() => detailRepo() === id && loadedDetailEpoch === current);
-    let active = true;
-    if (!sameRepo) {
-      hasDetail = false;
-      queueMicrotask(() => {
-        if (!active) return;
-        batch(() => {
-          path.set("");
-          detail.set(undefined);
-          detailRepo.set("");
-          detailCommit.set("");
-          detailParent.set("");
-        });
-        loadedDetailEpoch = -1;
-      });
-    }
-    const clearTimer =
-      hasDetail && sameRepo
-        ? setTimeout(() => {
-            if (active) {
-              hasDetail = false;
-              batch(() => {
-                path.set("");
-                detail.set(undefined);
-                detailCommit.set("");
-                detailParent.set("");
-              });
-              loadedDetailEpoch = -1;
-            }
-          }, 120)
-        : undefined;
-    cleanup(() => {
-      active = false;
-      if (clearTimer !== undefined) clearTimeout(clearTimer);
-    });
-    void service.commitDetail(id, commit, parent).then((result) => {
-      if (clearTimer !== undefined) clearTimeout(clearTimer);
-      if (active) {
-        if (result.ok) detailCache.set(cacheKey, result.value);
-        hasDetail = result.ok;
-        loadedDetailEpoch = current;
-        batch(() => {
-          path.set("");
-          detailRepo.set(id);
-          detailCommit.set(commit);
-          detailParent.set(parentKey);
-          detail.set(result);
-        });
-      }
-    });
+  const detailState = createHistoryDetail({
+    service,
+    repo,
+    headKey,
+    visible,
+    currentEpoch,
+    selectedId,
+    activeParent,
+    pending,
+    path,
   });
-
-  const info = computed(() => {
-    const response = detail();
-    return response?.ok && detailRepo() === repo() && !!selectedId() ? response.value : undefined;
-  });
-  const detailError = computed(() => {
-    const response = detail();
-    return response && !response.ok && detailRepo() === repo() && detailCommit() === selectedId()
-      ? response.error
-      : undefined;
-  });
-  const detailLoading = computed(
-    () => visible() && (pending() || (!!selectedId() && !detail())),
-  );
-  const files = computed(() => info()?.files.map(fileRow) ?? []);
-  const file = computed(() => files().find((f) => pathOf(f) === path()) ?? files()[0]);
-
-  const fullContextSelection = signal<{
-    commitId: string;
-    parentId: string;
-    path: string;
-    full: boolean;
-  }>();
-  const fullContext = computed(() => {
-    const target = info();
-    const entry = file();
-    const sel = fullContextSelection();
-    if (!target || !entry || !sel) return false;
-    return (
-      sel.commitId === target.commit.id &&
-      sel.parentId === (target.parentId ?? "") &&
-      sel.path === pathOf(entry) &&
-      sel.full
-    );
-  });
-
-  const patch = signal<{
-    commitId: string;
-    parentId: string | null;
-    file: Change;
-    fullContext: boolean;
-    response: ServiceResult<DiffContent>;
-  }>();
-  let lastPatchRetry = 0;
-
-  effect(() => {
-    const target = info();
-    const entry = file();
-    const id = repo();
-    const current = currentEpoch();
-    const full = fullContext();
-    const retryCount = retryPatch();
-    if (!visible()) return;
-    let active = true;
-    cleanup(() => {
-      active = false;
-    });
-    if (!target || !entry) {
-      queueMicrotask(() => {
-        if (active) {
-          loadedPatchEpoch = -1;
-          patch.set(undefined);
-        }
-      });
-      return;
-    }
-    const isRetry = retryCount !== lastPatchRetry;
-    lastPatchRetry = retryCount;
-    const entryPath = pathOf(entry);
-    const parentId = target.parentId ?? null;
-    const prev = untracked(patch);
-    if (
-      !isRetry &&
-      prev &&
-      prev.commitId === target.commit.id &&
-      prev.parentId === parentId &&
-      pathOf(prev.file) === entryPath &&
-      prev.fullContext === full &&
-      prev.response.ok &&
-      loadedPatchEpoch === current
-    ) {
-      return;
-    }
-    const cacheKey = `${id}\0${current}\0${target.commit.id}\0${parentId ?? ""}\0${entryPath}\0${full ? "1" : "0"}`;
-    if (!isRetry) {
-      const cached = diffCache.get(cacheKey);
-      if (cached) {
-        queueMicrotask(() => {
-          if (!active) return;
-          loadedPatchEpoch = current;
-          patch.set({
-            commitId: target.commit.id,
-            parentId,
-            file: entry,
-            fullContext: full,
-            response: { ok: true, value: cached },
-          });
-        });
-        return;
-      }
-    }
-    if (
-      prev &&
-      (prev.commitId !== target.commit.id ||
-        prev.parentId !== parentId ||
-        !prev.response.ok ||
-        !hasTextPatch(prev.response.value))
-    ) {
-      queueMicrotask(() => {
-        if (active) {
-          loadedPatchEpoch = -1;
-          patch.set(undefined);
-        }
-      });
-    }
-    void service
-      .commitFileDiff(id, target.commit.id, parentId, entryPath, full)
-      .then((result) => {
-        if (active) {
-          if (result.ok) diffCache.set(cacheKey, result.value);
-          loadedPatchEpoch = current;
-          patch.set({
-            commitId: target.commit.id,
-            parentId,
-            file: entry,
-            fullContext: full,
-            response: result,
-          });
-        }
-      });
-  });
+  resetDetailForEpoch = detailState.resetForEpoch;
+  clearDetailCache = detailState.clearDetailCache;
 
   const headCommitRow = computed(() => {
     const headId = overview()?.head.commit;
@@ -722,43 +391,12 @@ export function createHistory(
     current,
     currentSummary,
     headCommitRow,
-    files,
-    file,
-    info,
-    detail,
-    detailError,
-    detailLoading,
-    patch,
-    fullContext,
-    setFullContext(full: boolean) {
-      const target = info();
-      const entry = file();
-      if (!target || !entry) return;
-      fullContextSelection.set({
-        commitId: target.commit.id,
-        parentId: target.parentId ?? "",
-        path: pathOf(entry),
-        full,
-      });
-    },
-    toggleFullContext() {
-      const target = info();
-      const entry = file();
-      if (!target || !entry) return;
-      fullContextSelection.set({
-        commitId: target.commit.id,
-        parentId: target.parentId ?? "",
-        path: pathOf(entry),
-        full: !fullContext(),
-      });
-    },
+    ...detailState,
     pending,
     start,
     next,
     scanTruncated,
     pageError,
     more,
-    retryDetail: () => retryDetail.update((n) => n + 1),
-    retryPatch: () => retryPatch.update((n) => n + 1),
   };
 }

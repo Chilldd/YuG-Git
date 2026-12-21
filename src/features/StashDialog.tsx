@@ -1,3 +1,4 @@
+import { formatLocalDateTime } from "../contracts/history";
 import { DialogSurface, dialogAnimation, feedback } from "../ui/motion";
 import { computed, signal, Scroll, Text, View } from "nsh";
 import { Dialog } from "nsh/base";
@@ -17,13 +18,6 @@ import {
   StatusCodeMark,
   TextField,
 } from "../ui/controls";
-
-function formatStashTime(unixSeconds: number): string {
-  if (!unixSeconds) return "";
-  const date = new Date(unixSeconds * 1000);
-  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString();
-  return local.slice(0, 16).replace("T", " ");
-}
 
 export function StashDialog(props: { s: State }) {
   const s = props.s;
@@ -264,7 +258,7 @@ export function StashDialog(props: { s: State }) {
                               {entry.reference}
                             </Text>
                             <Text style={{ ...monoFont(10.5, c().ink3), ...tabular }}>
-                              {formatStashTime(entry.createdAt)}
+                              {formatLocalDateTime(entry.createdAt)}
                             </Text>
                           </View>
                           <Text
