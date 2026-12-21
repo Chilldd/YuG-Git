@@ -4,11 +4,14 @@ use crate::error::{CoreError, ErrorKind};
 
 use super::executor::GitCli;
 use super::status::validate_oid;
-use super::{execute, execute_with_input, invalid_output, CommandOutput};
+use super::{
+    execute, execute_with_input, execute_with_stdout_limit, invalid_output, CommandOutput,
+};
 
 pub(crate) struct RawDiff {
     pub is_binary: bool,
     pub bytes: Vec<u8>,
+    pub truncated: bool,
 }
 
 pub(crate) enum DiffMode {
@@ -23,6 +26,7 @@ pub(crate) fn diff_tracked(
     root: &Path,
     mode: &DiffMode,
     paths: &[String],
+    max_bytes: usize,
     operation: &'static str,
 ) -> Result<RawDiff, CoreError> {
     let numstat_args = build_args(mode, paths, true);
@@ -31,13 +35,16 @@ pub(crate) fn diff_tracked(
         return Ok(RawDiff {
             is_binary: true,
             bytes: Vec::new(),
+            truncated: false,
         });
     }
     let patch_args = build_args(mode, paths, false);
-    let patch = run_diff_command(git, root, &patch_args, false, operation)?;
+    let patch =
+        run_diff_command_with_limit(git, root, &patch_args, false, max_bytes, operation)?;
     Ok(RawDiff {
         is_binary: false,
         bytes: patch.stdout,
+        truncated: patch.stdout_truncated,
     })
 }
 
@@ -45,6 +52,7 @@ pub(crate) fn diff_added_file(
     git: &GitCli,
     root: &Path,
     relative_path: &str,
+    max_bytes: usize,
     operation: &'static str,
 ) -> Result<RawDiff, CoreError> {
     let numstat_args = build_no_index_args(relative_path, true);
@@ -53,13 +61,16 @@ pub(crate) fn diff_added_file(
         return Ok(RawDiff {
             is_binary: true,
             bytes: Vec::new(),
+            truncated: false,
         });
     }
     let patch_args = build_no_index_args(relative_path, false);
-    let patch = run_diff_command(git, root, &patch_args, true, operation)?;
+    let patch =
+        run_diff_command_with_limit(git, root, &patch_args, true, max_bytes, operation)?;
     Ok(RawDiff {
         is_binary: false,
         bytes: patch.stdout,
+        truncated: patch.stdout_truncated,
     })
 }
 
@@ -155,7 +166,31 @@ fn run_diff_command(
     let target = root.display().to_string();
     let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
     let output = execute(git, root, &arg_refs, operation, &target)?;
-    if output.success
+    check_diff_output(output, allow_diff_exit, operation, target)
+}
+
+fn run_diff_command_with_limit(
+    git: &GitCli,
+    root: &Path,
+    args: &[String],
+    allow_diff_exit: bool,
+    max_bytes: usize,
+    operation: &'static str,
+) -> Result<CommandOutput, CoreError> {
+    let target = root.display().to_string();
+    let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let output = execute_with_stdout_limit(git, root, &arg_refs, max_bytes, operation, &target)?;
+    check_diff_output(output, allow_diff_exit, operation, target)
+}
+
+fn check_diff_output(
+    output: CommandOutput,
+    allow_diff_exit: bool,
+    operation: &'static str,
+    target: String,
+) -> Result<CommandOutput, CoreError> {
+    if output.stdout_truncated
+        || output.success
         || (allow_diff_exit && output.exit_code == Some(1) && !output.stdout.is_empty())
     {
         return Ok(output);

@@ -455,3 +455,237 @@ fn reports_binary_and_truncated_large_file_previews() {
     );
     assert!(!repo.join(".git/index.lock").exists());
 }
+
+#[test]
+fn large_tracked_and_untracked_diffs_truncate_at_preview_limit() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("大文件截断");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "tracked.txt", "OLD_HEAD\n", "初始");
+
+    let mut tracked_body = String::from("TRACKED_HEAD_SENTINEL\n");
+    tracked_body.push_str(&"a".repeat(DIFF_PREVIEW_LIMIT_BYTES * 2));
+    tracked_body.push_str("\nTRACKED_TAIL_SENTINEL\n");
+    fs::write(repo.join("tracked.txt"), &tracked_body).expect("write large tracked");
+
+    let mut untracked_body = String::from("UNTRACKED_HEAD_SENTINEL\n");
+    untracked_body.push_str(&"b".repeat(DIFF_PREVIEW_LIMIT_BYTES * 2));
+    untracked_body.push_str("\nUNTRACKED_TAIL_SENTINEL\n");
+    fs::write(repo.join("untracked.txt"), &untracked_body).expect("write large untracked");
+
+    let mut service = service_and_settings(&sandbox);
+    let worktree = service.open_folder(&repo).expect("open repo");
+
+    for comparison in [DiffComparison::HeadToWorktree, DiffComparison::IndexToWorktree] {
+        let diff = service
+            .file_diff(&worktree, "tracked.txt", comparison)
+            .expect("large tracked diff");
+        let (patch, truncated) = text_state(&diff.content);
+        assert!(truncated);
+        assert_eq!(patch.len(), DIFF_PREVIEW_LIMIT_BYTES);
+        assert!(patch.contains("TRACKED_HEAD_SENTINEL"));
+        assert!(!patch.contains("TRACKED_TAIL_SENTINEL"));
+
+        let untracked = service
+            .file_diff(&worktree, "untracked.txt", comparison)
+            .expect("large untracked diff");
+        let (untracked_patch, untracked_truncated) = text_state(&untracked.content);
+        assert!(untracked_truncated);
+        assert_eq!(untracked_patch.len(), DIFF_PREVIEW_LIMIT_BYTES);
+        assert!(untracked_patch.contains("UNTRACKED_HEAD_SENTINEL"));
+        assert!(!untracked_patch.contains("UNTRACKED_TAIL_SENTINEL"));
+    }
+
+    sandbox.git_ok(&repo, &["add", "--", "tracked.txt"]);
+    let staged = service
+        .file_diff(&worktree, "tracked.txt", DiffComparison::HeadToIndex)
+        .expect("large staged tracked diff");
+    let (staged_patch, staged_truncated) = text_state(&staged.content);
+    assert!(staged_truncated);
+    assert_eq!(staged_patch.len(), DIFF_PREVIEW_LIMIT_BYTES);
+    assert!(staged_patch.contains("TRACKED_HEAD_SENTINEL"));
+    assert!(!staged_patch.contains("TRACKED_TAIL_SENTINEL"));
+}
+
+#[test]
+fn handles_exact_limit_plus_one_and_split_utf8_boundaries() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("边界截断");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "boundary.txt", "a\n", "初始");
+
+    let mut service = service_and_settings(&sandbox);
+    let worktree = service.open_folder(&repo).expect("open repo");
+
+    // Measure exact diff header + hunk wrapper overhead for a single-line replacement.
+    fs::write(repo.join("boundary.txt"), "x\n").expect("write probe");
+    let probe = service
+        .file_diff(&worktree, "boundary.txt", DiffComparison::HeadToWorktree)
+        .expect("probe tracked diff");
+    let (probe_patch, probe_truncated) = text_state(&probe.content);
+    assert!(!probe_truncated);
+    let tracked_overhead = probe_patch.len() - 1;
+
+    // Exact DIFF_PREVIEW_LIMIT_BYTES: must NOT be truncated.
+    let exact_payload = format!("{}\n", "x".repeat(DIFF_PREVIEW_LIMIT_BYTES - tracked_overhead));
+    fs::write(repo.join("boundary.txt"), &exact_payload).expect("write exact tracked");
+    let exact = service
+        .file_diff(&worktree, "boundary.txt", DiffComparison::HeadToWorktree)
+        .expect("exact tracked diff");
+    let (exact_patch, exact_truncated) = text_state(&exact.content);
+    assert!(!exact_truncated);
+    assert_eq!(exact_patch.len(), DIFF_PREVIEW_LIMIT_BYTES);
+
+    // DIFF_PREVIEW_LIMIT_BYTES + 1: MUST be truncated to DIFF_PREVIEW_LIMIT_BYTES.
+    let plus_one_payload = format!(
+        "{}\n",
+        "x".repeat(DIFF_PREVIEW_LIMIT_BYTES - tracked_overhead + 1)
+    );
+    fs::write(repo.join("boundary.txt"), &plus_one_payload).expect("write plus-one tracked");
+    let plus_one = service
+        .file_diff(&worktree, "boundary.txt", DiffComparison::HeadToWorktree)
+        .expect("plus-one tracked diff");
+    let (plus_one_patch, plus_one_truncated) = text_state(&plus_one.content);
+    assert!(plus_one_truncated);
+    assert_eq!(plus_one_patch.len(), DIFF_PREVIEW_LIMIT_BYTES);
+
+    // Multi-byte UTF-8 character ('中', 3 bytes) split across DIFF_PREVIEW_LIMIT_BYTES.
+    // `tracked_overhead` includes the trailing `\n` from the `"x\n"` probe, so the prefix before
+    // the payload is `tracked_overhead - 1` bytes. Placing `DIFF_PREVIEW_LIMIT_BYTES - tracked_overhead`
+    // `'x'` bytes puts `'中'` starting at byte index `DIFF_PREVIEW_LIMIT_BYTES - 1`.
+    let split_utf8_payload = format!(
+        "{}中tail\n",
+        "x".repeat(DIFF_PREVIEW_LIMIT_BYTES - tracked_overhead)
+    );
+    fs::write(repo.join("boundary.txt"), &split_utf8_payload).expect("write split utf8 tracked");
+    let split_utf8 = service
+        .file_diff(&worktree, "boundary.txt", DiffComparison::HeadToWorktree)
+        .expect("split utf8 tracked diff");
+    let (split_patch, split_truncated) = text_state(&split_utf8.content);
+    assert!(split_truncated);
+    assert_eq!(split_patch.len(), DIFF_PREVIEW_LIMIT_BYTES - 1);
+    assert!(split_patch.ends_with('x'));
+    assert!(!split_patch.contains('中'));
+
+    // Repeat exact / +1 / split-UTF-8 checks for untracked (--no-index) diffs.
+    fs::write(repo.join("untracked_boundary.txt"), "x\n").expect("write untracked probe");
+    let untracked_probe = service
+        .file_diff(
+            &worktree,
+            "untracked_boundary.txt",
+            DiffComparison::HeadToWorktree,
+        )
+        .expect("probe untracked diff");
+    let (untracked_probe_patch, _) = text_state(&untracked_probe.content);
+    let untracked_overhead = untracked_probe_patch.len() - 1;
+
+    fs::write(
+        repo.join("untracked_boundary.txt"),
+        format!(
+            "{}\n",
+            "x".repeat(DIFF_PREVIEW_LIMIT_BYTES - untracked_overhead)
+        ),
+    )
+    .expect("write exact untracked");
+    let untracked_exact = service
+        .file_diff(
+            &worktree,
+            "untracked_boundary.txt",
+            DiffComparison::HeadToWorktree,
+        )
+        .expect("exact untracked diff");
+    let (untracked_exact_patch, untracked_exact_truncated) = text_state(&untracked_exact.content);
+    assert!(!untracked_exact_truncated);
+    assert_eq!(untracked_exact_patch.len(), DIFF_PREVIEW_LIMIT_BYTES);
+
+    fs::write(
+        repo.join("untracked_boundary.txt"),
+        format!(
+            "{}\n",
+            "x".repeat(DIFF_PREVIEW_LIMIT_BYTES - untracked_overhead + 1)
+        ),
+    )
+    .expect("write plus-one untracked");
+    let untracked_plus_one = service
+        .file_diff(
+            &worktree,
+            "untracked_boundary.txt",
+            DiffComparison::HeadToWorktree,
+        )
+        .expect("plus-one untracked diff");
+    let (untracked_plus_one_patch, untracked_plus_one_truncated) =
+        text_state(&untracked_plus_one.content);
+    assert!(untracked_plus_one_truncated);
+    assert_eq!(untracked_plus_one_patch.len(), DIFF_PREVIEW_LIMIT_BYTES);
+
+    fs::write(
+        repo.join("untracked_boundary.txt"),
+        format!(
+            "{}中tail\n",
+            "x".repeat(DIFF_PREVIEW_LIMIT_BYTES - untracked_overhead)
+        ),
+    )
+    .expect("write split utf8 untracked");
+    let untracked_split = service
+        .file_diff(
+            &worktree,
+            "untracked_boundary.txt",
+            DiffComparison::HeadToWorktree,
+        )
+        .expect("split utf8 untracked diff");
+    let (untracked_split_patch, untracked_split_truncated) = text_state(&untracked_split.content);
+    assert!(untracked_split_truncated);
+    assert_eq!(untracked_split_patch.len(), DIFF_PREVIEW_LIMIT_BYTES - 1);
+    assert!(untracked_split_patch.ends_with('x'));
+    assert!(!untracked_split_patch.contains('中'));
+}
+
+#[cfg(unix)]
+#[test]
+fn reports_git_command_failed_with_stderr_when_bounded_diff_fails() {
+    use std::os::unix::fs::PermissionsExt;
+    use yug_git_core::GitCli;
+
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("差异失败");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "file.txt", "base\n", "初始");
+    fs::write(repo.join("file.txt"), "changed\n").expect("modify file");
+
+    let wrapper = sandbox.path("failing-git.sh");
+    fs::write(
+        &wrapper,
+        "#!/bin/sh\n\
+         is_diff=0\n\
+         is_numstat=0\n\
+         for arg in \"$@\"; do\n\
+           if [ \"$arg\" = \"diff\" ]; then is_diff=1; fi\n\
+           if [ \"$arg\" = \"--numstat\" ]; then is_numstat=1; fi\n\
+         done\n\
+         if [ \"$is_diff\" = \"1\" ] && [ \"$is_numstat\" = \"0\" ]; then\n\
+           printf 'synthetic diff failure\\n' >&2\n\
+           exit 128\n\
+         fi\n\
+         exec git \"$@\"\n",
+    )
+    .expect("write git wrapper");
+    let mut perms = fs::metadata(&wrapper).expect("wrapper meta").permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&wrapper, perms).expect("chmod wrapper");
+
+    let dir = sandbox.path("appdata-fail");
+    fs::create_dir_all(&dir).expect("create appdata");
+    let mut service =
+        WorkspaceService::with_git(dir.join("settings.json"), GitCli::with_program(&wrapper))
+            .expect("load service");
+    let worktree = service.open_folder(&repo).expect("open repo");
+
+    let error = service
+        .file_diff(&worktree, "file.txt", DiffComparison::HeadToWorktree)
+        .expect_err("non-zero git diff must fail");
+    assert_eq!(error.kind(), ErrorKind::GitCommandFailed);
+    assert!(error
+        .diagnostics()
+        .unwrap_or_default()
+        .contains("synthetic diff failure"));
+}

@@ -56,6 +56,18 @@ pub(crate) fn execute_with_input(
         .map_err(|error| executor_error(error, operation, target))
 }
 
+pub(crate) fn execute_with_stdout_limit(
+    git: &GitCli,
+    cwd: &Path,
+    args: &[&str],
+    max_stdout_bytes: usize,
+    operation: &'static str,
+    target: &str,
+) -> Result<CommandOutput, CoreError> {
+    git.run_with_stdout_limit(cwd, args, max_stdout_bytes)
+        .map_err(|error| executor_error(error, operation, target))
+}
+
 fn executor_error(error: ExecutorError, operation: &'static str, target: &str) -> CoreError {
     match error {
         ExecutorError::WorkingDirectoryUnavailable { path } => CoreError::new(
