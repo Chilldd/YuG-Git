@@ -207,19 +207,27 @@ impl CommitResult {
     }
 }
 
-/// 提交成功后的工作树重新读取结果。
+/// 写操作完成后的工作树重新读取结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CommitRefresh {
+pub enum OverviewRefresh {
     Refreshed(WorkspaceOverview),
     Failed(CoreError),
 }
 
-/// 单文件撤销改动后的工作树重新读取结果。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DiscardRefresh {
-    Refreshed(WorkspaceOverview),
-    Failed(CoreError),
+impl OverviewRefresh {
+    pub fn from_result(result: Result<WorkspaceOverview, CoreError>) -> Self {
+        match result {
+            Ok(overview) => Self::Refreshed(overview),
+            Err(error) => Self::Failed(error),
+        }
+    }
 }
+
+/// 提交成功后的工作树重新读取结果。
+pub type CommitRefresh = OverviewRefresh;
+
+/// 单文件撤销改动后的工作树重新读取结果。
+pub type DiscardRefresh = OverviewRefresh;
 
 /// 单文件撤销改动结果；撤销完成后刷新失败时仍保留已完成信息。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -229,11 +237,7 @@ pub struct DiscardResult {
 }
 
 /// 远程同步完成后重新读取工作树概览的结果。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RemoteSyncRefresh {
-    Refreshed(WorkspaceOverview),
-    Failed(CoreError),
-}
+pub type RemoteSyncRefresh = OverviewRefresh;
 
 /// 仅快进拉取结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -263,11 +267,7 @@ pub struct FetchResult {
 }
 
 /// 分支写操作完成后重新读取工作树概览的结果。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BranchOpRefresh {
-    Refreshed(WorkspaceOverview),
-    Failed(CoreError),
-}
+pub type BranchOpRefresh = OverviewRefresh;
 
 /// 切换分支或新建并切换分支结果。
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -32,8 +32,8 @@ pub use workspace::{
     AheadBehind, BranchOpRefresh, CommitRefresh, CommitResult, CreateStashRequest,
     CreateWorktreeRequest, DeleteBranchResult, DiscardRefresh, DiscardResult, FetchResult,
     FileKind, FileState, FileStatus, Head, LinkedWorktree, LocalBranch, MergeBranchResult,
-    OngoingOperation, PullResult, PushResult, RemoteSyncRefresh, RemoveWorktreeRequest,
-    RemoveWorktreeResult, StashActionResult, StashDetail, StashEntry, StashFileChange,
-    StashFileSource, StatusCode, SwitchBranchResult, UpstreamTracking, WorkspaceOverview,
-    WorkspaceService, Worktree,
+    OngoingOperation, OverviewRefresh, PullResult, PushResult, RemoteSyncRefresh,
+    RemoveWorktreeRequest, RemoveWorktreeResult, StashActionResult, StashDetail, StashEntry,
+    StashFileChange, StashFileSource, StatusCode, SwitchBranchResult, UpstreamTracking,
+    WorkspaceOverview, WorkspaceService, Worktree,
 };

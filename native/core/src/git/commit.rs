@@ -4,63 +4,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::error::{CoreError, ErrorKind};
-use crate::paths::same_path;
 
 use super::executor::GitCli;
-use super::worktree::WorktreeContext;
 use super::{execute, execute_with_input, CommandOutput};
 
-const LOCK_FILES: &[&str] = &["index.lock", "HEAD.lock", "packed-refs.lock"];
 static TEMP_PATHSPEC_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-/// 在已知的 `git_dir` 中检查常见 Git 写锁，避免重复启动 `rev-parse`；发现锁时只报告，不删除也不覆盖。
-pub(crate) fn find_lock_file_in_git_dir(git_dir: &Path) -> Option<PathBuf> {
-    for name in LOCK_FILES {
-        let candidate = git_dir.join(name);
-        if candidate.exists() {
-            return Some(candidate);
-        }
-    }
-    None
-}
-
-/// 同时检查当前工作树的 `git_dir` 与仓库共享的 `git_common_dir` 中的常见 Git 写锁。
-pub(crate) fn find_lock_file_in_context(ctx: &WorktreeContext) -> Option<PathBuf> {
-    if let Some(lock) = find_lock_file_in_git_dir(&ctx.git_dir) {
-        return Some(lock);
-    }
-    if !same_path(&ctx.git_dir, &ctx.git_common_dir) {
-        if let Some(lock) = find_lock_file_in_git_dir(&ctx.git_common_dir) {
-            return Some(lock);
-        }
-    }
-    None
-}
-
-/// 检查 Stash 写操作相关的所有锁文件：包含工作树与公共锁以及 `refs/stash.lock`。
-pub(crate) fn find_stash_lock_file(ctx: &WorktreeContext) -> Option<PathBuf> {
-    if let Some(lock) = find_lock_file_in_context(ctx) {
-        return Some(lock);
-    }
-    let stash_lock = ctx.git_common_dir.join("refs").join("stash.lock");
-    if stash_lock.exists() {
-        return Some(stash_lock);
-    }
-    None
-}
-
-pub(crate) fn locked_error(operation: &'static str, _root: &Path, lock_path: &Path) -> CoreError {
-    CoreError::new(
-        ErrorKind::GitLocked,
-        operation,
-        lock_path.display().to_string(),
-        format!(
-            "Git 锁文件存在，可能有其他 Git 操作正在进行：{}",
-            lock_path.display()
-        ),
-        "等待其他 Git 操作结束后重新生成预览；确认没有进程使用后由用户自行处理锁文件，本操作不会删除锁文件",
-    )
-}
 
 pub(crate) fn ensure_identity(
     git: &GitCli,

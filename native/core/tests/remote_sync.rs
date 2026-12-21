@@ -305,8 +305,11 @@ fn remote_sync_rejects_lock_file_and_shares_write_lock_with_commit() {
     fs::write(&lock, b"locked").unwrap();
     let err = service.pull(&wt).unwrap_err();
     assert_eq!(err.kind(), ErrorKind::GitLocked);
+    assert!(err.next_step().contains("等待其他 Git 操作结束后重试"));
+    assert!(!err.next_step().contains("重新生成预览"));
     let err = service.push(&wt).unwrap_err();
     assert_eq!(err.kind(), ErrorKind::GitLocked);
+    assert!(!err.next_step().contains("重新生成预览"));
     fs::remove_file(&lock).unwrap();
 
     // 并发写锁：在 pre-commit hook 阻塞提交期间调用 pull 应返回 CommitInProgress

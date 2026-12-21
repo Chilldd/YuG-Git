@@ -1,7 +1,8 @@
+use super::overview::split_refresh;
 use super::{GitError, WorkspaceOverviewDto};
 use crate::model::BridgeResult;
 use nsh_core::prelude::{JsObject, PropEnum};
-use yug_git_core::{CommitRefresh, CommitResult, CommitVerification, FileEntrySnapshot};
+use yug_git_core::{CommitResult, CommitVerification, FileEntrySnapshot};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PropEnum)]
 pub enum Verification {
@@ -74,10 +75,7 @@ impl From<CommitResult> for ReceiptDto {
                 Verification::Mismatched
             }
         };
-        let (overview, refresh_error) = match result.refresh {
-            CommitRefresh::Refreshed(ov) => (Some(WorkspaceOverviewDto::from_overview(&ov)), None),
-            CommitRefresh::Failed(error) => (None, Some(GitError::from_core(&error))),
-        };
+        let (overview, refresh_error) = split_refresh(result.refresh);
         Self {
             commit_id: c.commit_id,
             branch: c.branch,

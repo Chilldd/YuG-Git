@@ -4,7 +4,8 @@ use crate::model::BridgeResult;
 use nsh_core::prelude::{JsObject, PropEnum};
 use yug_git_core::{
     AheadBehind, CommitBlockReason, FileCommitEligibility, FileKind, FileState, FileStatus, Head,
-    LocalBranch, OngoingOperation, StatusCode, UpstreamTracking, WorkspaceOverview,
+    LocalBranch, OngoingOperation, OverviewRefresh, StatusCode, UpstreamTracking,
+    WorkspaceOverview,
 };
 
 use super::error::GitError;
@@ -224,6 +225,17 @@ impl OverviewResult {
                 error: Some(*error),
             },
         }
+    }
+}
+
+pub(crate) fn split_refresh(
+    refresh: OverviewRefresh,
+) -> (Option<WorkspaceOverviewDto>, Option<GitError>) {
+    match refresh {
+        OverviewRefresh::Refreshed(overview) => {
+            (Some(WorkspaceOverviewDto::from_overview(&overview)), None)
+        }
+        OverviewRefresh::Failed(error) => (None, Some(GitError::from_core(&error))),
     }
 }
 

@@ -8,6 +8,17 @@ pub(crate) enum ParsedOperation {
     Revert,
 }
 
+impl ParsedOperation {
+    pub(crate) fn display_name(self) -> &'static str {
+        match self {
+            ParsedOperation::Merge => "合并 (Merge)",
+            ParsedOperation::Rebase => "变基 (Rebase)",
+            ParsedOperation::CherryPick => "挑选提交 (Cherry-pick)",
+            ParsedOperation::Revert => "回退提交 (Revert)",
+        }
+    }
+}
+
 /// 按 Git 元数据目录中的标记文件识别进行中的操作。
 pub(crate) fn detect_operation(git_dir: &Path) -> Option<ParsedOperation> {
     if git_dir.join("MERGE_HEAD").is_file() {

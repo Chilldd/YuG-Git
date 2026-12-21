@@ -2,7 +2,6 @@ use std::path::Path;
 
 use crate::error::{CoreError, ErrorKind};
 use crate::git::branches::{self, parse_affected_paths_from_stderr};
-use crate::git::commit as git_commit;
 use crate::git::operations::{self, ParsedOperation};
 use crate::git::remote as git_remote;
 use crate::git::status::{self, ParsedFileState, ParsedHead, ParsedStatus};
@@ -268,6 +267,13 @@ pub(crate) fn delete_branch_with_context(
             "请选择一个非当前分支后再删除",
         ));
     }
+    worktree::validate_write_preflight_with_context(
+        ctx,
+        OP_DELETE,
+        ctx.root.display().to_string(),
+        "请先完成或中止当前 Git 操作后再执行分支操作",
+        |_| Ok(()),
+    )?;
     let status = preflight_with_context(git, ctx, OP_DELETE)?;
     let current_branch = match &status.head {
         ParsedHead::Branch { name, .. } | ParsedHead::Unborn { branch: name } => {
@@ -313,7 +319,14 @@ fn preflight(
     root: &Path,
     operation: &'static str,
 ) -> Result<(WorktreeContext, ParsedStatus), CoreError> {
-    let ctx = worktree::validate_and_resolve_paths(git, root, operation)?;
+    let ctx = worktree::validate_write_preflight(
+        git,
+        root,
+        operation,
+        root.display().to_string(),
+        "请先完成或中止当前 Git 操作后再执行分支操作",
+        |_| Ok(()),
+    )?;
     let status = preflight_with_context(git, &ctx, operation)?;
     Ok((ctx, status))
 }
@@ -323,22 +336,6 @@ fn preflight_with_context(
     ctx: &WorktreeContext,
     operation: &'static str,
 ) -> Result<ParsedStatus, CoreError> {
-    if let Some(op) = operations::detect_operation(&ctx.git_dir) {
-        return Err(CoreError::new(
-            ErrorKind::InvalidRequest,
-            operation,
-            ctx.root.display().to_string(),
-            format!(
-                "仓库正在进行{}操作，暂不允许{}",
-                operation_name(op),
-                operation
-            ),
-            "请先完成或中止当前 Git 操作后再执行分支操作",
-        ));
-    }
-    if let Some(lock_path) = git_commit::find_lock_file_in_context(ctx) {
-        return Err(git_commit::locked_error(operation, &ctx.root, &lock_path));
-    }
     let status = status::read_status_with_operation(git, &ctx.root, operation)?;
     if status
         .files
@@ -510,8 +507,8 @@ fn classify_switch_failure(
     operation: &'static str,
     output: &CommandOutput,
 ) -> CoreError {
-    if let Some(lock) = git_commit::find_lock_file_in_context(ctx) {
-        return git_commit::locked_error(operation, &ctx.root, &lock).with_stderr(&output.stderr);
+    if let Some(lock) = worktree::find_lock_file_in_context(ctx) {
+        return worktree::locked_error(operation, &lock).with_stderr(&output.stderr);
     }
     let paths = parse_affected_paths_from_stderr(&output.stderr);
     let lower = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
@@ -560,8 +557,8 @@ fn classify_merge_failure(
     operation: &'static str,
     output: &CommandOutput,
 ) -> CoreError {
-    if let Some(lock) = git_commit::find_lock_file_in_context(ctx) {
-        return git_commit::locked_error(operation, &ctx.root, &lock).with_stderr(&output.stderr);
+    if let Some(lock) = worktree::find_lock_file_in_context(ctx) {
+        return worktree::locked_error(operation, &lock).with_stderr(&output.stderr);
     }
     let paths = parse_affected_paths_from_stderr(&output.stderr);
     let lower = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
@@ -610,9 +607,8 @@ fn classify_target_fetch_failure(
     branch: &str,
     output: &CommandOutput,
 ) -> CoreError {
-    if let Some(lock) = git_commit::find_lock_file_in_context(ctx) {
-        return git_commit::locked_error(OP_UPDATE_AND_MERGE, &ctx.root, &lock)
-            .with_stderr(&output.stderr);
+    if let Some(lock) = worktree::find_lock_file_in_context(ctx) {
+        return worktree::locked_error(OP_UPDATE_AND_MERGE, &lock).with_stderr(&output.stderr);
     }
     let lower = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
 
@@ -664,8 +660,8 @@ fn classify_delete_failure(
     force: bool,
     output: &CommandOutput,
 ) -> CoreError {
-    if let Some(lock) = git_commit::find_lock_file_in_context(ctx) {
-        return git_commit::locked_error(OP_DELETE, &ctx.root, &lock).with_stderr(&output.stderr);
+    if let Some(lock) = worktree::find_lock_file_in_context(ctx) {
+        return worktree::locked_error(OP_DELETE, &lock).with_stderr(&output.stderr);
     }
     let lower = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
 
@@ -702,17 +698,5 @@ fn classify_delete_failure(
 }
 
 fn refresh_overview(git: &GitCli, ctx: &WorktreeContext) -> BranchOpRefresh {
-    match overview::read_overview_with_context(git, ctx) {
-        Ok(ov) => BranchOpRefresh::Refreshed(ov),
-        Err(err) => BranchOpRefresh::Failed(err),
-    }
-}
-
-fn operation_name(op: ParsedOperation) -> &'static str {
-    match op {
-        ParsedOperation::Merge => "合并 (Merge)",
-        ParsedOperation::Rebase => "变基 (Rebase)",
-        ParsedOperation::CherryPick => "挑选提交 (Cherry-pick)",
-        ParsedOperation::Revert => "回退提交 (Revert)",
-    }
+    BranchOpRefresh::from_result(overview::read_overview_with_context(git, ctx))
 }

@@ -3,33 +3,28 @@ use std::io::ErrorKind as IoErrorKind;
 use std::path::{Path, PathBuf};
 
 use crate::error::{CoreError, ErrorKind};
-use crate::git::commit as git_commit;
 use crate::git::discard as git_discard;
 use crate::git::entries;
-use crate::git::operations::{self, ParsedOperation};
 use crate::git::status::{self, ParsedCode, ParsedFile, ParsedFileState, ParsedHead};
-use crate::git::{worktree, GitCli};
+use crate::git::worktree::{self, WorktreeContext};
+use crate::git::GitCli;
 use crate::paths::{canonicalize_existing, path_is_within};
 
 const OPERATION: &str = "撤销文件改动";
 
-pub(crate) fn discard_file(git: &GitCli, root: &Path, path: &str) -> Result<String, CoreError> {
-    let ctx = worktree::validate_and_resolve_paths(git, root, OPERATION)?;
-    validate_request_path(path)?;
-
-    if let Some(op) = operations::detect_operation(&ctx.git_dir) {
-        return Err(CoreError::new(
-            ErrorKind::InvalidRequest,
-            OPERATION,
-            path,
-            format!("仓库正在进行{}操作，暂不允许单文件撤销", operation_name(op)),
-            "请先完成或中止当前 Git 操作，再执行单文件撤销",
-        ));
-    }
-
-    if let Some(lock_path) = git_commit::find_lock_file_in_context(&ctx) {
-        return Err(git_discard::locked_for_discard(OPERATION, &lock_path));
-    }
+pub(crate) fn discard_file(
+    git: &GitCli,
+    root: &Path,
+    path: &str,
+) -> Result<(String, WorktreeContext), CoreError> {
+    let ctx = worktree::validate_write_preflight(
+        git,
+        root,
+        OPERATION,
+        path,
+        "请先完成或中止当前 Git 操作，再执行单文件撤销",
+        |_| validate_request_path(path),
+    )?;
 
     let status = status::read_status_with_operation(git, &ctx.root, OPERATION)?;
     let file = status
@@ -112,7 +107,7 @@ pub(crate) fn discard_file(git: &GitCli, root: &Path, path: &str) -> Result<Stri
         }
     }
 
-    Ok(file.path.clone())
+    Ok((file.path.clone(), ctx))
 }
 
 fn is_renamed(file: &ParsedFile) -> bool {
@@ -388,15 +383,6 @@ fn metadata_read_error(relative_path: &str, error: &std::io::Error) -> CoreError
         format!("无法读取目标路径的磁盘元数据：{error}"),
         "确认文件权限或是否被其他程序占用后重试",
     )
-}
-
-fn operation_name(op: ParsedOperation) -> &'static str {
-    match op {
-        ParsedOperation::Merge => "合并 (Merge)",
-        ParsedOperation::Rebase => "变基 (Rebase)",
-        ParsedOperation::CherryPick => "挑选提交 (Cherry-pick)",
-        ParsedOperation::Revert => "回退提交 (Revert)",
-    }
 }
 
 fn invalid_request(path: &str, reason: &str) -> CoreError {

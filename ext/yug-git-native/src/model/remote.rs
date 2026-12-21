@@ -1,14 +1,8 @@
 use nsh_core::prelude::JsObject;
-use yug_git_core::{FetchResult, PullResult, PushResult, RemoteSyncRefresh};
+use yug_git_core::{FetchResult, PullResult, PushResult};
 
+use super::overview::split_refresh;
 use super::{BridgeResult, GitError, WorkspaceOverviewDto};
-
-fn split_refresh(refresh: RemoteSyncRefresh) -> (Option<WorkspaceOverviewDto>, Option<GitError>) {
-    match refresh {
-        RemoteSyncRefresh::Refreshed(ov) => (Some(WorkspaceOverviewDto::from_overview(&ov)), None),
-        RemoteSyncRefresh::Failed(err) => (None, Some(GitError::from_core(&err))),
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, JsObject)]
 pub struct PullOutcome {

@@ -26,8 +26,8 @@ pub(crate) fn execute_commit_with_context(
     let preview = request.into_preview();
     let ctx = worktree::validate_and_resolve_paths(git, root, OPERATION)?;
     let prepared = validate::validate_preview(git, worktree_id, &ctx, &preview, OPERATION)?;
-    if let Some(lock) = git_commit::find_lock_file_in_context(&ctx) {
-        return Err(git_commit::locked_error(OPERATION, &ctx.root, &lock));
+    if let Some(lock) = worktree::find_lock_file_in_context(&ctx) {
+        return Err(worktree::locked_error_for_commit(OPERATION, &lock));
     }
     git_commit::ensure_identity(git, &ctx.root, OPERATION)?;
 
@@ -36,10 +36,10 @@ pub(crate) fn execute_commit_with_context(
     } else {
         prepare_untracked_files(git, &ctx, &preview, &prepared.untracked_paths)?
     };
-    if let Some(lock) = git_commit::find_lock_file_in_context(&ctx) {
+    if let Some(lock) = worktree::find_lock_file_in_context(&ctx) {
         let kept = rollback_registrations(git, &ctx.root, &registrations, OPERATION);
         return Err(append_paths_to_error(
-            git_commit::locked_error(OPERATION, &ctx.root, &lock),
+            worktree::locked_error_for_commit(OPERATION, &lock),
             kept,
         ));
     }
@@ -70,8 +70,8 @@ fn prepare_untracked_files(
 ) -> Result<Vec<IntentRegistration>, CoreError> {
     let output = git_commit::intent_add(git, &ctx.root, untracked_paths, OPERATION)?;
     if !output.success {
-        if let Some(lock) = git_commit::find_lock_file_in_context(ctx) {
-            return Err(git_commit::locked_error(OPERATION, &ctx.root, &lock));
+        if let Some(lock) = worktree::find_lock_file_in_context(ctx) {
+            return Err(worktree::locked_error_for_commit(OPERATION, &lock));
         }
         return Err(CoreError::new(
             ErrorKind::GitCommandFailed,
@@ -228,9 +228,9 @@ fn handle_failure(
         );
     }
 
-    if let Some(lock) = git_commit::find_lock_file_in_context(ctx) {
+    if let Some(lock) = worktree::find_lock_file_in_context(ctx) {
         let kept = rollback_registrations(git, &ctx.root, registrations, OPERATION);
-        return append_paths_to_error(git_commit::locked_error(OPERATION, &ctx.root, &lock), kept);
+        return append_paths_to_error(worktree::locked_error_for_commit(OPERATION, &lock), kept);
     }
 
     let failure =

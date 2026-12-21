@@ -9,8 +9,9 @@ mod worktree;
 pub use model::{
     AheadBehind, BranchOpRefresh, CommitRefresh, CommitResult, DeleteBranchResult, DiscardRefresh,
     DiscardResult, FetchResult, FileKind, FileState, FileStatus, Head, LocalBranch,
-    MergeBranchResult, OngoingOperation, PullResult, PushResult, RemoteSyncRefresh, StatusCode,
-    SwitchBranchResult, UpstreamTracking, WorkspaceOverview, Worktree,
+    MergeBranchResult, OngoingOperation, OverviewRefresh, PullResult, PushResult,
+    RemoteSyncRefresh, StatusCode, SwitchBranchResult, UpstreamTracking, WorkspaceOverview,
+    Worktree,
 };
 pub use service::WorkspaceService;
 pub use stash::{

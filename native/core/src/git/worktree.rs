@@ -6,6 +6,8 @@ use crate::paths::{canonicalize_existing, same_path};
 use super::executor::GitCli;
 use super::{execute, invalid_output};
 
+const LOCK_FILES: &[&str] = &["index.lock", "HEAD.lock", "packed-refs.lock"];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RepoKind {
     Worktree,
@@ -35,6 +37,112 @@ pub(crate) fn repository_unavailable(
         reason,
         "确认目录存在且仍是 Git 工作树，或在仓库列表中重新定位",
     )
+}
+
+/// 在已知的 `git_dir` 中检查常见 Git 写锁，避免重复启动 `rev-parse`；发现锁时只报告，不删除也不覆盖。
+pub(crate) fn find_lock_file_in_git_dir(git_dir: &Path) -> Option<PathBuf> {
+    for name in LOCK_FILES {
+        let candidate = git_dir.join(name);
+        if candidate.exists() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// 同时检查当前工作树的 `git_dir` 与仓库共享的 `git_common_dir` 中的常见 Git 写锁。
+pub(crate) fn find_lock_file_in_context(ctx: &WorktreeContext) -> Option<PathBuf> {
+    if let Some(lock) = find_lock_file_in_git_dir(&ctx.git_dir) {
+        return Some(lock);
+    }
+    if !same_path(&ctx.git_dir, &ctx.git_common_dir) {
+        if let Some(lock) = find_lock_file_in_git_dir(&ctx.git_common_dir) {
+            return Some(lock);
+        }
+    }
+    None
+}
+
+/// 检查 Stash 写操作相关的所有锁文件：包含工作树与公共锁以及 `refs/stash.lock`。
+pub(crate) fn find_stash_lock_file(ctx: &WorktreeContext) -> Option<PathBuf> {
+    if let Some(lock) = find_lock_file_in_context(ctx) {
+        return Some(lock);
+    }
+    let stash_lock = ctx.git_common_dir.join("refs").join("stash.lock");
+    if stash_lock.exists() {
+        return Some(stash_lock);
+    }
+    None
+}
+
+/// 通用 Git 锁冲突错误；提示等待其他操作结束后重试，不删除锁文件。
+pub(crate) fn locked_error(operation: &'static str, lock_path: &Path) -> CoreError {
+    CoreError::new(
+        ErrorKind::GitLocked,
+        operation,
+        lock_path.display().to_string(),
+        format!(
+            "Git 锁文件存在，可能有其他 Git 操作正在进行：{}",
+            lock_path.display()
+        ),
+        "等待其他 Git 操作结束后重试；确认没有进程使用后由用户自行处理锁文件，本操作不会删除锁文件",
+    )
+}
+
+/// 提交专用的 Git 锁冲突错误，保留重新生成提交预览的提示。
+pub(crate) fn locked_error_for_commit(operation: &'static str, lock_path: &Path) -> CoreError {
+    CoreError::new(
+        ErrorKind::GitLocked,
+        operation,
+        lock_path.display().to_string(),
+        format!(
+            "Git 锁文件存在，可能有其他 Git 操作正在进行：{}",
+            lock_path.display()
+        ),
+        "等待其他 Git 操作结束后重新生成预览；确认没有进程使用后由用户自行处理锁文件，本操作不会删除锁文件",
+    )
+}
+
+/// 写操作共用前置校验：解析工作树路径、执行调用方附加校验、拦截进行中操作与 Git 写锁。
+pub(crate) fn validate_write_preflight(
+    git: &GitCli,
+    root: &Path,
+    operation: &'static str,
+    target: impl Into<String>,
+    ongoing_next_step: &'static str,
+    extra: impl FnOnce(&WorktreeContext) -> Result<(), CoreError>,
+) -> Result<WorktreeContext, CoreError> {
+    let ctx = validate_and_resolve_paths(git, root, operation)?;
+    validate_write_preflight_with_context(&ctx, operation, target, ongoing_next_step, extra)?;
+    Ok(ctx)
+}
+
+/// 在已解析的工作树上下文上执行写前校验，供复用上下文的调用方避免重复解析路径。
+pub(crate) fn validate_write_preflight_with_context(
+    ctx: &WorktreeContext,
+    operation: &'static str,
+    target: impl Into<String>,
+    ongoing_next_step: &'static str,
+    extra: impl FnOnce(&WorktreeContext) -> Result<(), CoreError>,
+) -> Result<(), CoreError> {
+    extra(ctx)?;
+    if let Some(op) = super::operations::detect_operation(&ctx.git_dir) {
+        return Err(CoreError::new(
+            ErrorKind::InvalidRequest,
+            operation,
+            target.into(),
+            format!(
+                "仓库正在进行{}操作，暂不允许{}",
+                op.display_name(),
+                operation
+            ),
+            ongoing_next_step,
+        ));
+    }
+    if let Some(lock_path) = find_lock_file_in_context(&ctx) {
+        return Err(locked_error(operation, &lock_path));
+    }
+    Ok(())
 }
 
 pub(crate) fn probe_repository(

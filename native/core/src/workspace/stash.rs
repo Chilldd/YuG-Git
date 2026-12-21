@@ -1,13 +1,12 @@
 use crate::changes::{self, DiffContent, DIFF_PREVIEW_LIMIT_BYTES};
 use crate::error::{CoreError, ErrorKind};
 use crate::git::branches::parse_affected_paths_from_stderr;
-use crate::git::commit as git_commit;
 use crate::git::diff::{self, DiffMode};
 use crate::git::history::{self, ParsedCommitFile, ParsedCommitStatus};
-use crate::git::operations::{self, ParsedOperation};
+use crate::git::operations;
 use crate::git::stash::{self as git_stash, ParsedStashEntry};
 use crate::git::status::{self, validate_oid, ParsedFileState, ParsedHead};
-use crate::git::worktree::WorktreeContext;
+use crate::git::worktree::{self as git_worktree, WorktreeContext};
 use crate::git::{CommandOutput, GitCli};
 use crate::history::CommitFileStatus;
 
@@ -422,15 +421,15 @@ fn preflight_stash_write(
                 ctx.root.display().to_string(),
                 format!(
                     "仓库正在进行{}操作，暂不允许{}",
-                    operation_name(op),
+                    op.display_name(),
                     operation
                 ),
                 "请先完成或中止当前 Git 操作后再试",
             ));
         }
     }
-    if let Some(lock_path) = git_commit::find_stash_lock_file(ctx) {
-        return Err(git_commit::locked_error(operation, &ctx.root, &lock_path));
+    if let Some(lock_path) = git_worktree::find_stash_lock_file(ctx) {
+        return Err(git_worktree::locked_error(operation, &lock_path));
     }
     Ok(())
 }
@@ -480,9 +479,8 @@ fn classify_stash_failure(
     operation: &'static str,
     output: &CommandOutput,
 ) -> CoreError {
-    if let Some(lock_path) = git_commit::find_stash_lock_file(ctx) {
-        return git_commit::locked_error(operation, &ctx.root, &lock_path)
-            .with_stderr(&output.stderr);
+    if let Some(lock_path) = git_worktree::find_stash_lock_file(ctx) {
+        return git_worktree::locked_error(operation, &lock_path).with_stderr(&output.stderr);
     }
     let paths = parse_affected_paths_from_stderr(&output.stderr);
     let lower = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
@@ -602,15 +600,6 @@ fn split_refresh(
     match result {
         Ok(ov) => (Some(ov), None),
         Err(err) => (None, Some(err)),
-    }
-}
-
-fn operation_name(op: ParsedOperation) -> &'static str {
-    match op {
-        ParsedOperation::Merge => "合并 (Merge)",
-        ParsedOperation::Rebase => "变基 (Rebase)",
-        ParsedOperation::CherryPick => "挑选提交 (Cherry-pick)",
-        ParsedOperation::Revert => "回退提交 (Revert)",
     }
 }
 

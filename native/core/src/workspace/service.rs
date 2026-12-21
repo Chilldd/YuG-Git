@@ -220,10 +220,8 @@ impl WorkspaceService {
             request,
         )?;
         self.history_cache.invalidate_refs();
-        let refresh = match overview::read_overview_with_context(&self.git, &ctx) {
-            Ok(overview) => CommitRefresh::Refreshed(overview),
-            Err(error) => CommitRefresh::Failed(error),
-        };
+        let refresh =
+            CommitRefresh::from_result(overview::read_overview_with_context(&self.git, &ctx));
         Ok(CommitResult { committed, refresh })
     }
 
@@ -234,11 +232,9 @@ impl WorkspaceService {
         path: &str,
     ) -> Result<DiscardResult, CoreError> {
         let _guard = self.acquire_write(worktree.root(), "撤销文件改动")?;
-        let discarded_path = changes::discard_file(&self.git, worktree.root(), path)?;
-        let refresh = match overview::read_overview(&self.git, worktree.root()) {
-            Ok(overview) => DiscardRefresh::Refreshed(overview),
-            Err(error) => DiscardRefresh::Failed(error),
-        };
+        let (discarded_path, ctx) = changes::discard_file(&self.git, worktree.root(), path)?;
+        let refresh =
+            DiscardRefresh::from_result(overview::read_overview_with_context(&self.git, &ctx));
         Ok(DiscardResult {
             path: discarded_path,
             refresh,

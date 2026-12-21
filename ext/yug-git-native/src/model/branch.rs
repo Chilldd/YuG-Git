@@ -1,14 +1,8 @@
 use nsh_core::prelude::JsObject;
-use yug_git_core::{BranchOpRefresh, DeleteBranchResult, MergeBranchResult, SwitchBranchResult};
+use yug_git_core::{DeleteBranchResult, MergeBranchResult, SwitchBranchResult};
 
+use super::overview::split_refresh;
 use super::{BridgeResult, GitError, WorkspaceOverviewDto};
-
-fn split_refresh(refresh: BranchOpRefresh) -> (Option<WorkspaceOverviewDto>, Option<GitError>) {
-    match refresh {
-        BranchOpRefresh::Refreshed(ov) => (Some(WorkspaceOverviewDto::from_overview(&ov)), None),
-        BranchOpRefresh::Failed(err) => (None, Some(GitError::from_core(&err))),
-    }
-}
 
 /// 切换分支或新建并切换分支的执行结果。
 #[derive(Clone, Debug, PartialEq, JsObject)]

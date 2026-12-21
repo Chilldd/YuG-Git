@@ -2,9 +2,7 @@ use std::path::Path;
 
 use crate::error::{CoreError, ErrorKind};
 use crate::git::branches::parse_affected_paths_from_stderr;
-use crate::git::commit as git_commit;
 use crate::git::history;
-use crate::git::operations::{self, ParsedOperation};
 use crate::git::remote as git_remote;
 use crate::git::status::{self, ParsedFileState, ParsedHead};
 use crate::git::worktree::{self, WorktreeContext};
@@ -168,24 +166,14 @@ fn preflight(
     root: &Path,
     operation: &'static str,
 ) -> Result<WorktreeContext, CoreError> {
-    let ctx = worktree::validate_and_resolve_paths(git, root, operation)?;
-    if let Some(op) = operations::detect_operation(&ctx.git_dir) {
-        return Err(CoreError::new(
-            ErrorKind::InvalidRequest,
-            operation,
-            ctx.root.display().to_string(),
-            format!(
-                "仓库正在进行{}操作，暂不允许{}",
-                operation_name(op),
-                operation
-            ),
-            "请先完成或中止当前 Git 操作后再执行远程同步",
-        ));
-    }
-    if let Some(lock_path) = git_commit::find_lock_file_in_context(&ctx) {
-        return Err(git_commit::locked_error(operation, &ctx.root, &lock_path));
-    }
-    Ok(ctx)
+    worktree::validate_write_preflight(
+        git,
+        root,
+        operation,
+        root.display().to_string(),
+        "请先完成或中止当前 Git 操作后再执行远程同步",
+        |_| Ok(()),
+    )
 }
 
 fn ensure_no_conflicts(
@@ -237,15 +225,12 @@ fn select_publish_remote(branch: &str, remotes: &[String]) -> Result<String, Cor
 }
 
 fn refresh_overview(git: &GitCli, ctx: &WorktreeContext) -> RemoteSyncRefresh {
-    match overview::read_overview_with_context(git, ctx) {
-        Ok(ov) => RemoteSyncRefresh::Refreshed(ov),
-        Err(err) => RemoteSyncRefresh::Failed(err),
-    }
+    RemoteSyncRefresh::from_result(overview::read_overview_with_context(git, ctx))
 }
 
 fn classify_pull_failure(ctx: &WorktreeContext, output: &CommandOutput) -> CoreError {
-    if let Some(lock) = git_commit::find_lock_file_in_context(ctx) {
-        return git_commit::locked_error(OP_PULL, &ctx.root, &lock).with_stderr(&output.stderr);
+    if let Some(lock) = worktree::find_lock_file_in_context(ctx) {
+        return worktree::locked_error(OP_PULL, &lock).with_stderr(&output.stderr);
     }
     let paths = parse_affected_paths_from_stderr(&output.stderr);
     let lower = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
@@ -287,8 +272,8 @@ fn classify_pull_failure(ctx: &WorktreeContext, output: &CommandOutput) -> CoreE
 }
 
 fn classify_push_failure(ctx: &WorktreeContext, output: &CommandOutput) -> CoreError {
-    if let Some(lock) = git_commit::find_lock_file_in_context(ctx) {
-        return git_commit::locked_error(OP_PUSH, &ctx.root, &lock).with_stderr(&output.stderr);
+    if let Some(lock) = worktree::find_lock_file_in_context(ctx) {
+        return worktree::locked_error(OP_PUSH, &lock).with_stderr(&output.stderr);
     }
     let lower = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
     let target = ctx.root.display().to_string();
@@ -331,8 +316,8 @@ pub(crate) fn classify_common_remote_failure(
     operation: &'static str,
     output: &CommandOutput,
 ) -> CoreError {
-    if let Some(lock) = git_commit::find_lock_file_in_context(ctx) {
-        return git_commit::locked_error(operation, &ctx.root, &lock).with_stderr(&output.stderr);
+    if let Some(lock) = worktree::find_lock_file_in_context(ctx) {
+        return worktree::locked_error(operation, &lock).with_stderr(&output.stderr);
     }
     let lower = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
     let target = ctx.root.display().to_string();
@@ -396,13 +381,4 @@ pub(crate) fn classify_common_remote_failure(
         "展开诊断输出查看 Git 原始错误并处理后重试",
     )
     .with_stderr(&output.stderr)
-}
-
-fn operation_name(op: ParsedOperation) -> &'static str {
-    match op {
-        ParsedOperation::Merge => "合并 (Merge)",
-        ParsedOperation::Rebase => "变基 (Rebase)",
-        ParsedOperation::CherryPick => "挑选提交 (Cherry-pick)",
-        ParsedOperation::Revert => "回退提交 (Revert)",
-    }
 }

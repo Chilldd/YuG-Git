@@ -4,9 +4,8 @@ use std::path::{Path, PathBuf};
 
 use crate::error::{CoreError, ErrorKind};
 use crate::git::branches;
-use crate::git::commit as git_commit;
 use crate::git::status::{self, ParsedHead};
-use crate::git::worktree::WorktreeContext;
+use crate::git::worktree::{self as git_worktree, WorktreeContext};
 use crate::git::worktree_manage::{self, ParsedWorktreeEntry};
 use crate::git::GitCli;
 use crate::paths::{canonicalize_existing, lexical_normalize, path_is_within, same_path};
@@ -137,8 +136,8 @@ pub(crate) fn create_worktree(
         ));
     }
 
-    if let Some(lock_path) = git_commit::find_lock_file_in_context(ctx) {
-        return Err(git_commit::locked_error(OP_CREATE, &ctx.root, &lock_path));
+    if let Some(lock_path) = git_worktree::find_lock_file_in_context(ctx) {
+        return Err(git_worktree::locked_error(OP_CREATE, &lock_path));
     }
 
     let base_ref = resolve_base_ref(git, ctx, request.base_ref.trim())?;
@@ -172,9 +171,10 @@ pub(crate) fn create_worktree(
         OP_CREATE,
     )?;
     if !output.success {
-        if let Some(lock_path) = git_commit::find_lock_file_in_context(ctx) {
-            return Err(git_commit::locked_error(OP_CREATE, &ctx.root, &lock_path)
-                .with_stderr(&output.stderr));
+        if let Some(lock_path) = git_worktree::find_lock_file_in_context(ctx) {
+            return Err(
+                git_worktree::locked_error(OP_CREATE, &lock_path).with_stderr(&output.stderr)
+            );
         }
         return Err(CoreError::new(
             ErrorKind::GitCommandFailed,
@@ -273,8 +273,8 @@ pub(crate) fn remove_worktree(
         ));
     }
 
-    if let Some(lock_path) = git_commit::find_lock_file_in_context(ctx) {
-        return Err(git_commit::locked_error(OP_REMOVE, &ctx.root, &lock_path));
+    if let Some(lock_path) = git_worktree::find_lock_file_in_context(ctx) {
+        return Err(git_worktree::locked_error(OP_REMOVE, &lock_path));
     }
 
     let main_branch = entries
@@ -316,12 +316,8 @@ pub(crate) fn remove_worktree(
         if let Some(target_git_dir) =
             worktree_manage::resolve_worktree_git_dir(git, &target_norm, OP_REMOVE)
         {
-            if let Some(lock_path) = git_commit::find_lock_file_in_git_dir(&target_git_dir) {
-                return Err(git_commit::locked_error(
-                    OP_REMOVE,
-                    &target_norm,
-                    &lock_path,
-                ));
+            if let Some(lock_path) = git_worktree::find_lock_file_in_git_dir(&target_git_dir) {
+                return Err(git_worktree::locked_error(OP_REMOVE, &lock_path));
             }
         }
         let target_str = target_norm.to_string_lossy().into_owned();
@@ -520,9 +516,8 @@ fn classify_remove_failure(
     force: bool,
     output: &crate::git::CommandOutput,
 ) -> CoreError {
-    if let Some(lock_path) = git_commit::find_lock_file_in_context(ctx) {
-        return git_commit::locked_error(OP_REMOVE, &ctx.root, &lock_path)
-            .with_stderr(&output.stderr);
+    if let Some(lock_path) = git_worktree::find_lock_file_in_context(ctx) {
+        return git_worktree::locked_error(OP_REMOVE, &lock_path).with_stderr(&output.stderr);
     }
     let lower = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
     let target = target_path.display().to_string();
