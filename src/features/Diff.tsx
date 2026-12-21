@@ -6,6 +6,7 @@ import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import { pathOf, type Change, type Commit, type FileStatus } from "../contracts/git";
 import { palette as c, border, controlSize, font, monoFont, dim, row, fill } from "../design/theme";
+import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import { Badge, Banner, Btn, CodeDiffView, DiffStat, Icon, PanelHeader, Segmented } from "../ui/controls";
 
 function willDeleteOnDiscard(file?: FileStatus): boolean {
@@ -497,10 +498,7 @@ export function Patch(p: {
   };
 }) {
   const isReadOnly = computed(() => p.readOnly ?? p.s.history());
-  const showRaw = linkedSignal(() => {
-    void p.result;
-    return false;
-  });
+  const showRaw = createDiagnosticsToggle(() => p.result);
   const content = computed(() => p.result?.ok ? p.result.value : undefined);
   const diffError = computed(() => (p.result && !p.result.ok ? p.result.error : undefined));
   const status = () => p.status ?? statusFallback(p.fileStatus);
@@ -638,22 +636,7 @@ export function Patch(p: {
                     />
                   ) : null}
                 </View>
-                <Collapse open={showRaw() && !!diffError()!.diagnostics} style={{ width: "100%" }}>
-                  <View
-                    style={{
-                      ...border(dim.radiusMd),
-                      borderColor: c().line,
-                      backgroundColor: c().surface,
-                      padding: 10,
-                    }}
-                  >
-                    <Scroll style={{ maxHeight: 140 }} smoothWheel>
-                      <Text style={{ ...monoFont(11.5, c().ink2), lineHeight: 18, userSelect: "text" }}>
-                        {diffError()!.diagnostics}
-                      </Text>
-                    </Scroll>
-                  </View>
-                </Collapse>
+                <DiagnosticsBox open={showRaw()} text={diffError()!.diagnostics} style={{ width: "100%" }} />
               </View>
             ) : null}
           </View>
@@ -804,10 +787,7 @@ export function HistoryDetail(p: { s: State }) {
     const result = h.detail();
     return result && !result.ok ? result.error : undefined;
   });
-  const showRaw = linkedSignal(() => {
-    void failure();
-    return false;
-  });
+  const showRaw = createDiagnosticsToggle(() => failure());
   const hasCurrent = computed(() => !!h.current());
   const hasInfo = computed(() => !!h.info());
   const hasFile = computed(() => !!h.file());
@@ -843,23 +823,7 @@ export function HistoryDetail(p: { s: State }) {
               onPress={h.retryDetail}
             />
           </View>
-          <Collapse open={showRaw() && !!failure()!.diagnostics}>
-            <View
-              style={{
-                ...border(dim.radius),
-                borderColor: c().line,
-                backgroundColor: c().canvas,
-                padding: 10,
-                marginTop: 2,
-              }}
-            >
-              <Scroll style={{ maxHeight: 120 }} smoothWheel>
-                <Text style={{ ...monoFont(11.5, c().ink2), lineHeight: 18, userSelect: "text" }}>
-                  {failure()!.diagnostics}
-                </Text>
-              </Scroll>
-            </View>
-          </Collapse>
+          <DiagnosticsBox open={showRaw()} text={failure()!.diagnostics} />
         </Banner>
       ) : !hasInfo() ? <Text style={{ ...font(12, c().ink3), padding: 16 }}>正在读取提交详情…</Text> : (
         <View style={fill}>

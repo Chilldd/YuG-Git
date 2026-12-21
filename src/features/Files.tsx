@@ -5,8 +5,10 @@ import { pathOf, splitGitPath, type Change, type FileStatus, type StatusCode } f
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import { palette as c, font, monoFont, row, fill, dim, tabular, controlSize } from "../design/theme";
+import { createVirtualViewport, createVirtualWindow } from "../ui/virtualWindow";
 import {
   Check,
+  EmptyState,
   Icon,
   Btn,
   PanelHeader,
@@ -88,67 +90,6 @@ const TREE_BASE_PAD = 8;
 const TREE_INDENT_STEP = 14;
 const treeRow = { height: 28, marginBottom: 0 };
 const flatRow = { height: 52, marginBottom: 2 };
-const VIRTUALIZE_MIN_ITEMS = 50;
-const VIRTUALIZE_OVERSCAN = 10;
-const DEFAULT_VIEWPORT_HEIGHT = 900;
-
-type VirtualWindow = {
-  start: number;
-  end: number;
-  topSpacer: number;
-  bottomSpacer: number;
-};
-
-function computeVirtualWindow(
-  totalCount: number,
-  rowStep: number,
-  scrollTop: number,
-  viewportHeight: number,
-): VirtualWindow {
-  if (totalCount <= 0) {
-    return { start: 0, end: 0, topSpacer: 0, bottomSpacer: 0 };
-  }
-  if (totalCount <= VIRTUALIZE_MIN_ITEMS || rowStep <= 0) {
-    return { start: 0, end: totalCount, topSpacer: 0, bottomSpacer: 0 };
-  }
-  const viewH = viewportHeight > 0 ? viewportHeight : DEFAULT_VIEWPORT_HEIGHT;
-  const totalHeight = totalCount * rowStep;
-  const clampedScroll = Math.min(Math.max(0, scrollTop), Math.max(0, totalHeight - viewH));
-  const firstVisible = Math.floor(clampedScroll / rowStep);
-  const visibleCount = Math.ceil(viewH / rowStep) + 1;
-  const start = Math.max(0, firstVisible - VIRTUALIZE_OVERSCAN);
-  const end = Math.min(totalCount, firstVisible + visibleCount + VIRTUALIZE_OVERSCAN);
-  return {
-    start,
-    end,
-    topSpacer: start * rowStep,
-    bottomSpacer: Math.max(0, totalCount - end) * rowStep,
-  };
-}
-
-function createVirtualWindow(
-  count: () => number,
-  rowStep: () => number,
-  scrollTop: () => number,
-  viewportHeight: () => number,
-) {
-  let prev: VirtualWindow | undefined;
-  return computed(() => {
-    const next = computeVirtualWindow(count(), rowStep(), scrollTop(), viewportHeight());
-    if (
-      prev &&
-      prev.start === next.start &&
-      prev.end === next.end &&
-      prev.topSpacer === next.topSpacer &&
-      prev.bottomSpacer === next.bottomSpacer
-    ) {
-      return prev;
-    }
-    prev = next;
-    return next;
-  });
-}
-
 type TreeDirNode<T> = {
   key: string;
   name: string;
@@ -265,24 +206,6 @@ function formatVisibleCounter(activeIndex: number, visibleCount: number, totalCo
   return visibleCount !== totalCount ? `${base} · 共 ${totalCount}` : base;
 }
 
-function EmptyListHint(p: { label: string; actionLabel?: string; onAction?: () => void }) {
-  return (
-    <View style={{ alignItems: "center", justifyContent: "center", paddingHorizontal: 24, paddingVertical: 32, gap: 10 }}>
-      <View style={{ width: 20, height: 1, backgroundColor: c().lineStrong }} />
-      <Text style={{ ...font(12.5, c().ink3), textAlign: "center" }}>{p.label}</Text>
-      {p.actionLabel && p.onAction ? (
-        <Btn
-          label={p.actionLabel}
-          size={12}
-          framed
-          density="sm" style={{ backgroundColor: c().surface }}
-          onPress={p.onAction}
-        />
-      ) : null}
-    </View>
-  );
-}
-
 function TreeDirRow(p: {
   dirKey: string;
   name: string;
@@ -347,8 +270,8 @@ function FileList<T>(p: {
   const search = signal(false);
   const q = signal("");
   const collapsed = signal<ReadonlySet<string>>(new Set());
-  const scrollTop = signal(0);
-  const viewportHeight = signal(0);
+  const viewport = createVirtualViewport();
+  const { scrollTop, viewportHeight } = viewport;
   const filtered = computed(() => p.filter(q().toLowerCase()));
   // 建树与排序仅依赖筛选结果，折叠/展开目录只重新执行 O(N) 扁平化。
   const fileTree = computed(() => (tree() ? buildFileTree(filtered(), p.path) : null));
@@ -463,20 +386,12 @@ function FileList<T>(p: {
           <Scroll
             style={{ ...fill, paddingTop: 6, paddingBottom: 8 }}
             smoothWheel
-            onLayout={(e) => {
-              const h = e.bounds.size.height;
-              if (h > 0 && h !== viewportHeight()) viewportHeight.set(h);
-            }}
-            onScroll={(e) => {
-              const y = Math.max(0, e.offset.y);
-              if (y !== scrollTop()) scrollTop.set(y);
-              const h = e.size.height;
-              if (h > 0 && h !== viewportHeight()) viewportHeight.set(h);
-            }}
+            onLayout={viewport.onLayout}
+            onScroll={viewport.onScroll}
           >
             <View>
               {!filtered().length && emptyLabel() ? (
-                <EmptyListHint
+                <EmptyState
                   label={emptyLabel()}
                   actionLabel={filtering() ? "重置筛选" : undefined}
                   onAction={filtering() ? () => q.set("") : undefined}

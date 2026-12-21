@@ -1,10 +1,10 @@
-import { Collapse } from "../ui/motion";
-import { computed, linkedSignal, Scroll, Text, View, type JSX } from "nsh";
+import { computed, linkedSignal, Text, View, type JSX } from "nsh";
 import type { State } from "./state";
 import type { NoticeRetry } from "./operations";
 import { shortSha, type GitError, type OngoingOperation } from "../contracts/git";
 import { CommitReport, OperationStatusBanner } from "../features/PreviewDialog";
 import { Banner, Btn } from "../ui/controls";
+import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import { border, dim, fill, font, monoFont, palette as c, row, tabular } from "../design/theme";
 import { t } from "nsh/i18n";
 
@@ -37,24 +37,10 @@ function Blocker(props: { s: State; overflow?: JSX.Element | null }) {
         {props.overflow ?? null}
       </View>
       <Text style={monoFont(11.5, ink())}>{paths()}</Text>
-      <Collapse open={s.raw()}>
-        <View
-          style={{
-            ...border(dim.radius),
-            borderColor: c().line,
-            backgroundColor: c().canvas,
-            padding: 10,
-            marginTop: 2,
-          }}
-        >
-          <Text style={{ ...monoFont(11.5, c().ink2), lineHeight: 18, userSelect: "text" }}>
-            error: {s.conflict() ? "unmerged files" : "Your local changes would be overwritten by checkout"}
-            {"\n"}
-            {paths()}
-            {"\n"}Aborting
-          </Text>
-        </View>
-      </Collapse>
+      <DiagnosticsBox
+        open={s.raw()}
+        text={`error: ${s.conflict() ? "unmerged files" : "Your local changes would be overwritten by checkout"}\n${paths()}\nAborting`}
+      />
     </Banner>
   );
 }
@@ -67,10 +53,7 @@ function NoticeBanner(props: {
   overflow?: JSX.Element | null;
   onDismiss: () => void;
 }) {
-  const showRaw = linkedSignal(() => {
-    void props.error();
-    return false;
-  });
+  const showRaw = createDiagnosticsToggle(() => props.error());
   return (
     <Banner reveal tone="danger" style={{ gap: 6 }}>
       <View style={{ ...row, gap: 10 }}>
@@ -141,23 +124,7 @@ function NoticeBanner(props: {
           </Text>
         </View>
       ) : null}
-      <Collapse open={showRaw() && !!props.error()?.diagnostics}>
-        <View
-          style={{
-            ...border(dim.radius),
-            borderColor: c().line,
-            backgroundColor: c().canvas,
-            padding: 10,
-            marginTop: 2,
-          }}
-        >
-          <Scroll style={{ maxHeight: 120 }} smoothWheel>
-            <Text style={{ ...monoFont(11.5, c().ink2), lineHeight: 18, userSelect: "text" }}>
-              {props.error()?.diagnostics}
-            </Text>
-          </Scroll>
-        </View>
-      </Collapse>
+      <DiagnosticsBox open={showRaw()} text={props.error()?.diagnostics} />
     </Banner>
   );
 }

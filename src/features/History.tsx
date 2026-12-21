@@ -1,9 +1,11 @@
-import { Collapse, feedback } from "../ui/motion";
-import { Canvas, computed, linkedSignal, Scroll, signal, Text, View, type JSX } from "nsh";
+import { feedback } from "../ui/motion";
+import { Canvas, computed, linkedSignal, Scroll, Text, View, type JSX } from "nsh";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import { splitCommitMessage, type Commit, type GitError } from "../contracts/git";
 import { border, controlSize, dim, fill, font, monoFont, palette as c, row, tabular } from "../design/theme";
+import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
+import { createVirtualViewport, createVirtualWindow } from "../ui/virtualWindow";
 import {
   Badge,
   Banner,
@@ -17,68 +19,8 @@ import {
   type SelectItem,
 } from "../ui/controls";
 
-const VIRTUALIZE_MIN_ITEMS = 50;
-const VIRTUALIZE_OVERSCAN = 10;
-const DEFAULT_VIEWPORT_HEIGHT = 900;
 const GRAPH_BUCKET_SIZE = 32;
 const GRAPH_COLOR_COUNT = 4;
-
-type VirtualWindow = {
-  start: number;
-  end: number;
-  topSpacer: number;
-  bottomSpacer: number;
-};
-
-function computeVirtualWindow(
-  totalCount: number,
-  rowStep: number,
-  scrollTop: number,
-  viewportHeight: number,
-): VirtualWindow {
-  if (totalCount <= 0) {
-    return { start: 0, end: 0, topSpacer: 0, bottomSpacer: 0 };
-  }
-  if (totalCount <= VIRTUALIZE_MIN_ITEMS || rowStep <= 0) {
-    return { start: 0, end: totalCount, topSpacer: 0, bottomSpacer: 0 };
-  }
-  const viewH = viewportHeight > 0 ? viewportHeight : DEFAULT_VIEWPORT_HEIGHT;
-  const totalHeight = totalCount * rowStep;
-  const clampedScroll = Math.min(Math.max(0, scrollTop), Math.max(0, totalHeight - viewH));
-  const firstVisible = Math.floor(clampedScroll / rowStep);
-  const visibleCount = Math.ceil(viewH / rowStep) + 1;
-  const start = Math.max(0, firstVisible - VIRTUALIZE_OVERSCAN);
-  const end = Math.min(totalCount, firstVisible + visibleCount + VIRTUALIZE_OVERSCAN);
-  return {
-    start,
-    end,
-    topSpacer: start * rowStep,
-    bottomSpacer: Math.max(0, totalCount - end) * rowStep,
-  };
-}
-
-function createVirtualWindow(
-  count: () => number,
-  rowStep: () => number,
-  scrollTop: () => number,
-  viewportHeight: () => number,
-) {
-  let prev: VirtualWindow | undefined;
-  return computed(() => {
-    const next = computeVirtualWindow(count(), rowStep(), scrollTop(), viewportHeight());
-    if (
-      prev &&
-      prev.start === next.start &&
-      prev.end === next.end &&
-      prev.topSpacer === next.topSpacer &&
-      prev.bottomSpacer === next.bottomSpacer
-    ) {
-      return prev;
-    }
-    prev = next;
-    return next;
-  });
-}
 
 type GraphEdge = {
   id: number;
@@ -337,12 +279,9 @@ function Graph(p: { layout: GraphLayout; start: number; end: number; activeSha?:
 export function History(props: { s: State; h: State["logState"] }) {
   const s = props.s,
     h = props.h;
-  const showRaw = linkedSignal(() => {
-    void h.pageError();
-    return false;
-  });
-  const scrollTop = signal(0);
-  const viewportHeight = signal(0);
+  const showRaw = createDiagnosticsToggle(() => h.pageError());
+  const viewport = createVirtualViewport();
+  const { scrollTop, viewportHeight } = viewport;
   const graphLayout = createIncrementalGraphLayout(
     h.commits,
     () => false,
@@ -404,15 +343,9 @@ export function History(props: { s: State; h: State["logState"] }) {
         <Scroll
           style={{ ...fill, paddingVertical: 4 }}
           smoothWheel
-          onLayout={(e) => {
-            const height = e.bounds.size.height;
-            if (height > 0 && height !== viewportHeight()) viewportHeight.set(height);
-          }}
+          onLayout={viewport.onLayout}
           onScroll={(e) => {
-            const y = Math.max(0, e.offset.y);
-            if (y !== scrollTop()) scrollTop.set(y);
-            const height = e.size.height;
-            if (height > 0 && height !== viewportHeight()) viewportHeight.set(height);
+            viewport.onScroll(e);
             if (h.next() != null && !h.pageError() && e.offset.y + e.size.height >= e.contentSize.height - 80) h.more();
           }}
         >
@@ -506,12 +439,12 @@ export function History(props: { s: State; h: State["logState"] }) {
               })}
               {win().bottomSpacer > 0 ? <View style={{ height: win().bottomSpacer }} /> : null}
               {!h.commits().length && !h.pending() && !h.pageError() ? (
-                <View style={{ alignItems: "center", justifyContent: "center", padding: 28, gap: 10 }}>
-                  <View style={{ width: 22, height: 1, backgroundColor: c().lineStrong }} />
-                  <Text style={{ ...font(13, c().ink3), textAlign: "center" }}>
-                    {h.query() ? "没有匹配的提交" : "暂无提交"}
-                  </Text>
-                </View>
+                <EmptyState
+                  label={h.query() ? "没有匹配的提交" : "暂无提交"}
+                  actionLabel={h.query() ? "重置筛选" : undefined}
+                  onAction={h.query() ? () => h.query.set("") : undefined}
+                  style={{ padding: 28 }}
+                />
               ) : null}
               <SlidingActiveBar index={activeIndex()} row={{ height: dim.row }} inset={8} left={0} />
             </View>
@@ -549,23 +482,7 @@ export function History(props: { s: State; h: State["logState"] }) {
                   onPress={h.more}
                 />
               </View>
-              <Collapse open={showRaw() && !!h.pageError()!.diagnostics}>
-                <View
-                  style={{
-                    ...border(dim.radius),
-                    borderColor: c().line,
-                    backgroundColor: c().canvas,
-                    padding: 10,
-                    marginTop: 2,
-                  }}
-                >
-                  <Scroll style={{ maxHeight: 120 }} smoothWheel>
-                    <Text style={{ ...monoFont(11.5, c().ink2), lineHeight: 18, userSelect: "text" }}>
-                      {h.pageError()!.diagnostics}
-                    </Text>
-                  </Scroll>
-                </View>
-              </Collapse>
+              <DiagnosticsBox open={showRaw()} text={h.pageError()!.diagnostics} />
             </Banner>
           ) : null}
           {!h.pending() && !h.pageError() && h.scanTruncated() ? (
