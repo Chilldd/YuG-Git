@@ -4,7 +4,7 @@ import { Menu } from "nsh/desktop";
 import { pathOf, splitGitPath, type Change, type FileStatus, type StatusCode } from "../contracts/git";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
-import { palette as c, font, monoFont, row, fill, dim } from "../design/theme";
+import { palette as c, font, monoFont, row, fill, dim, tabular } from "../design/theme";
 import {
   Check,
   Icon,
@@ -410,11 +410,17 @@ function FileList<T>(p: {
             scene="label"
             value={counterLabel()}
             direction={counterDirection()}
-            style={{ flexShrink: 1, minWidth: 0, height: 15, justifyContent: "center" }}
+            style={{ flexShrink: 1, minWidth: 0, height: 16, justifyContent: "center", marginBottom: 2 }}
           >
             <Text
               testID="fileCounter"
-              style={{ ...monoFont(11.5, c().ink3), lineHeight: 15, fontWeight: 500, numberOfLines: 1 }}
+              style={{
+                ...font(11.5, c().ink3),
+                ...tabular,
+                lineHeight: 16,
+                fontWeight: 500,
+                numberOfLines: 1,
+              }}
             >
               {counterLabel()}
             </Text>

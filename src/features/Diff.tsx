@@ -79,13 +79,14 @@ function PathButton(p: { s: State; path: string; testID?: string }) {
       <Text
         style={{
           ...monoFont(12, c().ink3),
+          lineHeight: 17,
           numberOfLines: 1,
           textOverflow: "ellipsis-middle",
           flexShrink: 1,
         }}
       >
         {parts().dir ? parts().dir + "/" : ""}
-        <Text style={{ fontSize: 13, color: c().ink, fontWeight: 600 }}>{parts().name}</Text>
+        <Text style={{ fontSize: 13, lineHeight: 17, color: c().ink, fontWeight: 600 }}>{parts().name}</Text>
       </Text>
     </View>
   );

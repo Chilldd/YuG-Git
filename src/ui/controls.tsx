@@ -721,13 +721,14 @@ export function Badge(p: {
 }
 
 export function DiffStat(p: { added: number; deleted: number; size?: number }) {
-  const size = () => p.size ?? 11.5;
+  const size = () => p.size ?? 12;
+  const lineHeight = () => Math.max(17, Math.round(size() * 1.3));
   return (
     <View style={{ ...row, gap: 6, flexShrink: 0 }}>
-      <Text style={{ ...monoFont(size(), c().addInk), fontWeight: 500, numberOfLines: 1 }}>
+      <Text style={{ ...monoFont(size(), c().addInk), lineHeight: lineHeight(), fontWeight: 500, numberOfLines: 1 }}>
         {"+" + p.added}
       </Text>
-      <Text style={{ ...monoFont(size(), c().delInk), fontWeight: 500, numberOfLines: 1 }}>
+      <Text style={{ ...monoFont(size(), c().delInk), lineHeight: lineHeight(), fontWeight: 500, numberOfLines: 1 }}>
         {"−" + p.deleted}
       </Text>
     </View>
