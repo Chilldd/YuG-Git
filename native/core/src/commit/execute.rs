@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::Path;
 
 use crate::error::{CoreError, ErrorKind};
@@ -284,13 +285,76 @@ fn handle_execution_error(
 }
 
 fn preview_paths(preview: &CommitPreview) -> Vec<String> {
-    let mut paths = Vec::new();
+    let mut seen = HashSet::with_capacity(preview.files.len());
+    let mut paths = Vec::with_capacity(preview.files.len());
     for file in &preview.files {
         for endpoint in &file.paths {
-            if !paths.contains(&endpoint.path) {
+            if seen.insert(endpoint.path.as_str()) {
                 paths.push(endpoint.path.clone());
             }
         }
     }
     paths
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commit::model::{CommitFileAction, CommitFilePreview, CommitPathAction, CommitPathPreview};
+    use std::path::PathBuf;
+
+    #[test]
+    fn preview_paths_deduplicates_while_preserving_first_seen_order() {
+        let preview = CommitPreview {
+            worktree_id: RepositoryId::new("repo-1".to_owned()),
+            worktree_root: PathBuf::from("."),
+            branch: "main".to_owned(),
+            head: None,
+            amend: false,
+            expected_parents: vec![],
+            rewrite_published_warning: false,
+            message: "msg".to_owned(),
+            files: vec![
+                CommitFilePreview {
+                    path: "b.txt".to_owned(),
+                    original_path: Some("a.txt".to_owned()),
+                    action: CommitFileAction::Renamed,
+                    paths: vec![
+                        CommitPathPreview {
+                            path: "a.txt".to_owned(),
+                            action: CommitPathAction::Deleted,
+                            staged: None,
+                            worktree: None,
+                        },
+                        CommitPathPreview {
+                            path: "b.txt".to_owned(),
+                            action: CommitPathAction::Added,
+                            staged: None,
+                            worktree: None,
+                        },
+                    ],
+                },
+                CommitFilePreview {
+                    path: "c.txt".to_owned(),
+                    original_path: None,
+                    action: CommitFileAction::Added,
+                    paths: vec![
+                        CommitPathPreview {
+                            path: "a.txt".to_owned(),
+                            action: CommitPathAction::Added,
+                            staged: None,
+                            worktree: None,
+                        },
+                        CommitPathPreview {
+                            path: "c.txt".to_owned(),
+                            action: CommitPathAction::Added,
+                            staged: None,
+                            worktree: None,
+                        },
+                    ],
+                },
+            ],
+        };
+        assert_eq!(preview_paths(&preview), vec!["a.txt", "b.txt", "c.txt"]);
+    }
 }

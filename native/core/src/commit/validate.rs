@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use crate::error::{CoreError, ErrorKind};
@@ -105,15 +105,15 @@ pub(crate) fn validate_preview(
     check_head_bound(&status.head, preview, canonical_root, &endpoints, operation)?;
 
     let eligibilities = eligibility::evaluate_status_files(&status, ongoing);
+    let mut status_by_path: HashMap<&str, usize> = HashMap::with_capacity(status.files.len());
+    for (index, file) in status.files.iter().enumerate() {
+        status_by_path.entry(file.path.as_str()).or_insert(index);
+    }
     let mut affected = BTreeSet::new();
     let mut details = Vec::new();
     let mut mapped_files = Vec::with_capacity(preview.files.len());
     for preview_file in &preview.files {
-        let Some(position) = status
-            .files
-            .iter()
-            .position(|file| file.path == preview_file.path)
-        else {
+        let Some(&position) = status_by_path.get(preview_file.path.as_str()) else {
             affected.extend(
                 preview_file
                     .paths
@@ -296,11 +296,11 @@ fn validate_preview_paths(
     operation: &'static str,
     root: &Path,
 ) -> Result<Vec<String>, CoreError> {
-    let mut seen_files = BTreeSet::new();
-    let mut seen_endpoints = BTreeSet::new();
-    let mut endpoints = Vec::new();
+    let mut seen_files: HashSet<&str> = HashSet::with_capacity(preview.files.len());
+    let mut seen_endpoints: HashSet<&str> = HashSet::with_capacity(preview.files.len());
+    let mut endpoints = Vec::with_capacity(preview.files.len());
     for file in &preview.files {
-        if !seen_files.insert(file.path.clone()) {
+        if !seen_files.insert(file.path.as_str()) {
             return Err(invalid_request(
                 operation,
                 file.path.clone(),
@@ -325,7 +325,7 @@ fn validate_preview_paths(
                     "重新生成提交预览",
                 ));
             }
-            if !seen_endpoints.insert(endpoint.path.clone()) {
+            if !seen_endpoints.insert(endpoint.path.as_str()) {
                 return Err(invalid_request(
                     operation,
                     endpoint.path.clone(),

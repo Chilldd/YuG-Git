@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use crate::error::{CoreError, ErrorKind};
@@ -26,6 +26,7 @@ pub(crate) fn record_registrations(
 ) -> Result<Vec<IntentRegistration>, CoreError> {
     let index_entries =
         entries::read_index_entries_with_flags(git, root, untracked_paths, operation)?;
+    let worktree_snapshots = build_preview_worktree_index(preview);
     let mut registrations = Vec::with_capacity(untracked_paths.len());
     for path in untracked_paths {
         let index = index_entries
@@ -40,15 +41,19 @@ pub(crate) fn record_registrations(
                     "重新检查暂存区状态后重新生成预览",
                 )
             })?;
-        let worktree = preview_worktree_snapshot(preview, path).ok_or_else(|| {
-            CoreError::new(
-                ErrorKind::GitCommandFailed,
-                operation,
-                path,
-                "提交预览缺少未跟踪路径的工作区内容摘要",
-                "重新生成提交预览后提交",
-            )
-        })?;
+        let worktree = worktree_snapshots
+            .get(path.as_str())
+            .cloned()
+            .cloned()
+            .ok_or_else(|| {
+                CoreError::new(
+                    ErrorKind::GitCommandFailed,
+                    operation,
+                    path,
+                    "提交预览缺少未跟踪路径的工作区内容摘要",
+                    "重新生成提交预览后提交",
+                )
+            })?;
         registrations.push(IntentRegistration {
             path: path.clone(),
             index: index.entry.clone(),
@@ -149,11 +154,14 @@ pub(crate) fn rollback_registrations(
     kept
 }
 
-fn preview_worktree_snapshot(preview: &CommitPreview, path: &str) -> Option<FileEntrySnapshot> {
-    preview.files.iter().find_map(|file| {
-        file.paths
-            .iter()
-            .find(|endpoint| endpoint.path == path)
-            .and_then(|endpoint| endpoint.worktree.clone())
-    })
+fn build_preview_worktree_index(preview: &CommitPreview) -> HashMap<&str, &FileEntrySnapshot> {
+    let mut index = HashMap::with_capacity(preview.files.len());
+    for file in &preview.files {
+        for endpoint in &file.paths {
+            if let Some(worktree) = endpoint.worktree.as_ref() {
+                index.entry(endpoint.path.as_str()).or_insert(worktree);
+            }
+        }
+    }
+    index
 }

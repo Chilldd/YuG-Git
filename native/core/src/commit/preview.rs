@@ -1,11 +1,11 @@
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use crate::error::CoreError;
 use crate::git::commit as git_commit;
 use crate::git::entries;
 use crate::git::operations;
-use crate::git::status::{self, ParsedCode, ParsedFile, ParsedFileState, ParsedHead, ParsedStatus};
+use crate::git::status::{self, ParsedCode, ParsedFileState, ParsedHead, ParsedStatus};
 use crate::git::{worktree, GitCli};
 use crate::settings::RepositoryId;
 
@@ -254,12 +254,16 @@ pub(crate) fn build_preview(
     })
 }
 
-fn select_status_files<'a>(
-    status: &'a ParsedStatus,
+fn select_status_files(
+    status: &ParsedStatus,
     eligibilities: &[FileCommitEligibility],
     paths: &[String],
-) -> Result<Vec<&'a ParsedFile>, CoreError> {
-    let mut seen = HashSet::new();
+) -> Result<Vec<usize>, CoreError> {
+    let mut status_by_path: HashMap<&str, usize> = HashMap::with_capacity(status.files.len());
+    for (index, file) in status.files.iter().enumerate() {
+        status_by_path.entry(file.path.as_str()).or_insert(index);
+    }
+    let mut seen = HashSet::with_capacity(paths.len());
     let mut selected = Vec::with_capacity(paths.len());
     for path in paths {
         if path.is_empty() {
@@ -278,7 +282,7 @@ fn select_status_files<'a>(
                 "移除重复路径后重新生成预览",
             ));
         }
-        let Some(position) = status.files.iter().position(|file| &file.path == path) else {
+        let Some(&position) = status_by_path.get(path.as_str()) else {
             let reason = validate_relative_path(path)
                 .err()
                 .unwrap_or("当前工作树状态中没有该文件");
@@ -308,7 +312,7 @@ fn select_status_files<'a>(
                 "刷新文件列表后重新选择文件",
             ));
         }
-        selected.push(&status.files[position]);
+        selected.push(position);
     }
     Ok(selected)
 }
@@ -357,12 +361,13 @@ fn head_binding(
 
 fn collect_endpoints(
     status: &ParsedStatus,
-    selected: &[&ParsedFile],
+    selected: &[usize],
 ) -> Result<(Vec<String>, Vec<SelectedEndpoints>), CoreError> {
-    let mut all = Vec::new();
-    let mut seen = BTreeSet::new();
+    let mut all = Vec::with_capacity(selected.len());
+    let mut seen: HashSet<&str> = HashSet::with_capacity(selected.len());
     let mut plans = Vec::with_capacity(selected.len());
-    for file in selected {
+    for &status_index in selected {
+        let file = &status.files[status_index];
         let endpoints: Vec<String> = match &file.original_path {
             Some(original) => {
                 if original == &file.path {
@@ -385,22 +390,21 @@ fn collect_endpoints(
             }
             None => vec![file.path.clone()],
         };
-        for path in &endpoints {
-            if !seen.insert(path.clone()) {
+        for endpoint in &endpoints {
+            let endpoint_ref = match &file.original_path {
+                Some(original) if endpoint == original => original.as_str(),
+                _ => file.path.as_str(),
+            };
+            if !seen.insert(endpoint_ref) {
                 return Err(invalid_request(
                     OPERATION,
-                    path,
+                    endpoint,
                     "所选路径在多个状态项中重叠，无法准确确定提交内容",
                     "取消重叠的选择或先在外部整理暂存内容",
                 ));
             }
-            all.push(path.clone());
+            all.push(endpoint.clone());
         }
-        let status_index = status
-            .files
-            .iter()
-            .position(|candidate| std::ptr::eq(candidate, *file))
-            .expect("selected status file must belong to current status list");
         plans.push(SelectedEndpoints {
             status_index,
             endpoints,
@@ -424,5 +428,76 @@ fn path_action(
             "该状态项在 HEAD 与工作区中均不存在，无法确定提交内容",
             "刷新文件列表后重新选择文件",
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::git::status::ParsedFile;
+
+    #[test]
+    fn select_and_collect_endpoints_preserve_selection_order_and_indices() {
+        let count = 200;
+        let files: Vec<ParsedFile> = (0..count)
+            .map(|i| ParsedFile {
+                path: format!("src/file_{i:04}.rs"),
+                original_path: if i % 10 == 0 {
+                    Some(format!("src/old_{i:04}.rs"))
+                } else {
+                    None
+                },
+                submodule: false,
+                state: ParsedFileState::Untracked,
+            })
+            .collect();
+        let status = ParsedStatus {
+            head: ParsedHead::Unborn {
+                branch: "main".to_owned(),
+            },
+            files,
+        };
+        let eligibilities = vec![FileCommitEligibility::Allowed; count];
+        let requested: Vec<String> = (0..count)
+            .rev()
+            .map(|i| format!("src/file_{i:04}.rs"))
+            .collect();
+
+        let selected = select_status_files(&status, &eligibilities, &requested).unwrap();
+        assert_eq!(selected.len(), count);
+        assert_eq!(selected[0], count - 1);
+        assert_eq!(selected[count - 1], 0);
+
+        let (all, plans) = collect_endpoints(&status, &selected).unwrap();
+        assert_eq!(plans.len(), count);
+        assert_eq!(plans[0].status_index, count - 1);
+        assert_eq!(plans[count - 1].status_index, 0);
+        assert_eq!(plans[count - 1].endpoints, vec!["src/old_0000.rs", "src/file_0000.rs"]);
+        assert_eq!(all.len(), count + count / 10);
+    }
+
+    #[test]
+    fn collect_endpoints_rejects_overlapping_rename_endpoint() {
+        let status = ParsedStatus {
+            head: ParsedHead::Unborn {
+                branch: "main".to_owned(),
+            },
+            files: vec![
+                ParsedFile {
+                    path: "b.txt".to_owned(),
+                    original_path: Some("a.txt".to_owned()),
+                    submodule: false,
+                    state: ParsedFileState::Untracked,
+                },
+                ParsedFile {
+                    path: "a.txt".to_owned(),
+                    original_path: None,
+                    submodule: false,
+                    state: ParsedFileState::Untracked,
+                },
+            ],
+        };
+        let err = collect_endpoints(&status, &[0, 1]).err().unwrap();
+        assert!(err.reason().contains("重叠"));
     }
 }
