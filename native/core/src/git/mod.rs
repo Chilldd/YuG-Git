@@ -56,6 +56,19 @@ pub(crate) fn execute_with_input(
         .map_err(|error| executor_error(error, operation, target))
 }
 
+pub(crate) fn execute_with_env_and_input(
+    git: &GitCli,
+    cwd: &Path,
+    args: &[&str],
+    input: &[u8],
+    extra_env: &[(&str, &str)],
+    operation: &'static str,
+    target: &str,
+) -> Result<CommandOutput, CoreError> {
+    git.run_with_env(cwd, args, Some(input), extra_env)
+        .map_err(|error| executor_error(error, operation, target))
+}
+
 pub(crate) fn execute_with_stdout_limit(
     git: &GitCli,
     cwd: &Path,
@@ -114,27 +127,20 @@ pub(crate) fn run_in_worktree_with_input(
     input: &[u8],
     operation: &'static str,
 ) -> Result<CommandOutput, CoreError> {
+    run_in_worktree_with_env_and_input(git, root, args, input, &[], operation)
+}
+
+pub(crate) fn run_in_worktree_with_env_and_input(
+    git: &GitCli,
+    root: &Path,
+    args: &[&str],
+    input: &[u8],
+    extra_env: &[(&str, &str)],
+    operation: &'static str,
+) -> Result<CommandOutput, CoreError> {
     let target = root.display().to_string();
-    let output = execute_with_input(git, root, args, input, operation, &target)?;
-    if output.success {
-        return Ok(output);
-    }
-    match worktree::probe_repository(git, root, operation)? {
-        worktree::RepoKind::Worktree => Err(CoreError::new(
-            ErrorKind::GitCommandFailed,
-            operation,
-            target,
-            format!("Git 命令失败（{}）", output.exit_description()),
-            "查看诊断信息并确认仓库状态后重试",
-        )
-        .with_stderr(&output.stderr)),
-        worktree::RepoKind::Bare => Err(worktree::bare_unsupported(operation, root)),
-        worktree::RepoKind::NotWorktree => Err(worktree::repository_unavailable(
-            operation,
-            root,
-            "目录已不存在或不再是 Git 工作树",
-        )),
-    }
+    let output = execute_with_env_and_input(git, root, args, input, extra_env, operation, &target)?;
+    classify_worktree_output(git, root, output, operation, target)
 }
 
 pub(crate) fn run_in_worktree_with_env(
@@ -146,6 +152,16 @@ pub(crate) fn run_in_worktree_with_env(
 ) -> Result<CommandOutput, CoreError> {
     let target = root.display().to_string();
     let output = execute_with_env(git, root, args, extra_env, operation, &target)?;
+    classify_worktree_output(git, root, output, operation, target)
+}
+
+fn classify_worktree_output(
+    git: &GitCli,
+    root: &Path,
+    output: CommandOutput,
+    operation: &'static str,
+    target: String,
+) -> Result<CommandOutput, CoreError> {
     if output.success {
         return Ok(output);
     }
@@ -219,4 +235,15 @@ pub(crate) fn invalid_output(
         reason,
         "确认本机 Git 版本与仓库状态后重试；该输出不会被当作空仓库或干净工作区",
     )
+}
+
+/// 剥离已知命名空间的完整引用前缀，避免 `%(refname:short)` 在分支与标签同名时返回带前缀的歧义短名。
+pub(crate) fn short_ref_name(full_ref: &str) -> Option<&str> {
+    ["refs/heads/", "refs/remotes/", "refs/tags/"]
+        .iter()
+        .find_map(|prefix| {
+            full_ref
+                .strip_prefix(prefix)
+                .filter(|name| !name.is_empty())
+        })
 }

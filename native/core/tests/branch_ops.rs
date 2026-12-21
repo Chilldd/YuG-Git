@@ -74,6 +74,89 @@ fn switch_branch_succeeds_and_allows_recovery_from_detached_head() {
 }
 
 #[test]
+fn same_name_branch_and_tag_keep_overview_switch_merge_and_delete_working() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("同名分支标签仓库");
+    sandbox.init_repo(&repo);
+    let base = sandbox.commit_file(&repo, "base.txt", "base\n", "初始提交");
+    sandbox.git_ok(&repo, &["switch", "-c", "release"]);
+    let branch_commit = sandbox.commit_file(&repo, "release.txt", "from branch\n", "分支提交");
+    sandbox.git_ok(&repo, &["switch", "main"]);
+    sandbox.git_ok(&repo, &["tag", "release", &base]);
+
+    let mut service =
+        WorkspaceService::with_git(sandbox.path("settings.json"), sandbox.git_cli()).unwrap();
+    let wt = service.open_folder(&repo).unwrap();
+
+    let overview = service.overview(&wt).unwrap();
+    let overview_names: Vec<&str> = overview
+        .branches
+        .iter()
+        .map(|branch| branch.name.as_str())
+        .collect();
+    assert!(overview_names.contains(&"main"));
+    assert!(overview_names.contains(&"release"));
+    assert!(overview_names
+        .iter()
+        .all(|name| !name.starts_with("heads/")));
+    assert_eq!(overview.current_branch(), Some("main"));
+
+    let switched = service.switch_branch(&wt, "release").unwrap();
+    assert_eq!(switched.branch, "release");
+    let BranchOpRefresh::Refreshed(ov_after_switch) = switched.refresh else {
+        panic!("expected refreshed overview");
+    };
+    assert_eq!(ov_after_switch.current_branch(), Some("release"));
+    assert_eq!(
+        ov_after_switch
+            .branches
+            .iter()
+            .find(|branch| branch.name == "release")
+            .map(|branch| branch.commit.as_str()),
+        Some(branch_commit.as_str())
+    );
+
+    service.switch_branch(&wt, "main").unwrap();
+
+    let merged = service.merge_branch(&wt, "release").unwrap();
+    assert!(!merged.conflicted);
+    assert!(merged.fast_forward);
+    assert!(!merged.already_up_to_date);
+    assert_eq!(
+        fs::read_to_string(repo.join("release.txt")).unwrap(),
+        "from branch\n"
+    );
+    let BranchOpRefresh::Refreshed(ov_after_merge) = merged.refresh else {
+        panic!("expected refreshed overview");
+    };
+    assert_eq!(ov_after_merge.current_branch(), Some("main"));
+    assert_eq!(
+        ov_after_merge
+            .branches
+            .iter()
+            .find(|branch| branch.name == "release")
+            .unwrap()
+            .commit,
+        branch_commit
+    );
+
+    let deleted = service.delete_branch(&wt, "release", false).unwrap();
+    assert_eq!(deleted.branch, "release");
+    let BranchOpRefresh::Refreshed(ov_after_delete) = deleted.refresh else {
+        panic!("expected refreshed overview");
+    };
+    assert!(!ov_after_delete.branches.iter().any(|branch| {
+        branch.name == "release" || branch.name == "heads/release"
+    }));
+    assert_eq!(
+        sandbox
+            .git_ok(&repo, &["rev-parse", "refs/tags/release"])
+            .trim(),
+        base
+    );
+}
+
+#[test]
 fn switch_branch_blocked_by_local_changes_reports_affected_paths() {
     let sandbox = TestSandbox::new();
     let repo = sandbox.path("repo");
@@ -292,6 +375,61 @@ fn update_and_merge_branch_updates_target_without_switching_and_handles_conflict
     };
     assert_eq!(ov_conflict.operation, Some(OngoingOperation::Merge));
     assert!(ov_conflict.files.iter().any(|f| f.path == "a.txt" && f.is_unmerged()));
+}
+
+#[test]
+fn update_and_merge_resolves_local_branch_when_same_name_tag_exists() {
+    let sandbox = TestSandbox::new();
+    let (_bare, local, peer) = setup_bare_and_two_clones(&sandbox);
+    let mut service =
+        WorkspaceService::with_git(sandbox.path("settings.json"), sandbox.git_cli()).unwrap();
+    let wt = service.open_folder(&local).unwrap();
+
+    sandbox.git_ok(&peer, &["switch", "-c", "release"]);
+    let release_v1 = sandbox.commit_file(&peer, "release.txt", "release v1\n", "发布 v1");
+    sandbox.git_ok(&peer, &["push", "-u", "origin", "release"]);
+    sandbox.git_ok(&local, &["fetch", "origin"]);
+    sandbox.git_ok(&local, &["branch", "--track", "release", "origin/release"]);
+
+    service.create_branch(&wt, "feature").unwrap();
+    sandbox.commit_file(&local, "feature.txt", "feature\n", "功能提交");
+
+    let base = sandbox
+        .git_ok(&local, &["rev-parse", "main"])
+        .trim()
+        .to_owned();
+    sandbox.git_ok(&local, &["tag", "release", &base]);
+    let release_v2 = sandbox.commit_file(&peer, "release.txt", "release v2\n", "发布 v2");
+    sandbox.git_ok(&peer, &["push"]);
+    assert_ne!(release_v1, release_v2);
+
+    let merged = service.update_and_merge_branch(&wt, "release").unwrap();
+    assert!(!merged.conflicted);
+    assert!(merged.updated_target);
+    assert_eq!(merged.current_branch, "feature");
+    assert_eq!(merged.target_branch, "release");
+    assert_eq!(
+        fs::read_to_string(local.join("release.txt")).unwrap(),
+        "release v2\n"
+    );
+    let BranchOpRefresh::Refreshed(ov) = merged.refresh else {
+        panic!("expected refreshed overview");
+    };
+    assert_eq!(ov.current_branch(), Some("feature"));
+    assert_eq!(
+        ov.branches
+            .iter()
+            .find(|branch| branch.name == "release")
+            .unwrap()
+            .commit,
+        release_v2
+    );
+    assert_eq!(
+        sandbox
+            .git_ok(&local, &["rev-parse", "refs/tags/release"])
+            .trim(),
+        base
+    );
 }
 
 #[test]

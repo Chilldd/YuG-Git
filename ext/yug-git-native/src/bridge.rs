@@ -23,6 +23,7 @@ pub(crate) const SETTINGS_FILE_NAME: &str = "local-git.json";
 struct Catalog {
     ids: HashMap<String, RepositoryId>,
     opened: HashMap<String, Worktree>,
+    generations: HashMap<String, u64>,
 }
 
 pub(crate) struct BridgeState {
@@ -73,12 +74,57 @@ impl BridgeState {
             .ok_or_else(|| GitError::repository_not_registered(operation, id))
     }
 
+    fn repository_entry(&self, operation: &str, id: &str) -> BridgeResult<(RepositoryId, u64)> {
+        let catalog = self.catalog();
+        let repository_id = catalog
+            .ids
+            .get(id)
+            .cloned()
+            .ok_or_else(|| GitError::repository_not_registered(operation, id))?;
+        let generation = catalog.generations.get(id).copied().unwrap_or(0);
+        Ok((repository_id, generation))
+    }
+
     fn store_worktree(&self, worktree: Worktree) {
         let id = worktree.id().as_str().to_owned();
         let repository_id = worktree.id().clone();
         let mut catalog = self.catalog();
+        let next_generation = catalog.generations.get(&id).copied().unwrap_or(0) + 1;
         catalog.ids.insert(id.clone(), repository_id);
+        catalog.generations.insert(id.clone(), next_generation);
         catalog.opened.insert(id, worktree);
+    }
+
+    fn store_worktree_checked(
+        &self,
+        worktree: Worktree,
+        expected_generation: u64,
+        bump_generation: bool,
+        operation: &str,
+    ) -> BridgeResult<()> {
+        let id = worktree.id().as_str().to_owned();
+        let mut catalog = self.catalog();
+        let Some(repository_id) = catalog.ids.get(&id) else {
+            return Err(GitError::repository_not_registered(operation, &id));
+        };
+        if repository_id != worktree.id()
+            || catalog.generations.get(&id).copied() != Some(expected_generation)
+        {
+            return Err(GitError::new(
+                GitErrorKind::RepositoryUnavailable,
+                operation,
+                &id,
+                "仓库绑定已变更，当前结果已过期",
+                "重新选择该仓库后再试",
+            ));
+        }
+        if bump_generation {
+            catalog
+                .generations
+                .insert(id.clone(), expected_generation + 1);
+        }
+        catalog.opened.insert(id, worktree);
+        Ok(())
     }
 
     pub(crate) fn initialize(
@@ -112,8 +158,11 @@ impl BridgeState {
         let mut catalog = self.catalog();
         catalog.ids.clear();
         catalog.opened.clear();
+        catalog.generations.clear();
         for entry in entries {
-            catalog.ids.insert(entry.id.as_str().to_owned(), entry.id);
+            let id = entry.id.as_str().to_owned();
+            catalog.ids.insert(id.clone(), entry.id);
+            catalog.generations.insert(id, 1);
         }
         Ok(())
     }
@@ -137,11 +186,29 @@ impl BridgeState {
     }
 
     pub(crate) fn activate_repository(&self, id: &str) -> BridgeResult<WorktreeDto> {
+        self.activate_repository_inner(id, || {})
+    }
+
+    #[cfg(test)]
+    pub(crate) fn activate_repository_with_hook(
+        &self,
+        id: &str,
+        before_store: impl FnOnce(),
+    ) -> BridgeResult<WorktreeDto> {
+        self.activate_repository_inner(id, before_store)
+    }
+
+    fn activate_repository_inner(
+        &self,
+        id: &str,
+        before_store: impl FnOnce(),
+    ) -> BridgeResult<WorktreeDto> {
         let service = self.service("切换仓库", id)?;
-        let repository_id = self.repository_id("切换仓库", id)?;
+        let (repository_id, generation) = self.repository_entry("切换仓库", id)?;
         let worktree = service.activate_repository(&repository_id)?;
         let worktree_dto = WorktreeDto::from_worktree(&worktree, "切换仓库")?;
-        self.store_worktree(worktree);
+        before_store();
+        self.store_worktree_checked(worktree, generation, false, "切换仓库")?;
         Ok(worktree_dto)
     }
 
@@ -160,15 +227,36 @@ impl BridgeState {
         let mut catalog = self.catalog();
         catalog.ids.remove(id);
         catalog.opened.remove(id);
+        catalog.generations.remove(id);
         Ok(())
     }
 
     pub(crate) fn relocate_repository(&self, id: &str, folder: &str) -> BridgeResult<WorktreeDto> {
+        self.relocate_repository_inner(id, folder, || {})
+    }
+
+    #[cfg(test)]
+    pub(crate) fn relocate_repository_with_hook(
+        &self,
+        id: &str,
+        folder: &str,
+        before_store: impl FnOnce(),
+    ) -> BridgeResult<WorktreeDto> {
+        self.relocate_repository_inner(id, folder, before_store)
+    }
+
+    fn relocate_repository_inner(
+        &self,
+        id: &str,
+        folder: &str,
+        before_store: impl FnOnce(),
+    ) -> BridgeResult<WorktreeDto> {
         let service = self.service("重新定位仓库", id)?;
-        let repository_id = self.repository_id("重新定位仓库", id)?;
+        let (repository_id, generation) = self.repository_entry("重新定位仓库", id)?;
         let worktree = service.relocate_repository(&repository_id, Path::new(folder))?;
         let worktree_dto = WorktreeDto::from_worktree(&worktree, "重新定位仓库")?;
-        self.store_worktree(worktree);
+        before_store();
+        self.store_worktree_checked(worktree, generation, true, "重新定位仓库")?;
         Ok(worktree_dto)
     }
 

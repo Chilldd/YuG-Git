@@ -115,6 +115,7 @@ pub(crate) fn rollback_registrations(
         }
     };
 
+    let mut to_remove = Vec::with_capacity(candidates.len());
     for (registration, mode) in candidates {
         let unmodified = hashes.get(&registration.path).is_some_and(|object_id| {
             FileEntrySnapshot {
@@ -126,9 +127,12 @@ pub(crate) fn rollback_registrations(
             kept.push(registration.path.clone());
             continue;
         }
-        match crate::git::commit::remove_intent_entry(git, root, &registration.path, operation) {
+        to_remove.push(registration.path.clone());
+    }
+    if !to_remove.is_empty() {
+        match crate::git::commit::remove_intent_entries(git, root, &to_remove, operation) {
             Ok(true) => {}
-            Ok(false) | Err(_) => kept.push(registration.path.clone()),
+            Ok(false) | Err(_) => kept.extend(to_remove),
         }
     }
     kept

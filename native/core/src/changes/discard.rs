@@ -45,13 +45,17 @@ pub(crate) fn discard_file(git: &GitCli, root: &Path, path: &str) -> Result<Stri
         match &file.original_path {
             Some(orig) if orig != &file.path => {
                 validate_safe_file_path(orig)?;
-                if status.files.iter().any(|item| item.path == *orig) {
+                if status
+                    .files
+                    .iter()
+                    .any(|item| item.path != file.path && git_paths_overlap(&item.path, orig))
+                {
                     return Err(CoreError::new(
                         ErrorKind::InvalidRequest,
                         OPERATION,
                         &file.path,
-                        format!("原路径 {orig} 存在其他未提交改动，暂不允许直接撤销重命名"),
-                        "请先处理原路径上的改动，再撤销该重命名文件",
+                        format!("原路径 {orig} 存在其他未提交改动或内部未跟踪内容，暂不允许直接撤销重命名"),
+                        "请先处理原路径及其内部路径上的内容，再撤销该重命名文件",
                     ));
                 }
                 Some(orig.as_str())
@@ -79,8 +83,20 @@ pub(crate) fn discard_file(git: &GitCli, root: &Path, path: &str) -> Result<Stri
         None => Default::default(),
     };
 
-    let target_in_head = head_entries.contains_key(&file.path);
-    if target_in_head {
+    // 在任何 Git 写操作前先校验磁盘元数据，避免 restore/删除覆盖或删除未选中的目录内容。
+    let canonical_root = canonicalize_worktree_root(root)?;
+    if let Some(entry) = head_entries.get(&file.path) {
+        preflight_worktree_path(&canonical_root, &file.path, expected_restore_kind(entry))?;
+    } else {
+        preflight_worktree_path(&canonical_root, &file.path, ExpectedDiskKind::File)?;
+    }
+    if let Some(orig) = renamed_original {
+        if let Some(entry) = head_entries.get(orig) {
+            preflight_worktree_path(&canonical_root, orig, expected_restore_kind(entry))?;
+        }
+    }
+
+    if head_entries.contains_key(&file.path) {
         git_discard::restore_from_head(git, root, &file.path, OPERATION)?;
     } else {
         if !matches!(file.state, ParsedFileState::Untracked) {
@@ -109,6 +125,23 @@ fn is_renamed(file: &ParsedFile) -> bool {
             ..
         }
     )
+}
+
+fn git_paths_overlap(left: &str, right: &str) -> bool {
+    left.split('/')
+        .zip(right.split('/'))
+        .all(|(left_segment, right_segment)| path_component_eq(left_segment, right_segment))
+}
+
+fn path_component_eq(left: &str, right: &str) -> bool {
+    #[cfg(windows)]
+    {
+        left.to_lowercase() == right.to_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        left == right
+    }
 }
 
 fn validate_discardable(file: &ParsedFile) -> Result<(), CoreError> {
@@ -184,15 +217,7 @@ fn has_drive_prefix(path: &str) -> bool {
 fn safe_remove_worktree_file(root: &Path, relative_path: &str) -> Result<(), CoreError> {
     validate_safe_file_path(relative_path)?;
 
-    let canonical_root = canonicalize_existing(root).map_err(|error| {
-        CoreError::new(
-            ErrorKind::RepositoryUnavailable,
-            OPERATION,
-            root.display().to_string(),
-            format!("无法解析工作树根目录：{error}"),
-            "确认工作树目录存在且可访问后重试",
-        )
-    })?;
+    let canonical_root = canonicalize_worktree_root(root)?;
 
     let mut target = PathBuf::from(&canonical_root);
     for segment in relative_path.split('/') {
@@ -255,6 +280,113 @@ fn safe_remove_worktree_file(root: &Path, relative_path: &str) -> Result<(), Cor
         }
     }
     Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExpectedDiskKind {
+    File,
+    Directory,
+}
+
+fn expected_restore_kind(entry: &entries::GitFileEntry) -> ExpectedDiskKind {
+    if entry.mode == "160000" {
+        ExpectedDiskKind::Directory
+    } else {
+        ExpectedDiskKind::File
+    }
+}
+
+fn canonicalize_worktree_root(root: &Path) -> Result<PathBuf, CoreError> {
+    canonicalize_existing(root).map_err(|error| {
+        CoreError::new(
+            ErrorKind::RepositoryUnavailable,
+            OPERATION,
+            root.display().to_string(),
+            format!("无法解析工作树根目录：{error}"),
+            "确认工作树目录存在且可访问后重试",
+        )
+    })
+}
+
+fn preflight_worktree_path(
+    canonical_root: &Path,
+    relative_path: &str,
+    expected: ExpectedDiskKind,
+) -> Result<(), CoreError> {
+    validate_safe_file_path(relative_path)?;
+    let segments: Vec<&str> = relative_path.split('/').collect();
+    let (file_name, ancestors) = segments
+        .split_last()
+        .ok_or_else(|| invalid_request(relative_path, "目标文件路径缺少文件名"))?;
+
+    let mut current = PathBuf::from(canonical_root);
+    for (index, segment) in ancestors.iter().enumerate() {
+        current.push(segment);
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) => {
+                let file_type = metadata.file_type();
+                if file_type.is_symlink() || !file_type.is_dir() {
+                    return Err(disk_type_conflict(
+                        relative_path,
+                        format!(
+                            "上级路径 {} 不是目录，与目标路径存在文件/目录类型冲突",
+                            ancestors[..=index].join("/")
+                        ),
+                    ));
+                }
+            }
+            Err(error) if error.kind() == IoErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(metadata_read_error(relative_path, &error)),
+        }
+    }
+
+    current.push(file_name);
+    let metadata = match fs::symlink_metadata(&current) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == IoErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(metadata_read_error(relative_path, &error)),
+    };
+    let file_type = metadata.file_type();
+    let is_real_directory = file_type.is_dir() && !file_type.is_symlink();
+    match expected {
+        ExpectedDiskKind::File => {
+            if is_real_directory {
+                return Err(disk_type_conflict(
+                    relative_path,
+                    "目标路径在磁盘上是目录，与 HEAD 中的文件路径类型冲突",
+                ));
+            }
+        }
+        ExpectedDiskKind::Directory => {
+            if !is_real_directory {
+                return Err(disk_type_conflict(
+                    relative_path,
+                    "目标路径在磁盘上不是目录，与 HEAD 中的目录路径类型冲突",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn disk_type_conflict(relative_path: &str, reason: impl Into<String>) -> CoreError {
+    CoreError::new(
+        ErrorKind::InvalidRequest,
+        OPERATION,
+        relative_path,
+        reason,
+        "请先核对磁盘上的文件与目录内容并手动处理后重试",
+    )
+}
+
+fn metadata_read_error(relative_path: &str, error: &std::io::Error) -> CoreError {
+    CoreError::new(
+        ErrorKind::GitCommandFailed,
+        OPERATION,
+        relative_path,
+        format!("无法读取目标路径的磁盘元数据：{error}"),
+        "确认文件权限或是否被其他程序占用后重试",
+    )
 }
 
 fn operation_name(op: ParsedOperation) -> &'static str {

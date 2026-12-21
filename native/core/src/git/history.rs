@@ -4,7 +4,7 @@ use crate::error::{CoreError, ErrorKind};
 
 use super::executor::GitCli;
 use super::status::validate_oid;
-use super::{execute, invalid_output, run_in_worktree};
+use super::{execute, invalid_output, run_in_worktree, run_in_worktree_with_input};
 
 use super::history_parse::{parse_log_output, parse_name_status_output, parse_refs_output};
 pub(crate) use super::history_parse::{
@@ -139,25 +139,65 @@ pub(crate) fn resolve_head_commit(
     .with_stderr(&exists.stderr))
 }
 
-/// 按固定起始提交读取一页提交记录；调用方负责多取一条用于判断是否还有下一页。
-pub(crate) fn read_commits(
+/// 读取从 `start_commit` 可达的全部提交 ID（严格按 `--topo-order` 排序）。
+pub(crate) fn read_topo_commit_ids(
     git: &GitCli,
     root: &Path,
     start_commit: &str,
-    offset: usize,
-    max_count: usize,
+    operation: &'static str,
+) -> Result<Vec<String>, CoreError> {
+    let target = root.display().to_string();
+    let output = run_in_worktree(
+        git,
+        root,
+        &[
+            "--no-optional-locks",
+            "rev-list",
+            "--topo-order",
+            start_commit,
+            "--",
+        ],
+        operation,
+    )?;
+    let text = std::str::from_utf8(&output.stdout)
+        .map_err(|_| invalid_output(operation, &target, "提交列表输出不是有效的 UTF-8"))?;
+    let mut oids = Vec::new();
+    for raw_line in text.lines() {
+        let oid = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        if oid.is_empty() {
+            continue;
+        }
+        validate_oid(oid, "提交 ID")
+            .map_err(|error| invalid_output(operation, &target, error.message))?;
+        oids.push(oid.to_owned());
+    }
+    Ok(oids)
+}
+
+/// 按调用方给定的提交 ID 顺序读取提交元数据（`--no-walk=unsorted --stdin`），不遍历提交图。
+pub(crate) fn read_commits_by_oids(
+    git: &GitCli,
+    root: &Path,
+    oids: &[String],
     operation: &'static str,
 ) -> Result<Vec<ParsedCommit>, CoreError> {
+    if oids.is_empty() {
+        return Ok(Vec::new());
+    }
     let target = root.display().to_string();
     let format_arg = format!("--format={LOG_FORMAT}");
-    let skip_arg = format!("--skip={offset}");
-    let count_arg = format!("--max-count={max_count}");
+    let mut stdin = String::with_capacity(oids.len() * 41);
+    for oid in oids {
+        stdin.push_str(oid);
+        stdin.push('\n');
+    }
     let args: Vec<&str> = vec![
         "-c",
         "i18n.logOutputEncoding=UTF-8",
         "--no-optional-locks",
         "log",
-        "--topo-order",
+        "--no-walk=unsorted",
+        "--stdin",
         "--no-color",
         "--no-show-signature",
         "--no-decorate",
@@ -165,12 +205,8 @@ pub(crate) fn read_commits(
         "--encoding=UTF-8",
         "-z",
         format_arg.as_str(),
-        skip_arg.as_str(),
-        count_arg.as_str(),
-        start_commit,
-        "--",
     ];
-    let output = run_in_worktree(git, root, &args, operation)?;
+    let output = run_in_worktree_with_input(git, root, &args, stdin.as_bytes(), operation)?;
     parse_log_output(&output.stdout)
         .map_err(|error| invalid_output(operation, &target, error.message))
 }
@@ -181,11 +217,31 @@ pub(crate) fn read_single_commit(
     commit_id: &str,
     operation: &'static str,
 ) -> Result<ParsedCommit, CoreError> {
-    let mut commits = read_commits(git, root, commit_id, 0, 1, operation)?;
+    let target = root.display().to_string();
+    let format_arg = format!("--format={LOG_FORMAT}");
+    let args: Vec<&str> = vec![
+        "-c",
+        "i18n.logOutputEncoding=UTF-8",
+        "--no-optional-locks",
+        "log",
+        "--no-walk=unsorted",
+        "--no-color",
+        "--no-show-signature",
+        "--no-decorate",
+        "--no-notes",
+        "--encoding=UTF-8",
+        "-z",
+        format_arg.as_str(),
+        commit_id,
+        "--",
+    ];
+    let output = run_in_worktree(git, root, &args, operation)?;
+    let mut commits = parse_log_output(&output.stdout)
+        .map_err(|error| invalid_output(operation, &target, error.message))?;
     if commits.len() != 1 {
         return Err(invalid_output(
             operation,
-            &root.display().to_string(),
+            &target,
             "无法读取指定提交的元数据",
         ));
     }
@@ -193,7 +249,7 @@ pub(crate) fn read_single_commit(
     if commit.id != commit_id {
         return Err(invalid_output(
             operation,
-            &root.display().to_string(),
+            &target,
             "读取到的提交 ID 与请求不一致",
         ));
     }
@@ -213,7 +269,7 @@ pub(crate) fn read_refs(
             "--no-optional-locks",
             "for-each-ref",
             "--sort=refname",
-            "--format=%(refname)%00%(refname:short)%00%(objecttype)%00%(objectname)%00%(*objecttype)%00%(*objectname)",
+            "--format=%(refname)%00%(objecttype)%00%(objectname)%00%(*objecttype)%00%(*objectname)",
             "refs/heads",
             "refs/tags",
         ],

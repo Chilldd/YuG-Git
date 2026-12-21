@@ -2,6 +2,7 @@ use std::path::Path;
 
 use crate::error::{CoreError, ErrorKind};
 use crate::git::diff::{self, DiffMode, RawDiff};
+use crate::git::history::ParsedCommitStatus;
 use crate::git::status::{self, ParsedCode, ParsedFile, ParsedFileState, ParsedHead, ParsedStatus};
 use crate::git::{worktree, GitCli};
 
@@ -15,23 +16,83 @@ pub(crate) fn read_file_diff(
     path: &str,
     comparison: DiffComparison,
 ) -> Result<FileDiff, CoreError> {
-    worktree::validate_worktree_root(git, root, OPERATION)?;
+    let canonical_root = worktree::validate_worktree_root(git, root, OPERATION)?;
     if path.is_empty() {
         return Err(invalid_request(path, "未指定文件路径"));
     }
-    let status = status::read_status(git, root)?;
-    let file = status
+    let status = status::read_status_for_path(git, &canonical_root, path, OPERATION)?;
+    let mut file = status
         .files
         .iter()
         .find(|file| file.path == path)
+        .cloned()
         .ok_or_else(|| invalid_request(path, "当前工作树状态中没有该文件"))?;
-    let content = build_content(git, root, &status, file, comparison)?;
+    reconcile_staged_rename(git, &canonical_root, &status.head, &mut file)?;
+    let content = build_content(git, &canonical_root, &status, &file, comparison)?;
     Ok(FileDiff {
-        path: file.path.clone(),
-        original_path: file.original_path.clone(),
+        path: file.path,
+        original_path: file.original_path,
         comparison,
         content,
     })
+}
+
+/// 单路径 `git status -- <path>` 无法跨路径匹配暂存区重命名/复制；
+/// 仅当存在 HEAD 提交且暂存区状态为 Added/Deleted 时，用不扫描工作树的 `diff --cached --name-status` 校正。
+fn reconcile_staged_rename(
+    git: &GitCli,
+    root: &Path,
+    head: &ParsedHead,
+    file: &mut ParsedFile,
+) -> Result<(), CoreError> {
+    if matches!(head, ParsedHead::Unborn { .. }) {
+        return Ok(());
+    }
+    let ParsedFileState::Changed { index, worktree } = file.state else {
+        return Ok(());
+    };
+    if !matches!(index, ParsedCode::Added | ParsedCode::Deleted) {
+        return Ok(());
+    }
+    let staged = diff::read_staged_name_status(git, root, OPERATION)?;
+    match index {
+        ParsedCode::Added => {
+            if let Some(entry) = staged.into_iter().find(|entry| entry.path == file.path) {
+                match entry.status {
+                    ParsedCommitStatus::Renamed => {
+                        file.original_path = entry.original_path;
+                        file.state = ParsedFileState::Changed {
+                            index: ParsedCode::Renamed,
+                            worktree,
+                        };
+                    }
+                    ParsedCommitStatus::Copied => {
+                        file.original_path = entry.original_path;
+                        file.state = ParsedFileState::Changed {
+                            index: ParsedCode::Copied,
+                            worktree,
+                        };
+                    }
+                    _ => {}
+                }
+            }
+        }
+        ParsedCode::Deleted => {
+            let is_rename_source = staged.iter().any(|entry| {
+                entry.status == ParsedCommitStatus::Renamed
+                    && entry.original_path.as_deref() == Some(file.path.as_str())
+            });
+            if is_rename_source {
+                if worktree == ParsedCode::Untracked {
+                    file.state = ParsedFileState::Untracked;
+                } else {
+                    return Err(invalid_request(&file.path, "当前工作树状态中没有该文件"));
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 fn build_content(

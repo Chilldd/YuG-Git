@@ -105,3 +105,31 @@ pub(crate) fn read_status_with_operation(
     super::status_parse::parse_status_output(&output.stdout)
         .map_err(|error| invalid_output(operation, &target, error.message))
 }
+
+/// 仅查询单个目标路径的状态（字面 pathspec），避免大仓库单文件读取触发全工作树扫描。
+pub(crate) fn read_status_for_path(
+    git: &GitCli,
+    root: &Path,
+    path: &str,
+    operation: &'static str,
+) -> Result<ParsedStatus, CoreError> {
+    let target = root.display().to_string();
+    let output = run_in_worktree(
+        git,
+        root,
+        &[
+            "--no-optional-locks",
+            "--literal-pathspecs",
+            "status",
+            "--porcelain=v2",
+            "-z",
+            "--branch",
+            "--untracked-files=all",
+            "--",
+            path,
+        ],
+        operation,
+    )?;
+    super::status_parse::parse_status_output(&output.stdout)
+        .map_err(|error| invalid_output(operation, &target, error.message))
+}

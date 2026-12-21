@@ -726,5 +726,156 @@ fn bridge_watches_opened_worktree_and_rejects_unopened_repository() {
     watcher.stop();
 }
 
+#[test]
+fn stale_activation_cannot_clobber_relocated_or_removed_repository() {
+    use std::sync::{Arc, mpsc};
+    use std::thread;
+    use std::time::Duration;
+
+    let sandbox = TempSandbox::new();
+    let repo_old = sandbox.init_repo("race-old");
+    let repo_new = sandbox.init_repo("race-new");
+    let repo_remove = sandbox.init_repo("race-remove");
+    for (repo, branch, file) in [
+        (&repo_old, "old-branch", "old.txt"),
+        (&repo_new, "new-branch", "new.txt"),
+        (&repo_remove, "remove-branch", "remove.txt"),
+    ] {
+        sandbox.git_ok(repo, &["config", "user.name", "测试用户"]);
+        sandbox.git_ok(repo, &["config", "user.email", "test@example.com"]);
+        sandbox.git_ok(repo, &["config", "commit.gpgsign", "false"]);
+        sandbox.git_ok(repo, &["checkout", "-b", branch]);
+        fs::write(repo.join(file), "v1\n").expect("写入测试文件");
+        sandbox.git_ok(repo, &["add", "--", file]);
+        sandbox.git_ok(repo, &["commit", "-m", "init"]);
+    }
+
+    let state = Arc::new(BridgeState::new(sandbox.git_cli()));
+    state
+        .initialize(Some(sandbox.path("appdata")), sandbox.git_cli())
+        .expect("初始化桥接状态");
+
+    // 1. 后台激活完成于重定位之前、提交于重定位之后：迟到激活不得把工作树回写到旧目录
+    let wt_reloc = state
+        .open_folder(repo_old.to_str().unwrap())
+        .expect("打开旧目录");
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let state_reloc = Arc::clone(&state);
+    let id_reloc = wt_reloc.id.clone();
+    let activate_handle = thread::spawn(move || {
+        state_reloc.activate_repository_with_hook(&id_reloc, || {
+            entered_tx.send(()).expect("通知已进入提交前钩子");
+            release_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("等待释放旧激活");
+        })
+    });
+
+    entered_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("旧激活应到达提交前位置");
+    let relocated = state
+        .relocate_repository(&wt_reloc.id, repo_new.to_str().unwrap())
+        .expect("重定位到新目录应成功");
+    assert_eq!(relocated.id, wt_reloc.id);
+
+    release_tx.send(()).expect("释放旧激活线程");
+    let stale_err = activate_handle
+        .join()
+        .expect("旧激活线程不应 panic")
+        .expect_err("陈旧代次的激活写入必须被拒绝");
+    assert_eq!(stale_err.kind, GitErrorKind::RepositoryUnavailable);
+
+    let ov = state
+        .overview(&wt_reloc.id)
+        .expect("重定位后概览仍应绑定到新目录");
+    assert_eq!(ov.head.branch.as_deref(), Some("new-branch"));
+
+    // 2. 后台激活提交于移除之后：迟到激活不得将已移除仓库插回 catalog
+    let wt_remove = state
+        .open_folder(repo_remove.to_str().unwrap())
+        .expect("打开待移除仓库");
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let state_remove = Arc::clone(&state);
+    let id_remove = wt_remove.id.clone();
+    let remove_activate_handle = thread::spawn(move || {
+        state_remove.activate_repository_with_hook(&id_remove, || {
+            entered_tx.send(()).expect("通知已进入提交前钩子");
+            release_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("等待释放旧激活");
+        })
+    });
+
+    entered_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("待移除仓库激活应到达提交前位置");
+    state
+        .remove_repository(&wt_remove.id)
+        .expect("移除仓库应成功");
+
+    release_tx.send(()).expect("释放待移除仓库旧激活线程");
+    let removed_err = remove_activate_handle
+        .join()
+        .expect("旧激活线程不应 panic")
+        .expect_err("已移除仓库的迟到激活必须被拒绝");
+    assert_eq!(removed_err.kind, GitErrorKind::RepositoryNotRegistered);
+
+    let ov_err = state
+        .overview(&wt_remove.id)
+        .expect_err("已移除仓库不得被迟到激活重新插入");
+    assert_eq!(ov_err.kind, GitErrorKind::RepositoryNotRegistered);
+    assert!(
+        state
+            .repositories()
+            .expect("读取仓库列表")
+            .iter()
+            .all(|entry| entry.id != wt_remove.id)
+    );
+
+    // 3. 后台重定位提交于移除之后：迟到重定位同样不得把已移除仓库插回 catalog
+    let repo_reloc_rm_old = sandbox.init_repo("race-reloc-rm-old");
+    let repo_reloc_rm_new = sandbox.init_repo("race-reloc-rm-new");
+    let wt_reloc_rm = state
+        .open_folder(repo_reloc_rm_old.to_str().unwrap())
+        .expect("打开待重定位再移除仓库");
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let state_reloc_rm = Arc::clone(&state);
+    let id_reloc_rm = wt_reloc_rm.id.clone();
+    let target_new = repo_reloc_rm_new.to_str().unwrap().to_owned();
+    let reloc_handle = thread::spawn(move || {
+        state_reloc_rm.relocate_repository_with_hook(&id_reloc_rm, &target_new, || {
+            entered_tx.send(()).expect("通知重定位已进入提交前钩子");
+            release_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("等待释放旧重定位");
+        })
+    });
+
+    entered_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("重定位应到达提交前位置");
+    state
+        .remove_repository(&wt_reloc_rm.id)
+        .expect("移除仓库应成功");
+
+    release_tx.send(()).expect("释放旧重定位线程");
+    let reloc_rm_err = reloc_handle
+        .join()
+        .expect("重定位线程不应 panic")
+        .expect_err("已移除仓库的迟到重定位必须被拒绝");
+    assert_eq!(reloc_rm_err.kind, GitErrorKind::RepositoryNotRegistered);
+    assert_eq!(
+        state
+            .overview(&wt_reloc_rm.id)
+            .expect_err("已移除仓库不得被迟到重定位重新插入")
+            .kind,
+        GitErrorKind::RepositoryNotRegistered
+    );
+}
+
 #[path = "tests_workspace.rs"]
 mod workspace;

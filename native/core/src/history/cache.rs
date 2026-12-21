@@ -1,0 +1,350 @@
+use std::collections::VecDeque;
+use std::fs;
+use std::io::ErrorKind as IoErrorKind;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use crate::git::history::ParsedRefs;
+use crate::paths::path_key;
+
+const MAX_TOPO_CACHE_ENTRIES: usize = 16;
+const MAX_TOTAL_CACHED_OIDS: usize = 500_000;
+const MAX_REFS_CACHE_ENTRIES: usize = 16;
+const LOOSE_REF_CONTENT_THRESHOLD: usize = 64;
+const PACKED_REFS_HASH_LIMIT_BYTES: u64 = 256 * 1024;
+const RECENT_MTIME_WINDOW: Duration = Duration::from_secs(2);
+
+/// 进程内有界历史缓存：按 `(worktree, start_commit)` 缓存不可变的 `--topo-order` 提交 OID 列表，
+/// 按 `git_common_dir` 缓存本地分支/标签引用快照，并在 HEAD 或 refs 变化时自动失效。
+#[derive(Debug, Default)]
+pub(crate) struct HistoryCache {
+    inner: Mutex<HistoryCacheInner>,
+}
+
+#[derive(Debug, Default)]
+struct HistoryCacheInner {
+    topo_entries: VecDeque<TopoCacheEntry>,
+    total_cached_oids: usize,
+    refs_entries: VecDeque<RefsCacheEntry>,
+}
+
+#[derive(Debug)]
+struct TopoCacheEntry {
+    worktree_key: String,
+    start_commit: String,
+    git_common_dir_key: String,
+    oids: Arc<Vec<String>>,
+}
+
+#[derive(Debug)]
+struct RefsCacheEntry {
+    git_common_dir_key: String,
+    fingerprint: RefsFingerprint,
+    refs: Arc<ParsedRefs>,
+}
+
+/// 本地 HEAD 与 `refs/heads` / `refs/tags` / `packed-refs` 的轻量指纹，用于检测内外引用变更。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RefsFingerprint {
+    head_bytes: Vec<u8>,
+    hash_a: u64,
+    hash_b: u64,
+    loose_count: usize,
+}
+
+impl HistoryCache {
+    fn lock(&self) -> MutexGuard<'_, HistoryCacheInner> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub(crate) fn get_topo_oids(
+        &self,
+        root: &Path,
+        git_common_dir: &Path,
+        start_commit: &str,
+    ) -> Option<Arc<Vec<String>>> {
+        let worktree_key = path_key(root);
+        let common_key = path_key(git_common_dir);
+        let mut inner = self.lock();
+        let pos = inner.topo_entries.iter().position(|entry| {
+            entry.worktree_key == worktree_key
+                && entry.start_commit == start_commit
+                && entry.git_common_dir_key == common_key
+        })?;
+        let entry = inner.topo_entries.remove(pos)?;
+        let oids = Arc::clone(&entry.oids);
+        inner.topo_entries.push_back(entry);
+        Some(oids)
+    }
+
+    pub(crate) fn put_topo_oids(
+        &self,
+        root: &Path,
+        git_common_dir: &Path,
+        start_commit: String,
+        oids: Arc<Vec<String>>,
+    ) {
+        if oids.len() > MAX_TOTAL_CACHED_OIDS {
+            return;
+        }
+        let worktree_key = path_key(root);
+        let common_key = path_key(git_common_dir);
+        let mut inner = self.lock();
+
+        if let Some(pos) = inner.topo_entries.iter().position(|entry| {
+            entry.worktree_key == worktree_key && entry.start_commit == start_commit
+        }) {
+            if let Some(removed) = inner.topo_entries.remove(pos) {
+                inner.total_cached_oids = inner.total_cached_oids.saturating_sub(removed.oids.len());
+            }
+        }
+
+        while inner.topo_entries.len() >= MAX_TOPO_CACHE_ENTRIES
+            || inner.total_cached_oids.saturating_add(oids.len()) > MAX_TOTAL_CACHED_OIDS
+        {
+            let Some(evicted) = inner.topo_entries.pop_front() else {
+                break;
+            };
+            inner.total_cached_oids = inner.total_cached_oids.saturating_sub(evicted.oids.len());
+        }
+
+        inner.total_cached_oids = inner.total_cached_oids.saturating_add(oids.len());
+        inner.topo_entries.push_back(TopoCacheEntry {
+            worktree_key,
+            start_commit,
+            git_common_dir_key: common_key,
+            oids,
+        });
+    }
+
+    pub(crate) fn remove_topo_oids(&self, root: &Path, start_commit: &str) {
+        let worktree_key = path_key(root);
+        let mut inner = self.lock();
+        if let Some(pos) = inner.topo_entries.iter().position(|entry| {
+            entry.worktree_key == worktree_key && entry.start_commit == start_commit
+        }) {
+            if let Some(removed) = inner.topo_entries.remove(pos) {
+                inner.total_cached_oids = inner.total_cached_oids.saturating_sub(removed.oids.len());
+            }
+        }
+    }
+
+    pub(crate) fn get_refs(
+        &self,
+        git_common_dir: &Path,
+        fingerprint: &RefsFingerprint,
+    ) -> Option<Arc<ParsedRefs>> {
+        let common_key = path_key(git_common_dir);
+        let mut inner = self.lock();
+        let pos = inner
+            .refs_entries
+            .iter()
+            .position(|entry| entry.git_common_dir_key == common_key)?;
+        if inner.refs_entries[pos].fingerprint != *fingerprint {
+            inner.refs_entries.remove(pos);
+            return None;
+        }
+        let entry = inner.refs_entries.remove(pos)?;
+        let refs = Arc::clone(&entry.refs);
+        inner.refs_entries.push_back(entry);
+        Some(refs)
+    }
+
+    pub(crate) fn put_refs(
+        &self,
+        git_common_dir: &Path,
+        fingerprint: RefsFingerprint,
+        refs: Arc<ParsedRefs>,
+    ) {
+        let common_key = path_key(git_common_dir);
+        let mut inner = self.lock();
+        if let Some(pos) = inner
+            .refs_entries
+            .iter()
+            .position(|entry| entry.git_common_dir_key == common_key)
+        {
+            inner.refs_entries.remove(pos);
+        }
+        while inner.refs_entries.len() >= MAX_REFS_CACHE_ENTRIES {
+            inner.refs_entries.pop_front();
+        }
+        inner.refs_entries.push_back(RefsCacheEntry {
+            git_common_dir_key: common_key,
+            fingerprint,
+            refs,
+        });
+    }
+
+    /// 写入操作完成后清理所有 ref 快照缓存，确保后续读取立即反映最新分支与标签状态。
+    pub(crate) fn invalidate_refs(&self) {
+        let mut inner = self.lock();
+        inner.refs_entries.clear();
+    }
+}
+
+impl RefsFingerprint {
+    /// 采集当前工作树 `HEAD` 与共享元数据目录中本地分支/标签引用的轻量指纹；
+    /// 遇到无法读取的异常 IO 时返回 `None`（调用方直接跳过缓存读取权威数据）。
+    pub(crate) fn capture(git_dir: &Path, git_common_dir: &Path) -> Option<Self> {
+        let head_bytes = fs::read(git_dir.join("HEAD")).ok()?;
+        let mut hasher = DualHasher::new();
+        hasher.write_bytes(b"HEAD\0");
+        hasher.write_bytes(&head_bytes);
+
+        let packed_path = git_common_dir.join("packed-refs");
+        match fs::metadata(&packed_path) {
+            Ok(meta) => {
+                hasher.write_bytes(b"packed\0");
+                hasher.write_u64(meta.len());
+                hasher.write_u64(modified_nanos(meta.modified().ok()));
+                if meta.len() <= PACKED_REFS_HASH_LIMIT_BYTES {
+                    let bytes = fs::read(&packed_path).ok()?;
+                    hasher.write_bytes(&bytes);
+                }
+            }
+            Err(err) if err.kind() == IoErrorKind::NotFound => {
+                hasher.write_bytes(b"no-packed\0");
+            }
+            Err(_) => return None,
+        }
+
+        let reftable_list = git_common_dir.join("reftable").join("tables.list");
+        match fs::read(&reftable_list) {
+            Ok(bytes) => {
+                hasher.write_bytes(b"reftable\0");
+                hasher.write_bytes(&bytes);
+            }
+            Err(err) if err.kind() == IoErrorKind::NotFound => {}
+            Err(_) => return None,
+        }
+
+        let mut loose_refs = Vec::new();
+        collect_loose_refs(
+            &git_common_dir.join("refs").join("heads"),
+            "heads",
+            &mut loose_refs,
+        )?;
+        collect_loose_refs(
+            &git_common_dir.join("refs").join("tags"),
+            "tags",
+            &mut loose_refs,
+        )?;
+        loose_refs.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
+
+        let now = SystemTime::now();
+        let read_all_contents = loose_refs.len() <= LOOSE_REF_CONTENT_THRESHOLD;
+        for item in &loose_refs {
+            hasher.write_bytes(item.rel_path.as_bytes());
+            hasher.write_u64(item.len);
+            hasher.write_u64(modified_nanos(item.modified));
+            let is_recent = item
+                .modified
+                .and_then(|mtime| now.duration_since(mtime).ok())
+                .map(|age| age <= RECENT_MTIME_WINDOW)
+                .unwrap_or(true);
+            if read_all_contents || is_recent {
+                let bytes = fs::read(&item.full_path).ok()?;
+                hasher.write_bytes(&bytes);
+            }
+        }
+
+        let (hash_a, hash_b) = hasher.finish();
+        Some(Self {
+            head_bytes,
+            hash_a,
+            hash_b,
+            loose_count: loose_refs.len(),
+        })
+    }
+}
+
+struct LooseRefMeta {
+    rel_path: String,
+    full_path: PathBuf,
+    len: u64,
+    modified: Option<SystemTime>,
+}
+
+fn collect_loose_refs(
+    dir: &Path,
+    prefix: &str,
+    out: &mut Vec<LooseRefMeta>,
+) -> Option<()> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == IoErrorKind::NotFound => return Some(()),
+        Err(_) => return None,
+    };
+    for entry in entries {
+        let entry = entry.ok()?;
+        let file_name = entry.file_name();
+        let name = file_name.to_string_lossy();
+        let rel_path = format!("{prefix}/{name}");
+        let full_path = entry.path();
+        let meta = match entry.metadata() {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == IoErrorKind::NotFound => continue,
+            Err(_) => return None,
+        };
+        if meta.is_dir() {
+            collect_loose_refs(&full_path, &rel_path, out)?;
+        } else if meta.is_file() {
+            out.push(LooseRefMeta {
+                rel_path,
+                full_path,
+                len: meta.len(),
+                modified: meta.modified().ok(),
+            });
+        }
+    }
+    Some(())
+}
+
+fn modified_nanos(time: Option<SystemTime>) -> u64 {
+    time.and_then(|value| value.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_nanos() as u64)
+        .unwrap_or(0)
+}
+
+struct DualHasher {
+    a: u64,
+    b: u64,
+}
+
+impl DualHasher {
+    fn new() -> Self {
+        Self {
+            a: 0xcbf2_9ce4_8422_2325,
+            b: 0x9e37_79b9_7f4a_7c15,
+        }
+    }
+
+    fn write_bytes(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.a ^= u64::from(byte);
+            self.a = self.a.wrapping_mul(0x0000_0100_0000_01b3);
+            self.b = self
+                .b
+                .rotate_left(5)
+                .wrapping_add(u64::from(byte))
+                .wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+        self.write_u64(bytes.len() as u64);
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        self.a ^= value;
+        self.a = self.a.wrapping_mul(0x0000_0100_0000_01b3);
+        self.b = self
+            .b
+            .wrapping_add(value ^ 0x9e37_79b9_7f4a_7c15)
+            .rotate_left(13);
+    }
+
+    fn finish(self) -> (u64, u64) {
+        (self.a, self.b)
+    }
+}

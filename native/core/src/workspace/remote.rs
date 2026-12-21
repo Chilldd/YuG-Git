@@ -6,7 +6,8 @@ use crate::git::history;
 use crate::git::operations::{self, ParsedOperation};
 use crate::git::remote as git_remote;
 use crate::git::status::{self, ParsedFileState, ParsedHead};
-use crate::git::{worktree, CommandOutput, GitCli};
+use crate::git::worktree::{self, WorktreeContext};
+use crate::git::{CommandOutput, GitCli};
 
 use super::model::{FetchResult, PullResult, PushResult, RemoteSyncRefresh};
 use super::overview;
@@ -16,16 +17,16 @@ const OP_PUSH: &str = "推送提交";
 const OP_FETCH: &str = "获取远端状态";
 
 pub(crate) fn pull(git: &GitCli, root: &Path) -> Result<PullResult, CoreError> {
-    let canonical_root = preflight(git, root, OP_PULL)?;
-    let status = status::read_status_with_operation(git, &canonical_root, OP_PULL)?;
-    ensure_no_conflicts(&status.files, &canonical_root, OP_PULL)?;
+    let ctx = preflight(git, root, OP_PULL)?;
+    let status = status::read_status_with_operation(git, &ctx.root, OP_PULL)?;
+    ensure_no_conflicts(&status.files, &ctx.root, OP_PULL)?;
 
     let (branch, before_head, upstream) = match status.head {
         ParsedHead::Detached { .. } => {
             return Err(CoreError::new(
                 ErrorKind::InvalidRequest,
                 OP_PULL,
-                canonical_root.display().to_string(),
+                ctx.root.display().to_string(),
                 "当前处于分离 HEAD 状态，无法执行拉取",
                 "请先切换到本地分支后再拉取",
             ));
@@ -59,17 +60,17 @@ pub(crate) fn pull(git: &GitCli, root: &Path) -> Result<PullResult, CoreError> {
         }
     };
 
-    let output = git_remote::run_pull_ff_only(git, &canonical_root, OP_PULL)?;
+    let output = git_remote::run_pull_ff_only(git, &ctx.root, OP_PULL)?;
     if !output.success {
-        return Err(classify_pull_failure(git, &canonical_root, &output));
+        return Err(classify_pull_failure(&ctx, &output));
     }
 
-    let after_head = history::resolve_head_commit(git, &canonical_root, OP_PULL)
+    let after_head = history::resolve_head_commit(git, &ctx.root, OP_PULL)
         .ok()
         .flatten()
         .unwrap_or_else(|| before_head.clone());
     let updated = after_head != before_head;
-    let refresh = refresh_overview(git, &canonical_root);
+    let refresh = refresh_overview(git, &ctx);
     Ok(PullResult {
         branch,
         upstream,
@@ -81,16 +82,16 @@ pub(crate) fn pull(git: &GitCli, root: &Path) -> Result<PullResult, CoreError> {
 }
 
 pub(crate) fn push(git: &GitCli, root: &Path) -> Result<PushResult, CoreError> {
-    let canonical_root = preflight(git, root, OP_PUSH)?;
-    let status = status::read_status_with_operation(git, &canonical_root, OP_PUSH)?;
-    ensure_no_conflicts(&status.files, &canonical_root, OP_PUSH)?;
+    let ctx = preflight(git, root, OP_PUSH)?;
+    let status = status::read_status_with_operation(git, &ctx.root, OP_PUSH)?;
+    ensure_no_conflicts(&status.files, &ctx.root, OP_PUSH)?;
 
     let (branch, upstream) = match status.head {
         ParsedHead::Detached { .. } => {
             return Err(CoreError::new(
                 ErrorKind::InvalidRequest,
                 OP_PUSH,
-                canonical_root.display().to_string(),
+                ctx.root.display().to_string(),
                 "当前处于分离 HEAD 状态，无法执行推送",
                 "请先切换到本地分支后再推送",
             ));
@@ -114,24 +115,24 @@ pub(crate) fn push(git: &GitCli, root: &Path) -> Result<PushResult, CoreError> {
                 .split_once('/')
                 .map(|(r, _)| r.to_owned())
                 .unwrap_or_default();
-            let output = git_remote::run_push(git, &canonical_root, OP_PUSH)?;
+            let output = git_remote::run_push(git, &ctx.root, OP_PUSH)?;
             (remote, up.name, false, output)
         }
         None => {
-            let remotes = git_remote::list_remotes(git, &canonical_root, OP_PUSH)?;
+            let remotes = git_remote::list_remotes(git, &ctx.root, OP_PUSH)?;
             let remote = select_publish_remote(&branch, &remotes)?;
             let output =
-                git_remote::run_push_set_upstream(git, &canonical_root, &remote, &branch, OP_PUSH)?;
+                git_remote::run_push_set_upstream(git, &ctx.root, &remote, &branch, OP_PUSH)?;
             let remote_branch = format!("{remote}/{branch}");
             (remote, remote_branch, true, output)
         }
     };
 
     if !output.success {
-        return Err(classify_push_failure(git, &canonical_root, &output));
+        return Err(classify_push_failure(&ctx, &output));
     }
 
-    let refresh = refresh_overview(git, &canonical_root);
+    let refresh = refresh_overview(git, &ctx);
     Ok(PushResult {
         branch,
         remote,
@@ -142,27 +143,27 @@ pub(crate) fn push(git: &GitCli, root: &Path) -> Result<PushResult, CoreError> {
 }
 
 pub(crate) fn fetch(git: &GitCli, root: &Path) -> Result<FetchResult, CoreError> {
-    let canonical_root = preflight(git, root, OP_FETCH)?;
-    let remotes = git_remote::list_remotes(git, &canonical_root, OP_FETCH)?;
+    let ctx = preflight(git, root, OP_FETCH)?;
+    let remotes = git_remote::list_remotes(git, &ctx.root, OP_FETCH)?;
     if remotes.is_empty() {
         return Err(CoreError::new(
             ErrorKind::InvalidRequest,
             OP_FETCH,
-            canonical_root.display().to_string(),
+            ctx.root.display().to_string(),
             "当前仓库尚未配置远端地址，无法获取远端状态",
             "请先在仓库中添加远端地址（如 origin）后再试",
         ));
     }
-    let output = git_remote::run_fetch(git, &canonical_root, OP_FETCH)?;
+    let output = git_remote::run_fetch(git, &ctx.root, OP_FETCH)?;
     if !output.success {
         return Err(classify_common_remote_failure(
-            git,
-            &canonical_root,
+            &ctx.root,
+            &ctx.git_dir,
             OP_FETCH,
             &output,
         ));
     }
-    let refresh = refresh_overview(git, &canonical_root);
+    let refresh = refresh_overview(git, &ctx);
     Ok(FetchResult { refresh })
 }
 
@@ -170,22 +171,21 @@ fn preflight(
     git: &GitCli,
     root: &Path,
     operation: &'static str,
-) -> Result<std::path::PathBuf, CoreError> {
-    let canonical_root = worktree::validate_worktree_root(git, root, operation)?;
-    let git_dir = worktree::resolve_git_dir_with_operation(git, &canonical_root, operation)?;
-    if let Some(op) = operations::detect_operation(&git_dir) {
+) -> Result<WorktreeContext, CoreError> {
+    let ctx = worktree::validate_and_resolve_paths(git, root, operation)?;
+    if let Some(op) = operations::detect_operation(&ctx.git_dir) {
         return Err(CoreError::new(
             ErrorKind::InvalidRequest,
             operation,
-            canonical_root.display().to_string(),
+            ctx.root.display().to_string(),
             format!("仓库正在进行{}操作，暂不允许{}", operation_name(op), operation),
             "请先完成或中止当前 Git 操作后再执行远程同步",
         ));
     }
-    if let Some(lock_path) = git_commit::find_lock_file(git, &canonical_root, operation)? {
-        return Err(git_commit::locked_error(operation, &canonical_root, &lock_path));
+    if let Some(lock_path) = git_commit::find_lock_file_in_git_dir(&ctx.git_dir) {
+        return Err(git_commit::locked_error(operation, &ctx.root, &lock_path));
     }
-    Ok(canonical_root)
+    Ok(ctx)
 }
 
 fn ensure_no_conflicts(
@@ -236,19 +236,19 @@ fn select_publish_remote(branch: &str, remotes: &[String]) -> Result<String, Cor
     ))
 }
 
-fn refresh_overview(git: &GitCli, root: &Path) -> RemoteSyncRefresh {
-    match overview::read_overview(git, root) {
+fn refresh_overview(git: &GitCli, ctx: &WorktreeContext) -> RemoteSyncRefresh {
+    match overview::read_overview_with_context(git, ctx) {
         Ok(ov) => RemoteSyncRefresh::Refreshed(ov),
         Err(err) => RemoteSyncRefresh::Failed(err),
     }
 }
 
-fn classify_pull_failure(git: &GitCli, root: &Path, output: &CommandOutput) -> CoreError {
-    if let Ok(Some(lock)) = git_commit::find_lock_file(git, root, OP_PULL) {
-        return git_commit::locked_error(OP_PULL, root, &lock).with_stderr(&output.stderr);
+fn classify_pull_failure(ctx: &WorktreeContext, output: &CommandOutput) -> CoreError {
+    if let Some(lock) = git_commit::find_lock_file_in_git_dir(&ctx.git_dir) {
+        return git_commit::locked_error(OP_PULL, &ctx.root, &lock).with_stderr(&output.stderr);
     }
     let lower = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
-    let target = root.display().to_string();
+    let target = ctx.root.display().to_string();
 
     if lower.contains("not possible to fast-forward")
         || lower.contains("diverging branches")
@@ -280,15 +280,15 @@ fn classify_pull_failure(git: &GitCli, root: &Path, output: &CommandOutput) -> C
         .with_stderr(&output.stderr);
     }
 
-    classify_common_remote_failure(git, root, OP_PULL, output)
+    classify_common_remote_failure(&ctx.root, &ctx.git_dir, OP_PULL, output)
 }
 
-fn classify_push_failure(git: &GitCli, root: &Path, output: &CommandOutput) -> CoreError {
-    if let Ok(Some(lock)) = git_commit::find_lock_file(git, root, OP_PUSH) {
-        return git_commit::locked_error(OP_PUSH, root, &lock).with_stderr(&output.stderr);
+fn classify_push_failure(ctx: &WorktreeContext, output: &CommandOutput) -> CoreError {
+    if let Some(lock) = git_commit::find_lock_file_in_git_dir(&ctx.git_dir) {
+        return git_commit::locked_error(OP_PUSH, &ctx.root, &lock).with_stderr(&output.stderr);
     }
     let lower = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
-    let target = root.display().to_string();
+    let target = ctx.root.display().to_string();
 
     if lower.contains("non-fast-forward")
         || lower.contains("fetch first")
@@ -320,16 +320,16 @@ fn classify_push_failure(git: &GitCli, root: &Path, output: &CommandOutput) -> C
         .with_stderr(&output.stderr);
     }
 
-    classify_common_remote_failure(git, root, OP_PUSH, output)
+    classify_common_remote_failure(&ctx.root, &ctx.git_dir, OP_PUSH, output)
 }
 
 pub(crate) fn classify_common_remote_failure(
-    git: &GitCli,
     root: &Path,
+    git_dir: &Path,
     operation: &'static str,
     output: &CommandOutput,
 ) -> CoreError {
-    if let Ok(Some(lock)) = git_commit::find_lock_file(git, root, operation) {
+    if let Some(lock) = git_commit::find_lock_file_in_git_dir(git_dir) {
         return git_commit::locked_error(operation, root, &lock).with_stderr(&output.stderr);
     }
     let lower = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();

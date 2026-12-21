@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::error::{CoreError, ErrorKind};
 use crate::git::branches::{self, parse_affected_paths_from_stderr};
@@ -6,7 +6,8 @@ use crate::git::commit as git_commit;
 use crate::git::operations::{self, ParsedOperation};
 use crate::git::remote as git_remote;
 use crate::git::status::{self, ParsedFileState, ParsedHead, ParsedStatus};
-use crate::git::{worktree, CommandOutput, GitCli};
+use crate::git::worktree::{self, WorktreeContext};
+use crate::git::{CommandOutput, GitCli};
 
 use super::model::{
     BranchOpRefresh, DeleteBranchResult, MergeBranchResult, OngoingOperation, SwitchBranchResult,
@@ -34,7 +35,7 @@ pub(crate) fn switch_branch(
             "请选择一个本地分支后再切换",
         ));
     }
-    let (canonical_root, _git_dir, status) = preflight(git, root, OP_SWITCH)?;
+    let (ctx, status) = preflight(git, root, OP_SWITCH)?;
     if let ParsedHead::Branch { name, .. } = &status.head {
         if name == branch {
             return Err(CoreError::new(
@@ -47,8 +48,7 @@ pub(crate) fn switch_branch(
         }
     }
 
-    let local_branches = branches::read_local_branches(git, &canonical_root)?;
-    if !local_branches.iter().any(|item| item.name == branch) {
+    if branches::resolve_local_branch_commit(git, &ctx.root, branch, OP_SWITCH)?.is_none() {
         return Err(CoreError::new(
             ErrorKind::InvalidRequest,
             OP_SWITCH,
@@ -58,18 +58,12 @@ pub(crate) fn switch_branch(
         ));
     }
 
-    let output = branches::run_switch(git, &canonical_root, branch, OP_SWITCH)?;
+    let output = branches::run_switch(git, &ctx.root, branch, OP_SWITCH)?;
     if !output.success {
-        return Err(classify_switch_failure(
-            git,
-            &canonical_root,
-            branch,
-            OP_SWITCH,
-            &output,
-        ));
+        return Err(classify_switch_failure(&ctx, branch, OP_SWITCH, &output));
     }
 
-    let refresh = refresh_overview(git, &canonical_root);
+    let refresh = refresh_overview(git, &ctx);
     Ok(SwitchBranchResult {
         branch: branch.to_owned(),
         refresh,
@@ -101,7 +95,7 @@ pub(crate) fn create_branch(
         ));
     }
 
-    let (canonical_root, _git_dir, status) = preflight(git, root, OP_CREATE)?;
+    let (ctx, status) = preflight(git, root, OP_CREATE)?;
     if let ParsedHead::Unborn { branch } = status.head {
         return Err(CoreError::new(
             ErrorKind::InvalidRequest,
@@ -112,7 +106,7 @@ pub(crate) fn create_branch(
         ));
     }
 
-    if !branches::check_branch_name(git, &canonical_root, name, OP_CREATE)? {
+    if !branches::check_branch_name(git, &ctx.root, name, OP_CREATE)? {
         return Err(CoreError::new(
             ErrorKind::InvalidRequest,
             OP_CREATE,
@@ -122,8 +116,7 @@ pub(crate) fn create_branch(
         ));
     }
 
-    let local_branches = branches::read_local_branches(git, &canonical_root)?;
-    if local_branches.iter().any(|item| item.name == name) {
+    if branches::resolve_local_branch_commit(git, &ctx.root, name, OP_CREATE)?.is_some() {
         return Err(CoreError::new(
             ErrorKind::InvalidRequest,
             OP_CREATE,
@@ -133,18 +126,12 @@ pub(crate) fn create_branch(
         ));
     }
 
-    let output = branches::run_switch_create(git, &canonical_root, name, OP_CREATE)?;
+    let output = branches::run_switch_create(git, &ctx.root, name, OP_CREATE)?;
     if !output.success {
-        return Err(classify_switch_failure(
-            git,
-            &canonical_root,
-            name,
-            OP_CREATE,
-            &output,
-        ));
+        return Err(classify_switch_failure(&ctx, name, OP_CREATE, &output));
     }
 
-    let refresh = refresh_overview(git, &canonical_root);
+    let refresh = refresh_overview(git, &ctx);
     Ok(SwitchBranchResult {
         branch: name.to_owned(),
         refresh,
@@ -165,8 +152,8 @@ pub(crate) fn merge_branch(
             "请选择一个本地分支后再合并",
         ));
     }
-    let (canonical_root, git_dir, status) = preflight(git, root, OP_MERGE)?;
-    let current_branch = require_normal_current_branch(&status.head, &canonical_root, OP_MERGE)?;
+    let (ctx, status) = preflight(git, root, OP_MERGE)?;
+    let current_branch = require_normal_current_branch(&status.head, &ctx.root, OP_MERGE)?;
     if current_branch == branch {
         return Err(CoreError::new(
             ErrorKind::InvalidRequest,
@@ -177,8 +164,7 @@ pub(crate) fn merge_branch(
         ));
     }
 
-    let local_branches = branches::read_local_branches(git, &canonical_root)?;
-    if !local_branches.iter().any(|item| item.name == branch) {
+    if branches::resolve_local_branch_commit(git, &ctx.root, branch, OP_MERGE)?.is_none() {
         return Err(CoreError::new(
             ErrorKind::InvalidRequest,
             OP_MERGE,
@@ -188,15 +174,7 @@ pub(crate) fn merge_branch(
         ));
     }
 
-    execute_merge(
-        git,
-        &canonical_root,
-        &git_dir,
-        &current_branch,
-        branch,
-        false,
-        OP_MERGE,
-    )
+    execute_merge(git, &ctx, &current_branch, branch, false, OP_MERGE)
 }
 
 pub(crate) fn update_and_merge_branch(
@@ -213,9 +191,9 @@ pub(crate) fn update_and_merge_branch(
             "请选择一个本地分支后再执行",
         ));
     }
-    let (canonical_root, git_dir, status) = preflight(git, root, OP_UPDATE_AND_MERGE)?;
+    let (ctx, status) = preflight(git, root, OP_UPDATE_AND_MERGE)?;
     let current_branch =
-        require_normal_current_branch(&status.head, &canonical_root, OP_UPDATE_AND_MERGE)?;
+        require_normal_current_branch(&status.head, &ctx.root, OP_UPDATE_AND_MERGE)?;
     if current_branch == branch {
         return Err(CoreError::new(
             ErrorKind::InvalidRequest,
@@ -226,8 +204,9 @@ pub(crate) fn update_and_merge_branch(
         ));
     }
 
-    let local_branches = branches::read_local_branches(git, &canonical_root)?;
-    let Some(target_branch) = local_branches.iter().find(|item| item.name == branch) else {
+    let Some(before_target_commit) =
+        branches::resolve_local_branch_commit(git, &ctx.root, branch, OP_UPDATE_AND_MERGE)?
+    else {
         return Err(CoreError::new(
             ErrorKind::InvalidRequest,
             OP_UPDATE_AND_MERGE,
@@ -236,14 +215,13 @@ pub(crate) fn update_and_merge_branch(
             "请刷新分支列表后重新选择",
         ));
     };
-    let before_target_commit = target_branch.commit.clone();
 
     let (remote, remote_ref) =
-        resolve_target_upstream(git, &canonical_root, branch, OP_UPDATE_AND_MERGE)?;
+        resolve_target_upstream(git, &ctx.root, branch, OP_UPDATE_AND_MERGE)?;
 
     let fetch_output = git_remote::run_fetch_branch_ff_only(
         git,
-        &canonical_root,
+        &ctx.root,
         &remote,
         &remote_ref,
         branch,
@@ -251,25 +229,23 @@ pub(crate) fn update_and_merge_branch(
     )?;
     if !fetch_output.success {
         return Err(classify_target_fetch_failure(
-            git,
-            &canonical_root,
+            &ctx,
             &remote,
             branch,
             &fetch_output,
         ));
     }
 
-    let after_target_commit = branches::read_local_branches(git, &canonical_root)
-        .ok()
-        .and_then(|items| items.into_iter().find(|item| item.name == branch))
-        .map(|item| item.commit)
-        .unwrap_or_else(|| before_target_commit.clone());
+    let after_target_commit =
+        branches::resolve_local_branch_commit(git, &ctx.root, branch, OP_UPDATE_AND_MERGE)
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| before_target_commit.clone());
     let updated_target = after_target_commit != before_target_commit;
 
     execute_merge(
         git,
-        &canonical_root,
-        &git_dir,
+        &ctx,
         &current_branch,
         branch,
         updated_target,
@@ -292,7 +268,7 @@ pub(crate) fn delete_branch(
             "请选择一个非当前分支后再删除",
         ));
     }
-    let (canonical_root, _git_dir, status) = preflight(git, root, OP_DELETE)?;
+    let (ctx, status) = preflight(git, root, OP_DELETE)?;
     let current_branch = match &status.head {
         ParsedHead::Branch { name, .. } | ParsedHead::Unborn { branch: name } => Some(name.as_str()),
         ParsedHead::Detached { .. } => None,
@@ -307,8 +283,7 @@ pub(crate) fn delete_branch(
         ));
     }
 
-    let local_branches = branches::read_local_branches(git, &canonical_root)?;
-    if !local_branches.iter().any(|item| item.name == branch) {
+    if branches::resolve_local_branch_commit(git, &ctx.root, branch, OP_DELETE)?.is_none() {
         return Err(CoreError::new(
             ErrorKind::InvalidRequest,
             OP_DELETE,
@@ -318,18 +293,12 @@ pub(crate) fn delete_branch(
         ));
     }
 
-    let output = branches::run_delete(git, &canonical_root, branch, force, OP_DELETE)?;
+    let output = branches::run_delete(git, &ctx.root, branch, force, OP_DELETE)?;
     if !output.success {
-        return Err(classify_delete_failure(
-            git,
-            &canonical_root,
-            branch,
-            force,
-            &output,
-        ));
+        return Err(classify_delete_failure(&ctx, branch, force, &output));
     }
 
-    let refresh = refresh_overview(git, &canonical_root);
+    let refresh = refresh_overview(git, &ctx);
     Ok(DeleteBranchResult {
         branch: branch.to_owned(),
         forced: force,
@@ -341,22 +310,21 @@ fn preflight(
     git: &GitCli,
     root: &Path,
     operation: &'static str,
-) -> Result<(PathBuf, PathBuf, ParsedStatus), CoreError> {
-    let canonical_root = worktree::validate_worktree_root(git, root, operation)?;
-    let git_dir = worktree::resolve_git_dir_with_operation(git, &canonical_root, operation)?;
-    if let Some(op) = operations::detect_operation(&git_dir) {
+) -> Result<(WorktreeContext, ParsedStatus), CoreError> {
+    let ctx = worktree::validate_and_resolve_paths(git, root, operation)?;
+    if let Some(op) = operations::detect_operation(&ctx.git_dir) {
         return Err(CoreError::new(
             ErrorKind::InvalidRequest,
             operation,
-            canonical_root.display().to_string(),
+            ctx.root.display().to_string(),
             format!("仓库正在进行{}操作，暂不允许{}", operation_name(op), operation),
             "请先完成或中止当前 Git 操作后再执行分支操作",
         ));
     }
-    if let Some(lock_path) = git_commit::find_lock_file(git, &canonical_root, operation)? {
-        return Err(git_commit::locked_error(operation, &canonical_root, &lock_path));
+    if let Some(lock_path) = git_commit::find_lock_file_in_git_dir(&ctx.git_dir) {
+        return Err(git_commit::locked_error(operation, &ctx.root, &lock_path));
     }
-    let status = status::read_status_with_operation(git, &canonical_root, operation)?;
+    let status = status::read_status_with_operation(git, &ctx.root, operation)?;
     if status
         .files
         .iter()
@@ -365,12 +333,12 @@ fn preflight(
         return Err(CoreError::new(
             ErrorKind::InvalidRequest,
             operation,
-            canonical_root.display().to_string(),
+            ctx.root.display().to_string(),
             format!("工作树存在未解决冲突，暂不允许{operation}"),
             "请先在编辑器中解决所有冲突并完成当前操作后再试",
         ));
     }
-    Ok((canonical_root, git_dir, status))
+    Ok((ctx, status))
 }
 
 fn require_normal_current_branch(
@@ -446,14 +414,13 @@ fn resolve_target_upstream(
 
 fn execute_merge(
     git: &GitCli,
-    root: &Path,
-    git_dir: &Path,
+    ctx: &WorktreeContext,
     current_branch: &str,
     target_branch: &str,
     updated_target: bool,
     operation: &'static str,
 ) -> Result<MergeBranchResult, CoreError> {
-    let output = branches::run_merge(git, root, target_branch, operation)?;
+    let output = branches::run_merge(git, &ctx.root, target_branch, operation)?;
     if output.success {
         let combined = format!(
             "{}\n{}",
@@ -464,7 +431,7 @@ fn execute_merge(
         let already_up_to_date =
             combined.contains("already up to date") || combined.contains("already up-to-date");
         let fast_forward = combined.contains("fast-forward");
-        let refresh = refresh_overview(git, root);
+        let refresh = refresh_overview(git, ctx);
         return Ok(MergeBranchResult {
             target_branch: target_branch.to_owned(),
             current_branch: current_branch.to_owned(),
@@ -477,8 +444,8 @@ fn execute_merge(
         });
     }
 
-    let in_merge_state = operations::detect_operation(git_dir) == Some(ParsedOperation::Merge);
-    let refreshed = overview::read_overview(git, root);
+    let in_merge_state = operations::detect_operation(&ctx.git_dir) == Some(ParsedOperation::Merge);
+    let refreshed = overview::read_overview_with_context(git, ctx);
     let has_unmerged = refreshed
         .as_ref()
         .map(|ov| {
@@ -513,8 +480,7 @@ fn execute_merge(
     }
 
     Err(classify_merge_failure(
-        git,
-        root,
+        ctx,
         target_branch,
         operation,
         &output,
@@ -522,14 +488,13 @@ fn execute_merge(
 }
 
 fn classify_switch_failure(
-    git: &GitCli,
-    root: &Path,
+    ctx: &WorktreeContext,
     branch: &str,
     operation: &'static str,
     output: &CommandOutput,
 ) -> CoreError {
-    if let Ok(Some(lock)) = git_commit::find_lock_file(git, root, operation) {
-        return git_commit::locked_error(operation, root, &lock).with_stderr(&output.stderr);
+    if let Some(lock) = git_commit::find_lock_file_in_git_dir(&ctx.git_dir) {
+        return git_commit::locked_error(operation, &ctx.root, &lock).with_stderr(&output.stderr);
     }
     let paths = parse_affected_paths_from_stderr(&output.stderr);
     let lower = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
@@ -573,14 +538,13 @@ fn classify_switch_failure(
 }
 
 fn classify_merge_failure(
-    git: &GitCli,
-    root: &Path,
+    ctx: &WorktreeContext,
     branch: &str,
     operation: &'static str,
     output: &CommandOutput,
 ) -> CoreError {
-    if let Ok(Some(lock)) = git_commit::find_lock_file(git, root, operation) {
-        return git_commit::locked_error(operation, root, &lock).with_stderr(&output.stderr);
+    if let Some(lock) = git_commit::find_lock_file_in_git_dir(&ctx.git_dir) {
+        return git_commit::locked_error(operation, &ctx.root, &lock).with_stderr(&output.stderr);
     }
     let paths = parse_affected_paths_from_stderr(&output.stderr);
     let lower = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
@@ -624,14 +588,13 @@ fn classify_merge_failure(
 }
 
 fn classify_target_fetch_failure(
-    git: &GitCli,
-    root: &Path,
+    ctx: &WorktreeContext,
     remote: &str,
     branch: &str,
     output: &CommandOutput,
 ) -> CoreError {
-    if let Ok(Some(lock)) = git_commit::find_lock_file(git, root, OP_UPDATE_AND_MERGE) {
-        return git_commit::locked_error(OP_UPDATE_AND_MERGE, root, &lock)
+    if let Some(lock) = git_commit::find_lock_file_in_git_dir(&ctx.git_dir) {
+        return git_commit::locked_error(OP_UPDATE_AND_MERGE, &ctx.root, &lock)
             .with_stderr(&output.stderr);
     }
     let lower = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
@@ -675,18 +638,17 @@ fn classify_target_fetch_failure(
         .with_stderr(&output.stderr);
     }
 
-    classify_common_remote_failure(git, root, OP_UPDATE_AND_MERGE, output)
+    classify_common_remote_failure(&ctx.root, &ctx.git_dir, OP_UPDATE_AND_MERGE, output)
 }
 
 fn classify_delete_failure(
-    git: &GitCli,
-    root: &Path,
+    ctx: &WorktreeContext,
     branch: &str,
     force: bool,
     output: &CommandOutput,
 ) -> CoreError {
-    if let Ok(Some(lock)) = git_commit::find_lock_file(git, root, OP_DELETE) {
-        return git_commit::locked_error(OP_DELETE, root, &lock).with_stderr(&output.stderr);
+    if let Some(lock) = git_commit::find_lock_file_in_git_dir(&ctx.git_dir) {
+        return git_commit::locked_error(OP_DELETE, &ctx.root, &lock).with_stderr(&output.stderr);
     }
     let lower = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
 
@@ -722,8 +684,8 @@ fn classify_delete_failure(
     .with_stderr(&output.stderr)
 }
 
-fn refresh_overview(git: &GitCli, root: &Path) -> BranchOpRefresh {
-    match overview::read_overview(git, root) {
+fn refresh_overview(git: &GitCli, ctx: &WorktreeContext) -> BranchOpRefresh {
+    match overview::read_overview_with_context(git, ctx) {
         Ok(ov) => BranchOpRefresh::Refreshed(ov),
         Err(err) => BranchOpRefresh::Failed(err),
     }

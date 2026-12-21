@@ -6,7 +6,7 @@ use crate::commit::{self, CommitPreview, CommitRequest, CommitSelection, FileCom
 use crate::error::{CoreError, ErrorKind};
 use crate::git::worktree;
 use crate::git::GitCli;
-use crate::history::{self, CommitDetail, CommitFileDiff, HistoryPage, HistoryRequest};
+use crate::history::{self, CommitDetail, CommitFileDiff, HistoryCache, HistoryPage, HistoryRequest};
 use crate::paths::same_path;
 use crate::settings::{CommitDraft, RepositoryEntry, RepositoryId, SettingsStore};
 use crate::watch::{WatchConfig, WatchEvent, WatchMode, WatchPaths, WorktreeWatcher};
@@ -25,6 +25,7 @@ use super::write_state::{write_state_for, WorktreeWriteState};
 pub struct WorkspaceService {
     git: GitCli,
     settings: Mutex<SettingsStore>,
+    history_cache: HistoryCache,
 }
 
 impl WorkspaceService {
@@ -42,6 +43,7 @@ impl WorkspaceService {
         Ok(Self {
             git,
             settings: Mutex::new(settings),
+            history_cache: HistoryCache::default(),
         })
     }
 
@@ -144,7 +146,7 @@ impl WorkspaceService {
         worktree: &Worktree,
         request: HistoryRequest,
     ) -> Result<HistoryPage, CoreError> {
-        history::read_history(&self.git, worktree.root(), request)
+        history::read_history(&self.git, &self.history_cache, worktree.root(), request)
     }
 
     /// 读取单个提交的元数据、默认比较基准和改动文件列表。
@@ -153,7 +155,7 @@ impl WorkspaceService {
         worktree: &Worktree,
         commit_id: &str,
     ) -> Result<CommitDetail, CoreError> {
-        history::read_commit_detail(&self.git, worktree.root(), commit_id)
+        history::read_commit_detail(&self.git, &self.history_cache, worktree.root(), commit_id)
     }
 
     /// 按提交、可选比较父提交和路径读取历史文件差异。
@@ -185,8 +187,14 @@ impl WorkspaceService {
         request: CommitRequest,
     ) -> Result<CommitResult, CoreError> {
         let _guard = self.acquire_write(worktree.root(), "提交所选文件")?;
-        let committed = commit::execute_commit(&self.git, worktree.id(), worktree.root(), request)?;
-        let refresh = match overview::read_overview(&self.git, worktree.root()) {
+        let (committed, ctx) = commit::execute_commit_with_context(
+            &self.git,
+            worktree.id(),
+            worktree.root(),
+            request,
+        )?;
+        self.history_cache.invalidate_refs();
+        let refresh = match overview::read_overview_with_context(&self.git, &ctx) {
             Ok(overview) => CommitRefresh::Refreshed(overview),
             Err(error) => CommitRefresh::Failed(error),
         };
@@ -214,19 +222,25 @@ impl WorkspaceService {
     /// 仅快进拉取当前分支上游更新；与提交、撤销共用单工作树写锁。
     pub fn pull(&self, worktree: &Worktree) -> Result<PullResult, CoreError> {
         let _guard = self.acquire_write(worktree.root(), "拉取更新")?;
-        remote::pull(&self.git, worktree.root())
+        let result = remote::pull(&self.git, worktree.root());
+        self.history_cache.invalidate_refs();
+        result
     }
 
     /// 推送当前分支；无上游时按约定远端自动发布并建立上游跟踪。
     pub fn push(&self, worktree: &Worktree) -> Result<PushResult, CoreError> {
         let _guard = self.acquire_write(worktree.root(), "推送提交")?;
-        remote::push(&self.git, worktree.root())
+        let result = remote::push(&self.git, worktree.root());
+        self.history_cache.invalidate_refs();
+        result
     }
 
     /// 获取远端最新引用并重新读取工作树概览。
     pub fn fetch(&self, worktree: &Worktree) -> Result<FetchResult, CoreError> {
         let _guard = self.acquire_write(worktree.root(), "获取远端状态")?;
-        remote::fetch(&self.git, worktree.root())
+        let result = remote::fetch(&self.git, worktree.root());
+        self.history_cache.invalidate_refs();
+        result
     }
 
     /// 切换到指定本地分支；与提交、撤销及远程同步共用单工作树写锁。
@@ -236,7 +250,9 @@ impl WorkspaceService {
         branch: &str,
     ) -> Result<SwitchBranchResult, CoreError> {
         let _guard = self.acquire_write(worktree.root(), "切换分支")?;
-        branch::switch_branch(&self.git, worktree.root(), branch)
+        let result = branch::switch_branch(&self.git, worktree.root(), branch);
+        self.history_cache.invalidate_refs();
+        result
     }
 
     /// 基于当前提交新建并切换到指定本地分支。
@@ -246,7 +262,9 @@ impl WorkspaceService {
         name: &str,
     ) -> Result<SwitchBranchResult, CoreError> {
         let _guard = self.acquire_write(worktree.root(), "新建分支")?;
-        branch::create_branch(&self.git, worktree.root(), name)
+        let result = branch::create_branch(&self.git, worktree.root(), name);
+        self.history_cache.invalidate_refs();
+        result
     }
 
     /// 将指定本地分支合入当前分支；产生冲突时返回冲突文件清单与最新概览。
@@ -256,7 +274,9 @@ impl WorkspaceService {
         branch: &str,
     ) -> Result<MergeBranchResult, CoreError> {
         let _guard = self.acquire_write(worktree.root(), "合并分支")?;
-        branch::merge_branch(&self.git, worktree.root(), branch)
+        let result = branch::merge_branch(&self.git, worktree.root(), branch);
+        self.history_cache.invalidate_refs();
+        result
     }
 
     /// 不切换当前工作树分支，仅快进更新目标本地分支引用后再合入当前分支。
@@ -266,7 +286,9 @@ impl WorkspaceService {
         branch: &str,
     ) -> Result<MergeBranchResult, CoreError> {
         let _guard = self.acquire_write(worktree.root(), "更新并合入分支")?;
-        branch::update_and_merge_branch(&self.git, worktree.root(), branch)
+        let result = branch::update_and_merge_branch(&self.git, worktree.root(), branch);
+        self.history_cache.invalidate_refs();
+        result
     }
 
     /// 删除指定非当前本地分支；`force = false` 时拒绝删除包含未合并提交的分支。
@@ -277,7 +299,9 @@ impl WorkspaceService {
         force: bool,
     ) -> Result<DeleteBranchResult, CoreError> {
         let _guard = self.acquire_write(worktree.root(), "删除分支")?;
-        branch::delete_branch(&self.git, worktree.root(), branch, force)
+        let result = branch::delete_branch(&self.git, worktree.root(), branch, force);
+        self.history_cache.invalidate_refs();
+        result
     }
 
     pub fn save_draft(&self, worktree: &Worktree, draft: CommitDraft) -> Result<(), CoreError> {

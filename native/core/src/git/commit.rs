@@ -1,4 +1,7 @@
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::error::{CoreError, ErrorKind};
 
@@ -7,6 +10,18 @@ use super::worktree;
 use super::{execute, execute_with_input, CommandOutput};
 
 const LOCK_FILES: &[&str] = &["index.lock", "HEAD.lock", "packed-refs.lock"];
+static TEMP_PATHSPEC_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// 在已知的 `git_dir` 中检查常见 Git 写锁，避免重复启动 `rev-parse`；发现锁时只报告，不删除也不覆盖。
+pub(crate) fn find_lock_file_in_git_dir(git_dir: &Path) -> Option<PathBuf> {
+    for name in LOCK_FILES {
+        let candidate = git_dir.join(name);
+        if candidate.exists() {
+            return Some(candidate);
+        }
+    }
+    None
+}
 
 /// 检查常见 Git 写锁；发现锁时只报告，不删除也不覆盖锁文件。
 pub(crate) fn find_lock_file(
@@ -15,13 +30,7 @@ pub(crate) fn find_lock_file(
     operation: &'static str,
 ) -> Result<Option<PathBuf>, CoreError> {
     let git_dir = worktree::resolve_git_dir_with_operation(git, root, operation)?;
-    for name in LOCK_FILES {
-        let candidate = git_dir.join(name);
-        if candidate.exists() {
-            return Ok(Some(candidate));
-        }
-    }
-    Ok(None)
+    Ok(find_lock_file_in_git_dir(&git_dir))
 }
 
 pub(crate) fn locked_error(operation: &'static str, _root: &Path, lock_path: &Path) -> CoreError {
@@ -43,8 +52,33 @@ pub(crate) fn ensure_identity(
     operation: &'static str,
 ) -> Result<(), CoreError> {
     let target = root.display().to_string();
+    let output = execute(
+        git,
+        root,
+        &["--no-optional-locks", "var", "-l"],
+        operation,
+        &target,
+    )?;
+    if output.success && has_strict_identity_in_var_list(&output.stdout) {
+        return Ok(());
+    }
+    ensure_identity_strict_fallback(git, root, operation, &target)
+}
+
+fn ensure_identity_strict_fallback(
+    git: &GitCli,
+    root: &Path,
+    operation: &'static str,
+    target: &str,
+) -> Result<(), CoreError> {
     for variable in ["GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"] {
-        let output = execute(git, root, &["var", variable], operation, &target)?;
+        let output = execute(
+            git,
+            root,
+            &["--no-optional-locks", "var", variable],
+            operation,
+            target,
+        )?;
         if !output.success {
             return Err(CoreError::new(
                 ErrorKind::MissingIdentity,
@@ -59,35 +93,109 @@ pub(crate) fn ensure_identity(
     Ok(())
 }
 
+/// 仅当 `git var -l` 明确同时给出非空 `user.name`、`user.email` 以及非空 author/committer ident 时
+/// 走单子进程快速路径；其余情况（缺失配置、仅环境变量、可疑空白或特殊字符）统一回退严格校验。
+fn has_strict_identity_in_var_list(stdout: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(stdout) else {
+        return false;
+    };
+    let mut user_name: Option<&str> = None;
+    let mut user_email: Option<&str> = None;
+    let mut author_ident: Option<&str> = None;
+    let mut committer_ident: Option<&str> = None;
+
+    for raw_line in text.lines() {
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        if let Some(value) = line.strip_prefix("user.name=") {
+            user_name = Some(value);
+        } else if let Some(value) = line.strip_prefix("user.email=") {
+            user_email = Some(value);
+        } else if let Some(value) = line.strip_prefix("GIT_AUTHOR_IDENT=") {
+            author_ident = Some(value);
+        } else if let Some(value) = line.strip_prefix("GIT_COMMITTER_IDENT=") {
+            committer_ident = Some(value);
+        }
+    }
+
+    user_name.is_some_and(is_valid_ident_part)
+        && user_email.is_some_and(is_valid_ident_part)
+        && author_ident.is_some_and(ident_has_non_empty_name_and_email)
+        && committer_ident.is_some_and(ident_has_non_empty_name_and_email)
+}
+
+fn is_valid_ident_part(value: &str) -> bool {
+    let trimmed = value.trim();
+    !trimmed.is_empty() && !trimmed.contains('<') && !trimmed.contains('>')
+}
+
+fn ident_has_non_empty_name_and_email(value: &str) -> bool {
+    let Some(lt) = value.find('<') else {
+        return false;
+    };
+    let Some(gt_rel) = value[lt + 1..].find('>') else {
+        return false;
+    };
+    let name = value[..lt].trim();
+    let email = value[lt + 1..lt + 1 + gt_rel].trim();
+    !name.is_empty() && !email.is_empty() && !email.chars().any(char::is_whitespace)
+}
+
 pub(crate) fn intent_add(
     git: &GitCli,
     root: &Path,
     paths: &[String],
     operation: &'static str,
 ) -> Result<CommandOutput, CoreError> {
+    if paths.is_empty() {
+        return Ok(CommandOutput {
+            success: true,
+            exit_code: Some(0),
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            stdout_truncated: false,
+        });
+    }
     let target = root.display().to_string();
-    let mut args = vec!["--literal-pathspecs", "add", "--intent-to-add", "--"];
-    args.extend(paths.iter().map(String::as_str));
-    execute(git, root, &args, operation, &target)
+    let input = encode_nul_paths(paths);
+    execute_with_input(
+        git,
+        root,
+        &[
+            "--literal-pathspecs",
+            "add",
+            "--intent-to-add",
+            "--pathspec-from-file=-",
+            "--pathspec-file-nul",
+        ],
+        &input,
+        operation,
+        &target,
+    )
 }
 
-pub(crate) fn remove_intent_entry(
+/// 单次批量从索引移除多个意向添加条目，通过 NUL 分隔 stdin 传入路径，避免逐文件启动子进程与命令行超长。
+pub(crate) fn remove_intent_entries(
     git: &GitCli,
     root: &Path,
-    path: &str,
+    paths: &[String],
     operation: &'static str,
 ) -> Result<bool, CoreError> {
+    if paths.is_empty() {
+        return Ok(true);
+    }
     let target = root.display().to_string();
-    let output = execute(
+    let input = encode_nul_paths(paths);
+    let output = execute_with_input(
         git,
         root,
         &[
             "--literal-pathspecs",
             "update-index",
             "--force-remove",
-            "--",
-            path,
+            "-z",
+            "--stdin",
         ],
+        &input,
         operation,
         &target,
     )?;
@@ -103,14 +211,143 @@ pub(crate) fn run_commit_only(
     operation: &'static str,
 ) -> Result<CommandOutput, CoreError> {
     let target = root.display().to_string();
+    let pathspec_file = if paths.is_empty() {
+        None
+    } else {
+        Some(TempPathspecFile::create(
+            &encode_nul_paths(paths),
+            operation,
+            &target,
+        )?)
+    };
+    let pathspec_arg = pathspec_file
+        .as_ref()
+        .map(|file| format!("--pathspec-from-file={}", file.path().to_string_lossy()));
     let mut args = vec!["--literal-pathspecs", "commit"];
     if amend {
         args.push("--amend");
     }
     args.extend(["--only", "-F", "-"]);
-    if !paths.is_empty() {
-        args.push("--");
-        args.extend(paths.iter().map(String::as_str));
+    if let Some(arg) = pathspec_arg.as_deref() {
+        args.push(arg);
+        args.push("--pathspec-file-nul");
     }
     execute_with_input(git, root, &args, message.as_bytes(), operation, &target)
+}
+
+fn encode_nul_paths(paths: &[String]) -> Vec<u8> {
+    let total_len: usize = paths.iter().map(|path| path.len() + 1).sum();
+    let mut bytes = Vec::with_capacity(total_len);
+    for path in paths {
+        bytes.extend_from_slice(path.as_bytes());
+        bytes.push(0);
+    }
+    bytes
+}
+
+/// RAII 临时 NUL 分隔路径文件，用于避免命令行参数超长并在退出或异常时自动清理。
+struct TempPathspecFile {
+    path: PathBuf,
+}
+
+impl TempPathspecFile {
+    fn create(content: &[u8], operation: &'static str, target: &str) -> Result<Self, CoreError> {
+        let base_dir = std::env::temp_dir();
+        let pid = std::process::id();
+        for _ in 0..64 {
+            let seq = TEMP_PATHSPEC_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let candidate = base_dir.join(format!("yug-git-pathspecs-{pid}-{seq}.nul"));
+            match OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&candidate)
+            {
+                Ok(mut file) => {
+                    let guard = Self { path: candidate };
+                    file.write_all(content).and_then(|()| file.flush()).map_err(|error| {
+                        CoreError::new(
+                            ErrorKind::GitCommandFailed,
+                            operation,
+                            target,
+                            format!("写入临时提交路径列表文件失败：{error}"),
+                            "检查系统临时目录可用空间和权限后重试",
+                        )
+                    })?;
+                    return Ok(guard);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => {
+                    return Err(CoreError::new(
+                        ErrorKind::GitCommandFailed,
+                        operation,
+                        target,
+                        format!("创建临时提交路径列表文件失败：{error}"),
+                        "检查系统临时目录可用空间和权限后重试",
+                    ));
+                }
+            }
+        }
+        Err(CoreError::new(
+            ErrorKind::GitCommandFailed,
+            operation,
+            target,
+            "无法在临时目录分配唯一的提交路径列表文件名",
+            "清理系统临时目录后重试",
+        ))
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempPathspecFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn temp_pathspec_file_writes_nul_content_and_cleans_up_on_drop() {
+        let paths = vec!["a.txt".to_owned(), "dir/中文 [1].txt".to_owned()];
+        let encoded = encode_nul_paths(&paths);
+        let temp_path = {
+            let file = TempPathspecFile::create(&encoded, "测试", "repo").expect("create temp");
+            let path = file.path().to_path_buf();
+            assert!(path.exists(), "temp pathspec file must exist while alive");
+            assert_eq!(fs::read(&path).expect("read temp"), encoded);
+            path
+        };
+        assert!(
+            !temp_path.exists(),
+            "temp pathspec file must be removed when dropped"
+        );
+    }
+
+    #[test]
+    fn var_list_identity_fast_path_requires_explicit_non_empty_user_and_idents() {
+        let valid = b"user.name=Alice\nuser.email=alice@example.com\n\
+            GIT_COMMITTER_IDENT=Alice <alice@example.com> 1700000000 +0800\n\
+            GIT_AUTHOR_IDENT=Alice <alice@example.com> 1700000000 +0800\n";
+        assert!(has_strict_identity_in_var_list(valid));
+
+        let overridden_empty = b"user.name=Alice\nuser.email=alice@example.com\n\
+            user.email=\n\
+            GIT_COMMITTER_IDENT=Alice <> 1700000000 +0800\n\
+            GIT_AUTHOR_IDENT=Alice <> 1700000000 +0800\n";
+        assert!(!has_strict_identity_in_var_list(overridden_empty));
+
+        let missing_config = b"GIT_COMMITTER_IDENT=Alice <alice@example.com> 1700000000 +0800\n\
+            GIT_AUTHOR_IDENT=Alice <alice@example.com> 1700000000 +0800\n";
+        assert!(!has_strict_identity_in_var_list(missing_config));
+
+        let empty_author_email = b"user.name=Alice\nuser.email=alice@example.com\n\
+            GIT_COMMITTER_IDENT=Alice <alice@example.com> 1700000000 +0800\n\
+            GIT_AUTHOR_IDENT=Alice <> 1700000000 +0800\n";
+        assert!(!has_strict_identity_in_var_list(empty_author_email));
+    }
 }

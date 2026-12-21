@@ -4,7 +4,7 @@ use crate::error::CoreError;
 
 use super::executor::GitCli;
 use super::status::{validate_oid, ParseError, ParsedUpstream};
-use super::{execute, invalid_output, run_in_worktree, CommandOutput};
+use super::{execute, invalid_output, run_in_worktree, short_ref_name, CommandOutput};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ParsedBranch {
@@ -19,6 +19,8 @@ pub(crate) fn read_local_branches(
 ) -> Result<Vec<ParsedBranch>, CoreError> {
     const OPERATION: &str = "读取本地分支";
     let target = root.display().to_string();
+    // 不请求 %(upstream:track,nobracket)，避免对所有非当前分支执行昂贵的提交图追踪计算；
+    // 当前分支的 ahead/behind 由概览复用 git status 输出填充。
     let output = run_in_worktree(
         git,
         root,
@@ -26,13 +28,56 @@ pub(crate) fn read_local_branches(
             "--no-optional-locks",
             "for-each-ref",
             "--sort=refname",
-            "--format=%(refname)%00%(refname:short)%00%(objectname)%00%(upstream:short)%00%(upstream:track,nobracket)",
+            "--format=%(refname)%00%(objectname)%00%(upstream)",
             "refs/heads",
         ],
         OPERATION,
     )?;
     parse_branch_output(&output.stdout)
         .map_err(|error| invalid_output(OPERATION, &target, error.message))
+}
+
+/// 定向检查指定本地分支是否存在并返回其提交 OID，不枚举其他本地分支。
+pub(crate) fn resolve_local_branch_commit(
+    git: &GitCli,
+    root: &Path,
+    branch: &str,
+    operation: &'static str,
+) -> Result<Option<String>, CoreError> {
+    let target = root.display().to_string();
+    let full_ref = format!("refs/heads/{branch}");
+    let output = execute(
+        git,
+        root,
+        &[
+            "--no-optional-locks",
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            full_ref.as_str(),
+        ],
+        operation,
+        &target,
+    )?;
+    if output.success {
+        let text = std::str::from_utf8(&output.stdout)
+            .map_err(|_| invalid_output(operation, &target, "分支提交 ID 不是有效的 UTF-8"))?;
+        let oid = text.trim();
+        validate_oid(oid, "分支提交 ID")
+            .map_err(|error| invalid_output(operation, &target, error.message))?;
+        return Ok(Some(oid.to_owned()));
+    }
+    if output.exit_code == Some(1) {
+        return Ok(None);
+    }
+    Err(crate::error::CoreError::new(
+        crate::error::ErrorKind::GitCommandFailed,
+        operation,
+        target,
+        format!("检查本地分支 {branch} 失败（{}）", output.exit_description()),
+        "确认仓库状态后重试",
+    )
+    .with_stderr(&output.stderr))
 }
 
 pub(crate) fn check_branch_name(
@@ -113,7 +158,14 @@ pub(crate) fn run_merge(
     operation: &'static str,
 ) -> Result<CommandOutput, CoreError> {
     let target = root.display().to_string();
-    execute(git, root, &["merge", "--no-edit", "--", branch], operation, &target)
+    let target_ref = format!("refs/heads/{branch}");
+    execute(
+        git,
+        root,
+        &["merge", "--no-edit", "--", target_ref.as_str()],
+        operation,
+        &target,
+    )
 }
 
 pub(crate) fn run_delete(
@@ -186,28 +238,40 @@ pub(crate) fn parse_branch_output(stdout: &[u8]) -> Result<Vec<ParsedBranch>, Pa
             continue;
         }
         let fields: Vec<&[u8]> = line.split(|&byte| byte == 0).collect();
-        if fields.len() != 5 {
+        if fields.len() != 3 && fields.len() != 4 {
             return Err(ParseError::new("本地分支记录字段数量不正确"));
         }
         let full_ref = decode_field(fields[0], "分支完整引用")?;
         if !full_ref.starts_with("refs/heads/") {
             return Err(ParseError::new("本地分支引用没有以 refs/heads/ 开头"));
         }
-        let name = decode_field(fields[1], "分支名称")?;
-        let commit = decode_field(fields[2], "分支提交 ID")?;
+        let name = short_ref_name(&full_ref)
+            .ok_or_else(|| ParseError::new("本地分支名称为空"))?
+            .to_owned();
+        let commit = decode_field(fields[1], "分支提交 ID")?;
         validate_oid(&commit, "分支提交 ID")?;
-        let upstream_name = decode_field(fields[3], "上游名称")?;
-        let track = decode_field(fields[4], "上游跟踪状态")?;
+        let upstream_ref = decode_field(fields[2], "上游引用")?;
+        let track = if fields.len() == 4 {
+            Some(decode_field(fields[3], "上游跟踪状态")?)
+        } else {
+            None
+        };
 
-        let upstream = if upstream_name.is_empty() {
-            if !track.is_empty() {
+        let upstream = if upstream_ref.is_empty() {
+            if track.as_deref().is_some_and(|value| !value.is_empty()) {
                 return Err(ParseError::new("没有上游名称但存在跟踪状态"));
             }
             None
         } else {
+            let upstream_name = short_ref_name(&upstream_ref)
+                .ok_or_else(|| ParseError::new("上游引用缺少可识别的命名空间前缀"))?;
+            let ahead_behind = match track.as_deref() {
+                Some(track_text) => parse_track(track_text)?,
+                None => None,
+            };
             Some(ParsedUpstream {
-                name: upstream_name,
-                ahead_behind: parse_track(&track)?,
+                name: upstream_name.to_owned(),
+                ahead_behind,
             })
         };
         branches.push(ParsedBranch {
@@ -276,7 +340,7 @@ mod tests {
     #[test]
     fn parses_upstream_states_and_no_upstream() {
         let output = format!(
-            "refs/heads/feature\0feature\0{}\0main\0ahead 2, behind 1\nrefs/heads/main\0main\0{}\0\0\nrefs/heads/old\0old\0{}\0origin/old\0gone\n",
+            "refs/heads/feature\0{}\0refs/heads/main\0ahead 2, behind 1\nrefs/heads/main\0{}\0\0\nrefs/heads/old\0{}\0refs/remotes/origin/old\0gone\n",
             oid('a'),
             oid('b'),
             oid('c')
@@ -301,16 +365,43 @@ mod tests {
     }
 
     #[test]
+    fn parses_three_field_branch_output_without_track_counts() {
+        let output = format!(
+            "refs/heads/feature\0{}\0refs/remotes/origin/feature\nrefs/heads/main\0{}\0\n",
+            oid('a'),
+            oid('b')
+        );
+        let branches = parse_branch_output(output.as_bytes()).expect("valid 3-field branch output");
+        assert_eq!(branches.len(), 2);
+        assert_eq!(
+            branches[0].upstream,
+            Some(ParsedUpstream {
+                name: "origin/feature".to_owned(),
+                ahead_behind: None
+            })
+        );
+        assert_eq!(branches[1].upstream, None);
+    }
+
+    #[test]
     fn empty_output_means_no_local_branches() {
         assert_eq!(parse_branch_output(b"").unwrap(), Vec::new());
     }
 
     #[test]
     fn rejects_malformed_branch_records() {
-        assert!(parse_branch_output(b"refs/heads/main\0main\0bad\0\0\n").is_err());
-        assert!(parse_branch_output(b"refs/tags/x\0x\0").is_err());
+        assert!(parse_branch_output(b"refs/heads/main\0bad\0\0\n").is_err());
+        assert!(parse_branch_output(b"refs/tags/x\0\0\n").is_err());
         assert!(parse_branch_output(
-            format!("refs/heads/main\0main\0{}\0\0garbage\n", oid('a')).as_bytes()
+            format!("refs/heads/main\0{}\0\0garbage\n", oid('a')).as_bytes()
+        )
+        .is_err());
+        assert!(parse_branch_output(
+            format!("refs/heads/\0{}\0\0\n", oid('a')).as_bytes()
+        )
+        .is_err());
+        assert!(parse_branch_output(
+            format!("refs/heads/foo\0{}\0refs/unknown/foo\0\n", oid('a')).as_bytes()
         )
         .is_err());
     }

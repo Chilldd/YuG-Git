@@ -1,13 +1,15 @@
 use std::path::Path;
+use std::sync::Arc;
 
 use crate::changes;
 use crate::error::{CoreError, ErrorKind};
 use crate::git::diff::{self, DiffMode};
 use crate::git::history::{self, ParsedCommit, ParsedCommitStatus, ParsedRefs};
 use crate::git::status::validate_oid;
-use crate::git::worktree;
+use crate::git::worktree::{self, WorktreeContext};
 use crate::git::GitCli;
 
+use super::cache::{HistoryCache, RefsFingerprint};
 use super::model::{
     CommitBase, CommitDetail, CommitFileChange, CommitFileDiff, CommitFileStatus, CommitSummary,
     HistoryPage, HistoryRequest,
@@ -19,10 +21,11 @@ const OPERATION_DIFF: &str = "读取文件历史差异";
 
 pub(crate) fn read_history(
     git: &GitCli,
+    cache: &HistoryCache,
     root: &Path,
     request: HistoryRequest,
 ) -> Result<HistoryPage, CoreError> {
-    worktree::validate_worktree_root(git, root, OPERATION_HISTORY)?;
+    let ctx = worktree::validate_and_resolve_paths(git, root, OPERATION_HISTORY)?;
     let HistoryRequest {
         start_commit,
         offset,
@@ -31,7 +34,7 @@ pub(crate) fn read_history(
     if limit == 0 {
         return Err(invalid_request(
             OPERATION_HISTORY,
-            root.display().to_string(),
+            ctx.root.display().to_string(),
             "每页提交数量必须大于 0",
             "将每页数量设置为大于 0 的整数",
         ));
@@ -39,27 +42,37 @@ pub(crate) fn read_history(
     let next_offset = offset.checked_add(limit).ok_or_else(|| {
         invalid_request(
             OPERATION_HISTORY,
-            root.display().to_string(),
+            ctx.root.display().to_string(),
             "分页参数超出范围",
             "减小偏移量或每页数量后重试",
         )
     })?;
-    let fetch_count = limit.checked_add(1).ok_or_else(|| {
-        invalid_request(
+    if limit.checked_add(1).is_none() {
+        return Err(invalid_request(
             OPERATION_HISTORY,
-            root.display().to_string(),
+            ctx.root.display().to_string(),
             "每页提交数量过大",
             "减小每页数量后重试",
-        )
-    })?;
+        ));
+    }
 
-    let start_commit = match start_commit.as_deref() {
+    let (start_commit, cached_oids) = match start_commit.as_deref() {
         Some(raw) => {
             let commit_id = validated_commit_id(raw, OPERATION_HISTORY)?;
-            history::ensure_commit(git, root, &commit_id, OPERATION_HISTORY)?;
-            Some(commit_id)
+            if let Some(oids) = cache.get_topo_oids(&ctx.root, &ctx.git_common_dir, &commit_id) {
+                (Some(commit_id), Some(oids))
+            } else {
+                history::ensure_commit(git, &ctx.root, &commit_id, OPERATION_HISTORY)?;
+                (Some(commit_id), None)
+            }
         }
-        None => history::resolve_head_commit(git, root, OPERATION_HISTORY)?,
+        None => {
+            let head = history::resolve_head_commit(git, &ctx.root, OPERATION_HISTORY)?;
+            let cached = head.as_deref().and_then(|commit_id| {
+                cache.get_topo_oids(&ctx.root, &ctx.git_common_dir, commit_id)
+            });
+            (head, cached)
+        }
     };
     let Some(start_commit) = start_commit else {
         return Ok(HistoryPage {
@@ -69,23 +82,75 @@ pub(crate) fn read_history(
         });
     };
 
-    let mut parsed = history::read_commits(
-        git,
-        root,
-        &start_commit,
-        offset,
-        fetch_count,
-        OPERATION_HISTORY,
-    )?;
-    let has_more = parsed.len() > limit;
-    if has_more {
-        parsed.truncate(limit);
-    }
-    let refs = if parsed.is_empty() {
-        ParsedRefs::default()
-    } else {
-        history::read_refs(git, root, OPERATION_HISTORY)?
+    let (oids, from_cache) = match cached_oids {
+        Some(oids) => (oids, true),
+        None => {
+            let fresh = Arc::new(history::read_topo_commit_ids(
+                git,
+                &ctx.root,
+                &start_commit,
+                OPERATION_HISTORY,
+            )?);
+            cache.put_topo_oids(
+                &ctx.root,
+                &ctx.git_common_dir,
+                start_commit.clone(),
+                Arc::clone(&fresh),
+            );
+            (fresh, false)
+        }
     };
+
+    let (page_oids, has_more) = slice_oids(&oids, offset, limit);
+    if page_oids.is_empty() {
+        return Ok(HistoryPage {
+            start_commit: Some(start_commit),
+            commits: Vec::new(),
+            next_offset: None,
+        });
+    }
+
+    let (parsed, refs) = match read_page_commits_and_refs(git, cache, &ctx, page_oids) {
+        Ok(result) => result,
+        Err(_) if from_cache => {
+            // 若缓存中的提交因外部 GC/重写失效，清除该条缓存并重新读取权威历史。
+            cache.remove_topo_oids(&ctx.root, &start_commit);
+            history::ensure_commit(git, &ctx.root, &start_commit, OPERATION_HISTORY)?;
+            let fresh = Arc::new(history::read_topo_commit_ids(
+                git,
+                &ctx.root,
+                &start_commit,
+                OPERATION_HISTORY,
+            )?);
+            cache.put_topo_oids(
+                &ctx.root,
+                &ctx.git_common_dir,
+                start_commit.clone(),
+                Arc::clone(&fresh),
+            );
+            let (retry_oids, retry_has_more) = slice_oids(&fresh, offset, limit);
+            if retry_oids.is_empty() {
+                return Ok(HistoryPage {
+                    start_commit: Some(start_commit),
+                    commits: Vec::new(),
+                    next_offset: None,
+                });
+            }
+            let (retry_parsed, retry_refs) =
+                read_page_commits_and_refs(git, cache, &ctx, retry_oids)?;
+            let commits = retry_parsed
+                .into_iter()
+                .map(|commit| map_summary(commit, &retry_refs))
+                .collect();
+            return Ok(HistoryPage {
+                start_commit: Some(start_commit),
+                commits,
+                next_offset: retry_has_more.then_some(next_offset),
+            });
+        }
+        Err(err) => return Err(err),
+    };
+
     let commits = parsed
         .into_iter()
         .map(|commit| map_summary(commit, &refs))
@@ -97,21 +162,105 @@ pub(crate) fn read_history(
     })
 }
 
+fn slice_oids(oids: &[String], offset: usize, limit: usize) -> (&[String], bool) {
+    if offset >= oids.len() {
+        return (&[], false);
+    }
+    let end = offset.saturating_add(limit).min(oids.len());
+    (&oids[offset..end], end < oids.len())
+}
+
+fn read_page_commits_and_refs(
+    git: &GitCli,
+    cache: &HistoryCache,
+    ctx: &WorktreeContext,
+    page_oids: &[String],
+) -> Result<(Vec<ParsedCommit>, Arc<ParsedRefs>), CoreError> {
+    let fingerprint = RefsFingerprint::capture(&ctx.git_dir, &ctx.git_common_dir);
+    if let Some(cached_refs) = fingerprint
+        .as_ref()
+        .and_then(|fp| cache.get_refs(&ctx.git_common_dir, fp))
+    {
+        let parsed = history::read_commits_by_oids(git, &ctx.root, page_oids, OPERATION_HISTORY)?;
+        return Ok((parsed, cached_refs));
+    }
+
+    let (commits_res, refs_res) = std::thread::scope(|scope| {
+        let refs_handle =
+            scope.spawn(|| history::read_refs(git, &ctx.root, OPERATION_HISTORY));
+        let commits_res =
+            history::read_commits_by_oids(git, &ctx.root, page_oids, OPERATION_HISTORY);
+        let refs_res = match refs_handle.join() {
+            Ok(res) => res,
+            Err(payload) => std::panic::resume_unwind(payload),
+        };
+        (commits_res, refs_res)
+    });
+    let parsed = commits_res?;
+    let refs = Arc::new(refs_res?);
+    if let Some(fp) = fingerprint {
+        cache.put_refs(&ctx.git_common_dir, fp, Arc::clone(&refs));
+    }
+    Ok((parsed, refs))
+}
+
 pub(crate) fn read_commit_detail(
     git: &GitCli,
+    cache: &HistoryCache,
     root: &Path,
     commit_id: &str,
 ) -> Result<CommitDetail, CoreError> {
-    worktree::validate_worktree_root(git, root, OPERATION_DETAIL)?;
-    let commit_id = validated_existing_commit(git, root, commit_id, OPERATION_DETAIL)?;
-    let parsed = history::read_single_commit(git, root, &commit_id, OPERATION_DETAIL)?;
-    let refs = history::read_refs(git, root, OPERATION_DETAIL)?;
+    let ctx = worktree::validate_and_resolve_paths(git, root, OPERATION_DETAIL)?;
+    let commit_id = validated_commit_id(commit_id, OPERATION_DETAIL)?;
+
+    let fingerprint = RefsFingerprint::capture(&ctx.git_dir, &ctx.git_common_dir);
+    let cached_refs = fingerprint
+        .as_ref()
+        .and_then(|fp| cache.get_refs(&ctx.git_common_dir, fp));
+
+    let (ensure_res, parsed_res, fresh_refs_res) = std::thread::scope(|scope| {
+        let single_handle =
+            scope.spawn(|| history::read_single_commit(git, &ctx.root, &commit_id, OPERATION_DETAIL));
+        let refs_handle = if cached_refs.is_none() {
+            Some(scope.spawn(|| history::read_refs(git, &ctx.root, OPERATION_DETAIL)))
+        } else {
+            None
+        };
+        let ensure_res = history::ensure_commit(git, &ctx.root, &commit_id, OPERATION_DETAIL);
+        let parsed_res = match single_handle.join() {
+            Ok(res) => res,
+            Err(payload) => std::panic::resume_unwind(payload),
+        };
+        let fresh_refs_res = refs_handle.map(|handle| match handle.join() {
+            Ok(res) => res,
+            Err(payload) => std::panic::resume_unwind(payload),
+        });
+        (ensure_res, parsed_res, fresh_refs_res)
+    });
+
+    ensure_res?;
+    let parsed = parsed_res?;
+    let refs = match cached_refs {
+        Some(refs) => refs,
+        None => {
+            let fresh = Arc::new(
+                fresh_refs_res
+                    .expect("refs handle spawned on cache miss")?,
+            );
+            if let Some(fp) = fingerprint {
+                cache.put_refs(&ctx.git_common_dir, fp, Arc::clone(&fresh));
+            }
+            fresh
+        }
+    };
+
     let base = select_base(None, &parsed.parent_ids, OPERATION_DETAIL)?;
-    let base_oid = base_object_id(git, root, &base, OPERATION_DETAIL)?;
-    let files = history::read_changed_files(git, root, &base_oid, &commit_id, OPERATION_DETAIL)?
-        .into_iter()
-        .map(map_file_change)
-        .collect();
+    let base_oid = base_object_id(git, &ctx.root, &base, OPERATION_DETAIL)?;
+    let files =
+        history::read_changed_files(git, &ctx.root, &base_oid, &commit_id, OPERATION_DETAIL)?
+            .into_iter()
+            .map(map_file_change)
+            .collect();
     Ok(CommitDetail {
         commit: map_summary(parsed, &refs),
         base,
@@ -126,7 +275,7 @@ pub(crate) fn read_commit_file_diff(
     parent_id: Option<&str>,
     path: &str,
 ) -> Result<CommitFileDiff, CoreError> {
-    worktree::validate_worktree_root(git, root, OPERATION_DIFF)?;
+    let ctx = worktree::validate_and_resolve_paths(git, root, OPERATION_DIFF)?;
     if path.is_empty() {
         return Err(invalid_request(
             OPERATION_DIFF,
@@ -135,11 +284,23 @@ pub(crate) fn read_commit_file_diff(
             "从提交改动列表中选择文件后重试",
         ));
     }
-    let commit_id = validated_existing_commit(git, root, commit_id, OPERATION_DIFF)?;
-    let parsed = history::read_single_commit(git, root, &commit_id, OPERATION_DIFF)?;
+    let commit_id = validated_commit_id(commit_id, OPERATION_DIFF)?;
+    let (ensure_res, parsed_res) = std::thread::scope(|scope| {
+        let single_handle =
+            scope.spawn(|| history::read_single_commit(git, &ctx.root, &commit_id, OPERATION_DIFF));
+        let ensure_res = history::ensure_commit(git, &ctx.root, &commit_id, OPERATION_DIFF);
+        let parsed_res = match single_handle.join() {
+            Ok(res) => res,
+            Err(payload) => std::panic::resume_unwind(payload),
+        };
+        (ensure_res, parsed_res)
+    });
+    ensure_res?;
+    let parsed = parsed_res?;
     let base = select_base(parent_id, &parsed.parent_ids, OPERATION_DIFF)?;
-    let base_oid = base_object_id(git, root, &base, OPERATION_DIFF)?;
-    let files = history::read_changed_files(git, root, &base_oid, &commit_id, OPERATION_DIFF)?;
+    let base_oid = base_object_id(git, &ctx.root, &base, OPERATION_DIFF)?;
+    let files =
+        history::read_changed_files(git, &ctx.root, &base_oid, &commit_id, OPERATION_DIFF)?;
     let file = files
         .into_iter()
         .find(|file| file.path == path)
@@ -163,7 +324,7 @@ pub(crate) fn read_commit_file_diff(
     };
     let raw = diff::diff_tracked(
         git,
-        root,
+        &ctx.root,
         &mode,
         &paths,
         changes::DIFF_PREVIEW_LIMIT_BYTES,
@@ -177,17 +338,6 @@ pub(crate) fn read_commit_file_diff(
         original_path: file.original_path,
         content,
     })
-}
-
-fn validated_existing_commit(
-    git: &GitCli,
-    root: &Path,
-    raw: &str,
-    operation: &'static str,
-) -> Result<String, CoreError> {
-    let commit_id = validated_commit_id(raw, operation)?;
-    history::ensure_commit(git, root, &commit_id, operation)?;
-    Ok(commit_id)
 }
 
 fn validated_commit_id(raw: &str, operation: &'static str) -> Result<String, CoreError> {

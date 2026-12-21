@@ -365,3 +365,86 @@ fn discard_renamed_file_rejects_when_original_path_has_independent_changes() {
     );
     assert!(repo.join("new.txt").exists());
 }
+
+#[test]
+fn discard_rejects_tracked_file_replaced_by_directory_with_untracked_content() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "target", "tracked\n", "init");
+
+    fs::remove_file(repo.join("target")).unwrap();
+    fs::create_dir(repo.join("target")).unwrap();
+    fs::write(repo.join("target/keep.txt"), "untracked-keep\n").unwrap();
+
+    let svc = service(&sandbox);
+    let tree = svc.open_folder(&repo).expect("open repo");
+    let err = svc
+        .discard_file(&tree, "target")
+        .expect_err("tracked file replaced by directory must be rejected");
+    assert_eq!(err.kind(), ErrorKind::InvalidRequest);
+    assert!(repo.join("target").is_dir());
+    assert_eq!(
+        fs::read_to_string(repo.join("target/keep.txt")).unwrap(),
+        "untracked-keep\n"
+    );
+    assert!(sandbox.index_stage_line(&repo, "target").is_some());
+}
+
+#[test]
+fn discard_rejects_tracked_directory_replaced_by_untracked_file() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "nested/inner.txt", "tracked\n", "init");
+
+    fs::remove_dir_all(repo.join("nested")).unwrap();
+    fs::write(repo.join("nested"), "untracked-keep\n").unwrap();
+
+    let svc = service(&sandbox);
+    let tree = svc.open_folder(&repo).expect("open repo");
+    let err = svc
+        .discard_file(&tree, "nested/inner.txt")
+        .expect_err("tracked directory replaced by file must be rejected");
+    assert_eq!(err.kind(), ErrorKind::InvalidRequest);
+    assert_eq!(
+        fs::read_to_string(repo.join("nested")).unwrap(),
+        "untracked-keep\n"
+    );
+    assert!(sandbox
+        .index_stage_line(&repo, "nested/inner.txt")
+        .is_some());
+}
+
+#[test]
+fn discard_rejects_staged_rename_with_untracked_content_in_replacement_directory() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "old", "base\n", "init");
+
+    sandbox.git_ok(&repo, &["mv", "old", "new.txt"]);
+    fs::create_dir(repo.join("old")).unwrap();
+    fs::write(repo.join("old/nested.txt"), "untracked-keep\n").unwrap();
+
+    let svc = service(&sandbox);
+    let tree = svc.open_folder(&repo).expect("open repo");
+    let before = svc.overview(&tree).expect("overview before");
+    let renamed = before
+        .files
+        .iter()
+        .find(|f| f.path == "new.txt")
+        .expect("renamed entry");
+    assert_eq!(renamed.original_path.as_deref(), Some("old"));
+
+    let err = svc
+        .discard_file(&tree, "new.txt")
+        .expect_err("rename discard must reject nested untracked content");
+    assert_eq!(err.kind(), ErrorKind::InvalidRequest);
+    assert_eq!(
+        fs::read_to_string(repo.join("old/nested.txt")).unwrap(),
+        "untracked-keep\n"
+    );
+    assert_eq!(fs::read_to_string(repo.join("new.txt")).unwrap(), "base\n");
+    assert!(sandbox.index_stage_line(&repo, "new.txt").is_some());
+}

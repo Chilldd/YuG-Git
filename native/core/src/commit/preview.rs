@@ -4,7 +4,7 @@ use std::path::Path;
 use crate::error::CoreError;
 use crate::git::entries;
 use crate::git::operations;
-use crate::git::status::{self, ParsedFile, ParsedHead, ParsedStatus};
+use crate::git::status::{self, ParsedCode, ParsedFile, ParsedFileState, ParsedHead, ParsedStatus};
 use crate::git::{worktree, GitCli};
 use crate::settings::RepositoryId;
 
@@ -31,7 +31,10 @@ pub(crate) fn build_preview(
     root: &Path,
     selection: CommitSelection,
 ) -> Result<CommitPreview, CoreError> {
-    let canonical_root = worktree::validate_worktree_root(git, root, OPERATION)?;
+    let worktree_paths = worktree::validate_and_resolve_paths(git, root, OPERATION)?;
+    let canonical_root = worktree_paths.root;
+    let git_dir = worktree_paths.git_dir;
+    let git_common_dir = worktree_paths.git_common_dir;
     if selection.message.trim().is_empty() {
         return Err(invalid_request(
             OPERATION,
@@ -49,7 +52,6 @@ pub(crate) fn build_preview(
         ));
     }
     let status = status::read_status_with_operation(git, &canonical_root, OPERATION)?;
-    let git_dir = worktree::resolve_git_dir_with_operation(git, &canonical_root, OPERATION)?;
     let operation = operations::detect_operation(&git_dir);
     let eligibilities = eligibility::evaluate_status_files(&status, operation);
     let selected = select_status_files(&status, &eligibilities, &selection.paths)?;
@@ -91,13 +93,46 @@ pub(crate) fn build_preview(
         head.iter().cloned().collect()
     };
     let (endpoints, plans) = collect_endpoints(&status, &selected)?;
-    let base_entries = match &head {
-        Some(commit) => {
-            entries::read_tree_entries(git, &canonical_root, commit, &endpoints, OPERATION)?
-        }
-        None => BTreeMap::new(),
-    };
     let index_entries = entries::read_index_entries(git, &canonical_root, &endpoints, OPERATION)?;
+    let mut base_entries = BTreeMap::new();
+    if let Some(commit) = head.as_deref() {
+        let mut paths_needing_head_tree = Vec::new();
+        for plan in &plans {
+            let status_file = &status.files[plan.status_index];
+            if matches!(status_file.state, ParsedFileState::Untracked) {
+                continue;
+            }
+            let index_matches_head = status_file.original_path.is_none()
+                && matches!(
+                    status_file.state,
+                    ParsedFileState::Changed {
+                        index: ParsedCode::Unchanged,
+                        worktree: ParsedCode::Modified
+                            | ParsedCode::Deleted
+                            | ParsedCode::TypeChanged,
+                    }
+                );
+            for path in &plan.endpoints {
+                if index_matches_head {
+                    if let Some(entry) = index_entries.get(path) {
+                        base_entries.insert(path.clone(), entry.clone());
+                        continue;
+                    }
+                }
+                paths_needing_head_tree.push(path.clone());
+            }
+        }
+        if !paths_needing_head_tree.is_empty() {
+            let queried = entries::read_tree_entries(
+                git,
+                &canonical_root,
+                commit,
+                &paths_needing_head_tree,
+                OPERATION,
+            )?;
+            base_entries.extend(queried);
+        }
+    }
     struct InspectedPath {
         path: String,
         action: CommitPathAction,
@@ -152,8 +187,14 @@ pub(crate) fn build_preview(
         });
     }
 
-    let hashes =
-        entries::hash_worktree_contents(git, &canonical_root, &paths_to_hash, OPERATION)?;
+    let hashes = entries::hash_worktree_contents_with_base(
+        git,
+        &canonical_root,
+        Some(&git_common_dir),
+        &paths_to_hash,
+        &base_entries,
+        OPERATION,
+    )?;
     let mut files = Vec::with_capacity(inspected_files.len());
     for inspected in inspected_files {
         let status_file = &status.files[inspected.status_index];

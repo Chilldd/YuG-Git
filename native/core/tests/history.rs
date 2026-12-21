@@ -245,6 +245,41 @@ fn unborn_repository_returns_empty_history_and_rejects_zero_limit() {
 }
 
 #[test]
+fn same_name_branch_and_tag_render_plain_names_in_history_and_detail() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("历史同名引用仓库");
+    sandbox.init_repo(&repo);
+    let c1 = sandbox.commit_file(&repo, "a.txt", "v1\n", "初始提交");
+    sandbox.git_ok(&repo, &["branch", "release", &c1]);
+    sandbox.git_ok(&repo, &["tag", "release", &c1]);
+
+    let mut service = service_and_settings(&sandbox);
+    let worktree = service.open_folder(&repo).expect("open repo");
+
+    let page = first_page(&service, &worktree, 10);
+    let summary = find_summary(&page.commits, &c1);
+    assert_eq!(
+        summary.branches,
+        vec!["main".to_owned(), "release".to_owned()]
+    );
+    assert_eq!(summary.tags, vec!["release".to_owned()]);
+    assert!(summary
+        .branches
+        .iter()
+        .all(|name| !name.starts_with("heads/")));
+    assert!(summary.tags.iter().all(|name| !name.starts_with("tags/")));
+
+    let detail = service
+        .commit_detail(&worktree, &c1)
+        .expect("commit detail");
+    assert_eq!(
+        detail.commit.branches,
+        vec!["main".to_owned(), "release".to_owned()]
+    );
+    assert_eq!(detail.commit.tags, vec!["release".to_owned()]);
+}
+
+#[test]
 fn validates_full_commit_ids_and_rejects_arbitrary_revisions_and_non_commit_objects() {
     let sandbox = TestSandbox::new();
     let repo = sandbox.path("提交校验仓库");
@@ -704,4 +739,117 @@ fn truncates_large_commit_diffs_and_handles_boundaries_and_split_utf8() {
         }
         other => panic!("expected truncated utf8 text diff, got {other:?}"),
     }
+}
+
+#[test]
+fn history_cache_hits_on_pagination_invalidates_on_head_and_ref_changes_and_preserves_topo_order() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("历史缓存仓库");
+    sandbox.init_repo(&repo);
+
+    // 构造多分支分叉合并提交图，验证分页切片与 git rev-list --topo-order 完全一致。
+    let c1 = sandbox.commit_file(&repo, "base.txt", "1\n", "初始提交");
+    sandbox.git_ok(&repo, &["branch", "side-a", &c1]);
+    sandbox.git_ok(&repo, &["branch", "side-b", &c1]);
+
+    sandbox.git_ok(&repo, &["checkout", "-q", "side-a"]);
+    let a1 = sandbox.commit_file(&repo, "a.txt", "a1\n", "分支 A 提交 1");
+    let _a2 = sandbox.commit_file(&repo, "a.txt", "a2\n", "分支 A 提交 2");
+
+    sandbox.git_ok(&repo, &["checkout", "-q", "side-b"]);
+    let _b1 = sandbox.commit_file(&repo, "b.txt", "b1\n", "分支 B 提交 1");
+
+    sandbox.git_ok(&repo, &["checkout", "-q", "main"]);
+    let _m1 = sandbox.commit_file(&repo, "m.txt", "m1\n", "主线提交 1");
+    sandbox.git_ok(&repo, &["merge", "--no-ff", "-q", "side-a", "-m", "合并 A"]);
+    sandbox.git_ok(&repo, &["merge", "--no-ff", "-q", "side-b", "-m", "合并 B"]);
+    let head1 = head_id(&sandbox, &repo);
+    sandbox.git_ok(&repo, &["tag", "v1.0", &head1]);
+
+    let log_file = sandbox.path("history-git-spawns.log");
+    let wrapper = if cfg!(windows) {
+        let path = sandbox.path("history-git-wrapper.cmd");
+        let script = format!(
+            "@echo off\r\necho %*>>\"{}\"\r\ngit %*\r\n",
+            log_file.display()
+        );
+        fs::write(&path, script).unwrap();
+        path
+    } else {
+        let path = sandbox.path("history-git-wrapper.sh");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"{}\"\nexec git \"$@\"\n",
+            log_file.display()
+        );
+        fs::write(&path, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = fs::metadata(&path).unwrap().permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(&path, perms).unwrap();
+        }
+        path
+    };
+
+    let appdata = sandbox.path("appdata-cache");
+    fs::create_dir_all(&appdata).expect("create appdata directory");
+    let service = WorkspaceService::with_git(
+        appdata.join("settings.json"),
+        sandbox.git_cli_with_program(&wrapper),
+    )
+    .expect("load service");
+    let worktree = service.open_folder(&repo).expect("open repo");
+
+    // 第 1 页：冷启动，建立拓扑 OID 与 refs 缓存。
+    fs::write(&log_file, b"").unwrap();
+    let page1 = first_page(&service, &worktree, 2);
+    assert_eq!(page1.start_commit.as_deref(), Some(head1.as_str()));
+    assert_eq!(page1.commits.len(), 2);
+    assert_eq!(page1.commits[0].tags, vec!["v1.0".to_owned()]);
+
+    // 后续翻页：命中拓扑 OID 缓存与 refs 缓存，不再执行 rev-list 或 for-each-ref，
+    // 且使用 --no-walk=unsorted 严格保持与 git rev-list --topo-order 一致的顺序。
+    fs::write(&log_file, b"").unwrap();
+    let mut collected: Vec<String> = page1.commits.iter().map(|c| c.id.clone()).collect();
+    let mut current = page1;
+    while current.next_offset.is_some() {
+        current = next_page(&service, &worktree, &current, 2);
+        collected.extend(current.commits.iter().map(|c| c.id.clone()));
+    }
+    let page_log = fs::read_to_string(&log_file).unwrap();
+    assert!(
+        !page_log.contains("rev-list"),
+        "cached pagination should not re-run rev-list:\n{page_log}"
+    );
+    assert!(
+        !page_log.contains("for-each-ref"),
+        "cached pagination should not re-run for-each-ref:\n{page_log}"
+    );
+    assert!(
+        page_log.contains("--no-walk=unsorted"),
+        "cached pagination should use --no-walk=unsorted:\n{page_log}"
+    );
+
+    let expected_topo: Vec<String> = sandbox
+        .git_ok(&repo, &["rev-list", "--topo-order", "HEAD"])
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(collected, expected_topo);
+
+    // 外部新增标签：refs 指纹变化后自动失效，commit_detail 立即看到新标签。
+    sandbox.git_ok(&repo, &["tag", "v-side-a", &a1]);
+    let detail_after_tag = service
+        .commit_detail(&worktree, &a1)
+        .expect("detail after external tag");
+    assert_eq!(detail_after_tag.commit.tags, vec!["v-side-a".to_owned()]);
+
+    // 外部新提交使 HEAD 前移：start_commit=None 必须失效并返回新 HEAD 历史。
+    let head2 = sandbox.commit_file(&repo, "next.txt", "next\n", "新 HEAD 提交");
+    let refreshed = first_page(&service, &worktree, 3);
+    assert_eq!(refreshed.start_commit.as_deref(), Some(head2.as_str()));
+    assert_eq!(refreshed.commits[0].id, head2);
+    assert_eq!(refreshed.commits[1].id, head1);
+    assert_eq!(refreshed.commits[0].branches, vec!["main".to_owned()]);
 }

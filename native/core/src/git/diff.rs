@@ -3,9 +3,10 @@ use std::path::Path;
 use crate::error::{CoreError, ErrorKind};
 
 use super::executor::GitCli;
+use super::history_parse::{parse_name_status_output, ParsedCommitFile};
 use super::status::validate_oid;
 use super::{
-    execute, execute_with_input, execute_with_stdout_limit, invalid_output, CommandOutput,
+    execute_with_input, execute_with_stdout_limit, invalid_output, run_in_worktree, CommandOutput,
 };
 
 pub(crate) struct RawDiff {
@@ -29,18 +30,15 @@ pub(crate) fn diff_tracked(
     max_bytes: usize,
     operation: &'static str,
 ) -> Result<RawDiff, CoreError> {
-    let numstat_args = build_args(mode, paths, true);
-    let numstat = run_diff_command(git, root, &numstat_args, false, operation)?;
-    if has_binary_record(&numstat.stdout) {
+    let patch_args = build_args(mode, paths);
+    let patch = run_diff_command_with_limit(git, root, &patch_args, false, max_bytes, operation)?;
+    if !patch.stdout_truncated && is_binary_patch(&patch.stdout) {
         return Ok(RawDiff {
             is_binary: true,
             bytes: Vec::new(),
             truncated: false,
         });
     }
-    let patch_args = build_args(mode, paths, false);
-    let patch =
-        run_diff_command_with_limit(git, root, &patch_args, false, max_bytes, operation)?;
     Ok(RawDiff {
         is_binary: false,
         bytes: patch.stdout,
@@ -55,23 +53,50 @@ pub(crate) fn diff_added_file(
     max_bytes: usize,
     operation: &'static str,
 ) -> Result<RawDiff, CoreError> {
-    let numstat_args = build_no_index_args(relative_path, true);
-    let numstat = run_diff_command(git, root, &numstat_args, true, operation)?;
-    if has_binary_record(&numstat.stdout) {
+    let patch_args = build_no_index_args(relative_path);
+    let patch = run_diff_command_with_limit(git, root, &patch_args, true, max_bytes, operation)?;
+    if !patch.stdout_truncated && is_binary_patch(&patch.stdout) {
         return Ok(RawDiff {
             is_binary: true,
             bytes: Vec::new(),
             truncated: false,
         });
     }
-    let patch_args = build_no_index_args(relative_path, false);
-    let patch =
-        run_diff_command_with_limit(git, root, &patch_args, true, max_bytes, operation)?;
     Ok(RawDiff {
         is_binary: false,
         bytes: patch.stdout,
         truncated: patch.stdout_truncated,
     })
+}
+
+/// 仅对比 HEAD 与暂存区的文件改动（含重命名/复制检测），不扫描工作区文件。
+pub(crate) fn read_staged_name_status(
+    git: &GitCli,
+    root: &Path,
+    operation: &'static str,
+) -> Result<Vec<ParsedCommitFile>, CoreError> {
+    let target = root.display().to_string();
+    let output = run_in_worktree(
+        git,
+        root,
+        &[
+            "-c",
+            "core.quotePath=false",
+            "--no-optional-locks",
+            "--literal-pathspecs",
+            "diff",
+            "--cached",
+            "--name-status",
+            "-z",
+            "--find-renames",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+        ],
+        operation,
+    )?;
+    parse_name_status_output(&output.stdout)
+        .map_err(|error| invalid_output(operation, &target, error.message))
 }
 
 pub(crate) fn empty_tree_oid(
@@ -112,8 +137,8 @@ pub(crate) fn empty_tree_oid(
     Ok(oid.to_owned())
 }
 
-fn build_args(mode: &DiffMode, paths: &[String], numstat: bool) -> Vec<String> {
-    let mut args = base_args(numstat);
+fn build_args(mode: &DiffMode, paths: &[String]) -> Vec<String> {
+    let mut args = base_args();
     match mode {
         DiffMode::HeadToIndex => args.push("--cached".to_owned()),
         DiffMode::IndexToWorktree => {}
@@ -128,8 +153,8 @@ fn build_args(mode: &DiffMode, paths: &[String], numstat: bool) -> Vec<String> {
     args
 }
 
-fn build_no_index_args(relative_path: &str, numstat: bool) -> Vec<String> {
-    let mut args = base_args(numstat);
+fn build_no_index_args(relative_path: &str) -> Vec<String> {
+    let mut args = base_args();
     args.push("--no-index".to_owned());
     args.push("--".to_owned());
     args.push("/dev/null".to_owned());
@@ -137,8 +162,8 @@ fn build_no_index_args(relative_path: &str, numstat: bool) -> Vec<String> {
     args
 }
 
-fn base_args(numstat: bool) -> Vec<String> {
-    let mut args = vec![
+fn base_args() -> Vec<String> {
+    vec![
         "-c".to_owned(),
         "core.quotePath=false".to_owned(),
         "--no-optional-locks".to_owned(),
@@ -148,25 +173,7 @@ fn base_args(numstat: bool) -> Vec<String> {
         "--no-textconv".to_owned(),
         "--no-color".to_owned(),
         "--find-renames".to_owned(),
-    ];
-    if numstat {
-        args.push("--numstat".to_owned());
-        args.push("-z".to_owned());
-    }
-    args
-}
-
-fn run_diff_command(
-    git: &GitCli,
-    root: &Path,
-    args: &[String],
-    allow_diff_exit: bool,
-    operation: &'static str,
-) -> Result<CommandOutput, CoreError> {
-    let target = root.display().to_string();
-    let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    let output = execute(git, root, &arg_refs, operation, &target)?;
-    check_diff_output(output, allow_diff_exit, operation, target)
+    ]
 }
 
 fn run_diff_command_with_limit(
@@ -205,8 +212,45 @@ fn check_diff_output(
     .with_stderr(&output.stderr))
 }
 
-fn has_binary_record(numstat: &[u8]) -> bool {
-    numstat
-        .split(|byte| *byte == 0)
-        .any(|record| record.starts_with(b"-\t-\t"))
+/// 在单次 `git diff` 统一补丁输出中识别二进制差异标记；仅在补丁头区域匹配，
+/// 避免把文本文件 hunk 内容中碰巧出现的同名字符串误判为二进制文件。
+fn is_binary_patch(patch: &[u8]) -> bool {
+    let mut in_hunk = false;
+    for raw_line in patch.split(|&byte| byte == b'\n') {
+        let line = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
+        if line.starts_with(b"diff --git ") {
+            in_hunk = false;
+            continue;
+        }
+        if line.starts_with(b"@@ ") {
+            in_hunk = true;
+            continue;
+        }
+        if !in_hunk
+            && ((line.starts_with(b"Binary files ") && line.ends_with(b" differ"))
+                || line == b"GIT binary patch")
+        {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_binary_patch;
+
+    #[test]
+    fn detects_binary_patch_headers_and_ignores_text_hunk_lines() {
+        let binary = b"diff --git a/a.bin b/a.bin\nindex 1111111..2222222 100644\nBinary files a/a.bin and b/a.bin differ\n";
+        assert!(is_binary_patch(binary));
+
+        let untracked_binary = b"diff --git a/dev/null b/new.bin\nnew file mode 100644\nindex 0000000..1111111\nBinary files /dev/null and b/new.bin differ\n";
+        assert!(is_binary_patch(untracked_binary));
+
+        let text_with_literal = b"diff --git a/note.txt b/note.txt\nindex 1111111..2222222 100644\n--- a/note.txt\n+++ b/note.txt\n@@ -1 +1 @@\n-old\n+Binary files a/x and b/x differ\n";
+        assert!(!is_binary_patch(text_with_literal));
+
+        assert!(!is_binary_patch(b""));
+    }
 }

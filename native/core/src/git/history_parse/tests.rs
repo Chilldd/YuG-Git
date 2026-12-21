@@ -146,37 +146,18 @@ fn parses_branches_lightweight_and_annotated_tags_with_sorted_names() {
     let d = oid('d');
     let e = oid('e');
     let f = oid('f');
-    for (full_ref, short, object_type, object_name, peeled_type, peeled_name) in [
-        ("refs/heads/主线", "主线", "commit", a.as_str(), "", ""),
-        (
-            "refs/heads/feature",
-            "feature",
-            "commit",
-            a.as_str(),
-            "",
-            "",
-        ),
-        ("refs/tags/轻量", "轻量", "commit", b.as_str(), "", ""),
-        (
-            "refs/tags/附注",
-            "附注",
-            "tag",
-            f.as_str(),
-            "commit",
-            a.as_str(),
-        ),
-        (
-            "refs/tags/资源",
-            "资源",
-            "tag",
-            e.as_str(),
-            "tree",
-            d.as_str(),
-        ),
+    let c = oid('c');
+    for (full_ref, object_type, object_name, peeled_type, peeled_name) in [
+        ("refs/heads/主线", "commit", a.as_str(), "", ""),
+        ("refs/heads/feature", "commit", a.as_str(), "", ""),
+        ("refs/heads/同名", "commit", c.as_str(), "", ""),
+        ("refs/tags/轻量", "commit", b.as_str(), "", ""),
+        ("refs/tags/同名", "commit", c.as_str(), "", ""),
+        ("refs/tags/附注", "tag", f.as_str(), "commit", a.as_str()),
+        ("refs/tags/资源", "tag", e.as_str(), "tree", d.as_str()),
     ] {
-        let line = format!(
-            "{full_ref}\0{short}\0{object_type}\0{object_name}\0{peeled_type}\0{peeled_name}\n"
-        );
+        let line =
+            format!("{full_ref}\0{object_type}\0{object_name}\0{peeled_type}\0{peeled_name}\n");
         output.extend_from_slice(line.as_bytes());
     }
 
@@ -187,27 +168,33 @@ fn parses_branches_lightweight_and_annotated_tags_with_sorted_names() {
     );
     assert_eq!(refs.tags.get(&oid('a')).unwrap(), &vec!["附注".to_owned()]);
     assert_eq!(refs.tags.get(&oid('b')).unwrap(), &vec!["轻量".to_owned()]);
+    assert_eq!(refs.branches.get(&oid('c')).unwrap(), &vec!["同名".to_owned()]);
+    assert_eq!(refs.tags.get(&oid('c')).unwrap(), &vec!["同名".to_owned()]);
     assert!(!refs.tags.contains_key(&oid('d')));
 
     assert_eq!(parse_refs_output(b"").unwrap(), ParsedRefs::default());
-    assert!(parse_refs_output(b"refs/heads/main\0main\0commit\n").is_err());
+    assert!(parse_refs_output(b"refs/heads/main\0commit\n").is_err());
     assert!(parse_refs_output(
-        format!("refs/heads/main\0main\0commit\0{}\0\n", oid('a')).as_bytes()
+        format!("refs/heads/main\0commit\0{}\0\n", oid('a')).as_bytes()
     )
     .is_err());
     assert!(parse_refs_output(
         format!(
-            "refs/remotes/origin/main\0origin/main\0commit\0{}\0\0\n",
+            "refs/remotes/origin/main\0commit\0{}\0\0\n",
             oid('a')
         )
         .as_bytes()
     )
     .is_err());
     assert!(
-        parse_refs_output(format!("refs/tags/x\0x\0tag\0{}\0\0\n", oid('a')).as_bytes()).is_err()
+        parse_refs_output(format!("refs/tags/x\0tag\0{}\0\0\n", oid('a')).as_bytes()).is_err()
     );
     assert!(parse_refs_output(
-        format!("refs/heads/main\0main\0blob\0{}\0\0\n", oid('a')).as_bytes()
+        format!("refs/heads/main\0blob\0{}\0\0\n", oid('a')).as_bytes()
+    )
+    .is_err());
+    assert!(parse_refs_output(
+        format!("refs/heads/\0commit\0{}\0\0\n", oid('a')).as_bytes()
     )
     .is_err());
 }

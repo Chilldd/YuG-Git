@@ -1,6 +1,8 @@
+mod cache;
 mod model;
 mod query;
 
+pub(crate) use cache::HistoryCache;
 pub use model::{
     CommitBase, CommitDetail, CommitFileChange, CommitFileDiff, CommitFileStatus, CommitSummary,
     HistoryPage, HistoryRequest,

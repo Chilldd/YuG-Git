@@ -4,10 +4,12 @@ use crate::error::{CoreError, ErrorKind};
 use crate::git::commit as git_commit;
 use crate::git::entries;
 use crate::git::history;
+use crate::git::operations;
+use crate::git::worktree::{self, WorktreeContext};
 use crate::git::GitCli;
 use crate::settings::RepositoryId;
 
-use super::errors::{append_paths_to_error, commit_result_unknown};
+use super::errors::{append_paths_to_error, commit_result_unknown, version_changed};
 use super::intent::{record_registrations, rollback_registrations, IntentRegistration};
 use super::model::{CommitPreview, CommitRequest, CommittedCommit};
 use super::validate;
@@ -15,82 +17,86 @@ use super::verify;
 
 const OPERATION: &str = "提交所选文件";
 
-pub(crate) fn execute_commit(
+pub(crate) fn execute_commit_with_context(
     git: &GitCli,
     worktree_id: &RepositoryId,
     root: &Path,
     request: CommitRequest,
-) -> Result<CommittedCommit, CoreError> {
+) -> Result<(CommittedCommit, WorktreeContext), CoreError> {
     let preview = request.into_preview();
-    let prepared = validate::validate_preview(git, worktree_id, root, &preview, &[], OPERATION)?;
-    if let Some(lock) = git_commit::find_lock_file(git, root, OPERATION)? {
-        return Err(git_commit::locked_error(OPERATION, root, &lock));
+    let ctx = worktree::validate_and_resolve_paths(git, root, OPERATION)?;
+    let prepared = validate::validate_preview(git, worktree_id, &ctx, &preview, OPERATION)?;
+    if let Some(lock) = git_commit::find_lock_file_in_git_dir(&ctx.git_dir) {
+        return Err(git_commit::locked_error(OPERATION, &ctx.root, &lock));
     }
-    git_commit::ensure_identity(git, root, OPERATION)?;
+    git_commit::ensure_identity(git, &ctx.root, OPERATION)?;
 
     let registrations = if prepared.untracked_paths.is_empty() {
         Vec::new()
     } else {
-        prepare_untracked_files(git, worktree_id, root, &preview, &prepared.untracked_paths)?
+        prepare_untracked_files(git, &ctx, &preview, &prepared.untracked_paths)?
     };
-    if let Some(lock) = git_commit::find_lock_file(git, root, OPERATION)? {
-        let kept = rollback_registrations(git, root, &registrations, OPERATION);
+    if let Some(lock) = git_commit::find_lock_file_in_git_dir(&ctx.git_dir) {
+        let kept = rollback_registrations(git, &ctx.root, &registrations, OPERATION);
         return Err(append_paths_to_error(
-            git_commit::locked_error(OPERATION, root, &lock),
+            git_commit::locked_error(OPERATION, &ctx.root, &lock),
             kept,
         ));
     }
 
-    match git_commit::run_commit_only(
+    let committed = match git_commit::run_commit_only(
         git,
-        root,
+        &ctx.root,
         &preview.message,
         &prepared.endpoints,
         preview.amend,
         OPERATION,
     ) {
-        Ok(output) if output.success => finish_success(git, root, &preview),
-        Ok(output) => Err(handle_failure(git, root, &preview, &registrations, &output)),
-        Err(error) => handle_execution_error(git, root, &preview, &registrations, error),
-    }
+        Ok(output) if output.success => finish_success(git, &ctx, &preview)?,
+        Ok(output) => return Err(handle_failure(git, &ctx, &preview, &registrations, &output)),
+        Err(error) => {
+            return handle_execution_error(git, &ctx.root, &preview, &registrations, error)
+                .map(|committed| (committed, ctx));
+        }
+    };
+    Ok((committed, ctx))
 }
 
 fn prepare_untracked_files(
     git: &GitCli,
-    worktree_id: &RepositoryId,
-    root: &Path,
+    ctx: &WorktreeContext,
     preview: &CommitPreview,
     untracked_paths: &[String],
 ) -> Result<Vec<IntentRegistration>, CoreError> {
-    let output = git_commit::intent_add(git, root, untracked_paths, OPERATION)?;
+    let output = git_commit::intent_add(git, &ctx.root, untracked_paths, OPERATION)?;
     if !output.success {
-        if let Some(lock) = git_commit::find_lock_file(git, root, OPERATION)? {
-            return Err(git_commit::locked_error(OPERATION, root, &lock));
+        if let Some(lock) = git_commit::find_lock_file_in_git_dir(&ctx.git_dir) {
+            return Err(git_commit::locked_error(OPERATION, &ctx.root, &lock));
         }
         return Err(CoreError::new(
             ErrorKind::GitCommandFailed,
             OPERATION,
-            root.display().to_string(),
+            ctx.root.display().to_string(),
             format!("未跟踪文件意向添加失败（{}）", output.exit_description()),
             "查看诊断信息并确认暂存区状态后重新生成预览；不会改用全量暂存",
         )
         .with_stderr(&output.stderr));
     }
-    let registrations = match record_registrations(git, root, preview, untracked_paths, OPERATION) {
-        Ok(registrations) => registrations,
-        Err(error) => {
-            return Err(append_paths_to_error(error, untracked_paths.to_vec()));
-        }
-    };
-    if let Err(error) = validate::revalidate_after_intent_add(
-        git,
-        worktree_id,
-        root,
-        preview,
-        &registrations,
-        OPERATION,
-    ) {
-        let kept = rollback_registrations(git, root, &registrations, OPERATION);
+    let registrations =
+        match record_registrations(git, &ctx.root, preview, untracked_paths, OPERATION) {
+            Ok(registrations) => registrations,
+            Err(error) => {
+                return Err(append_paths_to_error(error, untracked_paths.to_vec()));
+            }
+        };
+    if operations::detect_operation(&ctx.git_dir).is_some() {
+        let kept = rollback_registrations(git, &ctx.root, &registrations, OPERATION);
+        let error = version_changed(
+            OPERATION,
+            &ctx.root,
+            "意向添加后工作树出现了进行中的 Git 操作，整个工作树当前只读",
+            untracked_paths.iter().cloned().collect(),
+        );
         return Err(append_paths_to_error(error, kept));
     }
     Ok(registrations)
@@ -98,67 +104,43 @@ fn prepare_untracked_files(
 
 fn finish_success(
     git: &GitCli,
-    root: &Path,
+    ctx: &WorktreeContext,
     preview: &CommitPreview,
 ) -> Result<CommittedCommit, CoreError> {
-    let new_commit = match history::resolve_head_commit(git, root, OPERATION) {
-        Ok(Some(commit_id)) => commit_id,
-        Ok(None) => {
-            return Err(commit_result_unknown(
-                OPERATION,
-                root,
-                &preview.branch,
-                preview.head.as_deref(),
-                "提交命令已成功退出，但当前 HEAD 尚无可读取的提交",
-                preview_paths(preview),
-            ));
-        }
-        Err(error) => {
-            return Err(commit_result_unknown(
-                OPERATION,
-                root,
-                &preview.branch,
-                preview.head.as_deref(),
-                format!(
-                    "提交命令已成功退出，但无法读取新的 HEAD：{}",
-                    error.reason()
-                ),
-                preview_paths(preview),
-            ));
-        }
-    };
-    let actual_branch = match entries::read_symbolic_branch(git, root, OPERATION) {
-        Ok(branch) => branch,
-        Err(error) => {
-            return Err(commit_result_unknown(
-                OPERATION,
-                root,
-                &preview.branch,
-                preview.head.as_deref(),
-                format!(
-                    "提交命令已成功退出，但无法读取当前分支，无法确认提交归属：{}",
-                    error.reason()
-                ),
-                preview_paths(preview),
-            ));
-        }
-    };
-    let parent_ids = match entries::read_commit_parents(git, root, &new_commit, OPERATION) {
-        Ok(parent_ids) => parent_ids,
-        Err(error) => {
-            return Err(commit_result_unknown(
-                OPERATION,
-                root,
-                &preview.branch,
-                preview.head.as_deref(),
-                format!(
-                    "提交命令已成功退出，但无法读取新 HEAD 的父提交，无法确认提交归属：{}",
-                    error.reason()
-                ),
-                preview_paths(preview),
-            ));
-        }
-    };
+    let (new_commit, parent_ids) =
+        match entries::read_head_commit_and_parents(git, &ctx.root, OPERATION) {
+            Ok(result) => result,
+            Err(error) => {
+                return Err(commit_result_unknown(
+                    OPERATION,
+                    &ctx.root,
+                    &preview.branch,
+                    preview.head.as_deref(),
+                    format!(
+                        "提交命令已成功退出，但无法读取新的 HEAD 或父提交：{}",
+                        error.reason()
+                    ),
+                    preview_paths(preview),
+                ));
+            }
+        };
+    let actual_branch =
+        match entries::read_symbolic_branch_in_git_dir(git, &ctx.root, &ctx.git_dir, OPERATION) {
+            Ok(branch) => branch,
+            Err(error) => {
+                return Err(commit_result_unknown(
+                    OPERATION,
+                    &ctx.root,
+                    &preview.branch,
+                    preview.head.as_deref(),
+                    format!(
+                        "提交命令已成功退出，但无法读取当前分支，无法确认提交归属：{}",
+                        error.reason()
+                    ),
+                    preview_paths(preview),
+                ));
+            }
+        };
     let expected_parents = &preview.expected_parents;
     if actual_branch.as_deref() != Some(preview.branch.as_str()) || parent_ids != *expected_parents {
         let actual_branch_text = actual_branch.as_deref().unwrap_or("(分离 HEAD)");
@@ -174,7 +156,7 @@ fn finish_success(
         };
         return Err(commit_result_unknown(
             OPERATION,
-            root,
+            &ctx.root,
             &preview.branch,
             preview.head.as_deref(),
             format!(
@@ -186,7 +168,7 @@ fn finish_success(
     }
     let report = verify::verify_commit(
         git,
-        root,
+        &ctx.root,
         preview,
         &new_commit,
         parent_ids,
@@ -203,13 +185,14 @@ fn finish_success(
 
 fn handle_failure(
     git: &GitCli,
-    root: &Path,
+    ctx: &WorktreeContext,
     preview: &CommitPreview,
     registrations: &[IntentRegistration],
     output: &crate::git::CommandOutput,
 ) -> CoreError {
-    let current_head = history::resolve_head_commit(git, root, OPERATION);
-    let current_branch = entries::read_symbolic_branch(git, root, OPERATION);
+    let current_head = history::resolve_head_commit(git, &ctx.root, OPERATION);
+    let current_branch =
+        entries::read_symbolic_branch_in_git_dir(git, &ctx.root, &ctx.git_dir, OPERATION);
     let (current_head, current_branch) = match (current_head, current_branch) {
         (Ok(head), Ok(branch)) => (head, branch),
         (head_result, branch_result) => {
@@ -219,7 +202,7 @@ fn handle_failure(
             };
             return commit_result_unknown(
                 OPERATION,
-                root,
+                &ctx.root,
                 &preview.branch,
                 preview.head.as_deref(),
                 format!(
@@ -233,7 +216,7 @@ fn handle_failure(
     if current_head != preview.head || current_branch.as_deref() != Some(preview.branch.as_str()) {
         return commit_result_unknown(
             OPERATION,
-            root,
+            &ctx.root,
             &preview.branch,
             preview.head.as_deref(),
             format!(
@@ -244,24 +227,25 @@ fn handle_failure(
         );
     }
 
-    if let Ok(Some(lock)) = git_commit::find_lock_file(git, root, OPERATION) {
-        let kept = rollback_registrations(git, root, registrations, OPERATION);
-        return append_paths_to_error(git_commit::locked_error(OPERATION, root, &lock), kept);
+    if let Some(lock) = git_commit::find_lock_file_in_git_dir(&ctx.git_dir) {
+        let kept = rollback_registrations(git, &ctx.root, registrations, OPERATION);
+        return append_paths_to_error(git_commit::locked_error(OPERATION, &ctx.root, &lock), kept);
     }
 
-    let failure = if let Err(identity_error) = git_commit::ensure_identity(git, root, OPERATION) {
+    let failure = if let Err(identity_error) = git_commit::ensure_identity(git, &ctx.root, OPERATION)
+    {
         identity_error
     } else {
         CoreError::new(
             ErrorKind::GitCommandFailed,
             OPERATION,
-            root.display().to_string(),
+            ctx.root.display().to_string(),
             format!("Git 提交命令失败（{}）", output.exit_description()),
             "查看诊断信息并确认仓库状态后重试；不会自动重试",
         )
         .with_stderr(&output.stderr)
     };
-    let kept = rollback_registrations(git, root, registrations, OPERATION);
+    let kept = rollback_registrations(git, &ctx.root, registrations, OPERATION);
     append_paths_to_error(failure, kept)
 }
 

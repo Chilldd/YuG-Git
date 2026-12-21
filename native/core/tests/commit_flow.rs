@@ -979,7 +979,37 @@ fn commits_staged_new_file_and_staged_modification_only() {
 
 #[test]
 fn multi_file_commit_subprocess_count_does_not_scale_linearly_with_file_count() {
-    fn run_counting_commit(modified_count: usize, untracked_count: usize) -> (usize, usize, usize) {
+    #[derive(Debug, Clone, Copy)]
+    struct SpawnCounts {
+        preview_total: usize,
+        commit_total: usize,
+        commit_hash_object: usize,
+        commit_ls_files: usize,
+    }
+
+    fn count_spawns(log: &str) -> (usize, usize, usize) {
+        let mut total = 0usize;
+        let mut hash_object = 0usize;
+        let mut ls_files = 0usize;
+        for line in log.lines() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            total += 1;
+            let subcmd = line
+                .split_whitespace()
+                .find(|token| !token.starts_with('-'))
+                .unwrap_or("");
+            match subcmd {
+                "hash-object" => hash_object += 1,
+                "ls-files" => ls_files += 1,
+                _ => {}
+            }
+        }
+        (total, hash_object, ls_files)
+    }
+
+    fn run_counting_commit(modified_count: usize, untracked_count: usize) -> SpawnCounts {
         let sandbox = TestSandbox::new();
         let repo = sandbox.path("repo");
         sandbox.init_repo(&repo);
@@ -1035,15 +1065,13 @@ fn multi_file_commit_subprocess_count_does_not_scale_linearly_with_file_count() 
 
         let appdata = sandbox.path("appdata");
         fs::create_dir_all(&appdata).unwrap();
-        let mut service = WorkspaceService::with_git(
+        let service = WorkspaceService::with_git(
             appdata.join("settings.json"),
             sandbox.git_cli_with_program(&wrapper),
         )
         .expect("load service");
         let worktree = service.open_folder(&repo).expect("open repo");
-        if log_file.exists() {
-            fs::write(&log_file, b"").unwrap();
-        }
+        fs::write(&log_file, b"").unwrap();
 
         let commit_preview = service
             .preview_commit(
@@ -1055,47 +1083,410 @@ fn multi_file_commit_subprocess_count_does_not_scale_linearly_with_file_count() 
                 },
             )
             .expect("preview commit");
+        let preview_log = fs::read_to_string(&log_file).expect("read preview spawn log");
+        let (preview_total, _, _) = count_spawns(&preview_log);
+
+        fs::write(&log_file, b"").unwrap();
         let result = service
             .commit(&worktree, CommitRequest::new(commit_preview))
             .expect("commit selected files");
         assert_eq!(result.committed.verification, CommitVerification::Matched);
 
-        let log = fs::read_to_string(&log_file).expect("read spawn log");
-        let mut total = 0usize;
-        let mut hash_object = 0usize;
-        let mut ls_files = 0usize;
-        for line in log.lines() {
-            total += 1;
-            let subcmd = line
-                .split_whitespace()
-                .find(|token| !token.starts_with('-'))
-                .unwrap_or("");
-            match subcmd {
-                "hash-object" => hash_object += 1,
-                "ls-files" => ls_files += 1,
-                _ => {}
-            }
+        let commit_log = fs::read_to_string(&log_file).expect("read commit spawn log");
+        let (commit_total, commit_hash_object, commit_ls_files) = count_spawns(&commit_log);
+        SpawnCounts {
+            preview_total,
+            commit_total,
+            commit_hash_object,
+            commit_ls_files,
         }
-        (total, hash_object, ls_files)
     }
 
-    let (small_total, small_hash, small_ls_files) = run_counting_commit(1, 1);
-    let (large_total, large_hash, large_ls_files) = run_counting_commit(30, 20);
+    let small = run_counting_commit(1, 1);
+    let large = run_counting_commit(30, 20);
 
     assert!(
-        large_total <= 40,
-        "expected <= 40 total git spawns for 50-file commit, got {large_total}"
+        large.commit_total <= 15,
+        "expected <= 15 git spawns in commit phase for 50-file commit with untracked files, got {}",
+        large.commit_total
     );
     assert!(
-        large_hash <= 3,
-        "expected <= 3 git hash-object spawns for 50-file commit, got {large_hash}"
+        large.preview_total + large.commit_total <= 25,
+        "expected <= 25 total git spawns (preview={} + commit={})",
+        large.preview_total,
+        large.commit_total
     );
     assert!(
-        large_ls_files <= 5,
-        "expected <= 5 git ls-files spawns for 50-file commit, got {large_ls_files}"
+        large.commit_hash_object <= 1,
+        "expected <= 1 git hash-object spawn in commit phase, got {}",
+        large.commit_hash_object
+    );
+    assert!(
+        large.commit_ls_files <= 3,
+        "expected <= 3 git ls-files spawns in commit phase, got {}",
+        large.commit_ls_files
     );
     assert_eq!(
-        large_total, small_total,
-        "git spawn count must not scale with file count (small={small_total}, large={large_total}, hash={small_hash}->{large_hash}, ls-files={small_ls_files}->{large_ls_files})"
+        large.preview_total, small.preview_total,
+        "preview git spawn count must not scale with file count (small={}, large={})",
+        small.preview_total, large.preview_total
+    );
+    assert_eq!(
+        large.commit_total, small.commit_total,
+        "commit git spawn count must not scale with file count (small={}, large={})",
+        small.commit_total, large.commit_total
+    );
+}
+
+#[test]
+fn failed_commit_rolls_back_multiple_untracked_intents_in_single_update_index() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo-rollback-batch");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "base.txt", "base\n", "initial");
+
+    let hooks_dir = sandbox.path("hooks-batch-rollback");
+    fs::create_dir_all(&hooks_dir).unwrap();
+    sandbox.git_ok(
+        &repo,
+        &[
+            "config",
+            "core.hooksPath",
+            &hooks_dir.to_string_lossy().replace('\\', "/"),
+        ],
+    );
+    sandbox.install_hook(
+        &hooks_dir,
+        "pre-commit",
+        "#!/bin/sh\nprintf 'hook modified\\n' > untracked/new_00.txt\nexit 1\n",
+    );
+
+    const UNTRACKED_COUNT: usize = 20;
+    let mut selected = Vec::with_capacity(UNTRACKED_COUNT);
+    for index in 0..UNTRACKED_COUNT {
+        let relative = format!("untracked/new_{index:02}.txt");
+        let full = repo.join(&relative);
+        fs::create_dir_all(full.parent().expect("parent")).unwrap();
+        fs::write(&full, format!("untracked {index}\n")).unwrap();
+        selected.push(relative);
+    }
+
+    let log_file = sandbox.path("rollback-spawns.log");
+    let wrapper = if cfg!(windows) {
+        let path = sandbox.path("git-rollback-wrapper.cmd");
+        let script = format!(
+            "@echo off\r\necho %*>>\"{}\"\r\ngit %*\r\n",
+            log_file.display()
+        );
+        fs::write(&path, script).unwrap();
+        path
+    } else {
+        let path = sandbox.path("git-rollback-wrapper.sh");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"{}\"\nexec git \"$@\"\n",
+            log_file.display()
+        );
+        fs::write(&path, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = fs::metadata(&path).unwrap().permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(&path, perms).unwrap();
+        }
+        path
+    };
+
+    let appdata = sandbox.path("appdata");
+    fs::create_dir_all(&appdata).unwrap();
+    let service = WorkspaceService::with_git(
+        appdata.join("settings.json"),
+        sandbox.git_cli_with_program(&wrapper),
+    )
+    .expect("load service");
+    let worktree = service.open_folder(&repo).expect("open repo");
+    let commit_preview = service
+        .preview_commit(
+            &worktree,
+            CommitSelection {
+                message: "batch rollback test".to_owned(),
+                paths: selected.clone(),
+                amend: false,
+            },
+        )
+        .expect("preview commit");
+
+    fs::write(&log_file, b"").unwrap();
+    let error = service
+        .commit(&worktree, CommitRequest::new(commit_preview))
+        .expect_err("pre-commit hook failure must reject commit");
+    assert_eq!(error.kind(), yug_git_core::ErrorKind::GitCommandFailed);
+    // 被 hook 改写的文件保留在暂存区并上报，未改写的 19 个未跟踪文件应全部批量撤回。
+    assert_eq!(error.affected_paths(), ["untracked/new_00.txt"]);
+    assert!(
+        sandbox
+            .index_stage_line(&repo, "untracked/new_00.txt")
+            .is_some(),
+        "modified untracked file must keep its intent entry"
+    );
+    for relative in &selected[1..] {
+        assert_eq!(
+            sandbox.index_stage_line(&repo, relative),
+            None,
+            "unmodified untracked file {relative} must be removed from index"
+        );
+    }
+
+    let log = fs::read_to_string(&log_file).expect("read rollback spawn log");
+    let force_remove_calls = log
+        .lines()
+        .filter(|line| line.contains("update-index") && line.contains("--force-remove"))
+        .count();
+    assert_eq!(
+        force_remove_calls, 1,
+        "expected single batched `git update-index --force-remove` call for 19 files, got {force_remove_calls}"
+    );
+}
+
+fn collect_object_entries(objects_dir: &std::path::Path) -> Vec<String> {
+    fn walk(base: &std::path::Path, dir: &std::path::Path, out: &mut Vec<String>) {
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(base, &path, out);
+                } else if let Ok(rel) = path.strip_prefix(base) {
+                    out.push(rel.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(objects_dir, objects_dir, &mut out);
+    out.sort();
+    out
+}
+
+#[test]
+fn crlf_tracked_files_preview_commit_and_verify_match_under_autocrlf() {
+    for autocrlf in ["true", "input"] {
+        let sandbox = TestSandbox::new();
+        let repo = sandbox.path(&format!("repo-{autocrlf}"));
+        sandbox.init_repo(&repo);
+
+        // 先在 core.autocrlf=false 下提交 CRLF 跟踪文件与 LF 跟踪文件。
+        fs::write(repo.join("crlf-tracked.txt"), b"line1\r\nline2\r\n").unwrap();
+        fs::write(repo.join("lf-tracked.txt"), b"lf1\nlf2\n").unwrap();
+        sandbox.git_ok(&repo, &["add", "--", "crlf-tracked.txt", "lf-tracked.txt"]);
+        sandbox.git_ok(&repo, &["commit", "-m", "initial crlf and lf"]);
+
+        // 切换到标准换行符配置（true / input）。
+        sandbox.git_ok(&repo, &["config", "core.autocrlf", autocrlf]);
+        fs::write(
+            repo.join("crlf-tracked.txt"),
+            b"line1\r\nline2 updated\r\n",
+        )
+        .unwrap();
+        fs::write(repo.join("lf-tracked.txt"), b"lf1\r\nlf2 updated\r\n").unwrap();
+        fs::write(repo.join("untracked-crlf.txt"), b"new1\r\nnew2\r\n").unwrap();
+
+        let index_before = fs::read(repo.join(".git/index")).expect("read real index before");
+        let objects_before = collect_object_entries(&repo.join(".git/objects"));
+
+        let service = service(&sandbox);
+        let worktree = service.open_folder(&repo).expect("open repo");
+        let commit_preview = preview(
+            &service,
+            &worktree,
+            &format!("autocrlf={autocrlf} 提交 CRLF 跟踪文件"),
+            &["crlf-tracked.txt", "lf-tracked.txt", "untracked-crlf.txt"],
+        );
+
+        // 预览阶段绝不修改真实 .git/index 或 .git/objects。
+        assert_eq!(
+            fs::read(repo.join(".git/index")).expect("read real index after preview"),
+            index_before,
+            "preview_commit must not modify .git/index (autocrlf={autocrlf})"
+        );
+        assert_eq!(
+            collect_object_entries(&repo.join(".git/objects")),
+            objects_before,
+            "preview_commit must not write to .git/objects (autocrlf={autocrlf})"
+        );
+
+        let result = commit(&service, &worktree, commit_preview);
+        assert_eq!(
+            result.committed.verification,
+            CommitVerification::Matched,
+            "expected CommitVerification::Matched under core.autocrlf={autocrlf}"
+        );
+
+        let commit_id = result.commit_id();
+        // 已跟踪 CRLF 文件遵循 `git commit --only` 的 CRLF 保留规则。
+        assert_eq!(
+            sandbox
+                .git(
+                    &repo,
+                    &["cat-file", "blob", &format!("{commit_id}:crlf-tracked.txt")]
+                )
+                .stdout,
+            b"line1\r\nline2 updated\r\n"
+        );
+        // 原为 LF 的已跟踪文件与未跟踪新文件归一化为 LF。
+        assert_eq!(
+            sandbox
+                .git(
+                    &repo,
+                    &["cat-file", "blob", &format!("{commit_id}:lf-tracked.txt")]
+                )
+                .stdout,
+            b"lf1\nlf2 updated\n"
+        );
+        assert_eq!(
+            sandbox
+                .git(
+                    &repo,
+                    &[
+                        "cat-file",
+                        "blob",
+                        &format!("{commit_id}:untracked-crlf.txt")
+                    ]
+                )
+                .stdout,
+            b"new1\nnew2\n"
+        );
+    }
+}
+
+#[test]
+fn crlf_tracked_file_works_in_linked_worktree_under_autocrlf() {
+    let sandbox = TestSandbox::new();
+    let main_repo = sandbox.path("main-crlf");
+    sandbox.init_repo(&main_repo);
+    fs::write(main_repo.join("crlf.txt"), b"first\r\nsecond\r\n").unwrap();
+    sandbox.git_ok(&main_repo, &["add", "--", "crlf.txt"]);
+    sandbox.git_ok(&main_repo, &["commit", "-m", "initial crlf"]);
+
+    let linked_repo = sandbox.path("linked-crlf");
+    let linked_arg = linked_repo.to_string_lossy().replace('\\', "/");
+    sandbox.git_ok(
+        &main_repo,
+        &["worktree", "add", "-b", "crlf-branch", &linked_arg],
+    );
+    sandbox.git_ok(&linked_repo, &["config", "core.autocrlf", "true"]);
+    fs::write(linked_repo.join("crlf.txt"), b"first\r\nsecond edited\r\n").unwrap();
+
+    let service = service(&sandbox);
+    let worktree = service.open_folder(&linked_repo).expect("open linked repo");
+    let commit_preview = preview(&service, &worktree, "linked crlf commit", &["crlf.txt"]);
+    let result = commit(&service, &worktree, commit_preview);
+    assert_eq!(result.committed.verification, CommitVerification::Matched);
+    assert_eq!(
+        sandbox
+            .git(
+                &linked_repo,
+                &[
+                    "cat-file",
+                    "blob",
+                    &format!("{}:crlf.txt", result.commit_id())
+                ]
+            )
+            .stdout,
+        b"first\r\nsecond edited\r\n"
+    );
+}
+
+#[test]
+fn large_commit_over_600_files_succeeds_without_exceeding_command_line_limits() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("large-repo");
+    sandbox.init_repo(&repo);
+
+    // 1 个未选中的已暂存文件，确保大批量提交仍严格遵守 `--only` 语义。
+    sandbox.commit_file(&repo, "keep-staged.txt", "keep1\n", "initial keep");
+
+    const TRACKED_COUNT: usize = 320;
+    const UNTRACKED_COUNT: usize = 320;
+
+    let mut tracked_paths = Vec::with_capacity(TRACKED_COUNT);
+    for i in 0..TRACKED_COUNT {
+        let rel = format!(
+            "deep/nested/segment_{:02}/long_tracked_directory_name/tracked_file_item_{i:04}.txt",
+            i % 16
+        );
+        let full = repo.join(&rel);
+        fs::create_dir_all(full.parent().expect("parent")).unwrap();
+        fs::write(&full, format!("initial tracked {i}\n")).unwrap();
+        tracked_paths.push(rel);
+    }
+    sandbox.git_ok(&repo, &["add", "deep"]);
+    sandbox.git_ok(&repo, &["commit", "-m", "initial 320 tracked files"]);
+
+    // 修改全部 320 个已跟踪文件，并新增 320 个未跟踪文件（总路径字节数超过 50 KiB，远超 Windows 32,767 字符上限）。
+    let mut selected = Vec::with_capacity(TRACKED_COUNT + UNTRACKED_COUNT);
+    for (i, rel) in tracked_paths.iter().enumerate() {
+        fs::write(repo.join(rel), format!("modified tracked {i}\n")).unwrap();
+        selected.push(rel.clone());
+    }
+    for i in 0..UNTRACKED_COUNT {
+        let rel = format!(
+            "extra/nested/segment_{:02}/long_untracked_directory_name/untracked_file_item_{i:04}.txt",
+            i % 16
+        );
+        let full = repo.join(&rel);
+        fs::create_dir_all(full.parent().expect("parent")).unwrap();
+        fs::write(&full, format!("new untracked {i}\n")).unwrap();
+        selected.push(rel);
+    }
+    let total_path_bytes: usize = selected.iter().map(|path| path.len() + 1).sum();
+    assert!(
+        total_path_bytes > 48 * 1024,
+        "expected total pathspec bytes > 48 KiB to exceed Windows 32 KiB limit, got {total_path_bytes}"
+    );
+
+    fs::write(repo.join("keep-staged.txt"), "keep2 staged\n").unwrap();
+    sandbox.git_ok(&repo, &["add", "--", "keep-staged.txt"]);
+    let keep_index_before = sandbox.index_stage_line(&repo, "keep-staged.txt");
+
+    let service = service(&sandbox);
+    let worktree = service.open_folder(&repo).expect("open large repo");
+    let commit_preview = service
+        .preview_commit(
+            &worktree,
+            CommitSelection {
+                message: "大批量提交 640 个文件".to_owned(),
+                paths: selected.clone(),
+                amend: false,
+            },
+        )
+        .expect("preview 640-file commit");
+    assert_eq!(commit_preview.files.len(), TRACKED_COUNT + UNTRACKED_COUNT);
+
+    let result = commit(&service, &worktree, commit_preview);
+    assert_eq!(result.committed.verification, CommitVerification::Matched);
+
+    let commit_id = result.commit_id();
+    let tree_output = sandbox.git_ok(&repo, &["ls-tree", "-r", "--name-only", commit_id]);
+    let tree_files: std::collections::HashSet<&str> = tree_output.lines().collect();
+    assert_eq!(tree_files.len(), TRACKED_COUNT + UNTRACKED_COUNT + 1);
+    for path in &selected {
+        assert!(
+            tree_files.contains(path.as_str()),
+            "committed tree missing {path}"
+        );
+    }
+    // 未选中的已暂存文件保持原暂存状态，提交树中仍是旧内容。
+    assert_eq!(
+        sandbox.index_stage_line(&repo, "keep-staged.txt"),
+        keep_index_before
+    );
+    assert_eq!(
+        sandbox
+            .git(
+                &repo,
+                &["cat-file", "blob", &format!("{commit_id}:keep-staged.txt")]
+            )
+            .stdout,
+        b"keep1\n"
     );
 }

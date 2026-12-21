@@ -19,6 +19,10 @@ const REPOSITORY_ENV_VARS: &[&str] = &[
     "GIT_NAMESPACE",
 ];
 
+/// 固定 Git 消息语言为英文，避免非英文 locale 下的本地化输出导致错误分类失效。
+/// 不修改 `LC_CTYPE` / `LANG`，保留调用方已有的 UTF-8 路径名处理。
+const GIT_MESSAGE_ENV_VARS: &[(&str, &str)] = &[("LC_MESSAGES", "C"), ("LANGUAGE", "C")];
+
 /// 本机 Git CLI 执行器配置。
 ///
 /// 执行器只负责程序、参数、标准输入输出和退出状态，不解析 Git 业务输出。
@@ -99,6 +103,11 @@ impl GitCli {
         }
         command.envs(self.env.iter().map(|(key, value)| (key, value)));
         for (key, value) in extra_env {
+            command.env(key, value);
+        }
+        // 放在调用方自定义环境之后，确保宿主或调用方 locale 都不会改变 Git 消息语言。
+        command.env_remove("LC_ALL");
+        for (key, value) in GIT_MESSAGE_ENV_VARS {
             command.env(key, value);
         }
         Ok(command)
@@ -350,5 +359,53 @@ mod tests {
         assert!(!noisy_stderr.stdout_truncated);
         assert_eq!(noisy_stderr.stdout, b"ok");
         assert_eq!(noisy_stderr.stderr.len(), MAX_CAPTURED_STDERR_BYTES as usize);
+    }
+}
+
+#[cfg(test)]
+mod locale_env_tests {
+    use std::ffi::{OsStr, OsString};
+    use std::process::Command;
+
+    use super::GitCli;
+
+    fn explicit_env(command: &Command, key: &str) -> Option<Option<OsString>> {
+        command
+            .get_envs()
+            .find(|(name, _)| *name == OsStr::new(key))
+            .map(|(_, value)| value.map(OsStr::to_os_string))
+    }
+
+    #[test]
+    fn build_command_fixes_english_messages_and_preserves_utf8_locale() {
+        let dir = std::env::temp_dir();
+        let cli = GitCli::new()
+            .with_env("LC_ALL", "zh_CN.UTF-8")
+            .with_env("LC_CTYPE", "zh_CN.UTF-8")
+            .with_env("LANG", "zh_CN.UTF-8")
+            .with_env("LANGUAGE", "zh_CN")
+            .with_env("LC_MESSAGES", "zh_CN.UTF-8");
+        let extra_env = [("LC_ALL", "fr_FR.UTF-8"), ("LANGUAGE", "fr")];
+        let command = cli
+            .build_command(&dir, &["status"], false, &extra_env)
+            .expect("build command");
+
+        assert_eq!(explicit_env(&command, "LC_ALL"), Some(None));
+        assert_eq!(
+            explicit_env(&command, "LC_MESSAGES"),
+            Some(Some(OsString::from("C")))
+        );
+        assert_eq!(
+            explicit_env(&command, "LANGUAGE"),
+            Some(Some(OsString::from("C")))
+        );
+        assert_eq!(
+            explicit_env(&command, "LC_CTYPE"),
+            Some(Some(OsString::from("zh_CN.UTF-8")))
+        );
+        assert_eq!(
+            explicit_env(&command, "LANG"),
+            Some(Some(OsString::from("zh_CN.UTF-8")))
+        );
     }
 }

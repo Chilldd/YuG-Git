@@ -2,16 +2,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::error::{CoreError, ErrorKind};
-use crate::git::entries::{self, GitFileEntry, GitIndexEntry};
+use crate::git::entries::{self, GitFileEntry};
 use crate::git::operations;
-use crate::git::status::{self, ParsedFileState, ParsedHead};
-use crate::git::{worktree, GitCli};
+use crate::git::status::{self, ParsedCode, ParsedFileState, ParsedHead};
+use crate::git::worktree::WorktreeContext;
+use crate::git::GitCli;
 use crate::paths::same_path;
 use crate::settings::RepositoryId;
 
 use super::eligibility::{self, FileCommitEligibility};
 use super::errors::{invalid_request, version_changed};
-use super::intent::IntentRegistration;
 use super::model::{CommitPathPreview, CommitPreview, FileEntrySnapshot};
 use super::snapshot::{inspect_worktree_file, validate_relative_path};
 
@@ -20,67 +20,22 @@ pub(crate) struct PreparedCommit {
     pub untracked_paths: Vec<String>,
 }
 
-enum WorktreeValidationScope<'a> {
-    All,
-    OnlyPaths(&'a BTreeSet<&'a str>),
+struct MappedFile {
+    untracked: bool,
+    index_matches_head: bool,
 }
 
 pub(crate) fn validate_preview(
     git: &GitCli,
     worktree_id: &RepositoryId,
-    root: &Path,
+    ctx: &WorktreeContext,
     preview: &CommitPreview,
-    allowed_intents: &[IntentRegistration],
     operation: &'static str,
 ) -> Result<PreparedCommit, CoreError> {
-    validate_preview_with_scope(
-        git,
-        worktree_id,
-        root,
-        preview,
-        allowed_intents,
-        WorktreeValidationScope::All,
-        operation,
-    )
-}
-
-/// 意向添加后的定向复核：重新检查仓库状态、HEAD 绑定、全部暂存区条目，以及意向添加路径的工作区内容，
-/// 不重复对未变动的已跟踪文件计算工作区摘要。
-pub(crate) fn revalidate_after_intent_add(
-    git: &GitCli,
-    worktree_id: &RepositoryId,
-    root: &Path,
-    preview: &CommitPreview,
-    registrations: &[IntentRegistration],
-    operation: &'static str,
-) -> Result<(), CoreError> {
-    let scoped_paths: BTreeSet<&str> = registrations
-        .iter()
-        .map(|registration| registration.path.as_str())
-        .collect();
-    validate_preview_with_scope(
-        git,
-        worktree_id,
-        root,
-        preview,
-        registrations,
-        WorktreeValidationScope::OnlyPaths(&scoped_paths),
-        operation,
-    )?;
-    Ok(())
-}
-
-fn validate_preview_with_scope(
-    git: &GitCli,
-    worktree_id: &RepositoryId,
-    root: &Path,
-    preview: &CommitPreview,
-    allowed_intents: &[IntentRegistration],
-    worktree_scope: WorktreeValidationScope<'_>,
-    operation: &'static str,
-) -> Result<PreparedCommit, CoreError> {
-    let canonical_root = worktree::validate_worktree_root(git, root, operation)?;
-    if preview.worktree_id != *worktree_id || !same_path(&preview.worktree_root, &canonical_root) {
+    let canonical_root = &ctx.root;
+    let git_dir = &ctx.git_dir;
+    let git_common_dir = &ctx.git_common_dir;
+    if preview.worktree_id != *worktree_id || !same_path(&preview.worktree_root, canonical_root) {
         return Err(invalid_request(
             operation,
             canonical_root.display().to_string(),
@@ -122,15 +77,14 @@ fn validate_preview_with_scope(
             ));
         }
     }
-    let endpoints = validate_preview_paths(preview, operation, &canonical_root)?;
+    let endpoints = validate_preview_paths(preview, operation, canonical_root)?;
 
-    let status = status::read_status_with_operation(git, &canonical_root, operation)?;
-    let git_dir = worktree::resolve_git_dir_with_operation(git, &canonical_root, operation)?;
-    let ongoing = operations::detect_operation(&git_dir);
+    let status = status::read_status_with_operation(git, canonical_root, operation)?;
+    let ongoing = operations::detect_operation(git_dir);
     if ongoing.is_some() {
         return Err(version_changed(
             operation,
-            &canonical_root,
+            canonical_root,
             "生成预览后工作树出现了进行中的 Git 操作，整个工作树当前只读",
             endpoints.iter().cloned().collect(),
         ));
@@ -142,7 +96,7 @@ fn validate_preview_with_scope(
     {
         return Err(version_changed(
             operation,
-            &canonical_root,
+            canonical_root,
             "工作树出现了未解决的冲突，整个工作树当前只读",
             endpoints.iter().cloned().collect(),
         ));
@@ -150,7 +104,7 @@ fn validate_preview_with_scope(
     check_head_bound(
         &status.head,
         preview,
-        &canonical_root,
+        canonical_root,
         &endpoints,
         operation,
     )?;
@@ -203,46 +157,39 @@ fn validate_preview_with_scope(
             }
         }
         let untracked = matches!(status_file.state, ParsedFileState::Untracked);
-        mapped_files.push(Some(untracked));
+        let index_matches_head = preview.head.is_some()
+            && status_file.original_path.is_none()
+            && matches!(
+                status_file.state,
+                ParsedFileState::Changed {
+                    index: ParsedCode::Unchanged,
+                    worktree: ParsedCode::Modified | ParsedCode::Deleted | ParsedCode::TypeChanged,
+                }
+            );
+        mapped_files.push(Some(MappedFile {
+            untracked,
+            index_matches_head,
+        }));
     }
 
-    let index_entries = entries::read_index_entries(git, &canonical_root, &endpoints, operation)?;
-    let intent_entries = if allowed_intents.is_empty() {
-        BTreeMap::new()
-    } else {
-        let intent_paths: Vec<String> = allowed_intents
-            .iter()
-            .map(|registration| registration.path.clone())
-            .collect();
-        entries::read_index_entries_with_flags(git, &canonical_root, &intent_paths, operation)?
-    };
+    let index_entries = entries::read_index_entries(git, canonical_root, &endpoints, operation)?;
 
     let mut worktree_checks: Vec<(&CommitPathPreview, String)> = Vec::new();
     let mut paths_to_hash: Vec<String> = Vec::new();
+    let mut base_entries: BTreeMap<String, GitFileEntry> = BTreeMap::new();
+    let mut paths_needing_head_tree: Vec<String> = Vec::new();
     for (preview_file, mapping) in preview.files.iter().zip(mapped_files.iter()) {
-        if mapping.is_some() {
+        if let Some(mapped) = mapping {
             for endpoint in &preview_file.paths {
                 let current_index = index_entries.get(&endpoint.path);
                 let staged_matches = match (current_index, endpoint.staged.as_ref()) {
                     (None, None) => true,
                     (Some(current), Some(expected)) => snapshot_matches(current, expected),
-                    (Some(current), None) => {
-                        intent_matches(&endpoint.path, current, allowed_intents, &intent_entries)
-                    }
-                    (None, Some(_)) => false,
+                    (Some(_), None) | (None, Some(_)) => false,
                 };
                 if !staged_matches {
                     affected.insert(endpoint.path.clone());
                     details.push(format!("{} 的暂存版本已变化", endpoint.path));
-                    continue;
-                }
-                let should_check_worktree = match worktree_scope {
-                    WorktreeValidationScope::All => true,
-                    WorktreeValidationScope::OnlyPaths(paths) => {
-                        paths.contains(endpoint.path.as_str())
-                    }
-                };
-                if !should_check_worktree {
                     continue;
                 }
                 let current_index_snapshot = current_index.map(|entry| FileEntrySnapshot {
@@ -250,7 +197,7 @@ fn validate_preview_with_scope(
                     object_id: entry.object_id.clone(),
                 });
                 match inspect_worktree_file(
-                    &canonical_root,
+                    canonical_root,
                     &endpoint.path,
                     current_index_snapshot.as_ref(),
                     operation,
@@ -258,6 +205,17 @@ fn validate_preview_with_scope(
                     Ok(Some(mode)) => {
                         paths_to_hash.push(endpoint.path.clone());
                         worktree_checks.push((endpoint, mode));
+                        if !mapped.untracked && preview.head.is_some() {
+                            if mapped.index_matches_head {
+                                if let Some(current) = current_index {
+                                    base_entries.insert(endpoint.path.clone(), current.clone());
+                                } else {
+                                    paths_needing_head_tree.push(endpoint.path.clone());
+                                }
+                            } else {
+                                paths_needing_head_tree.push(endpoint.path.clone());
+                            }
+                        }
                     }
                     Ok(None) => {
                         if endpoint.worktree.is_some() {
@@ -275,8 +233,26 @@ fn validate_preview_with_scope(
         }
     }
     if !paths_to_hash.is_empty() {
-        let hashes =
-            entries::hash_worktree_contents(git, &canonical_root, &paths_to_hash, operation)?;
+        if let Some(commit) = preview.head.as_deref() {
+            if !paths_needing_head_tree.is_empty() {
+                let queried = entries::read_tree_entries(
+                    git,
+                    canonical_root,
+                    commit,
+                    &paths_needing_head_tree,
+                    operation,
+                )?;
+                base_entries.extend(queried);
+            }
+        }
+        let hashes = entries::hash_worktree_contents_with_base(
+            git,
+            canonical_root,
+            Some(git_common_dir),
+            &paths_to_hash,
+            &base_entries,
+            operation,
+        )?;
         for (endpoint, mode) in worktree_checks {
             let current_worktree = Some(FileEntrySnapshot {
                 mode,
@@ -307,14 +283,14 @@ fn validate_preview_with_scope(
         };
         return Err(version_changed(
             operation,
-            &canonical_root,
+            canonical_root,
             detail,
             affected,
         ));
     }
     let mut untracked_paths = Vec::new();
     for (preview_file, mapping) in preview.files.iter().zip(mapped_files) {
-        if mapping == Some(true) && preview_file.original_path.is_none() {
+        if mapping.is_some_and(|mapped| mapped.untracked) && preview_file.original_path.is_none() {
             untracked_paths.push(preview_file.path.clone());
         }
     }
@@ -410,21 +386,4 @@ fn check_head_bound(
 
 fn snapshot_matches(current: &GitFileEntry, expected: &FileEntrySnapshot) -> bool {
     current.mode == expected.mode && current.object_id == expected.object_id
-}
-
-fn intent_matches(
-    path: &str,
-    current: &GitFileEntry,
-    allowed_intents: &[IntentRegistration],
-    intent_entries: &BTreeMap<String, GitIndexEntry>,
-) -> bool {
-    let Some(registration) = allowed_intents
-        .iter()
-        .find(|registration| registration.path == path && registration.index == *current)
-    else {
-        return false;
-    };
-    intent_entries
-        .get(&registration.path)
-        .is_some_and(|entry| entry.intent_to_add && entry.entry == registration.index)
 }

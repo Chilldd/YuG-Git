@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
+use super::short_ref_name;
 use super::status::{validate_oid, ParseError};
 
 /// `git log -z --format=%H%x00%P%x00%an%x00%ae%x00%at%x00%B` 的单条提交记录。
@@ -102,19 +103,17 @@ pub(crate) fn parse_refs_output(stdout: &[u8]) -> Result<ParsedRefs, ParseError>
             continue;
         }
         let fields: Vec<&[u8]> = line.split(|&byte| byte == 0).collect();
-        if fields.len() != 6 {
+        if fields.len() != 5 {
             return Err(ParseError::new("引用记录字段数量不正确"));
         }
         let full_ref = decode_text(fields[0], "引用全名")?;
-        let short_name = decode_text(fields[1], "引用名称")?;
-        if short_name.is_empty() {
-            return Err(ParseError::new("引用名称为空"));
-        }
-        let object_type = decode_text(fields[2], "引用对象类型")?;
-        let object_name = decode_text(fields[3], "引用对象 ID")?;
+        let short_name = short_ref_name(&full_ref)
+            .ok_or_else(|| ParseError::new(format!("无法识别的引用类型：{full_ref}")))?;
+        let object_type = decode_text(fields[1], "引用对象类型")?;
+        let object_name = decode_text(fields[2], "引用对象 ID")?;
         validate_oid(&object_name, "引用对象 ID")?;
-        let peeled_type = decode_text(fields[4], "标签剥离对象类型")?;
-        let peeled_name = decode_text(fields[5], "标签剥离对象 ID")?;
+        let peeled_type = decode_text(fields[3], "标签剥离对象类型")?;
+        let peeled_name = decode_text(fields[4], "标签剥离对象 ID")?;
         if !peeled_name.is_empty() {
             validate_oid(&peeled_name, "标签剥离对象 ID")?;
         }
@@ -126,7 +125,7 @@ pub(crate) fn parse_refs_output(stdout: &[u8]) -> Result<ParsedRefs, ParseError>
             refs.branches
                 .entry(object_name)
                 .or_default()
-                .push(short_name);
+                .push(short_name.to_owned());
         } else if full_ref.starts_with("refs/tags/") {
             let target = match object_type.as_str() {
                 "commit" => Some(object_name),
@@ -143,7 +142,10 @@ pub(crate) fn parse_refs_output(stdout: &[u8]) -> Result<ParsedRefs, ParseError>
                 _ => None,
             };
             if let Some(commit_id) = target {
-                refs.tags.entry(commit_id).or_default().push(short_name);
+                refs.tags
+                    .entry(commit_id)
+                    .or_default()
+                    .push(short_name.to_owned());
             }
         } else {
             return Err(ParseError::new(format!("无法识别的引用类型：{full_ref}")));
