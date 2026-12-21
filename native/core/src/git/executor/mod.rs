@@ -5,6 +5,7 @@ use std::path::Path;
 use std::process::{Child, ChildStderr, Command, Stdio};
 
 mod output;
+mod safe_config;
 
 pub(crate) use output::{CommandOutput, ExecutorError, StreamCommandOutput};
 
@@ -89,6 +90,8 @@ fn wait_and_collect_stderr(
 pub struct GitCli {
     program: OsString,
     env: Vec<(OsString, OsString)>,
+    #[cfg(test)]
+    inject_safe_config: bool,
 }
 
 impl Default for GitCli {
@@ -103,6 +106,8 @@ impl GitCli {
         Self {
             program: OsString::from("git"),
             env: Vec::new(),
+            #[cfg(test)]
+            inject_safe_config: true,
         }
     }
 
@@ -111,6 +116,17 @@ impl GitCli {
         Self {
             program: program.into(),
             env: Vec::new(),
+            #[cfg(test)]
+            inject_safe_config: true,
+        }
+    }
+
+    #[cfg(all(test, unix))]
+    pub(super) fn with_raw_program_for_test(program: impl Into<OsString>) -> Self {
+        Self {
+            program: program.into(),
+            env: Vec::new(),
+            inject_safe_config: false,
         }
     }
 
@@ -147,8 +163,29 @@ impl GitCli {
         }
 
         let mut command = Command::new(&self.program);
+        command.current_dir(cwd);
+        let apply_safe_config = {
+            #[cfg(test)]
+            {
+                self.inject_safe_config
+            }
+            #[cfg(not(test))]
+            {
+                true
+            }
+        };
+        let mut env_config_overrides: Vec<(String, String)> = Vec::new();
+        if apply_safe_config {
+            command.args(safe_config::STATIC_SAFE_GIT_CONFIG_ARGS);
+            for (key, value) in safe_config::collect_local_override_configs(cwd) {
+                if key.contains('=') {
+                    env_config_overrides.push((key, value));
+                } else {
+                    command.arg("-c").arg(format!("{key}={value}"));
+                }
+            }
+        }
         command
-            .current_dir(cwd)
             .args(args)
             .stdin(if piped_stdin {
                 Stdio::piped()
@@ -163,6 +200,13 @@ impl GitCli {
         command.envs(self.env.iter().map(|(key, value)| (key, value)));
         for (key, value) in extra_env {
             command.env(key, value);
+        }
+        if !env_config_overrides.is_empty() {
+            command.env("GIT_CONFIG_COUNT", env_config_overrides.len().to_string());
+            for (idx, (key, value)) in env_config_overrides.iter().enumerate() {
+                command.env(format!("GIT_CONFIG_KEY_{idx}"), key);
+                command.env(format!("GIT_CONFIG_VALUE_{idx}"), value);
+            }
         }
         // 放在调用方自定义环境之后，确保宿主或调用方 locale 都不会改变 Git 消息语言。
         command.env_remove("LC_ALL");

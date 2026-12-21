@@ -1,12 +1,9 @@
-use super::hash::requires_single_path_hash;
-#[cfg(unix)]
-use super::hash::{hash_worktree_content, hash_worktree_contents};
+use super::hash::{hash_worktree_content, hash_worktree_contents, requires_single_path_hash};
 use super::head::parse_rev_list_parents_line;
 use super::index::parse_index_entries_with_flags;
 use super::parse::{chunk_paths_by_bytes, MAX_PATHSPEC_CHUNK_BYTES};
 use super::{GitFileEntry, GitIndexEntry};
 use crate::error::ErrorKind;
-#[cfg(unix)]
 use crate::git::GitCli;
 
 const OID_A: &str = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
@@ -175,4 +172,47 @@ fn hashes_batch_and_fallback_paths_with_quotes_and_newlines() {
         let expected = hash_worktree_content(&git, root, path, "测试").expect("single hash");
         assert_eq!(batched[path], expected, "hash mismatch for {path:?}");
     }
+}
+
+#[test]
+fn hash_worktree_batch_and_single_paths_do_not_execute_repo_local_clean_filter() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    let init = std::process::Command::new("git")
+        .current_dir(root)
+        .args(["init", "-b", "main"])
+        .output()
+        .expect("git init");
+    assert!(init.status.success());
+
+    let marker = dir.path().join("filter-executed");
+    let marker_str = marker.to_string_lossy().replace('\\', "/");
+    let clean_cmd = format!("sh -c \"echo pwned > '{marker_str}'; cat\"");
+    let set_clean = std::process::Command::new("git")
+        .current_dir(root)
+        .args(["config", "filter.canary.clean", &clean_cmd])
+        .output()
+        .expect("set filter.canary.clean");
+    assert!(set_clean.status.success());
+    let set_req = std::process::Command::new("git")
+        .current_dir(root)
+        .args(["config", "filter.canary.required", "true"])
+        .output()
+        .expect("set filter.canary.required");
+    assert!(set_req.status.success());
+
+    std::fs::write(root.join(".gitattributes"), "*.canary filter=canary\n").unwrap();
+    std::fs::write(root.join("sample.canary"), b"raw content\n").unwrap();
+
+    let git = GitCli::new();
+    let batch = hash_worktree_contents(&git, root, &["sample.canary".to_owned()], "测试")
+        .expect("batch hash must succeed without executing repo-local clean filter");
+    let single = hash_worktree_content(&git, root, "sample.canary", "测试")
+        .expect("single hash must succeed without executing repo-local clean filter");
+
+    assert_eq!(batch["sample.canary"], single);
+    assert!(
+        !marker.exists(),
+        "repo-local clean filter must not execute in batch or single hash paths"
+    );
 }

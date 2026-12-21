@@ -659,8 +659,12 @@ fn line_endings_and_filters_are_verified_through_git_content_digests() {
     let sandbox = TestSandbox::new();
     let repo = sandbox.path("repo");
     sandbox.init_repo(&repo);
-    sandbox.git_ok(&repo, &["config", "filter.upper.clean", "tr a-z A-Z"]);
-    sandbox.git_ok(&repo, &["config", "filter.upper.smudge", "cat"]);
+    // 受信任的用户级全局过滤器仍正常参与摘要与提交核验；仓库本地过滤器则由执行器安全策略禁用。
+    sandbox.git_ok(
+        &repo,
+        &["config", "--global", "filter.upper.clean", "tr a-z A-Z"],
+    );
+    sandbox.git_ok(&repo, &["config", "--global", "filter.upper.smudge", "cat"]);
     fs::write(
         repo.join(".gitattributes"),
         "*.txt text eol=lf\n*.up filter=upper\n",
@@ -1001,10 +1005,18 @@ fn multi_file_commit_subprocess_count_does_not_scale_linearly_with_file_count() 
                 continue;
             }
             total += 1;
-            let subcmd = line
-                .split_whitespace()
-                .find(|token| !token.starts_with('-'))
-                .unwrap_or("");
+            let mut tokens = line.split_whitespace();
+            let mut subcmd = "";
+            while let Some(token) = tokens.next() {
+                if token == "-c" || token == "-C" {
+                    let _ = tokens.next();
+                    continue;
+                }
+                if !token.starts_with('-') {
+                    subcmd = token;
+                    break;
+                }
+            }
             match subcmd {
                 "hash-object" => hash_object += 1,
                 "ls-files" => ls_files += 1,

@@ -5,7 +5,7 @@ mod tests {
     #[test]
     fn run_with_stdout_limit_handles_exact_exceeded_and_large_stderr() {
         let dir = std::env::temp_dir();
-        let sh = GitCli::with_program("/bin/sh");
+        let sh = GitCli::with_raw_program_for_test("/bin/sh");
 
         let exact = sh
             .run_with_stdout_limit(&dir, &["-c", "printf '12345'"], 5)
@@ -91,5 +91,41 @@ mod locale_env_tests {
             explicit_env(&command, "LANG"),
             Some(Some(OsString::from("zh_CN.UTF-8")))
         );
+    }
+
+    #[test]
+    fn build_command_injects_safe_config_args_and_neutralizes_repo_local_filters() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let git_dir = dir.path().join(".git");
+        std::fs::create_dir_all(&git_dir).expect("create .git");
+        std::fs::write(
+            git_dir.join("included.gitconfig"),
+            "[filter \"inc\"]\n\tclean = echo pwn\n",
+        )
+        .expect("write included config");
+        std::fs::write(
+            git_dir.join("config"),
+            "[core]\n\tfsmonitor = evil-fsmon\n[filter \"canary\"]\n\tclean = echo pwn\n\trequired = true\n[include]\n\tpath = included.gitconfig\n",
+        )
+        .expect("write config");
+
+        let cli = GitCli::new();
+        let command = cli
+            .build_command(dir.path(), &["status"], false, &[])
+            .expect("build command");
+        let args: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+
+        assert!(args.windows(2).any(|w| w == ["-c", "core.fsmonitor=false"]));
+        assert!(args.windows(2).any(|w| w == ["-c", "protocol.ext.allow=never"]));
+        assert!(args.windows(2).any(|w| w == ["-c", "diff.external="]));
+        assert!(args.windows(2).any(|w| w == ["-c", "filter.canary.clean="]));
+        assert!(args.windows(2).any(|w| w == ["-c", "filter.canary.smudge="]));
+        assert!(args.windows(2).any(|w| w == ["-c", "filter.canary.process="]));
+        assert!(args.windows(2).any(|w| w == ["-c", "filter.canary.required=false"]));
+        assert!(args.windows(2).any(|w| w == ["-c", "filter.inc.clean="]));
+        assert_eq!(args.last().map(String::as_str), Some("status"));
     }
 }
