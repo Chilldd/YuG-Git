@@ -52,37 +52,40 @@ fn verify_details(
     operation: &'static str,
 ) -> Result<CommitVerification, crate::error::CoreError> {
     let expected_parents = preview.expected_parents.clone();
-    let base_entries = match &preview.head {
-        Some(base) => entries::read_full_tree(git, root, base, operation)?,
-        None => BTreeMap::new(),
-    };
-    let mut expected_tree: BTreeMap<String, FileEntrySnapshot> = base_entries
-        .iter()
-        .map(|(path, entry)| (path.clone(), snapshot_from_git(entry)))
-        .collect();
+    let mut expected_overrides: BTreeMap<String, Option<FileEntrySnapshot>> = BTreeMap::new();
     for endpoint in preview.files.iter().flat_map(|file| file.paths.iter()) {
-        match &endpoint.worktree {
-            Some(entry) => {
-                expected_tree.insert(endpoint.path.clone(), entry.clone());
-            }
-            None => {
-                expected_tree.remove(&endpoint.path);
-            }
-        }
+        expected_overrides.insert(endpoint.path.clone(), endpoint.worktree.clone());
     }
-    let actual_entries = entries::read_full_tree(git, root, commit_id, operation)?;
-    let union: BTreeSet<String> = expected_tree
+    let diff_entries =
+        entries::read_tree_diff(git, root, preview.head.as_deref(), commit_id, operation)?;
+    let missing_paths: Vec<String> = expected_overrides
         .keys()
-        .chain(actual_entries.keys())
+        .filter(|path| !diff_entries.contains_key(path.as_str()))
         .cloned()
+        .collect();
+    let fallback_actual =
+        entries::read_tree_entries(git, root, commit_id, &missing_paths, operation)?;
+    let union: BTreeSet<&str> = expected_overrides
+        .keys()
+        .chain(diff_entries.keys())
+        .map(String::as_str)
         .collect();
     let mut differences = Vec::new();
     for path in union {
-        let expected = expected_tree.get(&path).cloned();
-        let actual = actual_entries.get(&path).map(snapshot_from_git);
+        let expected = match expected_overrides.get(path) {
+            Some(override_entry) => override_entry.clone(),
+            None => diff_entries
+                .get(path)
+                .and_then(|entry| entry.before.as_ref())
+                .map(snapshot_from_git),
+        };
+        let actual = match diff_entries.get(path) {
+            Some(entry) => entry.after.as_ref().map(snapshot_from_git),
+            None => fallback_actual.get(path).map(snapshot_from_git),
+        };
         if expected != actual {
             differences.push(CommitTreeDifference {
-                path,
+                path: path.to_owned(),
                 expected,
                 actual,
             });

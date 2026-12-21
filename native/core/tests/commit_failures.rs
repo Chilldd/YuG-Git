@@ -687,3 +687,311 @@ fn pre_commit_content_change_reports_mismatch_with_confirmed_attribution() {
     assert!(messages.contains(&"initial"));
     assert_eq!(fs::read(repo.join("file.txt")).unwrap(), b"hook rewrite\n");
 }
+
+#[test]
+fn initial_root_commit_verification_matches_and_detects_hook_mismatch() {
+    let sandbox = TestSandbox::new();
+    let repo_ok = sandbox.path("repo-root-ok");
+    sandbox.init_repo(&repo_ok);
+    fs::write(repo_ok.join("first.txt"), "root content\n").unwrap();
+
+    let mut service = service(&sandbox);
+    let wt_ok = service.open_folder(&repo_ok).expect("open unborn repo");
+    let preview = make_preview(&service, &wt_ok, "首次提交", &["first.txt"]);
+    assert_eq!(preview.head, None);
+    assert!(preview.expected_parents.is_empty());
+
+    let result = service
+        .commit(&wt_ok, CommitRequest::new(preview))
+        .expect("initial commit succeeds");
+    assert_eq!(result.committed.verification, CommitVerification::Matched);
+    assert!(result.committed.parent_ids.is_empty());
+
+    let repo_hook = sandbox.path("repo-root-hook");
+    sandbox.init_repo(&repo_hook);
+    let hooks = set_hooks(&sandbox, &repo_hook, "hooks-root-mismatch");
+    sandbox.install_hook(
+        std::path::Path::new(&hooks),
+        "pre-commit",
+        "#!/bin/sh\nprintf 'hook root rewrite\\n' > first.txt\ngit add -- first.txt\nexit 0\n",
+    );
+    fs::write(repo_hook.join("first.txt"), "previewed root\n").unwrap();
+
+    let wt_hook = service
+        .open_folder(&repo_hook)
+        .expect("open unborn hook repo");
+    let preview = make_preview(&service, &wt_hook, "首次提交被钩子改写", &["first.txt"]);
+    assert_eq!(preview.head, None);
+    let expected_snapshot = preview.files[0].paths[0].worktree.clone().unwrap();
+
+    let result = service
+        .commit(&wt_hook, CommitRequest::new(preview))
+        .expect("initial commit with hook rewrite succeeds");
+    let commit_id = result.commit_id().to_owned();
+    let actual_oid = sandbox
+        .git_ok(&repo_hook, &["rev-parse", &format!("{commit_id}:first.txt")])
+        .trim()
+        .to_owned();
+    match &result.committed.verification {
+        CommitVerification::Mismatched(mismatch) => {
+            assert_eq!(mismatch.expected_branch, "main");
+            assert_eq!(mismatch.actual_branch.as_deref(), Some("main"));
+            assert!(mismatch.expected_parents.is_empty());
+            assert!(mismatch.actual_parents.is_empty());
+            assert_eq!(mismatch.differences.len(), 1);
+            let diff = &mismatch.differences[0];
+            assert_eq!(diff.path, "first.txt");
+            assert_eq!(diff.expected.as_ref(), Some(&expected_snapshot));
+            assert_eq!(
+                diff.actual,
+                Some(yug_git_core::FileEntrySnapshot {
+                    mode: "100644".to_owned(),
+                    object_id: actual_oid,
+                })
+            );
+        }
+        other => panic!("expected verification mismatch on root commit, got {other:?}"),
+    }
+}
+
+#[test]
+fn pre_commit_hook_edits_unselected_and_reverts_selected_files_in_sorted_order() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo-hook-sorted");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "a-unselected.txt", "a-base\n", "add a");
+    sandbox.commit_file(&repo, "m-reverted.txt", "m-base\n", "add m");
+    sandbox.commit_file(&repo, "z-selected.txt", "z-base\n", "add z");
+
+    let base_a_oid = sandbox
+        .git_ok(&repo, &["rev-parse", "HEAD:a-unselected.txt"])
+        .trim()
+        .to_owned();
+    let base_m_oid = sandbox
+        .git_ok(&repo, &["rev-parse", "HEAD:m-reverted.txt"])
+        .trim()
+        .to_owned();
+
+    let hooks = set_hooks(&sandbox, &repo, "hooks-sorted-mismatch");
+    sandbox.install_hook(
+        std::path::Path::new(&hooks),
+        "pre-commit",
+        "#!/bin/sh\n\
+         printf 'a-hook\\n' > a-unselected.txt\n\
+         git add -- a-unselected.txt\n\
+         printf 'b-hook-extra\\n' > b-extra.txt\n\
+         git add -- b-extra.txt\n\
+         printf 'm-base\\n' > m-reverted.txt\n\
+         git add -- m-reverted.txt\n\
+         printf 'z-hook\\n' > z-selected.txt\n\
+         git add -- z-selected.txt\n\
+         exit 0\n",
+    );
+
+    fs::write(repo.join("m-reverted.txt"), "m-previewed\n").unwrap();
+    fs::write(repo.join("z-selected.txt"), "z-previewed\n").unwrap();
+
+    let mut service = service(&sandbox);
+    let wt = service.open_folder(&repo).expect("open repo");
+    let preview = make_preview(
+        &service,
+        &wt,
+        "多路径钩子差异",
+        &["z-selected.txt", "m-reverted.txt"],
+    );
+    let expected_z = preview
+        .files
+        .iter()
+        .flat_map(|f| f.paths.iter())
+        .find(|p| p.path == "z-selected.txt")
+        .unwrap()
+        .worktree
+        .clone()
+        .unwrap();
+    let expected_m = preview
+        .files
+        .iter()
+        .flat_map(|f| f.paths.iter())
+        .find(|p| p.path == "m-reverted.txt")
+        .unwrap()
+        .worktree
+        .clone()
+        .unwrap();
+
+    let result = service
+        .commit(&wt, CommitRequest::new(preview))
+        .expect("commit with hook modifications succeeds");
+    let commit_id = result.commit_id().to_owned();
+
+    let actual_a_oid = sandbox
+        .git_ok(&repo, &["rev-parse", &format!("{commit_id}:a-unselected.txt")])
+        .trim()
+        .to_owned();
+    let actual_b_oid = sandbox
+        .git_ok(&repo, &["rev-parse", &format!("{commit_id}:b-extra.txt")])
+        .trim()
+        .to_owned();
+    let actual_z_oid = sandbox
+        .git_ok(&repo, &["rev-parse", &format!("{commit_id}:z-selected.txt")])
+        .trim()
+        .to_owned();
+
+    match &result.committed.verification {
+        CommitVerification::Mismatched(mismatch) => {
+            let paths: Vec<&str> = mismatch
+                .differences
+                .iter()
+                .map(|diff| diff.path.as_str())
+                .collect();
+            assert_eq!(
+                paths,
+                vec![
+                    "a-unselected.txt",
+                    "b-extra.txt",
+                    "m-reverted.txt",
+                    "z-selected.txt",
+                ]
+            );
+
+            assert_eq!(
+                mismatch.differences[0].expected,
+                Some(yug_git_core::FileEntrySnapshot {
+                    mode: "100644".to_owned(),
+                    object_id: base_a_oid,
+                })
+            );
+            assert_eq!(
+                mismatch.differences[0].actual,
+                Some(yug_git_core::FileEntrySnapshot {
+                    mode: "100644".to_owned(),
+                    object_id: actual_a_oid,
+                })
+            );
+
+            assert_eq!(mismatch.differences[1].expected, None);
+            assert_eq!(
+                mismatch.differences[1].actual,
+                Some(yug_git_core::FileEntrySnapshot {
+                    mode: "100644".to_owned(),
+                    object_id: actual_b_oid,
+                })
+            );
+
+            assert_eq!(mismatch.differences[2].expected, Some(expected_m));
+            assert_eq!(
+                mismatch.differences[2].actual,
+                Some(yug_git_core::FileEntrySnapshot {
+                    mode: "100644".to_owned(),
+                    object_id: base_m_oid,
+                })
+            );
+
+            assert_eq!(mismatch.differences[3].expected, Some(expected_z));
+            assert_eq!(
+                mismatch.differences[3].actual,
+                Some(yug_git_core::FileEntrySnapshot {
+                    mode: "100644".to_owned(),
+                    object_id: actual_z_oid,
+                })
+            );
+        }
+        other => panic!("expected verification mismatch, got {other:?}"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn file_mode_change_verification_matches_and_detects_hook_mode_changes() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo-mode");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "script.sh", "#!/bin/sh\necho hi\n", "add script");
+    sandbox.commit_file(&repo, "keep.sh", "#!/bin/sh\necho keep\n", "add keep");
+    sandbox.commit_file(&repo, "note.txt", "v1\n", "add note");
+
+    let script_oid = sandbox
+        .git_ok(&repo, &["rev-parse", "HEAD:script.sh"])
+        .trim()
+        .to_owned();
+    let keep_oid = sandbox
+        .git_ok(&repo, &["rev-parse", "HEAD:keep.sh"])
+        .trim()
+        .to_owned();
+
+    // 1) Pure mode change 100644 -> 100755 matches verification
+    let mut perms = fs::metadata(repo.join("script.sh")).unwrap().permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(repo.join("script.sh"), perms).unwrap();
+
+    let mut service = service(&sandbox);
+    let wt = service.open_folder(&repo).expect("open repo");
+    let preview = make_preview(&service, &wt, "设置可执行权限", &["script.sh"]);
+    let result = service
+        .commit(&wt, CommitRequest::new(preview))
+        .expect("mode change commit succeeds");
+    assert_eq!(result.committed.verification, CommitVerification::Matched);
+    assert!(sandbox
+        .ls_tree_line(&repo, "HEAD", "script.sh")
+        .unwrap()
+        .starts_with("100755 blob "));
+
+    // 2) Hook reverts selected script.sh mode back to 100755 and flips unselected keep.sh to 100755
+    let hooks = set_hooks(&sandbox, &repo, "hooks-mode");
+    sandbox.install_hook(
+        std::path::Path::new(&hooks),
+        "pre-commit",
+        "#!/bin/sh\nchmod +x script.sh keep.sh\ngit add -- script.sh keep.sh\nexit 0\n",
+    );
+    let mut perms = fs::metadata(repo.join("script.sh")).unwrap().permissions();
+    perms.set_mode(0o644);
+    fs::set_permissions(repo.join("script.sh"), perms).unwrap();
+    fs::write(repo.join("note.txt"), "v2\n").unwrap();
+
+    let preview = make_preview(&service, &wt, "移除可执行权限", &["script.sh", "note.txt"]);
+    let result = service
+        .commit(&wt, CommitRequest::new(preview))
+        .expect("commit with hook mode changes succeeds");
+    match &result.committed.verification {
+        CommitVerification::Mismatched(mismatch) => {
+            let paths: Vec<&str> = mismatch
+                .differences
+                .iter()
+                .map(|diff| diff.path.as_str())
+                .collect();
+            assert_eq!(paths, vec!["keep.sh", "script.sh"]);
+
+            assert_eq!(
+                mismatch.differences[0].expected,
+                Some(yug_git_core::FileEntrySnapshot {
+                    mode: "100644".to_owned(),
+                    object_id: keep_oid.clone(),
+                })
+            );
+            assert_eq!(
+                mismatch.differences[0].actual,
+                Some(yug_git_core::FileEntrySnapshot {
+                    mode: "100755".to_owned(),
+                    object_id: keep_oid,
+                })
+            );
+
+            assert_eq!(
+                mismatch.differences[1].expected,
+                Some(yug_git_core::FileEntrySnapshot {
+                    mode: "100644".to_owned(),
+                    object_id: script_oid.clone(),
+                })
+            );
+            assert_eq!(
+                mismatch.differences[1].actual,
+                Some(yug_git_core::FileEntrySnapshot {
+                    mode: "100755".to_owned(),
+                    object_id: script_oid,
+                })
+            );
+        }
+        other => panic!("expected mode verification mismatch, got {other:?}"),
+    }
+}
