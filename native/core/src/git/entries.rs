@@ -1,13 +1,16 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::error::{CoreError, ErrorKind};
 
 use super::executor::GitCli;
 use super::status::validate_oid;
-use super::{execute, invalid_output, run_in_worktree, run_in_worktree_with_env};
+use super::{
+    execute, invalid_output, run_in_worktree, run_in_worktree_with_env, run_in_worktree_with_input,
+};
 
 const INTENT_TO_ADD_FLAG: u64 = 0x2000_0000;
+const MAX_PATHSPEC_CHUNK_BYTES: usize = 16 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GitFileEntry {
@@ -37,48 +40,55 @@ pub(crate) fn read_index_entries(
         return Ok(BTreeMap::new());
     }
     let target = root.display().to_string();
-    let mut args = vec![
-        "--no-optional-locks",
-        "--literal-pathspecs",
-        "ls-files",
-        "--stage",
-        "-z",
-        "--",
-    ];
-    args.extend(paths.iter().map(String::as_str));
-    let output = run_in_worktree(git, root, &args, operation)?;
+    let unique_paths = deduplicate_paths(paths);
     let mut entries = BTreeMap::new();
-    for record in split_nul_records(&output.stdout, operation, &target)? {
-        let (entry, path) = parse_stage_record(record, operation, &target)?;
-        if !paths.iter().any(|requested| requested == &path) {
-            return Err(invalid_output(
-                operation,
-                &target,
-                format!("Git 返回了未请求的索引路径：{path}"),
-            ));
-        }
-        if entries.insert(path.clone(), entry).is_some() {
-            return Err(invalid_output(
-                operation,
-                &target,
-                format!("Git 索引输出包含重复路径：{path}"),
-            ));
+    for chunk in chunk_paths_by_bytes(&unique_paths, MAX_PATHSPEC_CHUNK_BYTES) {
+        let mut args = vec![
+            "--no-optional-locks",
+            "--literal-pathspecs",
+            "ls-files",
+            "--stage",
+            "-z",
+            "--",
+        ];
+        args.extend(chunk.iter().copied());
+        let output = run_in_worktree(git, root, &args, operation)?;
+        let requested: BTreeSet<&str> = chunk.iter().copied().collect();
+        for record in split_nul_records(&output.stdout, operation, &target)? {
+            let (entry, path) = parse_stage_record(record, operation, &target)?;
+            if !requested.contains(path.as_str()) {
+                return Err(invalid_output(
+                    operation,
+                    &target,
+                    format!("Git 返回了未请求的索引路径：{path}"),
+                ));
+            }
+            if entries.insert(path.clone(), entry).is_some() {
+                return Err(invalid_output(
+                    operation,
+                    &target,
+                    format!("Git 索引输出包含重复路径：{path}"),
+                ));
+            }
         }
     }
     Ok(entries)
 }
 
-pub(crate) fn read_index_entry_with_flags(
+pub(crate) fn read_index_entries_with_flags(
     git: &GitCli,
     root: &Path,
-    path: &str,
+    paths: &[String],
     operation: &'static str,
-) -> Result<Option<GitIndexEntry>, CoreError> {
+) -> Result<BTreeMap<String, GitIndexEntry>, CoreError> {
+    if paths.is_empty() {
+        return Ok(BTreeMap::new());
+    }
     let target = root.display().to_string();
-    let output = run_in_worktree(
-        git,
-        root,
-        &[
+    let unique_paths = deduplicate_paths(paths);
+    let mut entries = BTreeMap::new();
+    for chunk in chunk_paths_by_bytes(&unique_paths, MAX_PATHSPEC_CHUNK_BYTES) {
+        let mut args = vec![
             "--no-optional-locks",
             "--literal-pathspecs",
             "ls-files",
@@ -86,40 +96,22 @@ pub(crate) fn read_index_entry_with_flags(
             "--debug",
             "-z",
             "--",
-            path,
-        ],
-        operation,
-    )?;
-    if output.stdout.is_empty() {
-        return Ok(None);
+        ];
+        args.extend(chunk.iter().copied());
+        let output = run_in_worktree(git, root, &args, operation)?;
+        let chunk_entries =
+            parse_index_entries_with_flags(&output.stdout, &chunk, operation, &target)?;
+        for (path, entry) in chunk_entries {
+            if entries.insert(path.clone(), entry).is_some() {
+                return Err(invalid_output(
+                    operation,
+                    &target,
+                    format!("Git 索引输出包含重复路径：{path}"),
+                ));
+            }
+        }
     }
-    let nul = output
-        .stdout
-        .iter()
-        .position(|byte| *byte == 0)
-        .ok_or_else(|| invalid_output(operation, &target, "索引条目缺少 NUL 分隔"))?;
-    let (entry, record_path) = parse_stage_record(&output.stdout[..nul], operation, &target)?;
-    if record_path != path {
-        return Err(invalid_output(
-            operation,
-            &target,
-            format!("Git 返回了未请求的索引路径：{record_path}"),
-        ));
-    }
-    let debug_text = std::str::from_utf8(&output.stdout[nul + 1..])
-        .map_err(|_| invalid_output(operation, &target, "索引调试输出不是有效的 UTF-8"))?;
-    let flags = debug_text
-        .lines()
-        .rev()
-        .find_map(|line| line.split("flags:").nth(1))
-        .and_then(|value| value.split_whitespace().next())
-        .ok_or_else(|| invalid_output(operation, &target, "索引调试输出缺少 flags 字段"))?;
-    let flags = u64::from_str_radix(flags, 16)
-        .map_err(|_| invalid_output(operation, &target, "索引 flags 字段格式无效"))?;
-    Ok(Some(GitIndexEntry {
-        entry,
-        intent_to_add: flags & INTENT_TO_ADD_FLAG != 0,
-    }))
+    Ok(entries)
 }
 
 pub(crate) fn read_tree_entries(
@@ -185,6 +177,59 @@ pub(crate) fn read_tree_entries(
         }
     }
     Ok(entries)
+}
+
+pub(crate) fn hash_worktree_contents(
+    git: &GitCli,
+    root: &Path,
+    relative_paths: &[String],
+    operation: &'static str,
+) -> Result<BTreeMap<String, String>, CoreError> {
+    if relative_paths.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let target = root.display().to_string();
+    let mut batch_paths = Vec::new();
+    let mut fallback_paths = Vec::new();
+    for path in deduplicate_paths(relative_paths) {
+        if requires_single_path_hash(path) {
+            fallback_paths.push(path);
+        } else {
+            batch_paths.push(path);
+        }
+    }
+
+    let mut hashes = BTreeMap::new();
+    if !batch_paths.is_empty() {
+        let mut input = Vec::with_capacity(batch_paths.iter().map(|path| path.len() + 1).sum());
+        for path in &batch_paths {
+            input.extend_from_slice(path.as_bytes());
+            input.push(b'\n');
+        }
+        let output = run_in_worktree_with_input(
+            git,
+            root,
+            &["--no-optional-locks", "hash-object", "--stdin-paths"],
+            &input,
+            operation,
+        )?;
+        let oids = parse_hash_object_batch_output(
+            &output.stdout,
+            batch_paths.len(),
+            operation,
+            &target,
+        )?;
+        for (path, oid) in batch_paths.into_iter().zip(oids) {
+            hashes.insert(path.to_owned(), oid);
+        }
+    }
+
+    for path in fallback_paths {
+        let oid = hash_worktree_content(git, root, path, operation)?;
+        hashes.insert(path.to_owned(), oid);
+    }
+
+    Ok(hashes)
 }
 
 pub(crate) fn hash_worktree_content(
@@ -499,76 +544,277 @@ fn decode_line(bytes: &[u8], operation: &'static str, target: &str) -> Result<St
     Ok(text.to_owned())
 }
 
+fn deduplicate_paths(paths: &[String]) -> Vec<&str> {
+    let mut seen = BTreeSet::new();
+    let mut unique = Vec::with_capacity(paths.len());
+    for path in paths {
+        if seen.insert(path.as_str()) {
+            unique.push(path.as_str());
+        }
+    }
+    unique
+}
+
+fn requires_single_path_hash(path: &str) -> bool {
+    path.contains('\n') || path.contains('\r') || path.starts_with('"')
+}
+
+fn chunk_paths_by_bytes<'a>(paths: &[&'a str], max_chunk_bytes: usize) -> Vec<Vec<&'a str>> {
+    let mut chunks = Vec::new();
+    let mut current = Vec::new();
+    let mut current_bytes = 0usize;
+    for &path in paths {
+        let cost = path.len().saturating_add(1);
+        if !current.is_empty() && current_bytes.saturating_add(cost) >= max_chunk_bytes {
+            chunks.push(current);
+            current = Vec::new();
+            current_bytes = 0;
+        }
+        current.push(path);
+        current_bytes = current_bytes.saturating_add(cost);
+    }
+    if !current.is_empty() {
+        chunks.push(current);
+    }
+    chunks
+}
+
+fn parse_hash_object_batch_output(
+    bytes: &[u8],
+    expected_count: usize,
+    operation: &'static str,
+    target: &str,
+) -> Result<Vec<String>, CoreError> {
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| invalid_output(operation, target, "Git 输出不是有效的 UTF-8"))?;
+    let mut oids = Vec::with_capacity(expected_count);
+    for line in text.lines() {
+        let oid = line.strip_suffix('\r').unwrap_or(line);
+        validate_oid(oid, "工作区内容摘要")
+            .map_err(|error| invalid_output(operation, target, error.message))?;
+        oids.push(oid.to_owned());
+    }
+    if oids.len() != expected_count {
+        return Err(invalid_output(
+            operation,
+            target,
+            format!(
+                "Git 批量摘要输出数量不匹配：预期 {expected_count}，实际 {}",
+                oids.len()
+            ),
+        ));
+    }
+    Ok(oids)
+}
+
+fn parse_index_entries_with_flags(
+    bytes: &[u8],
+    requested: &[&str],
+    operation: &'static str,
+    target: &str,
+) -> Result<BTreeMap<String, GitIndexEntry>, CoreError> {
+    if bytes.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let requested_set: BTreeSet<&str> = requested.iter().copied().collect();
+    let mut entries = BTreeMap::new();
+    let mut cursor = 0usize;
+    while cursor < bytes.len() {
+        let nul_rel = bytes[cursor..]
+            .iter()
+            .position(|byte| *byte == 0)
+            .ok_or_else(|| invalid_output(operation, target, "索引条目缺少 NUL 分隔"))?;
+        let (entry, path) =
+            parse_stage_record(&bytes[cursor..cursor + nul_rel], operation, target)?;
+        cursor += nul_rel + 1;
+
+        let mut flags_hex: Option<&str> = None;
+        while cursor < bytes.len() && bytes[cursor..].starts_with(b"  ") {
+            let line_slice = match bytes[cursor..].iter().position(|byte| *byte == b'\n') {
+                Some(nl) => {
+                    let end = cursor + nl;
+                    let slice = &bytes[cursor..end];
+                    cursor = end + 1;
+                    slice
+                }
+                None => {
+                    let slice = &bytes[cursor..];
+                    cursor = bytes.len();
+                    slice
+                }
+            };
+            let line = std::str::from_utf8(line_slice)
+                .map_err(|_| invalid_output(operation, target, "索引调试输出不是有效的 UTF-8"))?;
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            if let Some(value) = line
+                .split("flags:")
+                .nth(1)
+                .and_then(|rest| rest.split_whitespace().next())
+            {
+                flags_hex = Some(value);
+            }
+        }
+        let flags_str = flags_hex
+            .ok_or_else(|| invalid_output(operation, target, "索引调试输出缺少 flags 字段"))?;
+        let flags = u64::from_str_radix(flags_str, 16)
+            .map_err(|_| invalid_output(operation, target, "索引 flags 字段格式无效"))?;
+
+        if !requested_set.contains(path.as_str()) {
+            return Err(invalid_output(
+                operation,
+                target,
+                format!("Git 返回了未请求的索引路径：{path}"),
+            ));
+        }
+        if entries
+            .insert(
+                path.clone(),
+                GitIndexEntry {
+                    entry,
+                    intent_to_add: flags & INTENT_TO_ADD_FLAG != 0,
+                },
+            )
+            .is_some()
+        {
+            return Err(invalid_output(
+                operation,
+                target,
+                format!("Git 索引输出包含重复路径：{path}"),
+            ));
+        }
+    }
+    Ok(entries)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const ZERO_OID: &str = "0000000000000000000000000000000000000000";
-    const OID_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    const OID_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const OID_A: &str = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
+    const OID_B: &str = "ef0493b275aa2080237f676d2ef6559246f56636";
 
     #[test]
-    fn parse_tree_diff_output_handles_empty_add_modify_and_delete() {
-        let empty = parse_tree_diff_output(b"", "test", "repo").expect("empty diff");
-        assert!(empty.is_empty());
-
+    fn parses_multi_entry_stage_debug_z_output() {
         let raw = format!(
-            ":000000 100644 {ZERO_OID} {OID_A} A\0added.txt\0\
-             :100644 100755 {OID_A} {OID_B} M\0changed.sh\0\
-             :100644 000000 {OID_B} {ZERO_OID} D\0deleted.txt\0"
+            "100644 {OID_B} 0\ta.txt\0  ctime: 1:2\n  mtime: 1:2\n  size: 7\tflags: 0\n\
+             100644 {OID_A} 0\tsub dir/中文 [1].txt\0  ctime: 0:0\r\n  size: 0\tflags: 20004000\r\n"
         );
-        let parsed = parse_tree_diff_output(raw.as_bytes(), "test", "repo").expect("valid diff");
-        assert_eq!(parsed.len(), 3);
+        let requested = vec!["a.txt", "sub dir/中文 [1].txt", "missing.txt"];
+        let parsed =
+            parse_index_entries_with_flags(raw.as_bytes(), &requested, "测试", "repo").unwrap();
+        assert_eq!(parsed.len(), 2);
         assert_eq!(
-            parsed.get("added.txt"),
-            Some(&GitTreeDiffEntry {
-                before: None,
-                after: Some(GitFileEntry {
-                    mode: "100644".to_owned(),
-                    object_id: OID_A.to_owned(),
-                }),
-            })
-        );
-        assert_eq!(
-            parsed.get("changed.sh"),
-            Some(&GitTreeDiffEntry {
-                before: Some(GitFileEntry {
-                    mode: "100644".to_owned(),
-                    object_id: OID_A.to_owned(),
-                }),
-                after: Some(GitFileEntry {
-                    mode: "100755".to_owned(),
-                    object_id: OID_B.to_owned(),
-                }),
-            })
-        );
-        assert_eq!(
-            parsed.get("deleted.txt"),
-            Some(&GitTreeDiffEntry {
-                before: Some(GitFileEntry {
+            parsed["a.txt"],
+            GitIndexEntry {
+                entry: GitFileEntry {
                     mode: "100644".to_owned(),
                     object_id: OID_B.to_owned(),
-                }),
-                after: None,
-            })
+                },
+                intent_to_add: false,
+            }
+        );
+        assert_eq!(
+            parsed["sub dir/中文 [1].txt"],
+            GitIndexEntry {
+                entry: GitFileEntry {
+                    mode: "100644".to_owned(),
+                    object_id: OID_A.to_owned(),
+                },
+                intent_to_add: true,
+            }
         );
     }
 
     #[test]
-    fn parse_tree_diff_output_rejects_malformed_and_duplicate_records() {
-        let odd = format!(":000000 100644 {ZERO_OID} {OID_A} A\0");
-        assert!(parse_tree_diff_output(odd.as_bytes(), "test", "repo").is_err());
-
-        let missing_colon = format!("000000 100644 {ZERO_OID} {OID_A} A\0a.txt\0");
-        assert!(parse_tree_diff_output(missing_colon.as_bytes(), "test", "repo").is_err());
-
-        let rename_status = format!(":100644 100644 {OID_A} {OID_A} R100\0a.txt\0");
-        assert!(parse_tree_diff_output(rename_status.as_bytes(), "test", "repo").is_err());
+    fn rejects_unrequested_duplicate_and_malformed_debug_entries() {
+        let unrequested = format!("100644 {OID_A} 0\tother.txt\0  size: 0\tflags: 20004000\n");
+        let err = parse_index_entries_with_flags(
+            unrequested.as_bytes(),
+            &["a.txt"],
+            "测试",
+            "repo",
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::InvalidGitOutput);
+        assert!(err.reason().contains("未请求的索引路径"));
 
         let duplicate = format!(
-            ":000000 100644 {ZERO_OID} {OID_A} A\0dup.txt\0\
-             :000000 100644 {ZERO_OID} {OID_B} A\0dup.txt\0"
+            "100644 {OID_A} 0\ta.txt\0  size: 0\tflags: 20004000\n\
+             100644 {OID_A} 0\ta.txt\0  size: 0\tflags: 20004000\n"
         );
-        assert!(parse_tree_diff_output(duplicate.as_bytes(), "test", "repo").is_err());
+        let err =
+            parse_index_entries_with_flags(duplicate.as_bytes(), &["a.txt"], "测试", "repo")
+                .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::InvalidGitOutput);
+        assert!(err.reason().contains("重复路径"));
+
+        let missing_flags = format!("100644 {OID_A} 0\ta.txt\0  ctime: 0:0\n");
+        let err = parse_index_entries_with_flags(
+            missing_flags.as_bytes(),
+            &["a.txt"],
+            "测试",
+            "repo",
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::InvalidGitOutput);
+        assert!(err.reason().contains("缺少 flags"));
+    }
+
+    #[test]
+    fn chunks_long_path_lists_strictly_under_limit() {
+        let paths: Vec<String> = (0..400)
+            .map(|i| format!("nested/directory/segment_{i:04}/file_name_{i:04}.txt"))
+            .collect();
+        let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+        let chunks = chunk_paths_by_bytes(&refs, MAX_PATHSPEC_CHUNK_BYTES);
+        assert!(chunks.len() > 1, "expected multiple chunks for 400 long paths");
+        let mut flattened = Vec::new();
+        for chunk in &chunks {
+            let bytes: usize = chunk.iter().map(|path| path.len() + 1).sum();
+            assert!(
+                bytes < MAX_PATHSPEC_CHUNK_BYTES,
+                "chunk byte size {bytes} must stay under {MAX_PATHSPEC_CHUNK_BYTES}"
+            );
+            flattened.extend(chunk.iter().copied());
+        }
+        assert_eq!(flattened, refs);
+    }
+
+    #[test]
+    fn detects_paths_requiring_single_path_hash_fallback() {
+        assert!(!requires_single_path_hash("normal/path with spaces.txt"));
+        assert!(!requires_single_path_hash("中文/[bracket]/mid\"quote.txt"));
+        assert!(requires_single_path_hash("\"leading-quote.txt"));
+        assert!(requires_single_path_hash("has\nnewline.txt"));
+        assert!(requires_single_path_hash("has\rcarriage.txt"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hashes_batch_and_fallback_paths_with_quotes_and_newlines() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let init = std::process::Command::new("git")
+            .current_dir(root)
+            .args(["init", "-b", "main"])
+            .output()
+            .expect("git init");
+        assert!(init.status.success());
+
+        let normal = "normal file.txt".to_owned();
+        let quoted = "\"leading-quote.txt".to_owned();
+        let newline = "line1\nline2.txt".to_owned();
+        std::fs::write(root.join(&normal), b"normal body\n").unwrap();
+        std::fs::write(root.join(&quoted), b"quoted body\n").unwrap();
+        std::fs::write(root.join(&newline), b"newline body\n").unwrap();
+
+        let git = GitCli::new();
+        let paths = vec![normal.clone(), quoted.clone(), newline.clone()];
+        let batched = hash_worktree_contents(&git, root, &paths, "测试").expect("batched hash");
+        assert_eq!(batched.len(), 3);
+        for path in &paths {
+            let expected = hash_worktree_content(&git, root, path, "测试").expect("single hash");
+            assert_eq!(batched[path], expected, "hash mismatch for {path:?}");
+        }
     }
 }

@@ -56,6 +56,18 @@ pub(crate) fn execute_with_input(
         .map_err(|error| executor_error(error, operation, target))
 }
 
+pub(crate) fn execute_with_stdout_limit(
+    git: &GitCli,
+    cwd: &Path,
+    args: &[&str],
+    max_stdout_bytes: usize,
+    operation: &'static str,
+    target: &str,
+) -> Result<CommandOutput, CoreError> {
+    git.run_with_stdout_limit(cwd, args, max_stdout_bytes)
+        .map_err(|error| executor_error(error, operation, target))
+}
+
 fn executor_error(error: ExecutorError, operation: &'static str, target: &str) -> CoreError {
     match error {
         ExecutorError::WorkingDirectoryUnavailable { path } => CoreError::new(
@@ -93,6 +105,36 @@ pub(crate) fn run_in_worktree(
     operation: &'static str,
 ) -> Result<CommandOutput, CoreError> {
     run_in_worktree_with_env(git, root, args, &[], operation)
+}
+
+pub(crate) fn run_in_worktree_with_input(
+    git: &GitCli,
+    root: &Path,
+    args: &[&str],
+    input: &[u8],
+    operation: &'static str,
+) -> Result<CommandOutput, CoreError> {
+    let target = root.display().to_string();
+    let output = execute_with_input(git, root, args, input, operation, &target)?;
+    if output.success {
+        return Ok(output);
+    }
+    match worktree::probe_repository(git, root, operation)? {
+        worktree::RepoKind::Worktree => Err(CoreError::new(
+            ErrorKind::GitCommandFailed,
+            operation,
+            target,
+            format!("Git 命令失败（{}）", output.exit_description()),
+            "查看诊断信息并确认仓库状态后重试",
+        )
+        .with_stderr(&output.stderr)),
+        worktree::RepoKind::Bare => Err(worktree::bare_unsupported(operation, root)),
+        worktree::RepoKind::NotWorktree => Err(worktree::repository_unavailable(
+            operation,
+            root,
+            "目录已不存在或不再是 Git 工作树",
+        )),
+    }
 }
 
 pub(crate) fn run_in_worktree_with_env(
