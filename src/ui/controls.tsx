@@ -36,6 +36,9 @@ const paths = {
   plus: "M5 12h14M12 5v14",
   check: "M20 6 9 17l-5-5",
   refresh: "M21 12a9 9 0 1 1-2.64-6.36L21 8m0-5v5h-5",
+  error: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M15 9l-6 6M9 9l6 6",
+  warn: "M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0ZM12 9v4M12 17h.01",
+  blocked: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M4.93 4.93l14.14 14.14",
 };
 
 type IconName = keyof typeof paths;
@@ -463,7 +466,7 @@ export function DiffStat(p: { added: number; deleted: number; size?: number }) {
   );
 }
 
-export function StatusCodeMark(p: { label: string; tone?: Tone; emphasize?: boolean }) {
+export function StatusCodeMark(p: { label: string; tone?: Tone; emphasize?: boolean; blocked?: boolean }) {
   const tone = () => p.tone ?? "neutral";
   const fg = () =>
     ({
@@ -475,16 +478,23 @@ export function StatusCodeMark(p: { label: string; tone?: Tone; emphasize?: bool
   return (
     <View
       style={{
-        width: 22,
+        ...row,
+        width: p.blocked ? undefined : 22,
+        minWidth: 22,
         height: 18,
+        paddingHorizontal: p.blocked ? 4 : 0,
+        gap: p.blocked ? 3 : 0,
         borderRadius: dim.radiusSm,
         borderCurve: "continuous",
+        borderWidth: p.blocked ? 1 : 0,
+        borderColor: p.blocked ? fg() : "transparent",
         alignItems: "center",
         justifyContent: "center",
         flexShrink: 0,
-        backgroundColor: p.emphasize ? c().delBadgeBg : "transparent",
+        backgroundColor: p.emphasize || p.blocked ? c().delBadgeBg : "transparent",
       }}
     >
+      {p.blocked ? <Icon name="blocked" size={10} color={fg()} /> : null}
       <Text
         style={{
           ...monoFont(11, fg()),
@@ -617,6 +627,8 @@ export function Banner(p: {
   style?: ViewStyle;
   children: JSX.Element | (JSX.Element | null)[];
 }) {
+  const isDanger = () => p.tone === "danger";
+  const toneColor = () => (isDanger() ? c().delInk : c().warnInk);
   const boxStyle = (): ViewStyle => ({
     paddingHorizontal: 16,
     paddingVertical: 10,
@@ -624,13 +636,40 @@ export function Banner(p: {
     borderBottomWidth: 1,
     borderColor: c().warnBorder,
     borderLeftWidth: 3,
-    borderLeftColor: p.tone === "danger" ? c().delInk : c().accent,
+    borderLeftColor: isDanger() ? c().delInk : c().accent,
+    ...(p.style ? { gap: 6 } : { ...row, gap: 8 }),
     ...p.style,
   });
+  const content = (
+    <>
+      <View
+        style={{
+          ...row,
+          gap: 5,
+          flexShrink: 0,
+          alignSelf: !p.style || p.style.flexDirection === "row" ? undefined : "flex-start",
+        }}
+      >
+        <Icon name={isDanger() ? "error" : "warn"} size={13} color={toneColor()} />
+        <Text
+          style={{
+            ...font(12, toneColor()),
+            fontWeight: 600,
+            numberOfLines: 1,
+          }}
+        >
+          {isDanger() ? "错误" : "警告"}
+        </Text>
+      </View>
+      {p.children}
+    </>
+  );
   return p.reveal ? (
-    <Motion scene="reveal" style={boxStyle()}>{p.children as JSX.Element}</Motion>
+    <Motion scene="reveal" style={boxStyle()}>
+      {content}
+    </Motion>
   ) : (
-    <View style={boxStyle()}>{p.children}</View>
+    <View style={boxStyle()}>{content}</View>
   );
 }
 
