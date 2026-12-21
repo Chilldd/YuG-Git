@@ -83,6 +83,99 @@ pub(crate) fn resolve_local_branch_commit(
     .with_stderr(&output.stderr))
 }
 
+/// 解析刚抓取的 `FETCH_HEAD` 指向的完整提交 OID。
+pub(crate) fn resolve_fetch_head_commit(
+    git: &GitCli,
+    root: &Path,
+    operation: &'static str,
+) -> Result<String, CoreError> {
+    let target = root.display().to_string();
+    let output = execute(
+        git,
+        root,
+        &[
+            "--no-optional-locks",
+            "rev-parse",
+            "--verify",
+            "FETCH_HEAD^{commit}",
+        ],
+        operation,
+        &target,
+    )?;
+    if !output.success {
+        return Err(crate::error::CoreError::new(
+            crate::error::ErrorKind::GitCommandFailed,
+            operation,
+            target,
+            format!("解析远端抓取结果失败（{}）", output.exit_description()),
+            "确认远端引用有效后重试",
+        )
+        .with_stderr(&output.stderr));
+    }
+    let text = std::str::from_utf8(&output.stdout)
+        .map_err(|_| invalid_output(operation, &target, "FETCH_HEAD 提交 ID 不是有效的 UTF-8"))?;
+    let oid = text.trim();
+    validate_oid(oid, "FETCH_HEAD 提交 ID")
+        .map_err(|error| invalid_output(operation, &target, error.message))?;
+    Ok(oid.to_owned())
+}
+
+/// 判断 `ancestor` 是否为 `descendant` 的祖先提交（相等时同样返回 `true`）。
+pub(crate) fn is_ancestor(
+    git: &GitCli,
+    root: &Path,
+    ancestor: &str,
+    descendant: &str,
+    operation: &'static str,
+) -> Result<bool, CoreError> {
+    let target = root.display().to_string();
+    let output = execute(
+        git,
+        root,
+        &[
+            "--no-optional-locks",
+            "merge-base",
+            "--is-ancestor",
+            ancestor,
+            descendant,
+        ],
+        operation,
+        &target,
+    )?;
+    match output.exit_code {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(crate::error::CoreError::new(
+            crate::error::ErrorKind::GitCommandFailed,
+            operation,
+            target,
+            format!("比较提交祖先关系失败（{}）", output.exit_description()),
+            "确认仓库对象完整后重试",
+        )
+        .with_stderr(&output.stderr)),
+    }
+}
+
+/// 使用旧提交 OID 做 CAS 校验，将本地分支引用快进更新到 `new_oid`。
+pub(crate) fn update_local_branch_ref(
+    git: &GitCli,
+    root: &Path,
+    branch: &str,
+    new_oid: &str,
+    old_oid: &str,
+    operation: &'static str,
+) -> Result<CommandOutput, CoreError> {
+    let target = root.display().to_string();
+    let full_ref = format!("refs/heads/{branch}");
+    execute(
+        git,
+        root,
+        &["update-ref", full_ref.as_str(), new_oid, old_oid],
+        operation,
+        &target,
+    )
+}
+
 pub(crate) fn check_branch_name(
     git: &GitCli,
     root: &Path,

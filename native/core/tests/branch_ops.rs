@@ -465,6 +465,44 @@ fn update_and_merge_resolves_local_branch_when_same_name_tag_exists() {
 }
 
 #[test]
+fn update_and_merge_accepts_target_branch_ahead_of_upstream() {
+    let sandbox = TestSandbox::new();
+    let (_bare, local, _peer) = setup_bare_and_two_clones(&sandbox);
+    let mut service =
+        WorkspaceService::with_git(sandbox.path("settings.json"), sandbox.git_cli()).unwrap();
+    let wt = service.open_folder(&local).unwrap();
+
+    // 在 main 上制造领先上游 1 个、落后 0 个的本地提交
+    let ahead_main =
+        sandbox.commit_file(&local, "local-ahead.txt", "ahead commit\n", "本地超前提交");
+
+    // 切到 feature 分支并提交无关改动，再对 main 执行更新并合入
+    service.create_branch(&wt, "feature").unwrap();
+    sandbox.commit_file(&local, "feature.txt", "feat\n", "功能提交");
+
+    let merged = service.update_and_merge_branch(&wt, "main").unwrap();
+    assert!(!merged.conflicted);
+    assert!(!merged.updated_target);
+    assert_eq!(merged.current_branch, "feature");
+    assert_eq!(merged.target_branch, "main");
+    assert_eq!(
+        fs::read_to_string(local.join("local-ahead.txt")).unwrap(),
+        "ahead commit\n"
+    );
+    let BranchOpRefresh::Refreshed(ov) = merged.refresh else {
+        panic!("expected refreshed overview");
+    };
+    assert_eq!(
+        ov.branches
+            .iter()
+            .find(|branch| branch.name == "main")
+            .unwrap()
+            .commit,
+        ahead_main
+    );
+}
+
+#[test]
 fn delete_branch_protects_current_and_unmerged_branches_and_allows_explicit_force() {
     let sandbox = TestSandbox::new();
     let repo = sandbox.path("repo");

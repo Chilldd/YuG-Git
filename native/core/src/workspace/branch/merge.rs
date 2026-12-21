@@ -5,6 +5,7 @@ use crate::git::branches;
 use crate::git::operations::{self, ParsedOperation};
 use crate::git::remote as git_remote;
 use crate::git::worktree::WorktreeContext;
+use crate::git::worktree_manage;
 use crate::git::GitCli;
 
 use super::super::model::{BranchOpRefresh, MergeBranchResult, OngoingOperation};
@@ -95,14 +96,8 @@ pub(crate) fn update_and_merge_branch(
     let (remote, remote_ref) =
         resolve_target_upstream(git, &ctx.root, branch, OP_UPDATE_AND_MERGE)?;
 
-    let fetch_output = git_remote::run_fetch_branch_ff_only(
-        git,
-        &ctx.root,
-        &remote,
-        &remote_ref,
-        branch,
-        OP_UPDATE_AND_MERGE,
-    )?;
+    let fetch_output =
+        git_remote::run_fetch_ref(git, &ctx.root, &remote, &remote_ref, OP_UPDATE_AND_MERGE)?;
     if !fetch_output.success {
         return Err(classify_target_fetch_failure(
             &ctx,
@@ -112,12 +107,67 @@ pub(crate) fn update_and_merge_branch(
         ));
     }
 
-    let after_target_commit =
-        branches::resolve_local_branch_commit(git, &ctx.root, branch, OP_UPDATE_AND_MERGE)
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| before_target_commit.clone());
-    let updated_target = after_target_commit != before_target_commit;
+    let fetched_commit = branches::resolve_fetch_head_commit(git, &ctx.root, OP_UPDATE_AND_MERGE)?;
+    let updated_target = if fetched_commit == before_target_commit
+        || branches::is_ancestor(
+            git,
+            &ctx.root,
+            &fetched_commit,
+            &before_target_commit,
+            OP_UPDATE_AND_MERGE,
+        )? {
+        // 本地目标分支与远端一致或严格超前时，直接保留本地提交并执行合并。
+        false
+    } else if branches::is_ancestor(
+        git,
+        &ctx.root,
+        &before_target_commit,
+        &fetched_commit,
+        OP_UPDATE_AND_MERGE,
+    )? {
+        let worktrees = worktree_manage::list_worktrees(git, &ctx.root, OP_UPDATE_AND_MERGE)?;
+        if worktrees
+            .iter()
+            .any(|entry| !entry.bare && entry.branch.as_deref() == Some(branch))
+        {
+            return Err(CoreError::new(
+                ErrorKind::GitCommandFailed,
+                OP_UPDATE_AND_MERGE,
+                branch,
+                format!("目标分支 {branch} 正被其他工作树检出，无法直接更新其本地引用"),
+                "请先在对应工作树中更新该分支，或直接执行普通合并",
+            ));
+        }
+        let update_output = branches::update_local_branch_ref(
+            git,
+            &ctx.root,
+            branch,
+            &fetched_commit,
+            &before_target_commit,
+            OP_UPDATE_AND_MERGE,
+        )?;
+        if !update_output.success {
+            return Err(classify_target_fetch_failure(
+                &ctx,
+                &remote,
+                branch,
+                &update_output,
+            ));
+        }
+        true
+    } else {
+        let diagnostics = format!(
+            "local refs/heads/{branch}={before_target_commit}\nremote {remote} {remote_ref}={fetched_commit}\n"
+        );
+        return Err(CoreError::new(
+            ErrorKind::GitCommandFailed,
+            OP_UPDATE_AND_MERGE,
+            branch,
+            format!("目标分支 {branch} 与远端已分叉，无法仅快进更新，已中止操作"),
+            "未修改当前分支，请先处理目标分支与远端的分叉后再合并",
+        )
+        .with_stderr(diagnostics.as_bytes()));
+    };
 
     execute_merge(
         git,
