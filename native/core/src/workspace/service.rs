@@ -1,9 +1,9 @@
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard};
 
 use crate::changes::{self, DiffComparison, DiffContent, FileDiff};
 use crate::commit::{self, CommitPreview, CommitRequest, CommitSelection, FileCommitEligibility};
-use crate::error::{CoreError, ErrorKind};
+use crate::error::CoreError;
 use crate::git::worktree;
 use crate::git::GitCli;
 use crate::history::{
@@ -11,7 +11,7 @@ use crate::history::{
 };
 use crate::paths::same_path;
 use crate::settings::{CommitDraft, RepositoryEntry, RepositoryId, SettingsStore};
-use crate::watch::{WatchConfig, WatchEvent, WatchMode, WatchPaths, WorktreeWatcher};
+use crate::watch::{WatchConfig, WatchEvent, WatchMode, WorktreeWatcher};
 
 use super::branch;
 use super::model::{
@@ -24,11 +24,12 @@ use super::stash::{
     self as stash_ops, CreateStashRequest, StashActionResult, StashDetail, StashEntry,
     StashFileSource,
 };
+use super::watch_api;
 use super::worktree::{
     self as worktree_ops, CreateWorktreeRequest, LinkedWorktree, RemoveWorktreeRequest,
     RemoveWorktreeResult,
 };
-use crate::write_state::{common_write_state_for, write_state_for, WorktreeWriteState};
+use super::write_ops::{invalid_path, run_repository_write, run_worktree_write};
 
 /// 本机 Git 读取操作入口，显式绑定设置文件和 Git 执行器。
 #[derive(Debug)]
@@ -212,17 +213,20 @@ impl WorkspaceService {
         worktree: &Worktree,
         request: CommitRequest,
     ) -> Result<CommitResult, CoreError> {
-        let _guard = self.acquire_write(worktree.root(), "提交所选文件")?;
-        let (committed, ctx) = commit::execute_commit_with_context(
+        run_repository_write(
             &self.git,
-            worktree.id(),
-            worktree.root(),
-            request,
-        )?;
-        self.history_cache.invalidate_refs();
-        let refresh =
-            CommitRefresh::from_result(overview::read_overview_with_context(&self.git, &ctx));
-        Ok(CommitResult { committed, refresh })
+            &self.history_cache,
+            worktree,
+            "提交所选文件",
+            |ctx| {
+                let (committed, ctx) =
+                    commit::execute_commit_in_context(&self.git, worktree.id(), ctx, request)?;
+                let refresh = CommitRefresh::from_result(overview::read_overview_with_context(
+                    &self.git, &ctx,
+                ));
+                Ok(CommitResult { committed, refresh })
+            },
+        )
     }
 
     /// 撤销单个文件在暂存区和工作区的全部未提交改动；同一工作树与提交共用写锁。
@@ -231,38 +235,48 @@ impl WorkspaceService {
         worktree: &Worktree,
         path: &str,
     ) -> Result<DiscardResult, CoreError> {
-        let _guard = self.acquire_write(worktree.root(), "撤销文件改动")?;
-        let (discarded_path, ctx) = changes::discard_file(&self.git, worktree.root(), path)?;
-        let refresh =
-            DiscardRefresh::from_result(overview::read_overview_with_context(&self.git, &ctx));
-        Ok(DiscardResult {
-            path: discarded_path,
-            refresh,
+        run_worktree_write(worktree, "撤销文件改动", || {
+            let (discarded_path, ctx) = changes::discard_file(&self.git, worktree.root(), path)?;
+            let refresh =
+                DiscardRefresh::from_result(overview::read_overview_with_context(&self.git, &ctx));
+            Ok(DiscardResult {
+                path: discarded_path,
+                refresh,
+            })
         })
     }
 
     /// 仅快进拉取当前分支上游更新；与提交、撤销共用单工作树写锁。
     pub fn pull(&self, worktree: &Worktree) -> Result<PullResult, CoreError> {
-        let _guard = self.acquire_write(worktree.root(), "拉取更新")?;
-        let result = remote::pull(&self.git, worktree.root());
-        self.history_cache.invalidate_refs();
-        result
+        run_repository_write(
+            &self.git,
+            &self.history_cache,
+            worktree,
+            "拉取更新",
+            |_| remote::pull(&self.git, worktree.root()),
+        )
     }
 
     /// 推送当前分支；无上游时按约定远端自动发布并建立上游跟踪。
     pub fn push(&self, worktree: &Worktree) -> Result<PushResult, CoreError> {
-        let _guard = self.acquire_write(worktree.root(), "推送提交")?;
-        let result = remote::push(&self.git, worktree.root());
-        self.history_cache.invalidate_refs();
-        result
+        run_repository_write(
+            &self.git,
+            &self.history_cache,
+            worktree,
+            "推送提交",
+            |_| remote::push(&self.git, worktree.root()),
+        )
     }
 
     /// 获取远端最新引用并重新读取工作树概览。
     pub fn fetch(&self, worktree: &Worktree) -> Result<FetchResult, CoreError> {
-        let _guard = self.acquire_write(worktree.root(), "获取远端状态")?;
-        let result = remote::fetch(&self.git, worktree.root());
-        self.history_cache.invalidate_refs();
-        result
+        run_repository_write(
+            &self.git,
+            &self.history_cache,
+            worktree,
+            "获取远端状态",
+            |_| remote::fetch(&self.git, worktree.root()),
+        )
     }
 
     /// 切换到指定本地分支；与提交、撤销及远程同步共用单工作树写锁。
@@ -271,10 +285,13 @@ impl WorkspaceService {
         worktree: &Worktree,
         branch: &str,
     ) -> Result<SwitchBranchResult, CoreError> {
-        let _guard = self.acquire_write(worktree.root(), "切换分支")?;
-        let result = branch::switch_branch(&self.git, worktree.root(), branch);
-        self.history_cache.invalidate_refs();
-        result
+        run_repository_write(
+            &self.git,
+            &self.history_cache,
+            worktree,
+            "切换分支",
+            |_| branch::switch_branch(&self.git, worktree.root(), branch),
+        )
     }
 
     /// 基于当前提交新建并切换到指定本地分支。
@@ -283,10 +300,13 @@ impl WorkspaceService {
         worktree: &Worktree,
         name: &str,
     ) -> Result<SwitchBranchResult, CoreError> {
-        let _guard = self.acquire_write(worktree.root(), "新建分支")?;
-        let result = branch::create_branch(&self.git, worktree.root(), name);
-        self.history_cache.invalidate_refs();
-        result
+        run_repository_write(
+            &self.git,
+            &self.history_cache,
+            worktree,
+            "新建分支",
+            |_| branch::create_branch(&self.git, worktree.root(), name),
+        )
     }
 
     /// 将指定本地分支合入当前分支；产生冲突时返回冲突文件清单与最新概览。
@@ -295,10 +315,13 @@ impl WorkspaceService {
         worktree: &Worktree,
         branch: &str,
     ) -> Result<MergeBranchResult, CoreError> {
-        let _guard = self.acquire_write(worktree.root(), "合并分支")?;
-        let result = branch::merge_branch(&self.git, worktree.root(), branch);
-        self.history_cache.invalidate_refs();
-        result
+        run_repository_write(
+            &self.git,
+            &self.history_cache,
+            worktree,
+            "合并分支",
+            |_| branch::merge_branch(&self.git, worktree.root(), branch),
+        )
     }
 
     /// 不切换当前工作树分支，仅快进更新目标本地分支引用后再合入当前分支。
@@ -307,10 +330,13 @@ impl WorkspaceService {
         worktree: &Worktree,
         branch: &str,
     ) -> Result<MergeBranchResult, CoreError> {
-        let _guard = self.acquire_write(worktree.root(), "更新并合入分支")?;
-        let result = branch::update_and_merge_branch(&self.git, worktree.root(), branch);
-        self.history_cache.invalidate_refs();
-        result
+        run_repository_write(
+            &self.git,
+            &self.history_cache,
+            worktree,
+            "更新并合入分支",
+            |_| branch::update_and_merge_branch(&self.git, worktree.root(), branch),
+        )
     }
 
     /// 删除指定非当前本地分支；`force = false` 时拒绝删除包含未合并提交的分支。
@@ -320,13 +346,13 @@ impl WorkspaceService {
         branch: &str,
         force: bool,
     ) -> Result<DeleteBranchResult, CoreError> {
-        const OPERATION: &str = "删除分支";
-        let ctx = worktree::validate_and_resolve_paths(&self.git, worktree.root(), OPERATION)?;
-        let _guard =
-            self.acquire_common_and_worktree_write(&ctx.git_common_dir, &ctx.root, OPERATION)?;
-        let result = branch::delete_branch_with_context(&self.git, &ctx, branch, force);
-        self.history_cache.invalidate_refs();
-        result
+        run_repository_write(
+            &self.git,
+            &self.history_cache,
+            worktree,
+            "删除分支",
+            |ctx| branch::delete_branch_with_context(&self.git, ctx, branch, force),
+        )
     }
 
     /// 列出同一仓库的全部关联工作树及其状态。
@@ -342,13 +368,13 @@ impl WorkspaceService {
         worktree: &Worktree,
         request: CreateWorktreeRequest,
     ) -> Result<LinkedWorktree, CoreError> {
-        const OPERATION: &str = "新建工作树";
-        let ctx = worktree::validate_and_resolve_paths(&self.git, worktree.root(), OPERATION)?;
-        let _guard =
-            self.acquire_common_and_worktree_write(&ctx.git_common_dir, &ctx.root, OPERATION)?;
-        let result = worktree_ops::create_worktree(&self.git, &ctx, request);
-        self.history_cache.invalidate_refs();
-        result
+        run_repository_write(
+            &self.git,
+            &self.history_cache,
+            worktree,
+            "新建工作树",
+            |ctx| worktree_ops::create_worktree(&self.git, ctx, request),
+        )
     }
 
     /// 移除或清理指定关联工作树，并同步清理本地仓库设置中的关联条目。
@@ -357,15 +383,25 @@ impl WorkspaceService {
         worktree: &Worktree,
         request: RemoveWorktreeRequest,
     ) -> Result<RemoveWorktreeResult, CoreError> {
-        const OPERATION: &str = "移除工作树";
-        let ctx = worktree::validate_and_resolve_paths(&self.git, worktree.root(), OPERATION)?;
-        let _guard =
-            self.acquire_common_and_worktree_write(&ctx.git_common_dir, &ctx.root, OPERATION)?;
-        let mut settings = self.lock_settings();
-        let result = worktree_ops::remove_worktree(&self.git, &ctx, &mut settings, request);
-        drop(settings);
-        self.history_cache.invalidate_refs();
-        result
+        run_repository_write(
+            &self.git,
+            &self.history_cache,
+            worktree,
+            "移除工作树",
+            |ctx| {
+                let removal = worktree_ops::remove_worktree(&self.git, ctx, request)?;
+                let removed_repository_ids = self
+                    .lock_settings()
+                    .remove_repositories_by_paths(&removal.cleanup_paths)?;
+                Ok(RemoveWorktreeResult {
+                    path: removal.path,
+                    removed_branch: removal.removed_branch,
+                    branch_delete_skipped_reason: removal.branch_delete_skipped_reason,
+                    pruned: removal.pruned,
+                    removed_repository_ids,
+                })
+            },
+        )
     }
 
     /// 列出仓库当前的全部 Stash 记录。
@@ -413,13 +449,13 @@ impl WorkspaceService {
         worktree: &Worktree,
         request: CreateStashRequest,
     ) -> Result<StashActionResult, CoreError> {
-        const OPERATION: &str = "创建暂存";
-        let ctx = worktree::validate_and_resolve_paths(&self.git, worktree.root(), OPERATION)?;
-        let _guard =
-            self.acquire_common_and_worktree_write(&ctx.git_common_dir, &ctx.root, OPERATION)?;
-        let result = stash_ops::create_stash(&self.git, &ctx, request);
-        self.history_cache.invalidate_refs();
-        result
+        run_repository_write(
+            &self.git,
+            &self.history_cache,
+            worktree,
+            "创建暂存",
+            |ctx| stash_ops::create_stash(&self.git, ctx, request),
+        )
     }
 
     /// 应用指定 Stash 记录（执行前核对 `commit_id` 防漂移）。
@@ -429,13 +465,13 @@ impl WorkspaceService {
         reference: &str,
         commit_id: &str,
     ) -> Result<StashActionResult, CoreError> {
-        const OPERATION: &str = "应用暂存";
-        let ctx = worktree::validate_and_resolve_paths(&self.git, worktree.root(), OPERATION)?;
-        let _guard =
-            self.acquire_common_and_worktree_write(&ctx.git_common_dir, &ctx.root, OPERATION)?;
-        let result = stash_ops::apply_stash(&self.git, &ctx, reference, commit_id);
-        self.history_cache.invalidate_refs();
-        result
+        run_repository_write(
+            &self.git,
+            &self.history_cache,
+            worktree,
+            "应用暂存",
+            |ctx| stash_ops::apply_stash(&self.git, ctx, reference, commit_id),
+        )
     }
 
     /// 弹出指定 Stash 记录（执行前核对 `commit_id` 防漂移）。
@@ -445,13 +481,13 @@ impl WorkspaceService {
         reference: &str,
         commit_id: &str,
     ) -> Result<StashActionResult, CoreError> {
-        const OPERATION: &str = "弹出暂存";
-        let ctx = worktree::validate_and_resolve_paths(&self.git, worktree.root(), OPERATION)?;
-        let _guard =
-            self.acquire_common_and_worktree_write(&ctx.git_common_dir, &ctx.root, OPERATION)?;
-        let result = stash_ops::pop_stash(&self.git, &ctx, reference, commit_id);
-        self.history_cache.invalidate_refs();
-        result
+        run_repository_write(
+            &self.git,
+            &self.history_cache,
+            worktree,
+            "弹出暂存",
+            |ctx| stash_ops::pop_stash(&self.git, ctx, reference, commit_id),
+        )
     }
 
     /// 删除指定 Stash 记录（执行前核对 `commit_id` 防漂移）。
@@ -461,13 +497,13 @@ impl WorkspaceService {
         reference: &str,
         commit_id: &str,
     ) -> Result<StashActionResult, CoreError> {
-        const OPERATION: &str = "删除暂存";
-        let ctx = worktree::validate_and_resolve_paths(&self.git, worktree.root(), OPERATION)?;
-        let _guard =
-            self.acquire_common_and_worktree_write(&ctx.git_common_dir, &ctx.root, OPERATION)?;
-        let result = stash_ops::drop_stash(&self.git, &ctx, reference, commit_id);
-        self.history_cache.invalidate_refs();
-        result
+        run_repository_write(
+            &self.git,
+            &self.history_cache,
+            worktree,
+            "删除暂存",
+            |ctx| stash_ops::drop_stash(&self.git, ctx, reference, commit_id),
+        )
     }
 
     pub fn save_draft(&self, worktree: &Worktree, draft: CommitDraft) -> Result<(), CoreError> {
@@ -500,90 +536,6 @@ impl WorkspaceService {
         config: WatchConfig,
         on_event: impl Fn(WatchEvent) + Send + 'static,
     ) -> Result<WorktreeWatcher, CoreError> {
-        const OPERATION: &str = "启动文件系统监听";
-        let resolved = worktree::validate_and_resolve_paths(&self.git, worktree.root(), OPERATION)?;
-        let write_state = write_state_for(&resolved.root);
-        let paths = WatchPaths {
-            root: resolved.root,
-            git_dir: resolved.git_dir,
-            git_common_dir: resolved.git_common_dir,
-        };
-        WorktreeWatcher::start(
-            self.git.clone(),
-            worktree.id().clone(),
-            paths,
-            mode,
-            config,
-            write_state,
-            on_event,
-        )
+        watch_api::watch_worktree_with_config(&self.git, worktree, mode, config, on_event)
     }
-
-    fn acquire_write(
-        &self,
-        root: &Path,
-        operation: &'static str,
-    ) -> Result<ActiveWriteGuard, CoreError> {
-        let state = write_state_for(root);
-        if !state.begin_write() {
-            return Err(CoreError::new(
-                ErrorKind::CommitInProgress,
-                operation,
-                root.display().to_string(),
-                "该工作树已有另一个写入操作正在执行",
-                "等待当前写入操作完成并刷新状态后再重试；不会并发执行",
-            ));
-        }
-        Ok(ActiveWriteGuard { state })
-    }
-    fn acquire_common_and_worktree_write(
-        &self,
-        git_common_dir: &Path,
-        root: &Path,
-        operation: &'static str,
-    ) -> Result<DualWriteGuard, CoreError> {
-        let common_state = common_write_state_for(git_common_dir);
-        if !common_state.begin_write() {
-            return Err(CoreError::new(
-                ErrorKind::CommitInProgress,
-                operation,
-                root.display().to_string(),
-                "同一仓库已有另一个共享元数据写入操作正在执行",
-                "等待当前写入操作完成并刷新状态后再重试；不会并发执行",
-            ));
-        }
-        let common_guard = ActiveWriteGuard {
-            state: common_state,
-        };
-        let worktree_guard = self.acquire_write(root, operation)?;
-        Ok(DualWriteGuard {
-            _worktree: worktree_guard,
-            _common: common_guard,
-        })
-    }
-}
-
-struct DualWriteGuard {
-    _worktree: ActiveWriteGuard,
-    _common: ActiveWriteGuard,
-}
-
-struct ActiveWriteGuard {
-    state: Arc<WorktreeWriteState>,
-}
-
-impl Drop for ActiveWriteGuard {
-    fn drop(&mut self) {
-        self.state.finish_write();
-    }
-}
-
-fn invalid_path(path: &str, operation: &'static str, reason: &str) -> CoreError {
-    CoreError::new(
-        ErrorKind::InvalidRequest,
-        operation,
-        path,
-        reason,
-        "刷新文件列表后重新选择文件",
-    )
 }

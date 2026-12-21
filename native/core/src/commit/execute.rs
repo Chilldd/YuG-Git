@@ -17,14 +17,14 @@ use super::verify;
 
 const OPERATION: &str = "提交所选文件";
 
-pub(crate) fn execute_commit_with_context(
+pub(crate) fn execute_commit_in_context(
     git: &GitCli,
     worktree_id: &RepositoryId,
-    root: &Path,
+    context: &WorktreeContext,
     request: CommitRequest,
 ) -> Result<(CommittedCommit, WorktreeContext), CoreError> {
     let preview = request.into_preview();
-    let ctx = worktree::validate_and_resolve_paths(git, root, OPERATION)?;
+    let ctx = context.clone();
     let prepared = validate::validate_preview(git, worktree_id, &ctx, &preview, OPERATION)?;
     if let Some(lock) = worktree::find_lock_file_in_context(&ctx) {
         return Err(worktree::locked_error_for_commit(OPERATION, &lock));

@@ -9,7 +9,7 @@ use crate::git::worktree::{self as git_worktree, WorktreeContext};
 use crate::git::worktree_manage::{self, ParsedWorktreeEntry};
 use crate::git::GitCli;
 use crate::paths::{canonicalize_existing, lexical_normalize, path_is_within, same_path};
-use crate::settings::{RepositoryId, SettingsStore};
+use crate::settings::RepositoryId;
 
 const OP_LIST: &str = "读取工作树列表";
 const OP_CREATE: &str = "新建工作树";
@@ -201,12 +201,19 @@ pub(crate) fn create_worktree(
         })
 }
 
+pub(crate) struct PendingWorktreeRemoval {
+    pub path: String,
+    pub removed_branch: Option<String>,
+    pub branch_delete_skipped_reason: Option<String>,
+    pub pruned: bool,
+    pub cleanup_paths: Vec<PathBuf>,
+}
+
 pub(crate) fn remove_worktree(
     git: &GitCli,
     ctx: &WorktreeContext,
-    settings: &mut SettingsStore,
     request: RemoveWorktreeRequest,
-) -> Result<RemoveWorktreeResult, CoreError> {
+) -> Result<PendingWorktreeRemoval, CoreError> {
     let raw_path = request.path.trim();
     if raw_path.is_empty() {
         return Err(invalid_request(
@@ -351,14 +358,12 @@ pub(crate) fn remove_worktree(
         (None, None)
     };
 
-    let removed_repository_ids = settings.remove_repositories_by_paths(&cleanup_paths)?;
-
-    Ok(RemoveWorktreeResult {
+    Ok(PendingWorktreeRemoval {
         path: target_norm.to_string_lossy().into_owned(),
         removed_branch,
         branch_delete_skipped_reason,
         pruned,
-        removed_repository_ids,
+        cleanup_paths,
     })
 }
 

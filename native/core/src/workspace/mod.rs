@@ -4,7 +4,10 @@ mod overview;
 mod remote;
 mod service;
 mod stash;
+mod watch_api;
 mod worktree;
+mod write_locks;
+mod write_ops;
 
 pub use model::{
     AheadBehind, BranchOpRefresh, CommitRefresh, CommitResult, DeleteBranchResult, DiscardRefresh,
