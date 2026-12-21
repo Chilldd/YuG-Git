@@ -93,8 +93,10 @@ export function createHistory(
   visible: () => boolean,
   mockRows: () => Commit[],
   refsRefreshSeq?: () => number,
+  epoch?: () => number,
 ) {
   const demo = service.capabilities.demoControls;
+  const currentEpoch = epoch ?? (() => 0);
   const query = signal("");
   const debouncedQuery = signal("");
   const scope = signal<HistoryScope>("currentHead");
@@ -117,9 +119,12 @@ export function createHistory(
   const detailCache = new BoundedLru<Detail>(COMMIT_DETAIL_CACHE_MAX);
   const diffCache = new BoundedLru<DiffContent>(COMMIT_DIFF_CACHE_MAX);
   let generation = 0;
+  let loadedDetailEpoch = -1;
+  let loadedPatchEpoch = -1;
   let loadedQueryKey = "";
   let lastRepo = "";
   let lastHeadKey = "";
+  let lastEpoch: number | undefined;
   let lastFailedPage: {
     base: string | null;
     offset: number;
@@ -152,10 +157,21 @@ export function createHistory(
   // 切换仓库或 HEAD 变化时重置搜索词（切换仓库同时重置范围为当前分支）；切换范围或搜索词则保留 query。
   effect(() => {
     const id = repo();
+    const current = currentEpoch();
     const head = headKey();
     if (!id) return;
+    const epochChanged = lastEpoch !== undefined && lastEpoch !== current;
     const repoChanged = lastRepo !== "" && lastRepo !== id;
     const headChanged = lastHeadKey !== "" && head !== "" && lastHeadKey !== head;
+    if (epochChanged) {
+      generation++;
+      detailCache.clear();
+      diffCache.clear();
+      loadedDetailEpoch = -1;
+      loadedPatchEpoch = -1;
+      hasDetail = false;
+      loadedQueryKey = "";
+    }
     if (repoChanged) {
       queueMicrotask(() => {
         batch(() => {
@@ -175,6 +191,7 @@ export function createHistory(
       });
     }
     lastRepo = id;
+    lastEpoch = current;
     if (head) lastHeadKey = head;
   });
 
@@ -254,11 +271,12 @@ export function createHistory(
     if (demo || !visible()) return;
     const head = headKey();
     const id = repo();
+    const current = currentEpoch();
     const currentScope = scope();
     const currentBranch = currentScope === "branch" ? branch() : null;
     const currentQuery = debouncedQuery().trim();
     if (!head || !id) return;
-    const queryKey = `${id}\0${head}\0${currentScope}\0${currentBranch ?? ""}\0${currentQuery}`;
+    const queryKey = `${id}\0${current}\0${head}\0${currentScope}\0${currentBranch ?? ""}\0${currentQuery}`;
     if (loadedQueryKey === queryKey) return;
     const ticket = ++generation;
     const hadItems = untracked(() => summaries().length > 0);
@@ -372,12 +390,13 @@ export function createHistory(
   function more() {
     if (pending() || (next() === null && !pageError())) return;
     const id = repo();
+    const current = currentEpoch();
     const head = headKey();
     const currentScope = scope();
     const currentBranch = currentScope === "branch" ? branch() : null;
     const currentQuery = debouncedQuery().trim() || null;
     const queryKey =
-      id && head ? `${id}\0${head}\0${currentScope}\0${currentBranch ?? ""}\0${currentQuery ?? ""}` : undefined;
+      id && head ? `${id}\0${current}\0${head}\0${currentScope}\0${currentBranch ?? ""}\0${currentQuery ?? ""}` : undefined;
     if (pageError() && lastFailedPage) {
       const { base, offset, replace, scope: s, branch: b, query: q } = lastFailedPage;
       void fetchPage(id, base, offset, generation, replace, undefined, queryKey, s, b, q);
@@ -464,6 +483,7 @@ export function createHistory(
     const parent = activeParent();
     const parentKey = parent ?? "";
     const id = repo();
+    const current = currentEpoch();
     const retryCount = retryDetail();
     if (!visible()) return;
     if (!headKey() || !commit) {
@@ -481,6 +501,7 @@ export function createHistory(
           detailCommit.set("");
           detailParent.set("");
         });
+        loadedDetailEpoch = -1;
       });
       return;
     }
@@ -491,11 +512,12 @@ export function createHistory(
         detailRepo() === id &&
         detailCommit() === commit &&
         detailParent() === parentKey &&
-        detail()?.ok === true,
+        detail()?.ok === true &&
+        loadedDetailEpoch === current,
     );
     if (alreadyLoaded && !isRetry) return;
 
-    const cacheKey = `${id}\0${commit}\0${parentKey}`;
+    const cacheKey = `${id}\0${current}\0${commit}\0${parentKey}`;
     if (!isRetry) {
       const cached = detailCache.get(cacheKey);
       if (cached) {
@@ -516,12 +538,13 @@ export function createHistory(
             detailParent.set(parentKey);
             detail.set({ ok: true, value: cached });
           });
+          loadedDetailEpoch = current;
         });
         return;
       }
     }
 
-    const sameRepo = untracked(() => detailRepo() === id);
+    const sameRepo = untracked(() => detailRepo() === id && loadedDetailEpoch === current);
     let active = true;
     if (!sameRepo) {
       hasDetail = false;
@@ -534,6 +557,7 @@ export function createHistory(
           detailCommit.set("");
           detailParent.set("");
         });
+        loadedDetailEpoch = -1;
       });
     }
     const clearTimer =
@@ -547,6 +571,7 @@ export function createHistory(
                 detailCommit.set("");
                 detailParent.set("");
               });
+              loadedDetailEpoch = -1;
             }
           }, 120)
         : undefined;
@@ -559,6 +584,7 @@ export function createHistory(
       if (active) {
         if (result.ok) detailCache.set(cacheKey, result.value);
         hasDetail = result.ok;
+        loadedDetailEpoch = current;
         batch(() => {
           path.set("");
           detailRepo.set(id);
@@ -619,6 +645,7 @@ export function createHistory(
     const target = info();
     const entry = file();
     const id = repo();
+    const current = currentEpoch();
     const full = fullContext();
     const retryCount = retryPatch();
     if (!visible()) return;
@@ -628,7 +655,10 @@ export function createHistory(
     });
     if (!target || !entry) {
       queueMicrotask(() => {
-        if (active) patch.set(undefined);
+        if (active) {
+          loadedPatchEpoch = -1;
+          patch.set(undefined);
+        }
       });
       return;
     }
@@ -644,16 +674,18 @@ export function createHistory(
       prev.parentId === parentId &&
       pathOf(prev.file) === entryPath &&
       prev.fullContext === full &&
-      prev.response.ok
+      prev.response.ok &&
+      loadedPatchEpoch === current
     ) {
       return;
     }
-    const cacheKey = `${id}\0${target.commit.id}\0${parentId ?? ""}\0${entryPath}\0${full ? "1" : "0"}`;
+    const cacheKey = `${id}\0${current}\0${target.commit.id}\0${parentId ?? ""}\0${entryPath}\0${full ? "1" : "0"}`;
     if (!isRetry) {
       const cached = diffCache.get(cacheKey);
       if (cached) {
         queueMicrotask(() => {
           if (!active) return;
+          loadedPatchEpoch = current;
           patch.set({
             commitId: target.commit.id,
             parentId,
@@ -673,7 +705,10 @@ export function createHistory(
         !hasTextPatch(prev.response.value))
     ) {
       queueMicrotask(() => {
-        if (active) patch.set(undefined);
+        if (active) {
+          loadedPatchEpoch = -1;
+          patch.set(undefined);
+        }
       });
     }
     void service
@@ -681,6 +716,7 @@ export function createHistory(
       .then((result) => {
         if (active) {
           if (result.ok) diffCache.set(cacheKey, result.value);
+          loadedPatchEpoch = current;
           patch.set({
             commitId: target.commit.id,
             parentId,

@@ -1029,3 +1029,58 @@ test("历史与差异阅读增强：范围 Select、防抖搜索与扫描上限�
   await app.wait(320);
   await app.waitFor("id:historyScanTruncated");
 });
+
+
+function openStateProbe(scenario: string) {
+  return open("./StateHarness.tsx", {
+    width: 960,
+    height: 640,
+    platform: "windows",
+    reducedMotion: true,
+    clock: {},
+    storage: { __state_scenario: scenario },
+  });
+}
+
+test("提交返回前切换仓库丢弃旧结果并保留当前工作树草稿", async () => {
+  const app = await openStateProbe("commitStale");
+  await app.waitFor("REPO:repo-a");
+  await app.press("id:runCommit");
+  await app.waitFor("STATUS:正在提交");
+  await app.press("id:switchB");
+  await app.waitFor("REPO:repo-b");
+  await app.waitFor("BRANCH:dev");
+  await app.press("id:setNewDraft");
+  await app.waitFor("DRAFT:新仓库草稿");
+  await app.press("id:finishCommit");
+  await app.wait(60);
+  expect(app.texts()).toContain("BRANCH:dev");
+  expect(app.texts()).toContain("FILES:b.txt");
+  expect(app.texts()).toContain("DRAFT:新仓库草稿");
+  expect(app.texts().some((text) => text.includes("已提交"))).toBe(false);
+});
+
+test("单文件撤销复用概览应用并重置提交模式与选中态", async () => {
+  const app = await openStateProbe("discardReset");
+  await app.waitFor("BRANCH:main");
+  await app.press("id:discardWithAmend");
+  await app.waitFor("REPORT:已撤销改动 · old.txt");
+  expect(app.texts()).toContain("STATUS:已撤销改动 · old.txt");
+  expect(app.texts()).toContain("COMMIT_MODE:commit");
+  expect(app.texts()).toContain("SELECTED:");
+  expect(app.texts()).toContain("FILES:");
+});
+
+test("同 ID 重定位后历史详情与差异缓存按代际刷新", async () => {
+  const app = await openStateProbe("historyEpoch");
+  await app.waitFor("BRANCH:main");
+  await app.press("id:showHistory");
+  await app.waitFor("HISTORY:旧历史提交");
+  await app.waitFor("HISTORY_FILES:old.txt");
+  await app.waitFor("PATCH:@@ -1 +1 @@ -old +old-diff");
+  await app.press("id:relocateA");
+  await app.waitFor("HISTORY:新历史提交");
+  await app.waitFor("HISTORY_FILES:new.txt");
+  await app.waitFor("PATCH:@@ -1 +1 @@ -old +new-diff");
+  expect(app.texts()).not.toContain("HISTORY:旧历史提交");
+});

@@ -56,7 +56,8 @@ test("重开后读取置顶和两份草稿，只提交主工作树勾选的文�
   await app.waitFor("修改后 · 当前提交");
   expect(app.shows("id:file-A.txt")).toBe(false);
   await app.press("id:file-中文 [1].txt");
-  await app.waitFor("修改后 · 当前提交");
+  await app.waitFor("新增文件 · 展示完整内容");
+  await app.waitFor("特殊路径");
 });
 
 test("单文件撤销可还原暂存改动、删除未跟踪文件并清理草稿勾选", async () => {
