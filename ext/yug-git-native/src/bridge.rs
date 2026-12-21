@@ -471,17 +471,15 @@ impl BridgeState {
         id: &str,
         draft: Option<yug_git_core::CommitDraft>,
     ) -> BridgeResult<()> {
-        let service = self.service("保存提交草稿", id)?;
-        let tree = self
-            .catalog()
-            .opened
-            .get(id)
-            .cloned()
-            .ok_or_else(|| GitError::repository_not_registered("保存提交草稿", id))?;
-        match draft {
-            Some(value) => service.save_draft(&tree, value),
-            None => service.clear_draft(&tree),
-        }
+        let operation = if draft.is_some() {
+            "保存提交草稿"
+        } else {
+            "清除提交草稿"
+        };
+        self.with_tree(id, operation, move |service, tree| match draft {
+            Some(value) => service.save_draft(tree, value),
+            None => service.clear_draft(tree),
+        })
         .map_err(Into::into)
     }
 

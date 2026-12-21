@@ -43,6 +43,23 @@ async fn run_blocking<T: Send + 'static>(
     }
 }
 
+pub(crate) fn invalidate_preview_for_repository_lifecycle(preview: &mut PreviewSlot) {
+    preview.invalidate();
+}
+
+async fn run_write_op<T: Send + 'static>(
+    this: Instance<GitClient>,
+    operation: &'static str,
+    target: String,
+    work: impl FnOnce(SharedBridge) -> BridgeResult<T> + Send + 'static,
+) -> BridgeResult<T> {
+    let shared = this.with_mut(|client| {
+        invalidate_preview_for_repository_lifecycle(&mut client.preview);
+        client.shared.clone()
+    });
+    run_blocking(operation, target, move || work(shared)).await
+}
+
 /// 本机 Git 客户端，持有共享的设置服务、已打开工作树和单槽位文件监听器。
 #[class]
 pub struct GitClient {
@@ -113,10 +130,9 @@ impl GitClient {
 
     /// 切换到仓库列表中的已登记工作树。
     pub async fn activate_repository(this: Instance<Self>, id: String) -> WorktreeResult {
-        let shared = this.with(|client| client.shared.clone());
         let target = id.clone();
         WorktreeResult::from_result(
-            run_blocking("切换仓库", target, move || {
+            run_write_op(this, "切换仓库", target, move |shared| {
                 shared.activate_repository(&id)
             })
             .await,
@@ -138,6 +154,7 @@ impl GitClient {
     /// 从仓库列表移除工作树并清理草稿，不删除磁盘文件。
     pub async fn remove_repository(this: Instance<Self>, id: String) -> OperationResult {
         let (shared, watcher) = this.with_mut(|client| {
+            invalidate_preview_for_repository_lifecycle(&mut client.preview);
             let watcher = client.watch.stop_if_matching(&id);
             (client.shared.clone(), watcher)
         });
@@ -158,6 +175,7 @@ impl GitClient {
         folder: String,
     ) -> WorktreeResult {
         let (shared, watcher) = this.with_mut(|client| {
+            invalidate_preview_for_repository_lifecycle(&mut client.preview);
             let watcher = client.watch.stop_if_matching(&id);
             (client.shared.clone(), watcher)
         });
@@ -379,12 +397,8 @@ impl GitClient {
 
     /// 撤销单个文件在暂存区与工作区的全部未提交改动，同时使既有提交预览失效。
     pub async fn discard_file(this: Instance<Self>, id: String, path: String) -> DiscardOutcome {
-        let shared = this.with_mut(|c| {
-            c.preview.invalidate();
-            c.shared.clone()
-        });
         let target = path.clone();
-        run_blocking("撤销文件改动", target, move || {
+        run_write_op(this, "撤销文件改动", target, move |shared| {
             shared.discard_file(&id, &path)
         })
         .await
@@ -393,38 +407,28 @@ impl GitClient {
 
     /// 仅快进拉取当前分支上游更新，同时使既有提交预览失效。
     pub async fn pull(this: Instance<Self>, id: String) -> PullOutcome {
-        let shared = this.with_mut(|c| {
-            c.preview.invalidate();
-            c.shared.clone()
-        });
         let target = id.clone();
-        run_blocking("拉取更新", target, move || shared.pull(&id))
+        run_write_op(this, "拉取更新", target, move |shared| shared.pull(&id))
             .await
             .into()
     }
 
     /// 推送当前分支；无上游时按约定远端自动发布，同时使既有提交预览失效。
     pub async fn push(this: Instance<Self>, id: String) -> PushOutcome {
-        let shared = this.with_mut(|c| {
-            c.preview.invalidate();
-            c.shared.clone()
-        });
         let target = id.clone();
-        run_blocking("推送提交", target, move || shared.push(&id))
+        run_write_op(this, "推送提交", target, move |shared| shared.push(&id))
             .await
             .into()
     }
 
     /// 获取远端最新引用并重新读取工作树概览，同时使既有提交预览失效。
     pub async fn fetch(this: Instance<Self>, id: String) -> FetchOutcome {
-        let shared = this.with_mut(|c| {
-            c.preview.invalidate();
-            c.shared.clone()
-        });
         let target = id.clone();
-        run_blocking("获取远端状态", target, move || shared.fetch(&id))
-            .await
-            .into()
+        run_write_op(this, "获取远端状态", target, move |shared| {
+            shared.fetch(&id)
+        })
+        .await
+        .into()
     }
 
     /// 切换到指定本地分支，同时使既有提交预览失效。
@@ -433,12 +437,8 @@ impl GitClient {
         id: String,
         branch: String,
     ) -> SwitchBranchOutcome {
-        let shared = this.with_mut(|c| {
-            c.preview.invalidate();
-            c.shared.clone()
-        });
         let target = branch.clone();
-        run_blocking("切换分支", target, move || {
+        run_write_op(this, "切换分支", target, move |shared| {
             shared.switch_branch(&id, &branch)
         })
         .await
@@ -451,12 +451,8 @@ impl GitClient {
         id: String,
         name: String,
     ) -> SwitchBranchOutcome {
-        let shared = this.with_mut(|c| {
-            c.preview.invalidate();
-            c.shared.clone()
-        });
         let target = name.clone();
-        run_blocking("新建分支", target, move || {
+        run_write_op(this, "新建分支", target, move |shared| {
             shared.create_branch(&id, &name)
         })
         .await
@@ -469,12 +465,8 @@ impl GitClient {
         id: String,
         branch: String,
     ) -> MergeBranchOutcome {
-        let shared = this.with_mut(|c| {
-            c.preview.invalidate();
-            c.shared.clone()
-        });
         let target = branch.clone();
-        run_blocking("合并分支", target, move || {
+        run_write_op(this, "合并分支", target, move |shared| {
             shared.merge_branch(&id, &branch)
         })
         .await
@@ -487,12 +479,8 @@ impl GitClient {
         id: String,
         branch: String,
     ) -> MergeBranchOutcome {
-        let shared = this.with_mut(|c| {
-            c.preview.invalidate();
-            c.shared.clone()
-        });
         let target = branch.clone();
-        run_blocking("更新并合入分支", target, move || {
+        run_write_op(this, "更新并合入分支", target, move |shared| {
             shared.update_and_merge_branch(&id, &branch)
         })
         .await
@@ -506,12 +494,8 @@ impl GitClient {
         branch: String,
         force: bool,
     ) -> DeleteBranchOutcome {
-        let shared = this.with_mut(|c| {
-            c.preview.invalidate();
-            c.shared.clone()
-        });
         let target = branch.clone();
-        run_blocking("删除分支", target, move || {
+        run_write_op(this, "删除分支", target, move |shared| {
             shared.delete_branch(&id, &branch, force)
         })
         .await
@@ -537,12 +521,8 @@ impl GitClient {
         base_ref: String,
         target_path: String,
     ) -> CreateWorktreeOutcome {
-        let shared = this.with_mut(|c| {
-            c.preview.invalidate();
-            c.shared.clone()
-        });
         let target = target_path.clone();
-        run_blocking("新建工作树", target, move || {
+        run_write_op(this, "新建工作树", target, move |shared| {
             shared.create_worktree(
                 &id,
                 CreateWorktreeRequest {
@@ -564,12 +544,8 @@ impl GitClient {
         force: bool,
         delete_branch: bool,
     ) -> RemoveWorktreeOutcome {
-        let shared = this.with_mut(|c| {
-            c.preview.invalidate();
-            c.shared.clone()
-        });
         let target = path.clone();
-        run_blocking("移除工作树", target, move || {
+        run_write_op(this, "移除工作树", target, move |shared| {
             shared.remove_worktree(
                 &id,
                 RemoveWorktreeRequest {
@@ -644,12 +620,8 @@ impl GitClient {
         message: Option<String>,
         include_untracked: bool,
     ) -> StashActionOutcome {
-        let shared = this.with_mut(|c| {
-            c.preview.invalidate();
-            c.shared.clone()
-        });
         let target = id.clone();
-        run_blocking("创建暂存", target, move || {
+        run_write_op(this, "创建暂存", target, move |shared| {
             shared.create_stash(
                 &id,
                 CreateStashRequest {
@@ -669,12 +641,8 @@ impl GitClient {
         reference: String,
         commit_id: String,
     ) -> StashActionOutcome {
-        let shared = this.with_mut(|c| {
-            c.preview.invalidate();
-            c.shared.clone()
-        });
         let target = reference.clone();
-        run_blocking("应用暂存", target, move || {
+        run_write_op(this, "应用暂存", target, move |shared| {
             shared.apply_stash(&id, &reference, &commit_id)
         })
         .await
@@ -688,12 +656,8 @@ impl GitClient {
         reference: String,
         commit_id: String,
     ) -> StashActionOutcome {
-        let shared = this.with_mut(|c| {
-            c.preview.invalidate();
-            c.shared.clone()
-        });
         let target = reference.clone();
-        run_blocking("弹出暂存", target, move || {
+        run_write_op(this, "弹出暂存", target, move |shared| {
             shared.pop_stash(&id, &reference, &commit_id)
         })
         .await
@@ -707,12 +671,8 @@ impl GitClient {
         reference: String,
         commit_id: String,
     ) -> StashActionOutcome {
-        let shared = this.with_mut(|c| {
-            c.preview.invalidate();
-            c.shared.clone()
-        });
         let target = reference.clone();
-        run_blocking("删除暂存", target, move || {
+        run_write_op(this, "删除暂存", target, move |shared| {
             shared.drop_stash(&id, &reference, &commit_id)
         })
         .await

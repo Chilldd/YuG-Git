@@ -512,6 +512,57 @@ fn drafts_survive_restart_and_preview_is_read_only() {
 }
 
 #[test]
+fn repository_lifecycle_invalidates_preview_and_clear_draft_validates_target() {
+    use crate::client::invalidate_preview_for_repository_lifecycle;
+    use crate::model::commit::PreviewSlot;
+
+    let sandbox = TempSandbox::new();
+    let repo = sandbox.init_repo("lifecycle-preview");
+    configure_repo(&sandbox, &repo);
+    commit_file(&sandbox, &repo, "a.txt", "v1", "首次");
+    fs::write(repo.join("a.txt"), "changed").unwrap();
+    let state = BridgeState::new(sandbox.git_cli());
+    state
+        .initialize(Some(sandbox.path("appdata")), sandbox.git_cli())
+        .unwrap();
+    let id = state.open_folder(repo.to_str().unwrap()).unwrap().id;
+    let mut slot = PreviewSlot::default();
+    let preview = |slot: &mut PreviewSlot| {
+        let generation = slot.invalidate();
+        let result = state.with_tree(&id, "预览", |s, t| {
+            s.preview_commit(
+                t,
+                yug_git_core::CommitSelection {
+                    message: "说明".into(),
+                    paths: vec!["a.txt".into()],
+                    amend: false,
+                },
+            )
+        });
+        slot.finish(generation, result).preview.unwrap().token
+    };
+    for scenario in ["切换仓库", "移除仓库", "重新定位仓库"] {
+        let token = preview(&mut slot);
+        invalidate_preview_for_repository_lifecycle(&mut slot);
+        let error = slot.take(&id, &token).unwrap_err();
+        assert_eq!(error.kind, GitErrorKind::InvalidRequest, "{scenario}");
+    }
+
+    let unregistered = state.update_draft("missing", None).unwrap_err();
+    assert_eq!(unregistered.kind, GitErrorKind::RepositoryNotRegistered);
+    assert_eq!(unregistered.operation, "清除提交草稿");
+    drop(state);
+
+    let reloaded = BridgeState::new(sandbox.git_cli());
+    reloaded
+        .initialize(Some(sandbox.path("appdata")), sandbox.git_cli())
+        .unwrap();
+    let unopened = reloaded.update_draft(&id, None).unwrap_err();
+    assert_eq!(unopened.kind, GitErrorKind::RepositoryUnavailable);
+    assert_eq!(unopened.operation, "清除提交草稿");
+}
+
+#[test]
 fn confirmation_consumes_only_the_bound_preview_and_preserves_other_staged_bytes() {
     use crate::model::{
         commit::PreviewSlot,
