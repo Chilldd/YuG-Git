@@ -4,7 +4,7 @@ import { Menu } from "nsh/desktop";
 import { pathOf, splitGitPath, type Change, type FileStatus, type StatusCode } from "../contracts/git";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
-import { palette as c, font, monoFont, row, fill, dim, tabular } from "../design/theme";
+import { palette as c, font, monoFont, row, fill, dim, tabular, controlSize } from "../design/theme";
 import {
   Check,
   Icon,
@@ -275,7 +275,7 @@ function EmptyListHint(p: { label: string; actionLabel?: string; onAction?: () =
           label={p.actionLabel}
           size={12}
           framed
-          style={{ height: 26, paddingHorizontal: 10, backgroundColor: c().surface }}
+          density="sm" style={{ backgroundColor: c().surface }}
           onPress={p.onAction}
         />
       ) : null}
@@ -302,7 +302,7 @@ function TreeDirRow(p: {
         marginHorizontal: 8,
         paddingLeft: TREE_BASE_PAD + p.depth * TREE_INDENT_STEP,
         paddingRight: 10,
-        borderRadius: 6,
+        borderRadius: dim.radiusXs,
         borderCurve: "continuous",
         gap: 6,
         cursor: "pointer",
@@ -432,14 +432,14 @@ function FileList<T>(p: {
             tip="切换目录树 / 扁平列表"
             icon="tree"
             selected={tree()}
-            style={{ width: 26, height: 26, paddingHorizontal: 0 }}
+            style={{ width: controlSize.sm.height, height: controlSize.sm.height, paddingHorizontal: 0 }}
             onPress={() => model.s.save(model.readOnly ? { historyTree: !tree() } : { tree: !tree() })}
           />
           <Btn
             tip="按文件名过滤"
             icon="search"
             selected={search()}
-            style={{ width: 26, height: 26, paddingHorizontal: 0 }}
+            style={{ width: controlSize.sm.height, height: controlSize.sm.height, paddingHorizontal: 0 }}
             onPress={() => {
               search.set(!search());
               q.set("");

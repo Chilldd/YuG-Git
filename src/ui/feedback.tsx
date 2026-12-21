@@ -1,0 +1,198 @@
+import { Text, View, type JSX, type ViewStyle } from "nsh";
+import { dim, fill, font, palette as c, row } from "../design/theme";
+import { Motion, pulse } from "./motion";
+import { Icon } from "./icons";
+import { Btn } from "./inputs";
+
+export type BannerTone = "success" | "info" | "warn" | "danger";
+
+export function bannerPalette(tone: BannerTone) {
+  const colors = c();
+  switch (tone) {
+    case "success":
+      return {
+        bg: colors.successBg,
+        border: colors.successBorder,
+        ink: colors.successInk,
+        accent: colors.addInk,
+        icon: "success" as const,
+        label: "成功",
+      };
+    case "info":
+      return {
+        bg: colors.infoBg,
+        border: colors.infoBorder,
+        ink: colors.infoInk,
+        accent: colors.infoInk,
+        icon: "info" as const,
+        label: "提示",
+      };
+    case "danger":
+      return {
+        bg: colors.dangerBg,
+        border: colors.dangerBorder,
+        ink: colors.dangerInk,
+        accent: colors.delInk,
+        icon: "error" as const,
+        label: "错误",
+      };
+    case "warn":
+    default:
+      return {
+        bg: colors.warnBg,
+        border: colors.warnBorder,
+        ink: colors.warnInk,
+        accent: colors.accent,
+        icon: "warn" as const,
+        label: "警告",
+      };
+  }
+}
+
+export function Banner(p: {
+  tone?: BannerTone;
+  label?: string;
+  busy?: boolean;
+  reveal?: boolean;
+  style?: ViewStyle;
+  children: JSX.Element | (JSX.Element | null)[];
+}) {
+  const tone = () => p.tone ?? "warn";
+  const tokens = () => bannerPalette(tone());
+  const boxStyle = (): ViewStyle => ({
+    paddingHorizontal: dim.pad,
+    paddingVertical: 10,
+    backgroundColor: tokens().bg,
+    borderBottomWidth: 1,
+    borderColor: tokens().border,
+    borderLeftWidth: 3,
+    borderLeftColor: tokens().accent,
+    ...(p.style ? { gap: 6 } : { ...row, gap: 8 }),
+    ...p.style,
+  });
+  const content = (
+    <>
+      <View
+        style={{
+          ...row,
+          gap: 5,
+          flexShrink: 0,
+          alignSelf: !p.style || p.style.flexDirection === "row" ? undefined : "flex-start",
+        }}
+      >
+        <Icon
+          name={p.busy ? "refresh" : tokens().icon}
+          size={13}
+          color={tokens().ink}
+          busy={p.busy}
+        />
+        <Text
+          style={{
+            ...font(12, tokens().ink),
+            fontWeight: 600,
+            numberOfLines: 1,
+          }}
+        >
+          {p.label ?? (p.busy ? "进行中" : tokens().label)}
+        </Text>
+      </View>
+      {p.children}
+    </>
+  );
+  return p.reveal ? (
+    <Motion scene="reveal" style={boxStyle()}>
+      {content}
+    </Motion>
+  ) : (
+    <View style={boxStyle()}>{content}</View>
+  );
+}
+
+export function EmptyState(p: {
+  testID?: string;
+  label: string;
+  tone?: "muted" | "danger";
+  divider?: boolean;
+  actionId?: string;
+  actionLabel?: string;
+  onAction?: () => void;
+  actionMain?: boolean;
+  style?: ViewStyle;
+  children?: JSX.Element | (JSX.Element | null)[];
+}) {
+  const ink = () => (p.tone === "danger" ? c().dangerInk : c().ink3);
+  return (
+    <View
+      testID={p.testID}
+      style={{
+        alignItems: "center",
+        justifyContent: "center",
+        paddingHorizontal: 24,
+        paddingVertical: 32,
+        gap: 10,
+        ...p.style,
+      }}
+    >
+      {p.divider === false ? null : (
+        <View style={{ width: 20, height: 1, backgroundColor: c().lineStrong }} />
+      )}
+      <Text style={{ ...font(12.5, ink()), textAlign: "center" }}>{p.label}</Text>
+      {p.children}
+      {p.actionLabel && p.onAction ? (
+        <Btn
+          id={p.actionId}
+          label={p.actionLabel}
+          size={12}
+          density="sm"
+          framed={!p.actionMain}
+          main={p.actionMain}
+          style={p.actionMain ? undefined : { backgroundColor: c().surface }}
+          onPress={p.onAction}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+export function PanelHeader(p: { style?: ViewStyle; children: JSX.Element | (JSX.Element | null)[] }) {
+  return (
+    <View
+      style={{
+        ...row,
+        height: dim.subbar,
+        paddingHorizontal: dim.pad,
+        gap: 8,
+        borderBottomWidth: 1,
+        borderColor: c().line,
+        ...p.style,
+      }}
+    >
+      {p.children}
+    </View>
+  );
+}
+
+export function Skeleton(p: { code?: boolean; log?: boolean }) {
+  return (
+    <View style={{ ...fill, padding: dim.pad, overflow: "hidden", gap: p.code ? 11 : 18, ...pulse("skeleton") }}>
+      {Array.from({ length: p.code ? 22 : 6 }, (_, i) => (
+        <View style={{ ...row, gap: 12 }}>
+          <View
+            style={{
+              width: p.code ? 28 : 14,
+              height: p.code ? 11 : 14,
+              borderRadius: 4,
+              backgroundColor: c().pillBg,
+            }}
+          />
+          <View style={{ gap: 6, width: (42 + ((i * 19) % 42) + "%") as `${number}%` }}>
+            <View style={{ height: p.code ? 11 : 12, borderRadius: 4, backgroundColor: c().pillBg }} />
+            {!p.code && !p.log ? (
+              <View style={{ height: 9, width: "58%", borderRadius: 4, backgroundColor: c().surface }} />
+            ) : null}
+          </View>
+        </View>
+      ))}
+    </View>
+  );
+}

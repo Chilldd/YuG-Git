@@ -74,6 +74,10 @@ const paper = {
   synStr: "#356c46",
   synCmt: "#737068",
   synPun: "#737068",
+  graphLane1: "#96662a",
+  graphLane2: "#4f8f87",
+  graphLane3: "#6f9567",
+  graphLane4: "#9b7fb3",
 };
 
 const obsidian: typeof paper = {
@@ -149,6 +153,10 @@ const obsidian: typeof paper = {
   synStr: "#8fb897",
   synCmt: "#827f76",
   synPun: "#8a877e",
+  graphLane1: "#d2b480",
+  graphLane2: "#74b2a8",
+  graphLane3: "#93bd86",
+  graphLane4: "#bfa3d6",
 };
 
 function nativeTokens(t: typeof paper) {

@@ -5,7 +5,7 @@ import { computed, linkedSignal, Scroll, Text, View, signal } from "nsh";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import { pathOf, type Change, type Commit, type FileStatus } from "../contracts/git";
-import { palette as c, border, font, monoFont, dim, row, fill } from "../design/theme";
+import { palette as c, border, controlSize, font, monoFont, dim, row, fill } from "../design/theme";
 import { Badge, Banner, Btn, CodeDiffView, DiffStat, Icon, PanelHeader, Segmented } from "../ui/controls";
 
 function splitCommitMessage(message: string): { subject: string; body: string } {
@@ -33,7 +33,7 @@ function DiscardConfirmBanner(p: { s: State; path: string; willDelete?: boolean 
         size={12}
         framed
         disabled={!!p.s.busy()}
-        style={{ height: 26 }}
+        density="sm"
         onPress={() => p.s.cancelDiscard()}
       />
       <Btn
@@ -42,7 +42,7 @@ function DiscardConfirmBanner(p: { s: State; path: string; willDelete?: boolean 
         size={12}
         main
         disabled={!!p.s.busy()}
-        style={{ height: 26 }}
+        density="sm"
         onPress={() => void p.s.discardFile(p.path)}
       />
     </Banner>
@@ -214,7 +214,7 @@ export function Diff(p: {
                 <Btn
                   label="展开省略的上下文"
                   size={11.5}
-                  style={{ height: 21, paddingHorizontal: 8, borderRadius: 5 }}
+                  density="xs" style={{ height: controlSize.xs.height - 1 }}
                   onPress={toggleExpand}
                 />
               ) : null}
@@ -242,12 +242,12 @@ export function Diff(p: {
               >
                 {p.commit.subject}
               </Text>
-              <Btn
-                id="copyCommitSha"
-                tip="复制完整 Commit SHA"
-                style={{
-                  height: 22,
-                  paddingHorizontal: 6,
+            <Btn
+              id="copyCommitSha"
+              tip="复制完整 Commit SHA"
+              style={{
+                height: controlSize.xs.height,
+                paddingHorizontal: 6,
                   borderRadius: dim.radiusSm,
                   flexShrink: 0,
                 }}
@@ -285,7 +285,7 @@ export function Diff(p: {
               label={isExpanded() ? "默认上下文" : "完整上下文"}
               size={12}
               selected={isExpanded()}
-              style={{ height: 26, paddingHorizontal: 9 }}
+              density="sm" style={{ paddingHorizontal: 9 }}
               onPress={toggleExpand}
             />
           ) : null}
@@ -293,10 +293,8 @@ export function Diff(p: {
             label={t("wrap")}
             size={12}
             selected={s.pref().wrap}
-            style={{
-              height: 26,
-              paddingHorizontal: 9,
-            }}
+            density="sm"
+            style={{ paddingHorizontal: 9 }}
             onPress={() => s.save({ wrap: !s.pref().wrap })}
           />
           {!p.commit && !p.readOnly ? (
@@ -307,7 +305,7 @@ export function Diff(p: {
               disabled={p.switching || !s.capabilities.discard || !!s.busy() || !!discardBlocked()}
               size={12}
               color={c().delInk}
-              style={{ height: 26, paddingHorizontal: 9 }}
+              density="sm" style={{ paddingHorizontal: 9 }}
               onPress={() => s.requestDiscard(fileKey())}
             />
           ) : null}
@@ -329,7 +327,7 @@ export function Diff(p: {
               label={t("copy")}
               size={12}
               framed
-              style={{ height: 26, backgroundColor: c().surface }}
+              density="sm" style={{ backgroundColor: c().surface }}
               onPress={() => void s.copy(fileKey())}
             />
           </Banner>
@@ -365,7 +363,7 @@ export function Diff(p: {
               <View
                 style={{
                   ...row,
-                  height: 28,
+                  height: controlSize.md.height,
                   backgroundColor: c().chrome,
                   borderBottomWidth: 1,
                   borderColor: c().line,
@@ -590,7 +588,7 @@ export function Patch(p: {
                 disabled={!p.s.capabilities.discard || !!p.s.busy() || !!discardBlocked()}
                 size={12}
                 color={c().delInk}
-                style={{ height: 26, paddingHorizontal: 9 }}
+                density="sm" style={{ paddingHorizontal: 9 }}
                 onPress={() => p.s.requestDiscard(p.path)}
               />
             </PanelHeader>
@@ -612,7 +610,7 @@ export function Patch(p: {
                 label={t("copy")}
                 size={12}
                 framed
-                style={{ height: 26, backgroundColor: c().surface }}
+                density="sm" style={{ backgroundColor: c().surface }}
                 onPress={() => void p.s.copy(p.path)}
               />
             </Banner>
@@ -648,7 +646,7 @@ export function Patch(p: {
                 <Collapse open={showRaw() && !!diffError()!.diagnostics} style={{ width: "100%" }}>
                   <View
                     style={{
-                      ...border(8),
+                      ...border(dim.radiusMd),
                       borderColor: c().line,
                       backgroundColor: c().surface,
                       padding: 10,
@@ -759,7 +757,7 @@ export function HistoryCommitCard(p: { s: State }) {
               style={{
                 gap: 5,
                 paddingVertical: 2,
-                borderRadius: 5,
+                borderRadius: dim.radiusSm,
                 borderCurve: "continuous",
                 cursor: "pointer",
                 ...feedback("row", "background-color"),
@@ -787,7 +785,7 @@ export function HistoryCommitCard(p: { s: State }) {
               id="copyCommitSha"
               tip="点击复制完整提交 ID"
               style={{
-                height: 20,
+                height: controlSize.xs.height - 2,
                 paddingHorizontal: 5,
                 borderRadius: dim.radiusSm,
                 flexShrink: 0,
@@ -837,7 +835,7 @@ export function HistoryDetail(p: { s: State }) {
                 label={showRaw() ? "收起原始输出" : "查看原始输出"}
                 size={12}
                 framed
-                style={{ height: 26, backgroundColor: c().surface }}
+                density="sm" style={{ backgroundColor: c().surface }}
                 onPress={() => showRaw.set(!showRaw())}
               />
             ) : null}
@@ -846,14 +844,14 @@ export function HistoryDetail(p: { s: State }) {
               label="重试读取详情"
               size={12}
               framed
-              style={{ height: 26, backgroundColor: c().surface }}
+              density="sm" style={{ backgroundColor: c().surface }}
               onPress={h.retryDetail}
             />
           </View>
           <Collapse open={showRaw() && !!failure()!.diagnostics}>
             <View
               style={{
-                ...border(7),
+                ...border(dim.radius),
                 borderColor: c().line,
                 backgroundColor: c().canvas,
                 padding: 10,

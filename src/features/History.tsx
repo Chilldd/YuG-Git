@@ -3,7 +3,7 @@ import { Canvas, computed, linkedSignal, Scroll, signal, Text, View } from "nsh"
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import type { Commit } from "../contracts/git";
-import { border, dim, fill, font, monoFont, palette as c, row, tabular } from "../design/theme";
+import { border, controlSize, dim, fill, font, monoFont, palette as c, row, tabular } from "../design/theme";
 import {
   Badge,
   Banner,
@@ -249,7 +249,7 @@ function Graph(p: { layout: GraphLayout; start: number; end: number; activeSha?:
         const activeSha = p.activeSha;
         if (end <= start) return;
 
-        const colors = [c().accent, "#5b9a92", "#7ca173", "#a88cbe"];
+  const colors = [c().graphLane1, c().graphLane2, c().graphLane3, c().graphLane4];
         const dashPatterns: number[][] = [[], [6, 4], [1.5, 3.5], [7, 3, 1.5, 3]];
         const traceNode = (shape: number, cx: number, cy: number, r: number) => {
           if (shape === 1) {
@@ -535,7 +535,7 @@ export function History(props: { s: State; h: State["logState"] }) {
                     label={showRaw() ? "收起原始输出" : "查看原始输出"}
                     size={12}
                     framed
-                    style={{ height: 26, backgroundColor: c().surface }}
+                    density="sm" style={{ backgroundColor: c().surface }}
                     onPress={() => showRaw.set(!showRaw())}
                   />
                 ) : null}
@@ -544,14 +544,14 @@ export function History(props: { s: State; h: State["logState"] }) {
                   label="重试加载历史"
                   size={12}
                   framed
-                  style={{ height: 26, backgroundColor: c().surface }}
+                  density="sm" style={{ backgroundColor: c().surface }}
                   onPress={h.more}
                 />
               </View>
               <Collapse open={showRaw() && !!h.pageError()!.diagnostics}>
                 <View
                   style={{
-                    ...border(7),
+                    ...border(dim.radius),
                     borderColor: c().line,
                     backgroundColor: c().canvas,
                     padding: 10,
