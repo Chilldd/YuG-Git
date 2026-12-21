@@ -450,3 +450,97 @@ fn create_worktree_blocks_symlink_or_junction_parent_into_git_dir_and_existing_w
     assert_eq!(dotdot_err.kind(), ErrorKind::InvalidRequest);
     assert!(!repo.join("sibling-inside-repo").exists());
 }
+
+#[test]
+fn remove_worktree_checks_branch_merge_against_main_branch_from_linked_worktree() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "base.txt", "base\n", "初始提交");
+
+    let service = make_service(&sandbox);
+    let main_wt = service.open_folder(&repo).expect("open main");
+
+    // 创建当前查看的关联工作树（位于独立分支 wt-active）
+    let active_path = sandbox.path("wt-active");
+    service
+        .create_worktree(
+            &main_wt,
+            CreateWorktreeRequest {
+                branch_name: "wt-active".to_owned(),
+                base_ref: "main".to_owned(),
+                target_path: active_path.to_string_lossy().into_owned(),
+            },
+        )
+        .expect("create active linked worktree");
+    let active_wt = service.open_folder(&active_path).expect("open active wt");
+
+    // 创建已合入 main 但未合入 wt-active 的关联工作树
+    let merged_path = sandbox.path("wt-merged");
+    let merged_info = service
+        .create_worktree(
+            &main_wt,
+            CreateWorktreeRequest {
+                branch_name: "feat/merged-to-main".to_owned(),
+                base_ref: "main".to_owned(),
+                target_path: merged_path.to_string_lossy().into_owned(),
+            },
+        )
+        .expect("create merged wt");
+    sandbox.commit_file(&merged_path, "merged.txt", "done\n", "已完成功能");
+    sandbox.commit_file(&repo, "main-only.txt", "main\n", "主分支进展");
+    sandbox.git_ok(&repo, &["merge", "--no-edit", "feat/merged-to-main"]);
+
+    // 创建已合入 wt-active 但未合入 main 的关联工作树
+    let unmerged_path = sandbox.path("wt-unmerged");
+    let unmerged_info = service
+        .create_worktree(
+            &main_wt,
+            CreateWorktreeRequest {
+                branch_name: "feat/only-in-active".to_owned(),
+                base_ref: "main".to_owned(),
+                target_path: unmerged_path.to_string_lossy().into_owned(),
+            },
+        )
+        .expect("create unmerged wt");
+    sandbox.commit_file(&unmerged_path, "only-active.txt", "wip\n", "仅合入当前关联工作树");
+    sandbox.git_ok(&active_path, &["merge", "--no-edit", "feat/only-in-active"]);
+
+    // 从关联工作树 active_wt 清理：已合入 main 的分支应安全删除（尽管未合入 wt-active）
+    let removed_merged = service
+        .remove_worktree(
+            &active_wt,
+            RemoveWorktreeRequest {
+                path: merged_info.path.clone(),
+                force: false,
+                delete_branch: true,
+            },
+        )
+        .expect("remove main-merged worktree from linked worktree");
+    assert_eq!(
+        removed_merged.removed_branch.as_deref(),
+        Some("feat/merged-to-main")
+    );
+    assert_eq!(removed_merged.branch_delete_skipped_reason, None);
+    let merged_branch_list = sandbox.git_ok(&repo, &["branch", "--list", "feat/merged-to-main"]);
+    assert!(merged_branch_list.trim().is_empty());
+
+    // 从关联工作树 active_wt 清理：未合入 main 的分支必须跳过删除（尽管已合入 wt-active）
+    let removed_unmerged = service
+        .remove_worktree(
+            &active_wt,
+            RemoveWorktreeRequest {
+                path: unmerged_info.path.clone(),
+                force: false,
+                delete_branch: true,
+            },
+        )
+        .expect("remove unmerged worktree from linked worktree");
+    assert_eq!(removed_unmerged.removed_branch, None);
+    assert!(removed_unmerged
+        .branch_delete_skipped_reason
+        .as_deref()
+        .is_some_and(|r| r.contains("尚未合并")));
+    let unmerged_branch_list = sandbox.git_ok(&repo, &["branch", "--list", "feat/only-in-active"]);
+    assert!(unmerged_branch_list.contains("feat/only-in-active"));
+}

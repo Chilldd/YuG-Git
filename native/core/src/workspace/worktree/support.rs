@@ -159,7 +159,53 @@ pub(super) fn try_safe_delete_worktree_branch(
             )),
         );
     }
-    match branches::run_delete(git, &ctx.root, branch, false, OP_REMOVE) {
+
+    let base_branch = main_branch.or(current_branch);
+    let force_after_merge_check = if let Some(base_branch) = base_branch {
+        let branch_commit =
+            match branches::resolve_local_branch_commit(git, &ctx.root, branch, OP_REMOVE) {
+                Ok(commit) => commit,
+                Err(error) => {
+                    return (
+                        None,
+                        Some(format!("尝试删除分支 {branch} 时出错：{}", error.reason())),
+                    );
+                }
+            };
+        let base_commit =
+            match branches::resolve_local_branch_commit(git, &ctx.root, base_branch, OP_REMOVE) {
+                Ok(commit) => commit,
+                Err(error) => {
+                    return (
+                        None,
+                        Some(format!("尝试删除分支 {branch} 时出错：{}", error.reason())),
+                    );
+                }
+            };
+        if let (Some(branch_oid), Some(base_oid)) = (branch_commit, base_commit) {
+            match branches::is_ancestor(git, &ctx.root, &branch_oid, &base_oid, OP_REMOVE) {
+                Ok(true) => true,
+                Ok(false) => {
+                    return (
+                        None,
+                        Some(format!("分支 {branch} 包含尚未合并的提交，已跳过安全删除")),
+                    );
+                }
+                Err(error) => {
+                    return (
+                        None,
+                        Some(format!("尝试删除分支 {branch} 时出错：{}", error.reason())),
+                    );
+                }
+            }
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+
+    match branches::run_delete(git, &ctx.root, branch, force_after_merge_check, OP_REMOVE) {
         Ok(output) if output.success => (Some(branch.to_owned()), None),
         Ok(output) => {
             let lower = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
