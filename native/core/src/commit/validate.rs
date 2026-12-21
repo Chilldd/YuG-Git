@@ -1,8 +1,8 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::error::{CoreError, ErrorKind};
-use crate::git::entries::{self, GitFileEntry};
+use crate::git::entries::{self, GitFileEntry, GitIndexEntry};
 use crate::git::operations;
 use crate::git::status::{self, ParsedFileState, ParsedHead};
 use crate::git::{worktree, GitCli};
@@ -12,12 +12,17 @@ use crate::settings::RepositoryId;
 use super::eligibility::{self, FileCommitEligibility};
 use super::errors::{invalid_request, version_changed};
 use super::intent::IntentRegistration;
-use super::model::{CommitPreview, FileEntrySnapshot};
-use super::snapshot::{read_worktree_entry, validate_relative_path};
+use super::model::{CommitPathPreview, CommitPreview, FileEntrySnapshot};
+use super::snapshot::{inspect_worktree_file, validate_relative_path};
 
 pub(crate) struct PreparedCommit {
     pub endpoints: Vec<String>,
     pub untracked_paths: Vec<String>,
+}
+
+enum WorktreeValidationScope<'a> {
+    All,
+    OnlyPaths(&'a BTreeSet<&'a str>),
 }
 
 pub(crate) fn validate_preview(
@@ -26,6 +31,52 @@ pub(crate) fn validate_preview(
     root: &Path,
     preview: &CommitPreview,
     allowed_intents: &[IntentRegistration],
+    operation: &'static str,
+) -> Result<PreparedCommit, CoreError> {
+    validate_preview_with_scope(
+        git,
+        worktree_id,
+        root,
+        preview,
+        allowed_intents,
+        WorktreeValidationScope::All,
+        operation,
+    )
+}
+
+/// 意向添加后的定向复核：重新检查仓库状态、HEAD 绑定、全部暂存区条目，以及意向添加路径的工作区内容，
+/// 不重复对未变动的已跟踪文件计算工作区摘要。
+pub(crate) fn revalidate_after_intent_add(
+    git: &GitCli,
+    worktree_id: &RepositoryId,
+    root: &Path,
+    preview: &CommitPreview,
+    registrations: &[IntentRegistration],
+    operation: &'static str,
+) -> Result<(), CoreError> {
+    let scoped_paths: BTreeSet<&str> = registrations
+        .iter()
+        .map(|registration| registration.path.as_str())
+        .collect();
+    validate_preview_with_scope(
+        git,
+        worktree_id,
+        root,
+        preview,
+        registrations,
+        WorktreeValidationScope::OnlyPaths(&scoped_paths),
+        operation,
+    )?;
+    Ok(())
+}
+
+fn validate_preview_with_scope(
+    git: &GitCli,
+    worktree_id: &RepositoryId,
+    root: &Path,
+    preview: &CommitPreview,
+    allowed_intents: &[IntentRegistration],
+    worktree_scope: WorktreeValidationScope<'_>,
     operation: &'static str,
 ) -> Result<PreparedCommit, CoreError> {
     let canonical_root = worktree::validate_worktree_root(git, root, operation)?;
@@ -156,19 +207,87 @@ pub(crate) fn validate_preview(
     }
 
     let index_entries = entries::read_index_entries(git, &canonical_root, &endpoints, operation)?;
+    let intent_entries = if allowed_intents.is_empty() {
+        BTreeMap::new()
+    } else {
+        let intent_paths: Vec<String> = allowed_intents
+            .iter()
+            .map(|registration| registration.path.clone())
+            .collect();
+        entries::read_index_entries_with_flags(git, &canonical_root, &intent_paths, operation)?
+    };
+
+    let mut worktree_checks: Vec<(&CommitPathPreview, String)> = Vec::new();
+    let mut paths_to_hash: Vec<String> = Vec::new();
     for (preview_file, mapping) in preview.files.iter().zip(mapped_files.iter()) {
         if mapping.is_some() {
             for endpoint in &preview_file.paths {
-                check_endpoint(
-                    git,
+                let current_index = index_entries.get(&endpoint.path);
+                let staged_matches = match (current_index, endpoint.staged.as_ref()) {
+                    (None, None) => true,
+                    (Some(current), Some(expected)) => snapshot_matches(current, expected),
+                    (Some(current), None) => {
+                        intent_matches(&endpoint.path, current, allowed_intents, &intent_entries)
+                    }
+                    (None, Some(_)) => false,
+                };
+                if !staged_matches {
+                    affected.insert(endpoint.path.clone());
+                    details.push(format!("{} 的暂存版本已变化", endpoint.path));
+                    continue;
+                }
+                let should_check_worktree = match worktree_scope {
+                    WorktreeValidationScope::All => true,
+                    WorktreeValidationScope::OnlyPaths(paths) => {
+                        paths.contains(endpoint.path.as_str())
+                    }
+                };
+                if !should_check_worktree {
+                    continue;
+                }
+                let current_index_snapshot = current_index.map(|entry| FileEntrySnapshot {
+                    mode: entry.mode.clone(),
+                    object_id: entry.object_id.clone(),
+                });
+                match inspect_worktree_file(
                     &canonical_root,
-                    &index_entries,
-                    endpoint,
-                    allowed_intents,
-                    &mut affected,
-                    &mut details,
+                    &endpoint.path,
+                    current_index_snapshot.as_ref(),
                     operation,
-                )?;
+                ) {
+                    Ok(Some(mode)) => {
+                        paths_to_hash.push(endpoint.path.clone());
+                        worktree_checks.push((endpoint, mode));
+                    }
+                    Ok(None) => {
+                        if endpoint.worktree.is_some() {
+                            affected.insert(endpoint.path.clone());
+                            details.push(format!("{} 的工作区内容已变化", endpoint.path));
+                        }
+                    }
+                    Err(error) if error.kind() == ErrorKind::InvalidRequest => {
+                        affected.insert(endpoint.path.clone());
+                        details.push(format!("{} 的文件类型已变化", endpoint.path));
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+    }
+    if !paths_to_hash.is_empty() {
+        let hashes =
+            entries::hash_worktree_contents(git, &canonical_root, &paths_to_hash, operation)?;
+        for (endpoint, mode) in worktree_checks {
+            let current_worktree = Some(FileEntrySnapshot {
+                mode,
+                object_id: hashes
+                    .get(&endpoint.path)
+                    .expect("batched hash must exist for inspected regular file")
+                    .clone(),
+            });
+            if current_worktree != endpoint.worktree {
+                affected.insert(endpoint.path.clone());
+                details.push(format!("{} 的工作区内容已变化", endpoint.path));
             }
         }
     }
@@ -289,81 +408,23 @@ fn check_head_bound(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-fn check_endpoint(
-    git: &GitCli,
-    root: &Path,
-    index_entries: &std::collections::BTreeMap<String, GitFileEntry>,
-    endpoint: &super::model::CommitPathPreview,
-    allowed_intents: &[IntentRegistration],
-    affected: &mut BTreeSet<String>,
-    details: &mut Vec<String>,
-    operation: &'static str,
-) -> Result<(), CoreError> {
-    let current_index = index_entries.get(&endpoint.path);
-    let staged_matches = match (current_index, endpoint.staged.as_ref()) {
-        (None, None) => true,
-        (Some(current), Some(expected)) => snapshot_matches(current, expected),
-        (Some(current), None) => intent_matches(
-            git,
-            root,
-            &endpoint.path,
-            current,
-            allowed_intents,
-            operation,
-        )?,
-        (None, Some(_)) => false,
-    };
-    if !staged_matches {
-        affected.insert(endpoint.path.clone());
-        details.push(format!("{} 的暂存版本已变化", endpoint.path));
-        return Ok(());
-    }
-    let current_index_snapshot = current_index.map(|entry| FileEntrySnapshot {
-        mode: entry.mode.clone(),
-        object_id: entry.object_id.clone(),
-    });
-    let current_worktree = match read_worktree_entry(
-        git,
-        root,
-        &endpoint.path,
-        current_index_snapshot.as_ref(),
-        operation,
-    ) {
-        Ok(worktree) => worktree,
-        Err(error) if error.kind() == ErrorKind::InvalidRequest => {
-            affected.insert(endpoint.path.clone());
-            details.push(format!("{} 的文件类型已变化", endpoint.path));
-            return Ok(());
-        }
-        Err(error) => return Err(error),
-    };
-    if current_worktree != endpoint.worktree {
-        affected.insert(endpoint.path.clone());
-        details.push(format!("{} 的工作区内容已变化", endpoint.path));
-    }
-    Ok(())
-}
-
 fn snapshot_matches(current: &GitFileEntry, expected: &FileEntrySnapshot) -> bool {
     current.mode == expected.mode && current.object_id == expected.object_id
 }
 
 fn intent_matches(
-    git: &GitCli,
-    root: &Path,
     path: &str,
     current: &GitFileEntry,
     allowed_intents: &[IntentRegistration],
-    operation: &'static str,
-) -> Result<bool, CoreError> {
+    intent_entries: &BTreeMap<String, GitIndexEntry>,
+) -> bool {
     let Some(registration) = allowed_intents
         .iter()
         .find(|registration| registration.path == path && registration.index == *current)
     else {
-        return Ok(false);
+        return false;
     };
-    let current_entry =
-        entries::read_index_entry_with_flags(git, root, &registration.path, operation)?;
-    Ok(current_entry.is_some_and(|entry| entry.intent_to_add && entry.entry == registration.index))
+    intent_entries
+        .get(&registration.path)
+        .is_some_and(|entry| entry.intent_to_add && entry.entry == registration.index)
 }

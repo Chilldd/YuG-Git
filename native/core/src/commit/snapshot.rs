@@ -2,8 +2,7 @@ use std::fs;
 use std::path::{Component, Path};
 
 use crate::error::{CoreError, ErrorKind};
-use crate::git::entries::{self, GitFileEntry};
-use crate::git::GitCli;
+use crate::git::entries::GitFileEntry;
 use crate::paths::{canonicalize_existing, path_is_within};
 
 use super::errors::invalid_request;
@@ -55,13 +54,13 @@ pub(crate) fn ensure_regular_snapshot(
     ))
 }
 
-pub(crate) fn read_worktree_entry(
-    git: &GitCli,
+/// 检查工作区文件元数据、符号链接与路径边界，返回普通文件的 Git 模式；文件不存在时返回 `Ok(None)`。
+pub(crate) fn inspect_worktree_file(
     root: &Path,
     relative_path: &str,
     index_entry: Option<&FileEntrySnapshot>,
     operation: &'static str,
-) -> Result<Option<FileEntrySnapshot>, CoreError> {
+) -> Result<Option<String>, CoreError> {
     let full_path = root.join(relative_path);
     let metadata = match fs::symlink_metadata(&full_path) {
         Ok(metadata) => metadata,
@@ -101,11 +100,7 @@ pub(crate) fn read_worktree_entry(
             "移除指向工作树外部的符号链接或取消选择",
         ));
     }
-    let object_id = entries::hash_worktree_content(git, root, relative_path, operation)?;
-    Ok(Some(FileEntrySnapshot {
-        mode: worktree_mode(&metadata, index_entry),
-        object_id,
-    }))
+    Ok(Some(worktree_mode(&metadata, index_entry)))
 }
 
 fn worktree_mode(_metadata: &fs::Metadata, _index_entry: Option<&FileEntrySnapshot>) -> String {

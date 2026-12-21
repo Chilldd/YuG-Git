@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::error::{CoreError, ErrorKind};
@@ -5,7 +6,7 @@ use crate::git::entries::{self, GitFileEntry};
 use crate::git::GitCli;
 
 use super::model::{CommitPreview, FileEntrySnapshot};
-use super::snapshot::read_worktree_entry;
+use super::snapshot::{inspect_worktree_file, snapshot_from_git};
 
 /// 本次意向添加留下的暂存区登记，用于失败时只在内容完全未变时撤回。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,9 +23,12 @@ pub(crate) fn record_registrations(
     untracked_paths: &[String],
     operation: &'static str,
 ) -> Result<Vec<IntentRegistration>, CoreError> {
+    let index_entries =
+        entries::read_index_entries_with_flags(git, root, untracked_paths, operation)?;
     let mut registrations = Vec::with_capacity(untracked_paths.len());
     for path in untracked_paths {
-        let index = entries::read_index_entry_with_flags(git, root, path, operation)?
+        let index = index_entries
+            .get(path)
             .filter(|entry| entry.intent_to_add)
             .ok_or_else(|| {
                 CoreError::new(
@@ -46,7 +50,7 @@ pub(crate) fn record_registrations(
         })?;
         registrations.push(IntentRegistration {
             path: path.clone(),
-            index: index.entry,
+            index: index.entry.clone(),
             worktree,
         });
     }
@@ -60,9 +64,65 @@ pub(crate) fn rollback_registrations(
     registrations: &[IntentRegistration],
     operation: &'static str,
 ) -> Vec<String> {
+    if registrations.is_empty() {
+        return Vec::new();
+    }
+    let all_paths: Vec<String> = registrations
+        .iter()
+        .map(|registration| registration.path.clone())
+        .collect();
+    let index_entries = match entries::read_index_entries_with_flags(git, root, &all_paths, operation)
+    {
+        Ok(entries) => entries,
+        Err(_) => return all_paths,
+    };
+
     let mut kept = Vec::new();
+    let mut candidates = Vec::new();
+    let mut paths_to_hash = Vec::new();
     for registration in registrations {
-        if !registration_still_unmodified(git, root, registration, operation) {
+        let Some(current_index) = index_entries
+            .get(&registration.path)
+            .filter(|entry| entry.intent_to_add && entry.entry == registration.index)
+        else {
+            kept.push(registration.path.clone());
+            continue;
+        };
+        let index_snapshot = snapshot_from_git(&current_index.entry);
+        match inspect_worktree_file(root, &registration.path, Some(&index_snapshot), operation) {
+            Ok(Some(mode)) if mode == registration.worktree.mode => {
+                paths_to_hash.push(registration.path.clone());
+                candidates.push((registration, mode));
+            }
+            _ => kept.push(registration.path.clone()),
+        }
+    }
+
+    let hashes: BTreeMap<String, String> = if paths_to_hash.is_empty() {
+        BTreeMap::new()
+    } else {
+        match entries::hash_worktree_contents(git, root, &paths_to_hash, operation) {
+            Ok(map) => map,
+            Err(_) => {
+                let mut map = BTreeMap::new();
+                for path in &paths_to_hash {
+                    if let Ok(oid) = entries::hash_worktree_content(git, root, path, operation) {
+                        map.insert(path.clone(), oid);
+                    }
+                }
+                map
+            }
+        }
+    };
+
+    for (registration, mode) in candidates {
+        let unmodified = hashes.get(&registration.path).is_some_and(|object_id| {
+            FileEntrySnapshot {
+                mode,
+                object_id: object_id.clone(),
+            } == registration.worktree
+        });
+        if !unmodified {
             kept.push(registration.path.clone());
             continue;
         }
@@ -72,33 +132,6 @@ pub(crate) fn rollback_registrations(
         }
     }
     kept
-}
-
-fn registration_still_unmodified(
-    git: &GitCli,
-    root: &Path,
-    registration: &IntentRegistration,
-    operation: &'static str,
-) -> bool {
-    let current_index =
-        match entries::read_index_entry_with_flags(git, root, &registration.path, operation) {
-            Ok(Some(entry)) if entry.intent_to_add && entry.entry == registration.index => entry,
-            _ => return false,
-        };
-    let current_worktree = match read_worktree_entry(
-        git,
-        root,
-        &registration.path,
-        Some(&FileEntrySnapshot {
-            mode: current_index.entry.mode.clone(),
-            object_id: current_index.entry.object_id.clone(),
-        }),
-        operation,
-    ) {
-        Ok(Some(entry)) => entry,
-        _ => return false,
-    };
-    current_worktree == registration.worktree
 }
 
 fn preview_worktree_snapshot(preview: &CommitPreview, path: &str) -> Option<FileEntrySnapshot> {

@@ -12,10 +12,10 @@ use super::eligibility::{self, FileCommitEligibility};
 use super::errors::invalid_request;
 use super::model::{
     CommitFileAction, CommitFilePreview, CommitPathAction, CommitPathPreview, CommitPreview,
-    CommitSelection,
+    CommitSelection, FileEntrySnapshot,
 };
 use super::snapshot::{
-    ensure_regular_snapshot, read_worktree_entry, snapshot_from_git, validate_relative_path,
+    ensure_regular_snapshot, inspect_worktree_file, snapshot_from_git, validate_relative_path,
 };
 
 const OPERATION: &str = "生成提交预览";
@@ -98,7 +98,19 @@ pub(crate) fn build_preview(
         None => BTreeMap::new(),
     };
     let index_entries = entries::read_index_entries(git, &canonical_root, &endpoints, OPERATION)?;
-    let mut files = Vec::with_capacity(plans.len());
+    struct InspectedPath {
+        path: String,
+        action: CommitPathAction,
+        staged: Option<FileEntrySnapshot>,
+        worktree_mode: Option<String>,
+    }
+    struct InspectedFile {
+        status_index: usize,
+        paths: Vec<InspectedPath>,
+    }
+
+    let mut inspected_files = Vec::with_capacity(plans.len());
+    let mut paths_to_hash = Vec::new();
     for plan in plans {
         let status_file = &status.files[plan.status_index];
         let missing_original = status_file.original_path.as_ref().map(|original| {
@@ -106,15 +118,15 @@ pub(crate) fn build_preview(
                 .first()
                 .is_some_and(|first| first == original && first != &status_file.path)
         });
-        let mut path_previews = Vec::with_capacity(plan.endpoints.len());
+        let mut inspected_paths = Vec::with_capacity(plan.endpoints.len());
         for (position, path) in plan.endpoints.iter().enumerate() {
             let staged = index_entries.get(path).map(snapshot_from_git);
             if let Some(staged_snapshot) = &staged {
                 ensure_regular_snapshot(staged_snapshot, path, OPERATION)?;
             }
-            let worktree =
-                read_worktree_entry(git, &canonical_root, path, staged.as_ref(), OPERATION)?;
-            if missing_original == Some(true) && position == 0 && worktree.is_some() {
+            let worktree_mode =
+                inspect_worktree_file(&canonical_root, path, staged.as_ref(), OPERATION)?;
+            if missing_original == Some(true) && position == 0 && worktree_mode.is_some() {
                 return Err(invalid_request(
                     OPERATION,
                     path,
@@ -122,11 +134,42 @@ pub(crate) fn build_preview(
                     "先在外部整理该路径，再刷新并重新生成预览",
                 ));
             }
-            let action = path_action(base_entries.contains_key(path), worktree.is_some(), path)?;
-            path_previews.push(CommitPathPreview {
+            let action =
+                path_action(base_entries.contains_key(path), worktree_mode.is_some(), path)?;
+            if worktree_mode.is_some() {
+                paths_to_hash.push(path.clone());
+            }
+            inspected_paths.push(InspectedPath {
                 path: path.clone(),
                 action,
                 staged,
+                worktree_mode,
+            });
+        }
+        inspected_files.push(InspectedFile {
+            status_index: plan.status_index,
+            paths: inspected_paths,
+        });
+    }
+
+    let hashes =
+        entries::hash_worktree_contents(git, &canonical_root, &paths_to_hash, OPERATION)?;
+    let mut files = Vec::with_capacity(inspected_files.len());
+    for inspected in inspected_files {
+        let status_file = &status.files[inspected.status_index];
+        let mut path_previews = Vec::with_capacity(inspected.paths.len());
+        for item in inspected.paths {
+            let worktree = item.worktree_mode.map(|mode| FileEntrySnapshot {
+                mode,
+                object_id: hashes
+                    .get(&item.path)
+                    .expect("batched hash must exist for inspected regular file")
+                    .clone(),
+            });
+            path_previews.push(CommitPathPreview {
+                path: item.path,
+                action: item.action,
+                staged: item.staged,
                 worktree,
             });
         }

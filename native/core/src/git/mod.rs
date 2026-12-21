@@ -94,6 +94,29 @@ pub(crate) fn run_in_worktree(
 ) -> Result<CommandOutput, CoreError> {
     let target = root.display().to_string();
     let output = execute(git, root, args, operation, &target)?;
+    check_worktree_output(git, root, output, operation, target)
+}
+
+/// 在已绑定的工作树中执行带标准输入的 Git 命令；失败时重新核验目录，区分仓库失效与命令失败。
+pub(crate) fn run_in_worktree_with_input(
+    git: &GitCli,
+    root: &Path,
+    args: &[&str],
+    input: &[u8],
+    operation: &'static str,
+) -> Result<CommandOutput, CoreError> {
+    let target = root.display().to_string();
+    let output = execute_with_input(git, root, args, input, operation, &target)?;
+    check_worktree_output(git, root, output, operation, target)
+}
+
+fn check_worktree_output(
+    git: &GitCli,
+    root: &Path,
+    output: CommandOutput,
+    operation: &'static str,
+    target: String,
+) -> Result<CommandOutput, CoreError> {
     if output.success {
         return Ok(output);
     }
