@@ -335,3 +335,197 @@ fn creates_missing_settings_parent_directory_on_save() {
         WorkspaceService::with_git(settings, sandbox.git_cli()).expect("reload saved settings");
     assert_eq!(reloaded.repositories().len(), 1);
 }
+
+#[cfg(unix)]
+fn install_git_wrapper(sandbox: &TestSandbox, name: &str, body: &str) -> yug_git_core::GitCli {
+    use std::os::unix::fs::PermissionsExt;
+
+    let script = sandbox.path(name);
+    fs::write(&script, body).expect("write git wrapper script");
+    let mut permissions = fs::metadata(&script).expect("wrapper metadata").permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&script, permissions).expect("chmod wrapper");
+    sandbox.git_cli_with_program(script)
+}
+
+#[cfg(unix)]
+#[test]
+fn discover_worktree_runs_outside_settings_lock_during_open_folder() {
+    use std::sync::Arc;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    let sandbox = TestSandbox::new();
+    let repo1 = sandbox.path("repo-existing");
+    let repo2 = sandbox.path("repo-slow-open");
+    for repo in [&repo1, &repo2] {
+        sandbox.init_repo(repo);
+        sandbox.commit_file(repo, "a.txt", "v1\n", "init");
+    }
+    let repo2_canonical = repo2.canonicalize().expect("canonicalize repo2");
+    let started = sandbox.path("open-started");
+    let release = sandbox.path("open-release");
+    let wrapper = format!(
+        "#!/bin/sh\n\
+         if [ \"$PWD\" = \"{repo2}\" ]; then\n\
+           : > \"{started}\"\n\
+           i=0\n\
+           while [ ! -f \"{release}\" ] && [ $i -lt 500 ]; do\n\
+             sleep 0.01\n\
+             i=$((i + 1))\n\
+           done\n\
+         fi\n\
+         exec git \"$@\"\n",
+        repo2 = repo2_canonical.display(),
+        started = started.display(),
+        release = release.display(),
+    );
+    let cli = install_git_wrapper(&sandbox, "slow-open.sh", &wrapper);
+    let settings = sandbox.path("appdata").join("settings.json");
+    let service = Arc::new(WorkspaceService::with_git(settings, cli).expect("load service"));
+
+    let wt1 = service.open_folder(&repo1).expect("open repo1");
+
+    let svc_open = Arc::clone(&service);
+    let repo2_clone = repo2.clone();
+    let open_handle = thread::spawn(move || svc_open.open_folder(&repo2_clone));
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !started.exists() {
+        assert!(Instant::now() < deadline, "slow open_folder did not start");
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    // While open_folder is blocked inside discover_worktree, settings operations must not stall.
+    assert_eq!(service.repositories().len(), 1);
+    service
+        .save_draft(
+            &wt1,
+            CommitDraft {
+                message: "draft while opening".to_owned(),
+                selected_paths: vec!["a.txt".to_owned()],
+            },
+        )
+        .expect("save_draft must succeed while discover_worktree is blocked");
+    assert!(
+        !open_handle.is_finished(),
+        "settings operations must complete before slow discover_worktree finishes"
+    );
+
+    fs::write(&release, b"go").expect("release slow open");
+    let wt2 = open_handle
+        .join()
+        .expect("open thread must not panic")
+        .expect("open_folder must succeed");
+    assert_ne!(wt1.id(), wt2.id());
+    assert_eq!(service.repositories().len(), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn activate_repository_rechecks_concurrent_removal_and_relocation() {
+    use std::sync::Arc;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    let sandbox = TestSandbox::new();
+    let repo_remove = sandbox.path("repo-to-remove");
+    let repo_reloc_old = sandbox.path("repo-reloc-old");
+    let repo_reloc_new = sandbox.path("repo-reloc-new");
+    for repo in [&repo_remove, &repo_reloc_old, &repo_reloc_new] {
+        sandbox.init_repo(repo);
+        sandbox.commit_file(repo, "f.txt", "v1\n", "init");
+    }
+
+    let remove_canonical = repo_remove.canonicalize().expect("canonicalize remove");
+    let reloc_old_canonical = repo_reloc_old.canonicalize().expect("canonicalize reloc old");
+    let reloc_new_canonical = repo_reloc_new.canonicalize().expect("canonicalize reloc new");
+
+    let remove_started = sandbox.path("remove-started");
+    let remove_release = sandbox.path("remove-release");
+    let reloc_started = sandbox.path("reloc-started");
+    let reloc_release = sandbox.path("reloc-release");
+    let gate_armed = sandbox.path("gate-armed");
+
+    let wrapper = format!(
+        "#!/bin/sh\n\
+         if [ -f \"{armed}\" ]; then\n\
+           if [ \"$PWD\" = \"{remove_dir}\" ]; then\n\
+             : > \"{remove_started}\"\n\
+             i=0\n\
+             while [ ! -f \"{remove_release}\" ] && [ $i -lt 500 ]; do\n\
+               sleep 0.01\n\
+               i=$((i + 1))\n\
+             done\n\
+           elif [ \"$PWD\" = \"{reloc_old}\" ]; then\n\
+             : > \"{reloc_started}\"\n\
+             i=0\n\
+             while [ ! -f \"{reloc_release}\" ] && [ $i -lt 500 ]; do\n\
+               sleep 0.01\n\
+               i=$((i + 1))\n\
+             done\n\
+           fi\n\
+         fi\n\
+         exec git \"$@\"\n",
+        armed = gate_armed.display(),
+        remove_dir = remove_canonical.display(),
+        remove_started = remove_started.display(),
+        remove_release = remove_release.display(),
+        reloc_old = reloc_old_canonical.display(),
+        reloc_started = reloc_started.display(),
+        reloc_release = reloc_release.display(),
+    );
+    let cli = install_git_wrapper(&sandbox, "slow-activate.sh", &wrapper);
+    let settings = sandbox.path("appdata").join("settings.json");
+    let service = Arc::new(WorkspaceService::with_git(settings, cli).expect("load service"));
+
+    let wt_remove = service.open_folder(&repo_remove).expect("open remove repo");
+    let wt_reloc = service
+        .open_folder(&repo_reloc_old)
+        .expect("open reloc repo");
+
+    // Arm the wrapper gate so only activate_repository's validate_worktree_root pauses.
+    fs::write(&gate_armed, b"1").expect("arm wrapper gate");
+
+    // Case 1: repository removed while validate_worktree_root is unlocked.
+    let svc1 = Arc::clone(&service);
+    let id1 = wt_remove.id().clone();
+    let activate_removed = thread::spawn(move || svc1.activate_repository(&id1));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !remove_started.exists() {
+        assert!(Instant::now() < deadline, "activate(remove) did not start");
+        thread::sleep(Duration::from_millis(5));
+    }
+    service
+        .remove_repository(wt_remove.id())
+        .expect("concurrent remove_repository must succeed");
+    fs::write(&remove_release, b"go").expect("release activate(remove)");
+    let err = activate_removed
+        .join()
+        .expect("activate thread must not panic")
+        .expect_err("removed repository must fail activation");
+    assert_eq!(err.kind(), ErrorKind::RepositoryNotRegistered);
+
+    // Case 2: repository relocated while validate_worktree_root is unlocked.
+    let svc2 = Arc::clone(&service);
+    let id2 = wt_reloc.id().clone();
+    let activate_relocated = thread::spawn(move || svc2.activate_repository(&id2));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !reloc_started.exists() {
+        assert!(Instant::now() < deadline, "activate(reloc) did not start");
+        thread::sleep(Duration::from_millis(5));
+    }
+    service
+        .relocate_repository(wt_reloc.id(), &repo_reloc_new)
+        .expect("concurrent relocate_repository must succeed");
+    fs::write(&reloc_release, b"go").expect("release activate(reloc)");
+    let activated = activate_relocated
+        .join()
+        .expect("activate thread must not panic")
+        .expect("activate_repository must re-validate and succeed on relocated path");
+    assert_eq!(activated.id(), wt_reloc.id());
+    assert_eq!(
+        activated.root().canonicalize().expect("canonicalize activated"),
+        reloc_new_canonical
+    );
+}
