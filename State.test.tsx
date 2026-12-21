@@ -640,3 +640,105 @@ test("快速失败的仓库切换（activateRepository/overview/loadDraft）不�
     }
   }
 });
+
+test("追加提交自动填充校验请求序号与当前 HEAD，忽略过期的 commitDetail 响应", async () => {
+  const repos: RepositoryEntry[] = [{ id: "repo-a", path: "/repos/a", pinned: true }];
+  const commitA = "a".repeat(40);
+  const commitB = "b".repeat(40);
+  let currentHead = commitA;
+  const detailA1 = deferred<ServiceResult<CommitDetail>>();
+  const detailA2 = deferred<ServiceResult<CommitDetail>>();
+  const detailB = deferred<ServiceResult<CommitDetail>>();
+  let aCalls = 0;
+
+  const { state, dispose } = createTestHarness(repos, {
+    overview: async () => succeeded(makeOverview("main", currentHead, [makeFile("a.txt")])),
+    commitDetail: async (_id, commit) => {
+      if (commit === commitA) {
+        aCalls++;
+        return aCalls === 1 ? detailA1.promise : detailA2.promise;
+      }
+      return detailB.promise;
+    },
+  });
+
+  try {
+    await flushMicrotasks();
+    expect(state.settledRepo()).toBe("repo-a");
+
+    // 场景 1：在 HEAD=A 时进入 amend，刷新后 HEAD 变为 B，迟到的 commitDetail(A) 不得回填
+    state.setCommitMode("amend");
+    currentHead = commitB;
+    await state.refresh();
+    await flushMicrotasks();
+
+    detailA1.resolve(
+      succeeded({
+        commit: {
+          id: commitA,
+          parents: [],
+          author: "tester",
+          timestamp: 1700000000,
+          subject: "stale commit A",
+          message: "stale commit A",
+          branches: [],
+          tags: [],
+        },
+        parentId: null,
+        files: [],
+      }),
+    );
+    await flushMicrotasks();
+    expect(state.draft()).toBe("");
+
+    // 场景 2：离开 amend 再重新进入 amend，新请求(B)先返回后，旧请求不得覆盖
+    currentHead = commitA;
+    state.setCommitMode("commit");
+    await state.refresh();
+    state.setCommitMode("amend"); // 发出 detailA2
+    state.setCommitMode("commit");
+    currentHead = commitB;
+    await state.refresh();
+    state.setCommitMode("amend"); // 发出 detailB
+
+    detailA2.resolve(
+      succeeded({
+        commit: {
+          id: commitA,
+          parents: [],
+          author: "tester",
+          timestamp: 1700000000,
+          subject: "stale commit A2",
+          message: "stale commit A2",
+          branches: [],
+          tags: [],
+        },
+        parentId: null,
+        files: [],
+      }),
+    );
+    await flushMicrotasks();
+    expect(state.draft()).toBe("");
+
+    detailB.resolve(
+      succeeded({
+        commit: {
+          id: commitB,
+          parents: [],
+          author: "tester",
+          timestamp: 1700000001,
+          subject: "fresh commit B",
+          message: "fresh commit B",
+          branches: [],
+          tags: [],
+        },
+        parentId: null,
+        files: [],
+      }),
+    );
+    await flushMicrotasks();
+    expect(state.draft()).toBe("fresh commit B");
+  } finally {
+    dispose();
+  }
+});

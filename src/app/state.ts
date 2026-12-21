@@ -154,6 +154,12 @@ export function createState(service: GitService) {
   const confirm = signal<ConfirmDialog | undefined>(undefined);
   const commitMode = signal<Mode>("commit");
   let autoFilledAmendMessage: string | undefined;
+  let amendAutofillSeq = 0;
+
+  function clearAmendAutofill() {
+    amendAutofillSeq++;
+    autoFilledAmendMessage = undefined;
+  }
 
   const selections = new Map<string, string[]>();
   function setNotice(error: GitError | undefined, retry?: NoticeRetry) {
@@ -348,6 +354,7 @@ export function createState(service: GitService) {
 
   cleanup(() => {
     disposed = true;
+    amendAutofillSeq++;
     clearSkeletonTimer();
     clearPendingRefresh();
     watchController.dispose();
@@ -392,25 +399,32 @@ export function createState(service: GitService) {
     if (mode === "amend" && !canAmendWorkspace(overview())) return;
     const prevMode = commitMode();
     commitMode.set(mode);
-    if (prevMode === "amend" && mode !== "amend") {
-      if (autoFilledAmendMessage !== undefined && draft() === autoFilledAmendMessage) {
+    if (mode !== "amend") {
+      if (prevMode === "amend" && autoFilledAmendMessage !== undefined && draft() === autoFilledAmendMessage) {
         submission.setMessage("");
       }
-      autoFilledAmendMessage = undefined;
+      clearAmendAutofill();
+      return;
     }
-    if (mode === "amend" && !draft().trim()) {
+    if (!draft().trim()) {
       const id = settledRepo();
       const headCommit = overview()?.head.kind === "branch" ? overview()?.head.commit : null;
       if (id && canEditDraft() && headCommit) {
         const epoch = epochOf(id);
+        const seq = ++amendAutofillSeq;
         void service.commitDetail(id, headCommit).then((detail) => {
+          const currentOverview = overview();
+          const currentHead =
+            currentOverview?.head.kind === "branch" ? currentOverview.head.commit : null;
           if (
             disposed ||
+            seq !== amendAutofillSeq ||
             !detail.ok ||
             !canEditDraft() ||
             settledRepo() !== id ||
             epoch !== epochOf(id) ||
             commitMode() !== "amend" ||
+            currentHead !== headCommit ||
             draft().trim()
           ) {
             return;
@@ -564,7 +578,7 @@ export function createState(service: GitService) {
       workspaceError.set(undefined);
       if (mustResetCommitMode && commitMode() !== "commit") {
         commitMode.set("commit");
-        autoFilledAmendMessage = undefined;
+        clearAmendAutofill();
       }
       if (saved?.value) draft.set(saved.value.message);
       else if (!isRefresh) draft.set(drafts.get(id) ?? "");
@@ -613,7 +627,7 @@ export function createState(service: GitService) {
     }
     repo.set(id);
     commitMode.set("commit");
-    autoFilledAmendMessage = undefined;
+    clearAmendAutofill();
     loading.set(true);
     refreshing.set(false);
     reset();
@@ -1347,7 +1361,7 @@ export function createState(service: GitService) {
       overview.set(resolvedOverview);
       if (mustResetCommitMode && commitMode() !== "commit") {
         commitMode.set("commit");
-        autoFilledAmendMessage = undefined;
+        clearAmendAutofill();
       }
       if (focusPath && resolvedOverview.files.some((f) => f.path === focusPath)) {
         selected.set(focusPath);
@@ -1744,7 +1758,7 @@ export function createState(service: GitService) {
     }
     if (target.mode === "amend" && receipt.verification === "matched") {
       commitMode.set("commit");
-      autoFilledAmendMessage = undefined;
+      clearAmendAutofill();
     }
     if (
       target.mode === "push" &&
