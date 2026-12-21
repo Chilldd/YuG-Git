@@ -1,10 +1,10 @@
 import { cleanup, computed, signal } from "nsh";
 import type { Draft, Mode, Preview, Receipt } from "../contracts/commit";
 import type { GitError, GitService, WorkspaceOverview } from "../contracts/git";
-import type { BannerTone } from "../ui/controls";
+import type { ReportTone } from "./operations";
 
 export type CommitReportData = {
-  tone: BannerTone;
+  tone: ReportTone;
   title: string;
   details: string;
   review: boolean;

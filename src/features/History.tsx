@@ -1,13 +1,14 @@
 import { Collapse, feedback } from "../ui/motion";
-import { Canvas, computed, linkedSignal, Scroll, signal, Text, View } from "nsh";
+import { Canvas, computed, linkedSignal, Scroll, signal, Text, View, type JSX } from "nsh";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
-import type { Commit } from "../contracts/git";
+import { splitCommitMessage, type Commit, type GitError } from "../contracts/git";
 import { border, controlSize, dim, fill, font, monoFont, palette as c, row, tabular } from "../design/theme";
 import {
   Badge,
   Banner,
   Btn,
+  EmptyState,
   PanelHeader,
   Search,
   Select,
@@ -580,6 +581,115 @@ export function History(props: { s: State; h: State["logState"] }) {
           ) : null}
         </Scroll>
       )}
+    </View>
+  );
+}
+
+export function SidebarCommitCard(props: { s: State }) {
+  const h = props.s.logState;
+  const fullMessage = computed(() => {
+    const current = h.current();
+    if (!current) return "";
+    const detailInfo = h.info();
+    if (detailInfo && detailInfo.commit.id === current.fullSha) {
+      return detailInfo.commit.message;
+    }
+    return h.currentSummary()?.message ?? current.subject;
+  });
+  const message = computed(() => splitCommitMessage(fullMessage()));
+  return (
+    <View>
+      {h.current() ? (
+        <View
+          testID="historyCommitCard"
+          style={{
+            paddingHorizontal: dim.barInset,
+            paddingTop: 11,
+            paddingBottom: 11,
+            gap: 8,
+            backgroundColor: c().chrome,
+            borderTopWidth: 1,
+            borderColor: c().line,
+          }}
+        >
+          <Scroll style={{ maxHeight: 140 }} smoothWheel>
+            <View
+              role="button"
+              focusable
+              tooltip="点击复制提交说明"
+              onPress={() => void props.s.copy(fullMessage())}
+              style={{
+                gap: 5,
+                paddingVertical: 2,
+                borderRadius: dim.radiusSm,
+                borderCurve: "continuous",
+                cursor: "pointer",
+                ...feedback("row", "background-color"),
+              }}
+              hoverStyle={{ backgroundColor: c().hover }}
+              focusVisibleStyle={{ outlineColor: c().accentBorder, outlineWidth: 1.5, outlineOffset: 1 }}
+            >
+              <Text style={{ ...font(13.5, c().ink), fontWeight: 600, lineHeight: 19 }}>
+                {message().subject || "(无提交说明)"}
+              </Text>
+              {message().body ? <Text style={{ ...font(12, c().ink2), lineHeight: 18 }}>{message().body}</Text> : null}
+            </View>
+          </Scroll>
+          <View style={{ ...row, gap: 6, justifyContent: "space-between" }}>
+            <View style={{ ...row, ...fill, gap: 5 }}>
+              <Text style={{ ...font(11.5, c().ink2), fontWeight: 500, numberOfLines: 1, flexShrink: 1 }}>
+                {h.current()!.author}
+              </Text>
+              <Text style={font(11, c().ink3)}>·</Text>
+              <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 1 }}>
+                {h.current()!.date}
+              </Text>
+            </View>
+            <Btn
+              id="copyCommitSha"
+              tip="点击复制完整提交 ID"
+              density="xs"
+              style={{
+                paddingHorizontal: 5,
+                flexShrink: 0,
+              }}
+              onPress={() => void props.s.copy(h.current()!.fullSha)}
+            >
+              <Text style={{ ...monoFont(11, c().ink3), fontWeight: 400, numberOfLines: 1 }}>
+                {h.current()!.sha}
+              </Text>
+            </Btn>
+          </View>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+export function SidebarHistoryDetailError(props: { s: State; error: GitError; footer?: JSX.Element | null }) {
+  const h = props.s.logState;
+  return (
+    <View style={fill}>
+      <PanelHeader style={{ paddingHorizontal: dim.barInset, gap: 8 }}>
+        <Text style={{ ...font(12.5, c().ink2), lineHeight: 16, fontWeight: 500, numberOfLines: 1 }}>
+          改动文件
+        </Text>
+      </PanelHeader>
+      <EmptyState
+        testID="sidebarHistoryDetailError"
+        tone="danger"
+        divider={false}
+        label="提交文件读取失败"
+        style={{ ...fill, paddingHorizontal: 20 }}
+        actionId="retrySidebarHistoryDetail"
+        actionLabel="重试读取"
+        onAction={h.retryDetail}
+      >
+        <Text style={{ ...font(12, c().ink2), lineHeight: 17, textAlign: "center" }}>
+          {props.error.reason}
+        </Text>
+      </EmptyState>
+      {props.footer ?? null}
     </View>
   );
 }

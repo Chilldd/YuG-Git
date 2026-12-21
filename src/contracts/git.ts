@@ -71,6 +71,7 @@ export interface DeleteBranchResult {
 
 export { pathOf } from "./diff";
 export type { Change } from "./diff";
+export { splitCommitMessage } from "./history";
 export type { Commit, HistoryScope } from "./history";
 export type { Mode } from "./commit";
 export { repoName, splitGitPath } from "./overview";

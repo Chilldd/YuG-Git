@@ -1,5 +1,3 @@
-import type { BannerTone } from "../ui/controls";
-
 export type OperationKind =
   | "commit"
   | "amend"
@@ -31,8 +29,10 @@ export interface ActiveOperation {
   showBanner: boolean;
 }
 
+export type ReportTone = "success" | "info" | "warn" | "danger";
+
 export interface OperationReport {
-  tone: BannerTone;
+  tone: ReportTone;
   title: string;
   details?: string;
   refresh?: boolean;

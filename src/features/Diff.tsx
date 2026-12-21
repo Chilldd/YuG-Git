@@ -1,19 +1,12 @@
 import { Collapse, Motion, delayedLoading, feedback } from "../ui/motion";
 import { hasTextPatch, type DiffContent } from "../contracts/diff";
-import { formatHeadSummary, splitGitPath, type ServiceResult } from "../contracts/git";
+import { formatHeadSummary, splitCommitMessage, splitGitPath, type ServiceResult } from "../contracts/git";
 import { computed, linkedSignal, Scroll, Text, View, signal } from "nsh";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import { pathOf, type Change, type Commit, type FileStatus } from "../contracts/git";
 import { palette as c, border, controlSize, font, monoFont, dim, row, fill } from "../design/theme";
 import { Badge, Banner, Btn, CodeDiffView, DiffStat, Icon, PanelHeader, Segmented } from "../ui/controls";
-
-function splitCommitMessage(message: string): { subject: string; body: string } {
-  const lines = message.trim().split(/\r?\n/);
-  const subject = (lines[0] ?? "").trim();
-  const body = lines.slice(1).join("\n").trim();
-  return { subject, body };
-}
 
 function willDeleteOnDiscard(file?: FileStatus): boolean {
   if (!file) return false;

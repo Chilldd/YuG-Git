@@ -37,3 +37,10 @@ export interface Detail {
   parentId?: string | null;
   files: { path: string; originalPath?: string | null; status: string }[];
 }
+
+export function splitCommitMessage(message: string): { subject: string; body: string } {
+  const lines = message.trim().split(/\r?\n/);
+  const subject = (lines[0] ?? "").trim();
+  const body = lines.slice(1).join("\n").trim();
+  return { subject, body };
+}
