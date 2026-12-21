@@ -687,3 +687,47 @@ fn pre_commit_content_change_reports_mismatch_with_confirmed_attribution() {
     assert!(messages.contains(&"initial"));
     assert_eq!(fs::read(repo.join("file.txt")).unwrap(), b"hook rewrite\n");
 }
+
+#[test]
+fn partial_rollback_removes_unmodified_intent_entries_and_keeps_modified_ones() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "base.txt", "base\n", "initial");
+
+    let hooks = set_hooks(&sandbox, &repo, "hooks-partial-rollback");
+    sandbox.install_hook(
+        std::path::Path::new(&hooks),
+        "pre-commit",
+        "#!/bin/sh\nprintf 'hook modified\\n' > modified.txt\nexit 1\n",
+    );
+    fs::write(repo.join("clean_a.txt"), "clean a\n").unwrap();
+    fs::write(repo.join("modified.txt"), "original\n").unwrap();
+    fs::write(repo.join("clean_b.txt"), "clean b\n").unwrap();
+
+    let mut service = service(&sandbox);
+    let worktree = service.open_folder(&repo).expect("open repo");
+    let old_head = sandbox.rev_parse_head(&repo).unwrap();
+    let preview = make_preview(
+        &service,
+        &worktree,
+        "部分撤回意向条目",
+        &["clean_a.txt", "modified.txt", "clean_b.txt"],
+    );
+    let error = service
+        .commit(&worktree, CommitRequest::new(preview))
+        .expect_err("hook failure must abort commit");
+    assert_eq!(error.kind(), ErrorKind::GitCommandFailed);
+    assert_eq!(error.affected_paths(), ["modified.txt"]);
+    assert_eq!(sandbox.rev_parse_head(&repo), Some(old_head));
+    assert_eq!(sandbox.index_stage_line(&repo, "clean_a.txt"), None);
+    assert_eq!(sandbox.index_stage_line(&repo, "clean_b.txt"), None);
+    assert!(sandbox.index_stage_line(&repo, "modified.txt").is_some());
+    assert_eq!(sandbox.index_blob(&repo, "modified.txt"), Some(Vec::new()));
+    assert_eq!(fs::read(repo.join("clean_a.txt")).unwrap(), b"clean a\n");
+    assert_eq!(fs::read(repo.join("clean_b.txt")).unwrap(), b"clean b\n");
+    assert_eq!(
+        fs::read(repo.join("modified.txt")).unwrap(),
+        b"hook modified\n"
+    );
+}

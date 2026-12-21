@@ -82,9 +82,14 @@ fn prepare_untracked_files(
             return Err(append_paths_to_error(error, untracked_paths.to_vec()));
         }
     };
-    if let Err(error) =
-        validate::validate_preview(git, worktree_id, root, preview, &registrations, OPERATION)
-    {
+    if let Err(error) = validate::revalidate_after_intent_add(
+        git,
+        worktree_id,
+        root,
+        preview,
+        &registrations,
+        OPERATION,
+    ) {
         let kept = rollback_registrations(git, root, &registrations, OPERATION);
         return Err(append_paths_to_error(error, kept));
     }

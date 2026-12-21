@@ -976,3 +976,126 @@ fn commits_staged_new_file_and_staged_modification_only() {
         0
     );
 }
+
+#[test]
+fn multi_file_commit_subprocess_count_does_not_scale_linearly_with_file_count() {
+    fn run_counting_commit(modified_count: usize, untracked_count: usize) -> (usize, usize, usize) {
+        let sandbox = TestSandbox::new();
+        let repo = sandbox.path("repo");
+        sandbox.init_repo(&repo);
+
+        let mut selected = Vec::with_capacity(modified_count + untracked_count);
+        for index in 0..modified_count {
+            let relative = format!("tracked/file_{index:02}.txt");
+            let full = repo.join(&relative);
+            fs::create_dir_all(full.parent().expect("parent")).unwrap();
+            fs::write(&full, format!("initial {index}\n")).unwrap();
+            selected.push(relative);
+        }
+        sandbox.git_ok(&repo, &["add", "."]);
+        sandbox.git_ok(&repo, &["commit", "-m", "initial"]);
+
+        for index in 0..modified_count {
+            let relative = format!("tracked/file_{index:02}.txt");
+            fs::write(repo.join(&relative), format!("modified {index}\n")).unwrap();
+        }
+        for index in 0..untracked_count {
+            let relative = format!("untracked/new_{index:02}.txt");
+            let full = repo.join(&relative);
+            fs::create_dir_all(full.parent().expect("parent")).unwrap();
+            fs::write(&full, format!("untracked {index}\n")).unwrap();
+            selected.push(relative);
+        }
+
+        let log_file = sandbox.path("git-spawns.log");
+        let wrapper = if cfg!(windows) {
+            let path = sandbox.path("git-wrapper.cmd");
+            let script = format!(
+                "@echo off\r\necho %*>>\"{}\"\r\ngit %*\r\n",
+                log_file.display()
+            );
+            fs::write(&path, script).unwrap();
+            path
+        } else {
+            let path = sandbox.path("git-wrapper.sh");
+            let script = format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"{}\"\nexec git \"$@\"\n",
+                log_file.display()
+            );
+            fs::write(&path, script).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mut perms = fs::metadata(&path).unwrap().permissions();
+                perms.set_mode(0o755);
+                fs::set_permissions(&path, perms).unwrap();
+            }
+            path
+        };
+
+        let appdata = sandbox.path("appdata");
+        fs::create_dir_all(&appdata).unwrap();
+        let mut service = WorkspaceService::with_git(
+            appdata.join("settings.json"),
+            sandbox.git_cli_with_program(&wrapper),
+        )
+        .expect("load service");
+        let worktree = service.open_folder(&repo).expect("open repo");
+        if log_file.exists() {
+            fs::write(&log_file, b"").unwrap();
+        }
+
+        let commit_preview = service
+            .preview_commit(
+                &worktree,
+                CommitSelection {
+                    message: "batch commit spawn regression".to_owned(),
+                    paths: selected,
+                    amend: false,
+                },
+            )
+            .expect("preview commit");
+        let result = service
+            .commit(&worktree, CommitRequest::new(commit_preview))
+            .expect("commit selected files");
+        assert_eq!(result.committed.verification, CommitVerification::Matched);
+
+        let log = fs::read_to_string(&log_file).expect("read spawn log");
+        let mut total = 0usize;
+        let mut hash_object = 0usize;
+        let mut ls_files = 0usize;
+        for line in log.lines() {
+            total += 1;
+            let subcmd = line
+                .split_whitespace()
+                .find(|token| !token.starts_with('-'))
+                .unwrap_or("");
+            match subcmd {
+                "hash-object" => hash_object += 1,
+                "ls-files" => ls_files += 1,
+                _ => {}
+            }
+        }
+        (total, hash_object, ls_files)
+    }
+
+    let (small_total, small_hash, small_ls_files) = run_counting_commit(1, 1);
+    let (large_total, large_hash, large_ls_files) = run_counting_commit(30, 20);
+
+    assert!(
+        large_total <= 40,
+        "expected <= 40 total git spawns for 50-file commit, got {large_total}"
+    );
+    assert!(
+        large_hash <= 3,
+        "expected <= 3 git hash-object spawns for 50-file commit, got {large_hash}"
+    );
+    assert!(
+        large_ls_files <= 5,
+        "expected <= 5 git ls-files spawns for 50-file commit, got {large_ls_files}"
+    );
+    assert_eq!(
+        large_total, small_total,
+        "git spawn count must not scale with file count (small={small_total}, large={large_total}, hash={small_hash}->{large_hash}, ls-files={small_ls_files}->{large_ls_files})"
+    );
+}
