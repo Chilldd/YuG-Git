@@ -1,6 +1,12 @@
 import { canAmendWorkspace, canPrepareCommit, createCommit } from "./commit";
+import { createBranchOps } from "./branchOps";
 import { createHistory } from "./history";
 import { createPatchReader, type PrefetchedDiff } from "./changes";
+import { createPreferences, type UiPreferences } from "./preferences";
+import { createRemoteOps } from "./remoteOps";
+import { createRepositoryOps } from "./repositoryOps";
+import { createSilentRefresh } from "./silentRefresh";
+import { createSessionGuard } from "./session";
 import { createStash } from "./stash";
 import { createWorktrees } from "./worktrees";
 import {
@@ -10,21 +16,16 @@ import {
   type NoticeRetry,
   type OperationKind,
   type OperationReport,
+  type RepositoryOperationOptions,
   type WriteCoordinator,
 } from "./operations";
 import {
   branchesEqual,
-  createWatchController,
   filesEqual,
-  mergePendingRefresh,
   overviewEquals,
-  shouldRefreshDiffForWatch,
-  type PendingRefresh,
-  type RefreshTriggerSource,
   type WindowVisibilityMode,
 } from "./refresh";
-import { batch, signal, computed, cleanup, effect, linkedSignal, Storage, setColorScheme, windowSize, Clipboard } from "nsh";
-import { titleBar } from "nsh/desktop";
+import { batch, signal, computed, cleanup, effect, linkedSignal, Clipboard } from "nsh";
 import type { Comparison, DiffContent } from "../contracts/diff";
 import {
   repoName,
@@ -35,24 +36,12 @@ import {
   type RepositoryEntry,
   type GitError,
   type ServiceResult,
-  type WatchEvent,
 } from "../contracts/git";
 import { errorMessage } from "../contracts/result";
-import { dim } from "../design/theme";
 
-type Appearance = "system" | "dark" | "light";
 export type WorkspaceTab = "changes" | "history" | "worktrees";
 const TAB_ORDER: readonly WorkspaceTab[] = ["changes", "history", "worktrees"];
-
-export interface UiPreferences {
-  theme: Appearance;
-  left: number;
-  log: number;
-  wrap: boolean;
-  split: boolean;
-  tree: boolean;
-  historyTree: boolean;
-}
+export type { UiPreferences } from "./preferences";
 
 export type ConfirmDialog =
   | { kind: "removeRepo"; id: string; title: string; message: string; detail?: string; confirmLabel?: string }
@@ -89,29 +78,11 @@ export type ConfirmDialog =
       confirmLabel: string;
     };
 
-function pickUiPreferences(raw: unknown): Partial<UiPreferences> {
-  if (!raw || typeof raw !== "object") return {};
-  const record = raw as Record<string, unknown>;
-  const next: Partial<UiPreferences> = {};
-  if (record.theme === "system" || record.theme === "dark" || record.theme === "light") {
-    next.theme = record.theme;
-  }
-  if (typeof record.left === "number" && Number.isFinite(record.left)) next.left = record.left;
-  if (typeof record.log === "number" && Number.isFinite(record.log)) next.log = record.log;
-  if (typeof record.wrap === "boolean") next.wrap = record.wrap;
-  if (typeof record.split === "boolean") next.split = record.split;
-  if (typeof record.tree === "boolean") next.tree = record.tree;
-  if (typeof record.historyTree === "boolean") next.historyTree = record.historyTree;
-  return next;
-}
-
 function parentTail(path: string): string {
   const parts = path.replaceAll("\\", "/").replace(/\/+$/, "").split("/").filter(Boolean);
   return parts.length >= 2 ? parts.slice(-2).join("/") : parts[0] || path;
 }
 
-const FOCUS_REFRESH_COOLDOWN_MS = 1500;
-const PREF_SAVE_DEBOUNCE_MS = 200;
 
 export function createState(service: GitService) {
   const capabilities = service.capabilities;
@@ -142,30 +113,8 @@ export function createState(service: GitService) {
   const refreshing = signal(false);
   const diffRefreshSeq = signal(0);
   const refsRefreshSeq = signal(0);
-  const silentInFlight = signal(false);
   const windowMode = signal<WindowVisibilityMode>("active");
-  const watchDegraded = signal<string | undefined>(undefined);
-  let pendingRefresh: PendingRefresh | undefined;
-  let dirtySeq = 0;
-  let cooldownTimer: ReturnType<typeof setTimeout> | undefined;
-  let lastSyncedAt = 0;
   let skeletonTimer: ReturnType<typeof setTimeout> | undefined;
-
-  function markSynced() {
-    lastSyncedAt = Date.now();
-  }
-
-  function clearCooldownTimer() {
-    if (cooldownTimer !== undefined) {
-      clearTimeout(cooldownTimer);
-      cooldownTimer = undefined;
-    }
-  }
-
-  function clearPendingRefresh() {
-    pendingRefresh = undefined;
-    clearCooldownTimer();
-  }
 
   function clearSkeletonTimer() {
     if (skeletonTimer !== undefined) {
@@ -243,16 +192,7 @@ export function createState(service: GitService) {
     if (!isCurrentRequest(id, epoch, ticket)) return undefined;
     return result;
   }
-  async function runRepoOperation<T>(options: {
-    kind: OperationKind;
-    label: string;
-    detail?: string;
-    requireOverview?: boolean;
-    prepare?: () => void;
-    execute: (id: string) => Promise<ServiceResult<T>>;
-    onError: (error: GitError, id: string) => void;
-    onSuccess: (value: T, id: string) => void;
-  }): Promise<boolean> {
+  async function runRepoOperation<T>(options: RepositoryOperationOptions<T>): Promise<boolean> {
     const id = repo();
     if (!id || (options.requireOverview !== false && !overview())) return false;
     const op = beginOperation(options.kind, options.label, { repoId: id, detail: options.detail });
@@ -314,118 +254,26 @@ export function createState(service: GitService) {
     return duplicated ? parentTail(entry.path) : base;
   }
 
-  const pref = signal<UiPreferences>({
-    theme: "system",
-    left: dim.left,
-    log: dim.log,
-    wrap: false,
-    split: true,
-    tree: false,
-    historyTree: true,
-  });
-  const dragged = signal<number>();
-  const measured = signal<number>();
-  const minLeft = computed(() => 260 + Math.max(0, titleBar().left));
-  const maxLeft = computed(() => Math.max(minLeft(), Math.min(520, windowSize().width * 0.45)));
-  const left = computed(() => Math.round(Math.max(minLeft(), Math.min(dragged() ?? pref().left, maxLeft()))));
-  const maxLog = computed(() => Math.max(140, (windowSize().height - 100) * 0.62));
-  const log = computed(() => Math.round(Math.max(140, Math.min(pref().log, maxLog()))));
-
-  let prefSaveTimer: ReturnType<typeof setTimeout> | undefined;
-  let pendingPrefPayload: string | undefined;
-  let prefWriteQueue = Promise.resolve();
-  let prefWriteQueued = false;
-
-  function flushPrefSave(): Promise<void> {
-    if (prefSaveTimer !== undefined) {
-      clearTimeout(prefSaveTimer);
-      prefSaveTimer = undefined;
-    }
-    if (pendingPrefPayload === undefined || prefWriteQueued) {
-      return prefWriteQueue;
-    }
-    prefWriteQueued = true;
-    prefWriteQueue = prefWriteQueue.then(async () => {
-      try {
-        while (pendingPrefPayload !== undefined) {
-          const payload = pendingPrefPayload;
-          pendingPrefPayload = undefined;
-          try {
-            await Storage.setItem("preferences", payload);
-          } catch {
-            if (!disposed) status.set("偏好保存失败");
-          }
-        }
-      } finally {
-        prefWriteQueued = false;
-      }
-    });
-    return prefWriteQueue;
-  }
-
-  function save(change: Partial<UiPreferences>) {
-    const prev = pref();
-    const next = { ...prev, ...change };
-    if (
-      next.theme === prev.theme &&
-      next.left === prev.left &&
-      next.log === prev.log &&
-      next.wrap === prev.wrap &&
-      next.split === prev.split &&
-      next.tree === prev.tree &&
-      next.historyTree === prev.historyTree
-    ) {
-      return;
-    }
-    pref.set(next);
-    pendingPrefPayload = JSON.stringify(next);
-    if (prefSaveTimer !== undefined) clearTimeout(prefSaveTimer);
-    prefSaveTimer = setTimeout(() => {
-      prefSaveTimer = undefined;
-      void flushPrefSave();
-    }, PREF_SAVE_DEBOUNCE_MS);
-  }
-
-  const theme = computed(() => pref().theme);
-  effect(() => setColorScheme(theme()));
-
   let version = 0;
   let navigation = 0;
   let listRequest = 0;
   let disposed = false;
-  const bindingEpochs = new Map<string, number>();
-  const bindingEpochVersion = signal(0);
-
-  function epochOf(id: string): number {
-    bindingEpochVersion();
-    return bindingEpochs.get(id) ?? 0;
-  }
-
-  function bumpEpoch(id: string): number {
-    const next = epochOf(id) + 1;
-    bindingEpochs.set(id, next);
-    bindingEpochVersion.update((value) => value + 1);
-    return next;
-  }
+  const sessionGuard = createSessionGuard();
+  const { epochOf, bumpEpoch } = sessionGuard;
 
   function isCurrentRequest(id: string, epoch: number, ticket: number): boolean {
-    return !disposed && repo() === id && epoch === epochOf(id) && ticket === navigation;
+    return sessionGuard.isCurrent(id, epoch, ticket, {
+      disposed,
+      currentRepo: repo(),
+      navigation,
+    });
   }
 
-  const watchController = createWatchController({
-    service,
-    getRepo: () => repo(),
-    getEpoch: epochOf,
-    getWindowMode: () => windowMode(),
+  const preferences = createPreferences({
     isDisposed: () => disposed,
-    onEvent: (event) => {
-      if (!event.degradedReason) watchDegraded.set(undefined);
-      enqueueSilentRefresh("watch", event);
-    },
-    onDegraded: (reason) => {
-      watchDegraded.set(reason);
-    },
+    onStatus: (text) => status.set(text),
   });
+  const { pref, dragged, measured, minLeft, maxLeft, left, maxLog, log, save, flushSave } = preferences;
 
   cleanup(() => {
     disposed = true;
@@ -433,19 +281,11 @@ export function createState(service: GitService) {
     clearSkeletonTimer();
     clearPendingRefresh();
     watchController.dispose();
-    void flushPrefSave();
+    void flushSave();
     version++;
   });
 
-  // 仅恢复界面偏好，忽略旧版 preferences 中的置顶与提交模式字段。
-  Storage.getItem("preferences")
-    .then((value) => {
-      if (value && !disposed) {
-        const parsed = JSON.parse(value);
-        pref.set({ ...pref(), ...pickUiPreferences(parsed) });
-      }
-    })
-    .catch(() => status.set("偏好读取失败"));
+  preferences.load();
 
   function reset() {
     confirm.set(undefined);
@@ -794,562 +634,125 @@ export function createState(service: GitService) {
     await fetchWorkspaceState(id, ticket, epoch, true);
   }
 
-  function isSilentRefreshBlocked(options?: { ignoreInFlight?: boolean }): boolean {
-    return (
-      disposed ||
-      windowMode() === "background" ||
-      !repo() ||
-      !!busy() ||
-      loading() ||
-      refreshing() ||
-      (!options?.ignoreInFlight && silentInFlight()) ||
-      !!confirm() ||
-      !!submission.preview() ||
-      submission.preparing() ||
-      !!discardTarget() ||
-      !!popup() ||
-      stashOpen()
-    );
-  }
-
-  function canSilentRefresh(): boolean {
-    return !isSilentRefreshBlocked();
-  }
-
-  function enqueueSilentRefresh(
-    source: RefreshTriggerSource,
-    watchEvent?: WatchEvent,
-    forceDiffRefresh = false,
-  ) {
-    if (disposed || !repo()) return;
-    if (source === "focus" && !watchEvent && !canSilentRefresh()) return;
-    pendingRefresh = mergePendingRefresh(pendingRefresh, source, watchEvent, forceDiffRefresh);
-    dirtySeq++;
-    scheduleDrain();
-  }
-
-  function scheduleDrain() {
-    if (!pendingRefresh || !canSilentRefresh()) return;
-    if (cooldownTimer !== undefined) return;
-    const now = Date.now();
-    if (pendingRefresh.source === "focus" && !pendingRefresh.watchEvent) {
-      const elapsed = now - lastSyncedAt;
-      if (elapsed < FOCUS_REFRESH_COOLDOWN_MS) {
-        // 纯焦点刷新在冷却期内跳过，避免高频切窗重复触发；若有 watch 事件则不丢弃。
-        pendingRefresh = undefined;
-        return;
-      }
-    }
-    clearCooldownTimer();
-    const request = pendingRefresh;
-    pendingRefresh = undefined;
-    const startedSeq = dirtySeq;
-    void runSilentRefresh(request, startedSeq);
-  }
-
-  function scheduleLockRetry(request: PendingRefresh) {
-    if (disposed || request.lockRetryUsed || !request.watchEvent) return;
-    pendingRefresh = mergePendingRefresh(
-      pendingRefresh,
-      request.source,
-      request.watchEvent,
-      !!request.forceDiffRefresh,
-    );
-    pendingRefresh.lockRetryUsed = true;
-    dirtySeq++;
-    clearCooldownTimer();
-    cooldownTimer = setTimeout(() => {
-      cooldownTimer = undefined;
-      if (!disposed) scheduleDrain();
-    }, 650);
-  }
-
-  effect(() => {
-    // 任意阻塞交互解除或窗口从后台恢复可见后，通过微任务排空挂起的静默刷新。
-    const blockedNow = isSilentRefreshBlocked();
-    if (!blockedNow && pendingRefresh) {
-      queueMicrotask(() => scheduleDrain());
-    }
+  const silentRefresh = createSilentRefresh({
+    service,
+    isDisposed: () => disposed,
+    busy,
+    repo,
+    version: () => version,
+    navigation: () => navigation,
+    epochOf,
+    loading,
+    refreshing,
+    overview,
+    workspaceError,
+    activeOverviewFile,
+    windowMode,
+    confirmOpen: () => !!confirm(),
+    popupOpen: () => !!popup(),
+    stashOpen,
+    discardOpen: () => !!discardTarget(),
+    previewing: () => !!submission.preview(),
+    preparing: () => submission.preparing(),
+    selections,
+    restoreDraft: (id) => submission.restore(id),
+    refreshed: (id) => submission.refreshed(id),
+    chosen,
+    chosenSet,
+    setChosen: (paths) => chosen.set(paths),
+    draft,
+    setDraft: (text) => draft.set(text),
+    commitMode,
+    setCommitModeCommit: () => {
+      commitMode.set("commit");
+      clearAmendAutofill();
+    },
+    clearPrefetchedDiff: () => {
+      prefetchedDiff = undefined;
+    },
+    setOverview: (next) => overview.set(next),
+    clearWorkspaceError: () => workspaceError.set(undefined),
+    setStatus: (text) => status.set(text),
+    setSettledRepo: (id) => settledRepo.set(id),
+    selected,
+    setSelected: (path) => selected.set(path),
+    diffRefreshSeq,
+    refsRefreshSeq,
+    syncSelectionAfterRefresh,
   });
+  const {
+    watchController,
+    watchDegraded,
+    markSynced,
+    clearPendingRefresh,
+    refreshOnFocus,
+    setWindowMode,
+    onSystemWake,
+  } = silentRefresh;
 
-  async function runSilentRefresh(request: PendingRefresh, startedSeq: number) {
-    if (!canSilentRefresh()) {
-      pendingRefresh = mergePendingRefresh(
-        pendingRefresh,
-        request.source,
-        request.watchEvent,
-        !!request.forceDiffRefresh,
-      );
-      return;
-    }
-    const id = repo();
-    const ver = version;
-    const nav = navigation;
-    const epoch = epochOf(id);
-    const hadWorkspaceError = !!workspaceError();
-    const hadOverview = !!overview();
-    const prevOverview = overview();
-    const prevHeadKey = prevOverview
-      ? `${prevOverview.head.kind}:${prevOverview.head.branch ?? ""}:${prevOverview.head.commit ?? ""}`
-      : "";
-    silentInFlight.set(true);
-    try {
-      if (!hadOverview) {
-        const activated = await service.activateRepository(id);
-        if (
-          disposed ||
-          !activated.ok ||
-          repo() !== id ||
-          version !== ver ||
-          navigation !== nav ||
-          epoch !== epochOf(id)
-        ) {
-          return;
-        }
-        watchController.ensureWatching(id, false);
-      }
-      const restoring = !selections.has(id);
-      const [ovResult, saved] = await Promise.all([
-        service.overview(id),
-        restoring ? submission.restore(id) : undefined,
-      ]);
-      if (
-        disposed ||
-        repo() !== id ||
-        version !== ver ||
-        navigation !== nav ||
-        epoch !== epochOf(id)
-      ) {
-        return;
-      }
-      if (isSilentRefreshBlocked({ ignoreInFlight: true })) {
-        // 刷新返回瞬间用户刚好打开弹层或启动写操作：回填挂起事件，待交互结束后再同步。
-        pendingRefresh = mergePendingRefresh(
-          pendingRefresh,
-          request.source,
-          request.watchEvent,
-          !!request.forceDiffRefresh,
-        );
-        dirtySeq++;
-        return;
-      }
-      if (!ovResult.ok || (saved && !saved.ok)) {
-        // 遇到临时 Git 锁占用时保留一次短退避重试，避免锁释放事件被过滤后界面长期停留在旧态。
-        if (!ovResult.ok && ovResult.error.kind === "gitLocked") {
-          scheduleLockRetry(request);
-        }
-        return;
-      }
-      markSynced();
-      const nextOverview = ovResult.value;
-      const unchanged = !hadWorkspaceError && overviewEquals(prevOverview, nextOverview);
-      const nextHeadKey = `${nextOverview.head.kind}:${nextOverview.head.branch ?? ""}:${nextOverview.head.commit ?? ""}`;
-      const branchesChanged =
-        !prevOverview || !branchesEqual(prevOverview.branches, nextOverview.branches);
-      const shouldRefreshRefs =
-        nextHeadKey === prevHeadKey &&
-        (branchesChanged || !!request.watchEvent?.gitRefsChanged);
-      const watchOnline = watchController.isOnlineFor(id) && !watchDegraded();
-      const shouldRefreshDiff =
-        request.source === "focus"
-          ? !!request.forceDiffRefresh ||
-            !watchOnline ||
-            !unchanged ||
-            (request.watchEvent !== undefined &&
-              shouldRefreshDiffForWatch(request.watchEvent, activeOverviewFile()))
-          : shouldRefreshDiffForWatch(request.watchEvent, activeOverviewFile());
-
-      if (unchanged) {
-        batch(() => {
-          if (shouldRefreshDiff) diffRefreshSeq.update((n) => n + 1);
-          if (shouldRefreshRefs) refsRefreshSeq.update((n) => n + 1);
-        });
-        return;
-      }
-      const previous = restoring ? saved?.value?.selectedPaths : chosen();
-      const previousSet = previous
-        ? (restoring ? new Set(previous) : chosenSet())
-        : undefined;
-      const nextChosen = nextOverview.files
-        .filter(
-          ({ path, state, eligibility }) =>
-            eligibility.allowed &&
-            (previousSet
-              ? previousSet.has(path)
-              : state.kind === "changed" &&
-                state.index !== "unchanged" &&
-                state.worktree === "unchanged"),
-        )
-        .map((file) => file.path);
-      const chosenChanged =
-        !restoring &&
-        (nextChosen.length !== chosen().length ||
-          nextChosen.some((p, i) => p !== chosen()[i]));
-      const mustResetCommitMode = !canAmendWorkspace(nextOverview);
-      let cleared = false;
-      batch(() => {
-        prefetchedDiff = undefined;
-        overview.set(nextOverview);
-        if (hadWorkspaceError) {
-          workspaceError.set(undefined);
-          status.set("就绪");
-        }
-        if (restoring && saved?.value && !draft().trim()) {
-          draft.set(saved.value.message);
-        }
-        if (restoring) {
-          chosen.set(nextChosen);
-        }
-        if (mustResetCommitMode && commitMode() !== "commit") {
-          commitMode.set("commit");
-          autoFilledAmendMessage = undefined;
-        }
-        if (selected() && !nextOverview.files.some((f) => f.path === selected())) {
-          selected.set("");
-        }
-        cleared = submission.refreshed(id);
-        settledRepo.set(id);
-        if (shouldRefreshDiff) diffRefreshSeq.update((n) => n + 1);
-        if (shouldRefreshRefs) refsRefreshSeq.update((n) => n + 1);
-      });
-      syncSelectionAfterRefresh(id, cleared, { nextChosen, persist: chosenChanged });
-    } catch {
-      // 静默刷新遇到临时异常时保留当前工作区界面，不标记已同步，等待下次刷新重试。
-    } finally {
-      silentInFlight.set(false);
-      if (!disposed && pendingRefresh && dirtySeq > startedSeq) {
-        scheduleDrain();
-      }
-    }
-  }
-
-  function refreshOnFocus() {
-    enqueueSilentRefresh("focus");
-  }
-
-  function setWindowMode(nextMode: WindowVisibilityMode) {
-    if (disposed) return;
-    const prevMode = windowMode();
-    if (prevMode === nextMode) return;
-    windowMode.set(nextMode);
-    const id = repo();
-    const canWatch = !!id && !loading() && !workspaceError() && !!overview();
-    watchController.handleWindowModeChange(nextMode, id, canWatch);
-    if (prevMode === "background" && nextMode !== "background") {
-      // 从后台休眠恢复可见：绕过焦点冷却并强制补刷 Diff，确保覆盖休眠期间停监听导致的改动。
-      lastSyncedAt = 0;
-      enqueueSilentRefresh("focus", undefined, true);
-    } else if (nextMode === "active") {
-      enqueueSilentRefresh("focus");
-    }
-  }
-
-  function onSystemWake() {
-    if (disposed) return;
-    const id = repo();
-    if (!id) return;
-    if (windowMode() !== "background" && !loading() && !workspaceError() && !!overview()) {
-      watchController.ensureWatching(id, true);
-    }
-    lastSyncedAt = 0;
-    enqueueSilentRefresh("focus", undefined, true);
-  }
-
-  async function bootstrap() {
-    if (busy()) return;
-    const ticket = ++navigation;
-    loading.set(true);
-    skeleton.set(true);
-    initError.set(undefined);
-    gitError.set(undefined);
-    workspaceError.set(undefined);
-    dismissNotice();
-
-    const [versionResult, initialized] = await Promise.all([
-      service.gitVersion(),
-      service.initialize(),
-    ]);
-    if (disposed || ticket !== navigation) return;
-
-    if (versionResult.ok) {
-      gitVersion.set(versionResult.value);
-    } else {
-      gitError.set(versionResult.error);
-    }
-
-    if (!initialized.ok) {
-      clearSkeletonTimer();
-      initError.set(initialized.error);
-      status.set(errorMessage(initialized.error));
-      loading.set(false);
-      skeleton.set(false);
-      return;
-    }
-
-    const listed = await service.repositories();
-    if (disposed || ticket !== navigation) return;
-    if (!listed.ok) {
-      clearSkeletonTimer();
-      initError.set(listed.error);
-      status.set(errorMessage(listed.error));
-      loading.set(false);
-      skeleton.set(false);
-      return;
-    }
-
-    setRepos(listed.value);
-    if (!listed.value.length) {
-      clearSkeletonTimer();
-      batch(() => {
-        repo.set("");
-        settledRepo.set("");
-        overview.set(undefined);
-        status.set(versionResult.ok ? "尚未打开仓库" : errorMessage(versionResult.error));
-        loading.set(false);
-        skeleton.set(false);
-      });
-      return;
-    }
-    await load(listed.value[0].id, { skipRefreshRepos: true });
-  }
-
-  function switchRepo(id: string) {
-    popup.set("");
-    if (activeOperation()?.blocksRepoSwitch) return;
-    navigation++;
-    if (id === repo()) {
-      if (loading() || workspaceError()) void load(id);
-      return;
-    }
-    void load(id);
-  }
-
-  async function openFolder(folder: string, existingOp?: ActiveOperation) {
-    const ownsOp = !existingOp;
-    const op = existingOp ?? beginOperation("openRepo", "正在打开仓库…", { detail: folder });
-    if (!op) return;
-    const ticket = ++navigation;
-    popup.set("");
-    dismissNotice();
-    let openedId: string | undefined;
-    try {
-      const opened = await service.openFolder(folder);
-      if (disposed) return;
-      if (!opened.ok) {
-        if (ticket !== navigation) return;
-        setNotice(opened.error, { label: "重试打开", run: () => void openFolder(folder) });
-        status.set(errorMessage(opened.error));
-        return;
-      }
-      const list = await refreshRepositories();
-      if (disposed || ticket !== navigation || !list?.some((r) => r.id === opened.value.id)) return;
-      openedId = opened.value.id;
-    } finally {
-      if (ownsOp && !disposed) endOperation(op);
-    }
-    if (openedId) {
-      if (!disposed) endOperation(op);
-      await load(openedId, { skipActivate: true });
-    }
-  }
-
-  async function pickAndOpenFolder() {
-    const op = beginOperation("openRepo", "正在选择并打开仓库…");
-    if (!op) return;
-    popup.set("");
-    dismissNotice();
-    try {
-      const picked = await service.pickFolder();
-      if (disposed) return;
-      if (!picked.ok) {
-        setNotice(picked.error, { label: "重试", run: () => void pickAndOpenFolder() });
-        status.set(errorMessage(picked.error));
-        return;
-      }
-      if (!picked.value) return;
-      await openFolder(picked.value, op);
-    } finally {
-      if (!disposed) endOperation(op);
-    }
-  }
-
-  async function relocateRepository(id: string, folder: string, existingOp?: ActiveOperation) {
-    const ownsOp = !existingOp;
-    const op = existingOp ?? beginOperation("relocate", "正在重新定位仓库…", { detail: folder, repoId: id });
-    if (!op) return;
-    popup.set("");
-    dismissNotice();
-    submission.cancel();
-    void submission.flush();
-    // 重新定位保留原 ID，推进绑定代际以丢弃重定位前发出的旧读取响应。
-    bumpEpoch(id);
-    if (id === repo()) {
-      clearSkeletonTimer();
-      clearPendingRefresh();
-      await watchController.stopAndWait();
-      if (disposed) {
-        if (ownsOp) endOperation(op);
-        return;
-      }
-      version++;
-      navigation++;
-      batch(() => {
-        prefetchedDiff = undefined;
-        refreshing.set(false);
-        loading.set(true);
-        skeleton.set(true);
-        overview.set(undefined);
-        workspaceError.set(undefined);
-      });
-    }
-    let relocatedRoot: string | undefined;
-    try {
-      const relocated = await service.relocateRepository(id, folder);
-      if (disposed) return;
-      if (!relocated.ok) {
-        if (id === repo()) {
-          batch(() => {
-            workspaceError.set(relocated.error);
-            settledRepo.set(id);
-            loading.set(false);
-            skeleton.set(false);
-          });
-        } else {
-          setNotice(relocated.error, {
-            label: "重试重新定位",
-            run: () => void relocateRepository(id, folder),
-          });
-        }
-        status.set(errorMessage(relocated.error));
-        return;
-      }
-      bumpEpoch(id);
-      selections.delete(id);
-      await refreshRepositories();
-      if (disposed) return;
-      relocatedRoot = relocated.value.root;
-    } finally {
-      if (ownsOp && !disposed) endOperation(op);
-    }
-    if (relocatedRoot) {
-      if (!disposed) endOperation(op);
-      if (id === repo()) {
-        await load(id, { skipActivate: true });
-      }
-      const summary = "已重新定位 · " + repoName(relocatedRoot);
-      setOperationReport(id, { tone: "success", title: summary, details: relocatedRoot });
-      status.set(summary);
-    }
-  }
-
-  async function pickAndRelocate(id: string) {
-    const op = beginOperation("relocate", "正在选择新的仓库目录…", { repoId: id });
-    if (!op) return;
-    popup.set("");
-    dismissNotice();
-    try {
-      const picked = await service.pickFolder();
-      if (disposed) return;
-      if (!picked.ok) {
-        setNotice(picked.error, { label: "重试", run: () => void pickAndRelocate(id) });
-        status.set(errorMessage(picked.error));
-        return;
-      }
-      if (!picked.value) return;
-      await relocateRepository(id, picked.value, op);
-    } finally {
-      if (!disposed) endOperation(op);
-    }
-  }
-
-  async function togglePin(id: string) {
-    const entry = repos().find((item) => item.id === id);
-    if (!entry) return;
-    const op = beginOperation("pin", entry.pinned ? "正在取消置顶…" : "正在置顶仓库…", { repoId: id });
-    if (!op) return;
-    const nextPinned = !entry.pinned;
-    try {
-      const result = await service.setPinned(id, nextPinned);
-      if (disposed) return;
-      if (!result.ok) {
-        setNotice(result.error, { label: "重试", run: () => void togglePin(id) });
-        status.set(errorMessage(result.error));
-        return;
-      }
-      await refreshRepositories();
-    } finally {
-      if (!disposed) endOperation(op);
-    }
-  }
-
-  function requestRemoveRepository(id: string) {
-    const entry = repos().find((item) => item.id === id);
-    if (!entry || busy()) return;
-    popup.set("");
-    confirm.set({
-      kind: "removeRepo",
-      id,
-      title: "移除仓库记录",
-      message: `确定从仓库列表移除「${displayName(entry)}」吗？\n${entry.path}\n仅移除记录并清理该工作树的提交草稿，不会删除磁盘文件。`,
-    });
-  }
-
-  async function removeRepository(id: string) {
-    const op = beginOperation("remove", "正在移除仓库记录…", { repoId: id });
-    if (!op) return;
-    confirm.set(undefined);
-    submission.cancel();
-    let removedOk = false;
-    let nextList: RepositoryEntry[] = [];
-    try {
-      await submission.flush();
-      if (repo() === id) {
-        clearPendingRefresh();
-        await watchController.stopAndWait();
-        if (disposed) return;
-      }
-      const removed = await service.removeRepository(id);
-      if (disposed) return;
-      if (!removed.ok) {
-        setNotice(removed.error);
-        status.set(errorMessage(removed.error));
-        return;
-      }
-      removedOk = true;
-      selections.delete(id);
-      drafts.delete(id);
-      submission.forget(id);
-      setOperationReport(id);
-      bumpEpoch(id);
-      repos.update((list) => list.filter((entry) => entry.id !== id));
-      nextList = (await refreshRepositories()) ?? repos();
-    } finally {
-      if (!disposed) endOperation(op);
-    }
-    if (disposed || !removedOk) return;
-    if (repo() === id) {
-      version++;
-      overview.set(undefined);
-      workspaceError.set(undefined);
-      selected.set("");
-      chosen.set([]);
-      draft.set("");
-      if (nextList.length) {
-        await load(nextList[0].id);
-      } else {
-        batch(() => {
-          repo.set("");
-          settledRepo.set("");
-          refreshing.set(false);
-          loading.set(false);
-          skeleton.set(false);
-          status.set("尚未打开仓库");
-        });
-      }
-    } else {
-      status.set("已从仓库列表移除");
-    }
-  }
+  const repositoryOps = createRepositoryOps({
+    service,
+    isDisposed: () => disposed,
+    busy,
+    activeOperation,
+    repo,
+    settledRepo,
+    repos,
+    overview,
+    workspaceError,
+    initError,
+    gitError,
+    gitVersion,
+    loading,
+    skeleton,
+    refreshing,
+    popup,
+    confirm,
+    selected,
+    chosen,
+    draft,
+    status,
+    selections,
+    drafts,
+    bumpEpoch,
+    beginOperation,
+    endOperation,
+    setNotice,
+    dismissNotice,
+    setOperationReport,
+    setRepos,
+    displayName,
+    refreshRepositories,
+    load,
+    clearSkeletonTimer,
+    clearPendingRefresh,
+    clearPrefetchedDiff: () => {
+      prefetchedDiff = undefined;
+    },
+    watchController,
+    submission,
+    counters: {
+      nextNavigation: () => ++navigation,
+      currentNavigation: () => navigation,
+      bumpNavigation: () => {
+        navigation++;
+      },
+      bumpVersion: () => {
+        version++;
+      },
+    },
+  });
+  const {
+    bootstrap,
+    switchRepo,
+    openFolder,
+    pickAndOpenFolder,
+    relocateRepository,
+    pickAndRelocate,
+    togglePin,
+    requestRemoveRepository,
+    removeRepository,
+  } = repositoryOps;
 
   queueMicrotask(() => {
     if (!disposed) void bootstrap();
@@ -1490,414 +893,59 @@ export function createState(service: GitService) {
     });
   }
 
-  async function switchBranch(branch: string) {
-    if (!capabilities.branchWrite || !branch || busy() || loading() || refreshing()) return;
-    await runRepoOperation({
-      kind: "switch",
-      label: "正在切换分支 · " + branch,
-      detail: branch,
-      prepare: () => {
-        popup.set("");
-        confirm.set(undefined);
-        discardTarget.set("");
-        submission.cancel();
-        dismissNotice();
-      },
-      execute: (id) => service.switchBranch(id, branch),
-      onError: (error) => {
-        setNotice(error, { label: "重试切换", run: () => void switchBranch(branch) });
-        status.set(errorMessage(error));
-      },
-      onSuccess: ({ overview: nextOverview, refreshError }, id) => {
-        if (nextOverview) applyWorkspaceOverview(id, nextOverview);
-        if (refreshError) setNotice(refreshError, { label: "重新读取", run: () => void refresh() });
-        const summary = refreshError
-          ? `已切换到分支 ${branch}（状态刷新失败，请手动刷新）`
-          : `已切换到分支 ${branch}`;
-        setOperationReport(id, { tone: refreshError ? "warn" : "success", title: summary, refresh: !!refreshError });
-        status.set(summary);
-      },
-    });
-  }
+  const branchOps = createBranchOps({
+    capabilities,
+    service,
+    busy,
+    loading,
+    refreshing,
+    overview,
+    clearPopup: () => popup.set(""),
+    setConfirm: (value) => confirm.set(value),
+    clearDiscardTarget: () => discardTarget.set(""),
+    cancelSubmission: () => submission.cancel(),
+    dismissNotice,
+    setNotice,
+    setStatus: (text) => status.set(text),
+    setOperationReport,
+    applyWorkspaceOverview,
+    refresh,
+    runRepoOperation,
+  });
+  const {
+    switchBranch,
+    createBranch,
+    mergeBranch,
+    updateAndMergeBranch,
+    requestMergeBranch,
+    requestUpdateAndMergeBranch,
+    requestAbortMerge,
+    abortMerge,
+    requestDeleteBranch,
+    deleteBranch,
+  } = branchOps;
 
-  async function createBranch(name: string): Promise<boolean> {
-    if (!capabilities.branchWrite || busy() || loading() || refreshing()) return false;
-    const trimmed = name.trim();
-    return runRepoOperation({
-      kind: "create",
-      label: "正在新建分支 · " + (trimmed || name),
-      detail: trimmed || name,
-      prepare: () => {
-        confirm.set(undefined);
-        discardTarget.set("");
-        submission.cancel();
-        dismissNotice();
-      },
-      execute: (id) => service.createBranch(id, trimmed),
-      onError: (error) => {
-        setNotice(error, trimmed ? { label: "重试创建", run: () => void createBranch(trimmed) } : undefined);
-        status.set(errorMessage(error));
-      },
-      onSuccess: ({ branch: created, overview: nextOverview, refreshError }, id) => {
-        popup.set("");
-        if (nextOverview) applyWorkspaceOverview(id, nextOverview, { refreshDiff: false });
-        if (refreshError) setNotice(refreshError, { label: "重新读取", run: () => void refresh() });
-        const summary = refreshError
-          ? `已新建并切换到分支 ${created}（状态刷新失败，请手动刷新）`
-          : `已新建并切换到分支 ${created}`;
-        setOperationReport(id, { tone: refreshError ? "warn" : "success", title: summary, refresh: !!refreshError });
-        status.set(summary);
-      },
-    });
-  }
-
-  async function runMergeBranch(branch: string, updateFirst: boolean) {
-    if (!capabilities.branchWrite || !branch || busy() || loading() || refreshing()) return;
-    const label = updateFirst ? `正在更新 ${branch} 并合入当前分支…` : `正在合并分支 ${branch}…`;
-    await runRepoOperation({
-      kind: updateFirst ? "update" : "merge",
-      label,
-      detail: branch,
-      prepare: () => {
-        popup.set("");
-        confirm.set(undefined);
-        discardTarget.set("");
-        submission.cancel();
-        dismissNotice();
-      },
-      execute: (id) =>
-        updateFirst ? service.updateAndMergeBranch(id, branch) : service.mergeBranch(id, branch),
-      onError: (error) => {
-        setNotice(error, {
-          label: updateFirst ? "重试更新并合入" : "重试合并",
-          run: () => void runMergeBranch(branch, updateFirst),
-        });
-        status.set(errorMessage(error));
-      },
-      onSuccess: (value, id) => {
-        const {
-          targetBranch,
-          currentBranch,
-          conflicted,
-          conflictedPaths,
-          alreadyUpToDate,
-          updatedTarget,
-          overview: nextOverview,
-          refreshError,
-        } = value;
-        if (nextOverview) {
-          applyWorkspaceOverview(id, nextOverview, {
-            focusPath: conflicted ? conflictedPaths[0] : undefined,
-            refreshDiff: !alreadyUpToDate,
-          });
-        }
-        if (refreshError) setNotice(refreshError, { label: "重新读取", run: () => void refresh() });
-        if (conflicted) {
-          const count =
-            conflictedPaths.length || (nextOverview?.files.filter((f) => f.state.kind === "unmerged").length ?? 0);
-          const summary =
-            count > 0
-              ? `合并 ${targetBranch} 时产生 ${count} 个冲突文件，请在编辑器中解决`
-              : `合并 ${targetBranch} 时产生冲突，请在编辑器中解决`;
-          status.set(refreshError ? `${summary}（状态刷新失败，请手动刷新）` : summary);
-          return;
-        }
-        const summary = alreadyUpToDate
-          ? updatedTarget
-            ? `已更新 ${targetBranch}，${currentBranch} 已是最新`
-            : `${currentBranch} 已包含 ${targetBranch} 的全部提交`
-          : updateFirst
-            ? updatedTarget
-              ? `已更新 ${targetBranch} 并合入 ${currentBranch}`
-              : `已将 ${targetBranch} 合入 ${currentBranch}（远端无新提交）`
-            : `已将 ${targetBranch} 合入 ${currentBranch}`;
-        const fullSummary = refreshError ? `${summary}（状态刷新失败，请手动刷新）` : summary;
-        setOperationReport(id, { tone: refreshError ? "warn" : "success", title: fullSummary, refresh: !!refreshError });
-        status.set(fullSummary);
-      },
-    });
-  }
-
-  function mergeBranch(branch: string) {
-    return runMergeBranch(branch, false);
-  }
-
-  function updateAndMergeBranch(branch: string) {
-    return runMergeBranch(branch, true);
-  }
-
-  function requestMergeBranch(branch: string) {
-    if (!capabilities.branchWrite || !branch || busy() || loading() || refreshing()) return;
-    const currentBranch = overview()?.head.branch ?? "当前分支";
-    popup.set("");
-    confirm.set({
-      kind: "mergeBranch",
-      branch,
-      updateFirst: false,
-      title: "确认合并分支",
-      message: `确定将本地分支 ${branch} 合并到当前分支 ${currentBranch} 吗？`,
-      detail: "合并会修改当前分支历史或工作树；若产生冲突，可在顶部横幅中止合并或在编辑器中解决。",
-      confirmLabel: "确认合并",
-    });
-  }
-
-  function requestUpdateAndMergeBranch(branch: string) {
-    if (!capabilities.branchWrite || !branch || busy() || loading() || refreshing()) return;
-    const currentBranch = overview()?.head.branch ?? "当前分支";
-    popup.set("");
-    confirm.set({
-      kind: "mergeBranch",
-      branch,
-      updateFirst: true,
-      title: "确认更新并合入分支",
-      message: `确定先更新本地分支 ${branch}，再合入当前分支 ${currentBranch} 吗？`,
-      detail: "将仅快进更新目标分支引用并执行合并，不会切换当前分支。",
-      confirmLabel: "确认更新并合入",
-    });
-  }
-
-  function requestAbortMerge() {
-    if (!capabilities.branchWrite || busy() || loading() || refreshing()) return;
-    if (overview()?.operation !== "merge") return;
-    popup.set("");
-    confirm.set({
-      kind: "abortMerge",
-      title: "确认中止合并",
-      message: "确定中止当前正在进行的合并操作吗？",
-      detail: "将执行 git merge --abort，清除冲突状态并恢复到合并前工作树。",
-      confirmLabel: "确认中止合并",
-    });
-  }
-
-  async function abortMerge() {
-    if (!capabilities.branchWrite || busy() || loading() || refreshing()) return;
-    await runRepoOperation({
-      kind: "abortMerge",
-      label: "正在中止合并…",
-      prepare: () => {
-        popup.set("");
-        confirm.set(undefined);
-        discardTarget.set("");
-        submission.cancel();
-        dismissNotice();
-      },
-      execute: (id) => service.abortMerge(id),
-      onError: (error) => {
-        setNotice(error, { label: "重试中止合并", run: () => void abortMerge() });
-        status.set(errorMessage(error));
-      },
-      onSuccess: ({ overview: nextOverview, refreshError }, id) => {
-        if (nextOverview) applyWorkspaceOverview(id, nextOverview);
-        if (refreshError) setNotice(refreshError, { label: "重新读取", run: () => void refresh() });
-        const summary = refreshError
-          ? "已中止合并（状态刷新失败，请手动刷新）"
-          : "已中止合并并恢复到合并前状态";
-        setOperationReport(id, { tone: refreshError ? "warn" : "success", title: summary, refresh: !!refreshError });
-        status.set(summary);
-      },
-    });
-  }
-
-  function requestPush() {
-    if (!capabilities.remoteSync || busy() || loading() || refreshing() || !overview()) return;
-    const head = overview()?.head;
-    const branch = head?.branch ?? "当前分支";
-    const unpublished = head?.kind === "branch" && !head.upstream;
-    const upstream = head?.upstream?.name ?? "远端";
-    const ahead = head?.upstream?.aheadBehind?.ahead ?? 0;
-    popup.set("");
-    confirm.set({
-      kind: "push",
-      title: unpublished ? "确认发布分支" : "确认推送提交",
-      message: unpublished
-        ? `确定将本地分支 ${branch} 发布到远端吗？`
-        : `确定将分支 ${branch} 的提交推送到 ${upstream} 吗？`,
-      detail: unpublished
-        ? "发布后将在远端创建同名分支并建立上游跟踪。"
-        : ahead > 0
-          ? `当前领先远端 ${ahead} 个提交，推送后将更新共享远端分支。`
-          : "推送将把当前分支最新提交同步至共享远端。",
-      confirmLabel: unpublished ? "确认发布" : "确认推送",
-    });
-  }
-
-  function requestDeleteBranch(branch: string) {
-    if (!capabilities.branchWrite || !branch || busy() || loading() || refreshing()) return;
-    popup.set("");
-    confirm.set({
-      kind: "deleteBranch",
-      branch,
-      force: false,
-      title: "确认删除分支",
-      message: `确定删除本地分支 ${branch} 吗？`,
-      detail: "若该分支包含尚未合并的提交，普通删除将被阻止并提示确认。",
-      confirmLabel: "删除分支",
-    });
-  }
-
-  async function deleteBranch(branch: string, force: boolean) {
-    if (!capabilities.branchWrite || !branch || busy() || loading() || refreshing()) return;
-    const label = force ? `正在强制删除分支 ${branch}…` : `正在删除分支 ${branch}…`;
-    await runRepoOperation({
-      kind: "delete",
-      label,
-      detail: branch,
-      prepare: () => {
-        popup.set("");
-        confirm.set(undefined);
-        discardTarget.set("");
-        submission.cancel();
-        dismissNotice();
-      },
-      execute: (id) => service.deleteBranch(id, branch, force),
-      onError: (error) => {
-        if (!force && error.kind === "branchNotMerged") {
-          status.set(error.reason);
-          confirm.set({
-            kind: "deleteBranch",
-            branch,
-            force: true,
-            title: "确认强制删除分支",
-            message: `分支 ${branch} 包含尚未合并的提交，确定要强制删除吗？`,
-            detail: "强制删除会丢弃该分支独有的提交记录，此操作无法撤销。",
-            confirmLabel: "强制删除",
-          });
-          return;
-        }
-        setNotice(error);
-        status.set(errorMessage(error));
-      },
-      onSuccess: ({ overview: nextOverview, refreshError }, id) => {
-        if (nextOverview) applyWorkspaceOverview(id, nextOverview, { refreshDiff: false });
-        if (refreshError) setNotice(refreshError, { label: "重新读取", run: () => void refresh() });
-        const summary = force ? `已强制删除分支 ${branch}` : `已删除分支 ${branch}`;
-        const fullSummary = refreshError ? `${summary}（状态刷新失败，请手动刷新）` : summary;
-        setOperationReport(id, { tone: refreshError ? "warn" : "success", title: fullSummary, refresh: !!refreshError });
-        status.set(fullSummary);
-      },
-    });
-  }
-
-  async function syncRemote(kind: "pull" | "push") {
-    if (!capabilities.remoteSync || busy() || loading() || refreshing()) return;
-    const label = kind === "pull" ? "正在拉取更新…" : "正在推送提交…";
-    const prepare = () => {
-      popup.set("");
-      submission.cancel();
-      dismissNotice();
-    };
-    if (kind === "pull") {
-      await runRepoOperation({
-        kind: "pull",
-        label,
-        prepare,
-        execute: (id) => service.pull(id),
-        onError: (error) => {
-          setNotice(error, { label: "重试拉取", run: () => void syncRemote("pull") });
-          status.set(errorMessage(error));
-        },
-        onSuccess: (value, id) => {
-          const { overview: nextOverview, refreshError, updated, afterHead, branch } = value;
-          if (nextOverview) applyRemoteOverview(id, nextOverview, { refreshDiff: updated });
-          if (refreshError) setNotice(refreshError, { label: "重新读取", run: () => void refresh() });
-          const summary = updated
-            ? `拉取成功 · 已更新至 ${afterHead.slice(0, 7)}`
-            : `已是最新 · ${branch}`;
-          const fullSummary = refreshError ? `${summary}（状态刷新失败，请手动刷新）` : summary;
-          setOperationReport(id, { tone: refreshError ? "warn" : "success", title: fullSummary, refresh: !!refreshError });
-          status.set(fullSummary);
-        },
-      });
-      return;
-    }
-    await runRepoOperation({
-      kind: "push",
-      label,
-      prepare,
-      execute: (id) => service.push(id),
-      onError: (error) => {
-        setNotice(error, { label: "重试推送", run: () => void syncRemote("push") });
-        status.set(errorMessage(error));
-      },
-      onSuccess: (value, id) => {
-        const { overview: nextOverview, refreshError, published, remoteBranch } = value;
-        if (nextOverview) applyRemoteOverview(id, nextOverview);
-        if (refreshError) setNotice(refreshError, { label: "重新读取", run: () => void refresh() });
-        const summary = published
-          ? `已发布分支并推送至 ${remoteBranch}`
-          : `推送成功 · ${remoteBranch}`;
-        const fullSummary = refreshError ? `${summary}（状态刷新失败，请手动刷新）` : summary;
-        setOperationReport(id, { tone: refreshError ? "warn" : "success", title: fullSummary, refresh: !!refreshError });
-        status.set(fullSummary);
-      },
-    });
-  }
-
-  async function fetchRemote() {
-    if (!capabilities.remoteSync || busy() || loading() || refreshing()) return;
-    await runRepoOperation({
-      kind: "fetch",
-      label: "正在获取远端状态…",
-      prepare: () => {
-        submission.cancel();
-        dismissNotice();
-      },
-      execute: (id) => service.fetch(id),
-      onError: (error) => {
-        setNotice(error, { label: "重试获取", run: () => void fetchRemote() });
-        status.set(errorMessage(error));
-      },
-      onSuccess: (value, id) => {
-        if (value.overview) applyRemoteOverview(id, value.overview);
-        if (value.refreshError) {
-          setNotice(value.refreshError, { label: "重新读取", run: () => void refresh() });
-        }
-        const summary = value.refreshError ? "已获取远端状态（刷新概览失败）" : "已获取远端状态";
-        setOperationReport(id, {
-          tone: value.refreshError ? "warn" : "success",
-          title: summary,
-          refresh: !!value.refreshError,
-        });
-        status.set(summary);
-      },
-    });
-  }
-
-  async function retryPushAfterCommit() {
-    const currentReport = submission.report();
-    const id = repo();
-    if (!currentReport?.retryPush || !id || busy() || loading() || refreshing() || !capabilities.remoteSync) return;
-    const commitId = currentReport.commitId ?? overview()?.head.commit ?? "";
-    await runRepoOperation({
-      kind: "push",
-      label: "正在重新推送提交…",
-      requireOverview: false,
-      prepare: () => {
-        submission.cancel();
-        dismissNotice();
-      },
-      execute: (repoId) => service.push(repoId),
-      onError: (error, repoId) => {
-        submission.reportPushFailure(repoId, commitId, error);
-        status.set(`本地提交已创建 (${commitId.slice(0, 7)})，推送仍失败 · ${error.reason}`);
-      },
-      onSuccess: (pushed, repoId) => {
-        if (pushed.overview) applyRemoteOverview(repoId, pushed.overview);
-        submission.reportPushSuccess(
-          repoId,
-          commitId,
-          pushed.remoteBranch,
-          pushed.published,
-          pushed.refreshError,
-        );
-        status.set(
-          pushed.published
-            ? `已提交 ${commitId.slice(0, 7)} 并发布分支至 ${pushed.remoteBranch}`
-            : `已提交 ${commitId.slice(0, 7)} 并推送至 ${pushed.remoteBranch}`,
-        );
-      },
-    });
-  }
+  const remoteOps = createRemoteOps({
+    capabilities,
+    service,
+    busy,
+    loading,
+    refreshing,
+    repo,
+    overview,
+    clearPopup: () => popup.set(""),
+    setConfirm: (value) => confirm.set(value),
+    cancelSubmission: () => submission.cancel(),
+    dismissNotice,
+    setNotice,
+    setStatus: (text) => status.set(text),
+    setOperationReport,
+    refresh,
+    applyRemoteOverview,
+    runRepoOperation,
+    submission,
+  });
+  const { requestPush, syncRemote, fetchRemote, retryPushAfterCommit } = remoteOps;
 
   async function confirmCommit() {
     const target = submission.preview();
@@ -2029,8 +1077,11 @@ export function createState(service: GitService) {
     if (!current) return;
     confirm.set(undefined);
     if (current.kind === "deleteBranch") void deleteBranch(current.branch, current.force);
-    else if (current.kind === "mergeBranch") void runMergeBranch(current.branch, current.updateFirst);
-    else if (current.kind === "push") void syncRemote("push");
+    else if (current.kind === "mergeBranch") {
+      void (current.updateFirst
+        ? updateAndMergeBranch(current.branch)
+        : mergeBranch(current.branch));
+    } else if (current.kind === "push") void syncRemote("push");
     else if (current.kind === "abortMerge") void abortMerge();
     else void removeRepository(current.id);
   }
@@ -2042,11 +1093,6 @@ export function createState(service: GitService) {
     } catch {
       status.set("剪贴板不可用");
     }
-  }
-
-  function applyOverviewFromStash(id: string, nextOverview: WorkspaceOverview) {
-    if (repo() !== id) return;
-    applyWorkspaceOverview(id, nextOverview, { refreshDiff: true });
   }
 
   const commitBusy = () => !!activeOperation()?.blocksCommit || submission.executing();
@@ -2118,6 +1164,7 @@ export function createState(service: GitService) {
   const worktreeState = createWorktrees({
     service,
     repo: settledRepo,
+    epoch: () => epochOf(settledRepo()),
     visible: worktreesTab,
     coordinator: writeCoordinator,
     onOpenPath: async (path) => {
@@ -2142,9 +1189,13 @@ export function createState(service: GitService) {
     service,
     open: stashOpen,
     repo: settledRepo,
+    epoch: () => epochOf(settledRepo()),
     refsRefreshSeq,
     coordinator: writeCoordinator,
-    onOverviewUpdated: applyOverviewFromStash,
+    onOverviewUpdated: (id, nextOverview) => {
+      if (repo() !== id || settledRepo() !== id) return;
+      applyWorkspaceOverview(id, nextOverview, { refreshDiff: true });
+    },
     onRefreshError: (id, error) => {
       if (repo() !== id) return;
       setNotice(error, { label: "重新读取", run: () => void refresh() });

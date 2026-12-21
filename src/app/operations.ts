@@ -1,4 +1,4 @@
-import type { ServiceResult } from "../contracts/git";
+import type { GitError, ServiceResult } from "../contracts/git";
 
 export type OperationKind =
   | "commit"
@@ -56,6 +56,19 @@ export interface NoticeRetry {
   label: string;
   run: () => void;
 }
+
+export interface RepositoryOperationOptions<T> {
+  kind: OperationKind;
+  label: string;
+  detail?: string;
+  requireOverview?: boolean;
+  prepare?: () => void;
+  execute: (id: string) => Promise<ServiceResult<T>>;
+  onError: (error: GitError, id: string) => void;
+  onSuccess: (value: T, id: string) => void;
+}
+
+export type RepositoryOperationRunner = <T>(options: RepositoryOperationOptions<T>) => Promise<boolean>;
 
 const BRANCH_OPS = new Set<OperationKind>(["switch", "create", "merge", "update", "abortMerge", "delete"]);
 

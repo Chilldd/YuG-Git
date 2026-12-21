@@ -1,0 +1,268 @@
+import { Motion, feedback, pulse } from "../ui/motion";
+import { Text, View } from "nsh";
+import { formatHeadSummary, type GitError } from "../contracts/git";
+import { dim, fill, font, monoFont, palette as c, row, border, tabular } from "../design/theme";
+import { BrandLogo, Btn, Flyout, SectionHeading } from "../ui/controls";
+import { t } from "nsh/i18n";
+import type { State } from "./state";
+
+function footerHeadLabel(s: State): string {
+  const entry = s.settledRepoEntry();
+  if (!entry) return "尚未打开仓库";
+  const name = s.displayName(entry);
+  const summary = formatHeadSummary(s.overview()?.head, !!s.repo(), s.skeleton(), !!s.workspaceError());
+  return `${name} · ${summary}`;
+}
+
+export function Footer(props: { s: State }) {
+  const s = props.s;
+  return (
+    <View
+      style={{
+        ...row,
+        height: dim.foot,
+        paddingHorizontal: dim.barInset,
+        gap: 8,
+        backgroundColor: c().chrome,
+        borderTopWidth: 1,
+        borderColor: c().line,
+      }}
+    >
+      <View
+        style={{
+          width: 6,
+          height: 6,
+          borderRadius: 3,
+          backgroundColor: s.busy() || s.refreshing() || s.loading() ? c().accent : c().dotAccent,
+          ...feedback("status", "background-color, opacity"),
+          ...(s.busy() || s.refreshing() || s.loading() ? pulse("status") : {}),
+        }}
+      />
+      <View style={{ ...row, ...fill, gap: 8 }}>
+        <Motion
+          scene="label"
+          value={footerHeadLabel(s)}
+          direction={s.repoDirection()}
+          style={{ flexShrink: 0 }}
+        >
+          <Text style={{ ...font(11.5, c().ink3), fontWeight: 500, numberOfLines: 1 }}>{footerHeadLabel(s)}</Text>
+        </Motion>
+        <View style={{ width: 1, height: 12, backgroundColor: c().line }} />
+        <Text
+          accessibilityLiveRegion="polite"
+          style={{ ...fill, ...font(11.5, c().ink2), numberOfLines: 1, ...tabular }}
+        >
+          {s.status()}
+        </Text>
+      </View>
+      <View style={{ width: 1, height: 12, backgroundColor: c().line }} />
+      <Flyout
+        open={s.popup}
+        id="layout"
+        width={216}
+        end
+        above
+        trigger={
+          <Btn
+            id="layoutTrigger"
+            label="布局"
+            tip="调整分栏尺寸（支持键盘与单击操作）"
+            hasPopup
+            expanded={s.popup() === "layout"}
+            size={11}
+            density="xs"
+          />
+        }
+      >
+        <View style={{ gap: 6 }}>
+          <SectionHeading level={3} style={{ ...font(11.5, c().ink3), fontWeight: 500, paddingHorizontal: 4 }}>
+            侧栏宽度（{s.left()}px）
+          </SectionHeading>
+          <View style={{ ...row, gap: 4 }}>
+            <Btn
+              id="narrowSidebar"
+              label="收窄"
+              tip="减小侧边栏宽度（Alt+Shift+[）"
+              framed
+              size={11.5}
+              density="dense"
+              disabled={s.left() <= Math.round(s.minLeft())}
+              style={fill}
+              onPress={() => s.save({ left: Math.max(s.minLeft(), s.left() - 24) })}
+            />
+            <Btn
+              id="widenSidebar"
+              label="加宽"
+              tip="增大侧边栏宽度（Alt+Shift+]）"
+              framed
+              size={11.5}
+              density="dense"
+              disabled={s.left() >= Math.round(s.maxLeft())}
+              style={fill}
+              onPress={() => s.save({ left: Math.min(s.maxLeft(), s.left() + 24) })}
+            />
+            <Btn
+              id="resetSidebar"
+              label="重置"
+              tip="重置侧边栏默认宽度（Alt+Shift+0）"
+              framed
+              size={11.5}
+              density="dense"
+              style={fill}
+              onPress={() => s.save({ left: dim.left })}
+            />
+          </View>
+          {s.history() ? (
+            <>
+              <View style={{ height: 1, backgroundColor: c().line, marginVertical: 2 }} />
+              <SectionHeading level={3} style={{ ...font(11.5, c().ink3), fontWeight: 500, paddingHorizontal: 4 }}>
+                历史列表高度（{s.log()}px）
+              </SectionHeading>
+              <View style={{ ...row, gap: 4 }}>
+                <Btn
+                  id="shrinkHistoryPane"
+                  label="降低"
+                  tip="减小历史列表高度"
+                  framed
+                  size={11.5}
+                  density="dense"
+                  disabled={s.log() <= 140}
+                  style={fill}
+                  onPress={() => s.save({ log: Math.max(140, s.log() - 24) })}
+                />
+                <Btn
+                  id="growHistoryPane"
+                  label="增高"
+                  tip="增大历史列表高度"
+                  framed
+                  size={11.5}
+                  density="dense"
+                  disabled={s.log() >= Math.round(s.maxLog())}
+                  style={fill}
+                  onPress={() => s.save({ log: Math.min(s.maxLog(), s.log() + 24) })}
+                />
+                <Btn
+                  id="resetHistoryPane"
+                  label="重置"
+                  tip="重置历史列表默认高度"
+                  framed
+                  size={11.5}
+                  density="dense"
+                  style={fill}
+                  onPress={() => s.save({ log: dim.log })}
+                />
+              </View>
+            </>
+          ) : null}
+        </View>
+      </Flyout>
+      <View style={{ width: 1, height: 12, backgroundColor: c().line }} />
+      <Flyout
+        open={s.popup}
+        id="theme"
+        width={148}
+        end
+        above
+        trigger={<Btn label={t("theme")} hasPopup expanded={s.popup() === "theme"} size={11} density="xs" />}
+      >
+        {(["system", "light", "dark"] as const).map((theme, i) => (
+          <Btn
+            label={[t("system"), t("light"), t("dark")][i]}
+            selected={s.pref().theme === theme}
+            density="item"
+            style={{ justifyContent: "flex-start" }}
+            onPress={() => {
+              s.save({ theme });
+              s.popup.set("");
+            }}
+          />
+        ))}
+      </Flyout>
+    </View>
+  );
+}
+
+export function ErrorPanel(props: {
+  error: GitError;
+  onRetry: () => void;
+  retryLabel: string;
+  onRelocate?: () => void;
+  onRemove?: () => void;
+}) {
+  return (
+    <View style={{ ...fill, alignItems: "center", justifyContent: "center", padding: 32 }}>
+      <View
+        role="alert"
+        accessibilityLiveRegion="assertive"
+        style={{
+          width: 460,
+          maxWidth: "100%",
+          padding: 22,
+          gap: 12,
+          backgroundColor: c().surface,
+          ...border(dim.radiusOverlay),
+          borderColor: c().line,
+        }}
+      >
+        <SectionHeading level={2} style={{ ...font(14.5, c().ink), fontWeight: 600 }}>
+          {props.error.operation}失败
+        </SectionHeading>
+        <Text style={{ ...font(13, c().ink2), lineHeight: 20 }}>{props.error.reason}</Text>
+        {props.error.target ? (
+          <Text style={{ ...monoFont(11.5, c().ink3), numberOfLines: 2 }}>{props.error.target}</Text>
+        ) : null}
+        {props.error.nextStep ? (
+          <Text style={{ ...font(12, c().ink3), lineHeight: 18 }}>{props.error.nextStep}</Text>
+        ) : null}
+        <View style={{ ...row, gap: 8, paddingTop: 4 }}>
+          <Btn id="retryAction" main label={props.retryLabel} onPress={props.onRetry} />
+          {props.onRelocate ? (
+            <Btn
+              id="relocateCurrent"
+              framed
+              label="重新定位…"
+              style={{ backgroundColor: c().canvas }}
+              onPress={props.onRelocate}
+            />
+          ) : null}
+          {props.onRemove ? (
+            <Btn
+              id="removeCurrent"
+              framed
+              label="从列表移除"
+              color={c().delInk}
+              style={{ backgroundColor: c().canvas }}
+              onPress={props.onRemove}
+            />
+          ) : null}
+        </View>
+      </View>
+    </View>
+  );
+}
+
+export function EmptyRepoPanel(props: { s: State }) {
+  const s = props.s;
+  return (
+    <View style={{ ...fill, alignItems: "center", justifyContent: "center", gap: 12, padding: 36 }}>
+      <BrandLogo size={28} color={c().ink} />
+      <View style={{ width: 28, height: 1, backgroundColor: c().lineStrong, marginVertical: 2 }} />
+      <SectionHeading level={2} style={{ ...font(17, c().ink), fontWeight: 500, letterSpacing: -0.25 }}>
+        尚未打开本地 Git 仓库
+      </SectionHeading>
+      <Text style={{ ...font(12.5, c().ink3), lineHeight: 19, maxWidth: 320, textAlign: "center" }}>
+        选择任意本地工作树目录或其子目录以开始查看状态
+      </Text>
+      <View style={{ paddingTop: 6 }}>
+        <Btn
+          id="emptyOpenRepo"
+          main
+          icon="plus"
+          label="打开仓库…"
+          density="lg"
+          onPress={() => void s.pickAndOpenFolder()}
+        />
+      </View>
+    </View>
+  );
+}

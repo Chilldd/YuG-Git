@@ -11,6 +11,7 @@ import type { WriteCoordinator } from "./operations";
 export interface WorktreeStateOptions {
   service: GitService;
   repo: () => string;
+  epoch?: () => number;
   visible: () => boolean;
   coordinator: WriteCoordinator;
   onOpenPath: (path: string) => Promise<void>;
@@ -20,6 +21,7 @@ export interface WorktreeStateOptions {
 
 export function createWorktrees(options: WorktreeStateOptions) {
   const { service, repo, visible } = options;
+  const currentEpoch = options.epoch ?? (() => 0);
   const items = signal<LinkedWorktree[]>([]);
   const loading = signal(false);
   const error = signal<GitError | undefined>(undefined);
@@ -52,11 +54,12 @@ export function createWorktrees(options: WorktreeStateOptions) {
       });
       return;
     }
+    const epoch = currentEpoch();
     const ticket = ++requestSeq;
     loading.set(true);
     error.set(undefined);
     const result = await service.listWorktrees(id);
-    if (ticket !== requestSeq || repo() !== id) return;
+    if (ticket !== requestSeq || repo() !== id || currentEpoch() !== epoch) return;
     if (!result.ok) {
       batch(() => {
         loading.set(false);
@@ -79,6 +82,7 @@ export function createWorktrees(options: WorktreeStateOptions) {
 
   effect(() => {
     const id = repo();
+    void currentEpoch();
     const isVisible = visible();
     if (!isVisible || !id || !service.capabilities.worktreeManage) return;
     let active = true;
@@ -98,6 +102,7 @@ export function createWorktrees(options: WorktreeStateOptions) {
 
   effect(() => {
     void repo();
+    void currentEpoch();
     let active = true;
     cleanup(() => {
       active = false;
@@ -106,6 +111,9 @@ export function createWorktrees(options: WorktreeStateOptions) {
       if (!active) return;
       batch(() => {
         creating.set(false);
+        items.set([]);
+        loading.set(false);
+        error.set(undefined);
         actionError.set(undefined);
         actionNotice.set(undefined);
         dirtyConfirm.set(undefined);
@@ -143,6 +151,7 @@ export function createWorktrees(options: WorktreeStateOptions) {
   async function create(branchName: string, baseRef: string, targetPath: string): Promise<boolean> {
     const id = repo();
     if (!id || blocked() || !service.capabilities.worktreeManage) return false;
+    const epoch = currentEpoch();
     actionError.set(undefined);
     actionNotice.set(undefined);
     const result = await options.coordinator.runWrite(
@@ -152,6 +161,7 @@ export function createWorktrees(options: WorktreeStateOptions) {
       branchName.trim(),
     );
     if (!result) return false;
+    if (repo() !== id || currentEpoch() !== epoch) return false;
     if (!result.ok) {
       actionError.set(result.error);
       options.onStatus(errorMessage(result.error));
@@ -168,6 +178,7 @@ export function createWorktrees(options: WorktreeStateOptions) {
   async function remove(path: string, force: boolean, deleteBranch: boolean): Promise<boolean> {
     const id = repo();
     if (!id || blocked() || !service.capabilities.worktreeManage) return false;
+    const epoch = currentEpoch();
     actionError.set(undefined);
     actionNotice.set(undefined);
     const result = await options.coordinator.runWrite(
@@ -177,6 +188,7 @@ export function createWorktrees(options: WorktreeStateOptions) {
       path,
     );
     if (!result) return false;
+    if (repo() !== id || currentEpoch() !== epoch) return false;
     if (!result.ok) {
       if (result.error.kind === "worktreeDirty" && !force) {
         dirtyConfirm.set({ path, deleteBranch });

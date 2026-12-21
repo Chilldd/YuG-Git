@@ -12,7 +12,14 @@ const allowed = {
   app: ["contracts", "ui", "design", "features"],
 };
 
-const defaultAppViews = ["Shell", "ShellBanners", "DiffViews"];
+const defaultAppViews = [
+  "Shell",
+  "ShellBanners",
+  "ShellChrome",
+  "ConfirmDialog",
+  "DiffViews",
+  "WorktreeViews",
+];
 
 function stripComments(source) {
   let result = "";

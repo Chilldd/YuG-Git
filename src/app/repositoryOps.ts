@@ -1,0 +1,369 @@
+import { batch, type Signal } from "nsh";
+import { repoName, type GitError, type GitService, type RepositoryEntry, type WorkspaceOverview } from "../contracts/git";
+import { errorMessage } from "../contracts/result";
+import type { ActiveOperation, OperationKind } from "./operations";
+import type { ConfirmDialog } from "./state";
+
+export interface RepositoryOpsDeps {
+  service: GitService;
+  isDisposed: () => boolean;
+  busy: () => string;
+  activeOperation: () => ActiveOperation | undefined;
+  repo: Signal<string>;
+  settledRepo: Signal<string>;
+  repos: Signal<RepositoryEntry[]>;
+  overview: Signal<WorkspaceOverview | undefined>;
+  workspaceError: Signal<GitError | undefined>;
+  initError: Signal<GitError | undefined>;
+  gitError: Signal<GitError | undefined>;
+  gitVersion: Signal<string>;
+  loading: Signal<boolean>;
+  skeleton: Signal<boolean>;
+  refreshing: Signal<boolean>;
+  popup: Signal<string>;
+  confirm: Signal<ConfirmDialog | undefined>;
+  selected: Signal<string>;
+  chosen: Signal<string[]>;
+  draft: Signal<string>;
+  status: Signal<string>;
+  selections: Map<string, string[]>;
+  drafts: Map<string, string>;
+  bumpEpoch: (id: string) => number;
+  beginOperation: (
+    kind: OperationKind,
+    label: string,
+    options?: { detail?: string; repoId?: string },
+  ) => ActiveOperation | undefined;
+  endOperation: (op: ActiveOperation | undefined) => void;
+  setNotice: (error: GitError | undefined, retry?: { label: string; run: () => void }) => void;
+  dismissNotice: () => void;
+  setOperationReport: (id: string, value?: { tone: "success" | "info" | "warn" | "danger"; title: string; details?: string; refresh?: boolean }) => void;
+  setRepos: (list: RepositoryEntry[]) => void;
+  displayName: (entry: RepositoryEntry) => string;
+  refreshRepositories: () => Promise<RepositoryEntry[] | undefined>;
+  load: (id: string, options?: { skipActivate?: boolean; skipRefreshRepos?: boolean }) => Promise<void>;
+  clearSkeletonTimer: () => void;
+  clearPendingRefresh: () => void;
+  clearPrefetchedDiff: () => void;
+  watchController: { stopAndWait: () => Promise<void> };
+  submission: { cancel: () => void; flush: () => Promise<void>; forget: (id: string) => void };
+  counters: {
+    nextNavigation: () => number;
+    currentNavigation: () => number;
+    bumpNavigation: () => void;
+    bumpVersion: () => void;
+  };
+}
+
+export function createRepositoryOps(deps: RepositoryOpsDeps) {
+  const { service, repo, settledRepo, repos, overview, workspaceError, loading, skeleton, refreshing, popup, confirm, selected, chosen, draft, status } = deps;
+  const disposed = deps.isDisposed;
+
+  async function bootstrap() {
+    if (deps.busy()) return;
+    const ticket = deps.counters.nextNavigation();
+    loading.set(true);
+    skeleton.set(true);
+    deps.initError.set(undefined);
+    deps.gitError.set(undefined);
+    workspaceError.set(undefined);
+    deps.dismissNotice();
+
+    const [versionResult, initialized] = await Promise.all([
+      service.gitVersion(),
+      service.initialize(),
+    ]);
+    if (disposed() || ticket !== deps.counters.currentNavigation()) return;
+
+    if (versionResult.ok) {
+      deps.gitVersion.set(versionResult.value);
+    } else {
+      deps.gitError.set(versionResult.error);
+    }
+
+    if (!initialized.ok) {
+      deps.clearSkeletonTimer();
+      deps.initError.set(initialized.error);
+      status.set(errorMessage(initialized.error));
+      loading.set(false);
+      skeleton.set(false);
+      return;
+    }
+
+    const listed = await service.repositories();
+    if (disposed() || ticket !== deps.counters.currentNavigation()) return;
+    if (!listed.ok) {
+      deps.clearSkeletonTimer();
+      deps.initError.set(listed.error);
+      status.set(errorMessage(listed.error));
+      loading.set(false);
+      skeleton.set(false);
+      return;
+    }
+
+    deps.setRepos(listed.value);
+    if (!listed.value.length) {
+      deps.clearSkeletonTimer();
+      batch(() => {
+        repo.set("");
+        settledRepo.set("");
+        overview.set(undefined);
+        status.set(versionResult.ok ? "尚未打开仓库" : errorMessage(versionResult.error));
+        loading.set(false);
+        skeleton.set(false);
+      });
+      return;
+    }
+    await deps.load(listed.value[0].id, { skipRefreshRepos: true });
+  }
+
+  function switchRepo(id: string) {
+    popup.set("");
+    if (deps.activeOperation()?.blocksRepoSwitch) return;
+    deps.counters.bumpNavigation();
+    if (id === repo()) {
+      if (loading() || workspaceError()) void deps.load(id);
+      return;
+    }
+    void deps.load(id);
+  }
+
+  async function openFolder(folder: string, existingOp?: ActiveOperation) {
+    const ownsOp = !existingOp;
+    const op = existingOp ?? deps.beginOperation("openRepo", "正在打开仓库…", { detail: folder });
+    if (!op) return;
+    const ticket = deps.counters.nextNavigation();
+    popup.set("");
+    deps.dismissNotice();
+    let openedId: string | undefined;
+    try {
+      const opened = await service.openFolder(folder);
+      if (disposed()) return;
+      if (!opened.ok) {
+        if (ticket !== deps.counters.currentNavigation()) return;
+        deps.setNotice(opened.error, { label: "重试打开", run: () => void openFolder(folder) });
+        status.set(errorMessage(opened.error));
+        return;
+      }
+      const list = await deps.refreshRepositories();
+      if (disposed() || ticket !== deps.counters.currentNavigation() || !list?.some((r) => r.id === opened.value.id)) return;
+      openedId = opened.value.id;
+    } finally {
+      if (ownsOp && !disposed()) deps.endOperation(op);
+    }
+    if (openedId) {
+      if (!disposed()) deps.endOperation(op);
+      await deps.load(openedId, { skipActivate: true });
+    }
+  }
+
+  async function pickAndOpenFolder() {
+    const op = deps.beginOperation("openRepo", "正在选择并打开仓库…");
+    if (!op) return;
+    popup.set("");
+    deps.dismissNotice();
+    try {
+      const picked = await service.pickFolder();
+      if (disposed()) return;
+      if (!picked.ok) {
+        deps.setNotice(picked.error, { label: "重试", run: () => void pickAndOpenFolder() });
+        status.set(errorMessage(picked.error));
+        return;
+      }
+      if (!picked.value) return;
+      await openFolder(picked.value, op);
+    } finally {
+      if (!disposed()) deps.endOperation(op);
+    }
+  }
+
+  async function relocateRepository(id: string, folder: string, existingOp?: ActiveOperation) {
+    const ownsOp = !existingOp;
+    const op = existingOp ?? deps.beginOperation("relocate", "正在重新定位仓库…", { detail: folder, repoId: id });
+    if (!op) return;
+    popup.set("");
+    deps.dismissNotice();
+    deps.submission.cancel();
+    void deps.submission.flush();
+    // 重新定位保留原 ID，推进绑定代际以丢弃重定位前发出的旧读取响应。
+    deps.bumpEpoch(id);
+    if (id === repo()) {
+      deps.clearSkeletonTimer();
+      deps.clearPendingRefresh();
+      await deps.watchController.stopAndWait();
+      if (disposed()) {
+        if (ownsOp) deps.endOperation(op);
+        return;
+      }
+      deps.counters.bumpVersion();
+      deps.counters.bumpNavigation();
+      batch(() => {
+        deps.clearPrefetchedDiff();
+        refreshing.set(false);
+        loading.set(true);
+        skeleton.set(true);
+        overview.set(undefined);
+        workspaceError.set(undefined);
+      });
+    }
+    let relocatedRoot: string | undefined;
+    try {
+      const relocated = await service.relocateRepository(id, folder);
+      if (disposed()) return;
+      if (!relocated.ok) {
+        if (id === repo()) {
+          batch(() => {
+            workspaceError.set(relocated.error);
+            settledRepo.set(id);
+            loading.set(false);
+            skeleton.set(false);
+          });
+        } else {
+          deps.setNotice(relocated.error, {
+            label: "重试重新定位",
+            run: () => void relocateRepository(id, folder),
+          });
+        }
+        status.set(errorMessage(relocated.error));
+        return;
+      }
+      deps.bumpEpoch(id);
+      deps.selections.delete(id);
+      await deps.refreshRepositories();
+      if (disposed()) return;
+      relocatedRoot = relocated.value.root;
+    } finally {
+      if (ownsOp && !disposed()) deps.endOperation(op);
+    }
+    if (relocatedRoot) {
+      if (!disposed()) deps.endOperation(op);
+      if (id === repo()) {
+        await deps.load(id, { skipActivate: true });
+      }
+      const summary = "已重新定位 · " + repoName(relocatedRoot);
+      deps.setOperationReport(id, { tone: "success", title: summary, details: relocatedRoot });
+      status.set(summary);
+    }
+  }
+
+  async function pickAndRelocate(id: string) {
+    const op = deps.beginOperation("relocate", "正在选择新的仓库目录…", { repoId: id });
+    if (!op) return;
+    popup.set("");
+    deps.dismissNotice();
+    try {
+      const picked = await service.pickFolder();
+      if (disposed()) return;
+      if (!picked.ok) {
+        deps.setNotice(picked.error, { label: "重试", run: () => void pickAndRelocate(id) });
+        status.set(errorMessage(picked.error));
+        return;
+      }
+      if (!picked.value) return;
+      await relocateRepository(id, picked.value, op);
+    } finally {
+      if (!disposed()) deps.endOperation(op);
+    }
+  }
+
+  async function togglePin(id: string) {
+    const entry = repos().find((item) => item.id === id);
+    if (!entry) return;
+    const op = deps.beginOperation("pin", entry.pinned ? "正在取消置顶…" : "正在置顶仓库…", { repoId: id });
+    if (!op) return;
+    const nextPinned = !entry.pinned;
+    try {
+      const result = await service.setPinned(id, nextPinned);
+      if (disposed()) return;
+      if (!result.ok) {
+        deps.setNotice(result.error, { label: "重试", run: () => void togglePin(id) });
+        status.set(errorMessage(result.error));
+        return;
+      }
+      await deps.refreshRepositories();
+    } finally {
+      if (!disposed()) deps.endOperation(op);
+    }
+  }
+
+  function requestRemoveRepository(id: string) {
+    const entry = repos().find((item) => item.id === id);
+    if (!entry || deps.busy()) return;
+    popup.set("");
+    deps.confirm.set({
+      kind: "removeRepo",
+      id,
+      title: "移除仓库记录",
+      message: `确定从仓库列表移除「${deps.displayName(entry)}」吗？\n${entry.path}\n仅移除记录并清理该工作树的提交草稿，不会删除磁盘文件。`,
+    });
+  }
+
+  async function removeRepository(id: string) {
+    const op = deps.beginOperation("remove", "正在移除仓库记录…", { repoId: id });
+    if (!op) return;
+    deps.confirm.set(undefined);
+    deps.submission.cancel();
+    let removedOk = false;
+    let nextList: RepositoryEntry[] = [];
+    try {
+      await deps.submission.flush();
+      if (repo() === id) {
+        deps.clearPendingRefresh();
+        await deps.watchController.stopAndWait();
+        if (disposed()) return;
+      }
+      const removed = await service.removeRepository(id);
+      if (disposed()) return;
+      if (!removed.ok) {
+        deps.setNotice(removed.error);
+        status.set(errorMessage(removed.error));
+        return;
+      }
+      removedOk = true;
+      deps.selections.delete(id);
+      deps.drafts.delete(id);
+      deps.submission.forget(id);
+      deps.setOperationReport(id);
+      deps.bumpEpoch(id);
+      repos.update((list) => list.filter((entry) => entry.id !== id));
+      nextList = (await deps.refreshRepositories()) ?? repos();
+    } finally {
+      if (!disposed()) deps.endOperation(op);
+    }
+    if (disposed() || !removedOk) return;
+    if (repo() === id) {
+      deps.counters.bumpVersion();
+      overview.set(undefined);
+      workspaceError.set(undefined);
+      selected.set("");
+      chosen.set([]);
+      draft.set("");
+      if (nextList.length) {
+        await deps.load(nextList[0].id);
+      } else {
+        batch(() => {
+          repo.set("");
+          settledRepo.set("");
+          refreshing.set(false);
+          loading.set(false);
+          skeleton.set(false);
+          status.set("尚未打开仓库");
+        });
+      }
+    } else {
+      status.set("已从仓库列表移除");
+    }
+  }
+
+  return {
+    bootstrap,
+    switchRepo,
+    openFolder,
+    pickAndOpenFolder,
+    relocateRepository,
+    pickAndRelocate,
+    togglePin,
+    requestRemoveRepository,
+    removeRepository,
+  };
+}

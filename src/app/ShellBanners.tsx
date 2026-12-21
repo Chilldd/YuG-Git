@@ -5,8 +5,7 @@ import { shortSha, type GitError, type OngoingOperation } from "../contracts/git
 import { CommitReport, OperationStatusBanner } from "../features/PreviewDialog";
 import { Banner, Btn } from "../ui/controls";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
-import { border, dim, fill, font, monoFont, palette as c, row, tabular } from "../design/theme";
-import { t } from "nsh/i18n";
+import { fill, font, monoFont, palette as c, row, tabular } from "../design/theme";
 
 const operationLabel: Record<OngoingOperation, string> = {
   merge: "合并 (Merge)",

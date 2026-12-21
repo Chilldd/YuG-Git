@@ -1095,3 +1095,92 @@ test("偏好保存在连续拖拽时防抖合并、串行落盘并在清理时�
     Storage.setItem = realSetItem;
   }
 });
+
+test("同 ID 重定位推进代际后工作树与暂存箱清空缓存并丢弃旧列表响应", async () => {
+  const repos: RepositoryEntry[] = [{ id: "repo-a", path: "/repos/a", pinned: true }];
+  const before = makeOverview("main", "1".repeat(40), [makeFile("a.txt")]);
+  const after = makeOverview("main", "2".repeat(40), [makeFile("b.txt")]);
+  const stashEntry: StashEntry = {
+    index: 0,
+    reference: "stash@{0}",
+    commitId: "a".repeat(40),
+    branch: "main",
+    message: "旧暂存",
+    createdAt: 1700000000,
+  };
+  const staleEntry: StashEntry = { ...stashEntry, index: 1, reference: "stash@{1}", message: "过期暂存" };
+  const oldWorktree: LinkedWorktree = {
+    path: "/repos/old-wt",
+    isMain: false,
+    isCurrent: false,
+    headCommit: "1".repeat(40),
+    branch: "old",
+    detached: false,
+    locked: false,
+    lockReason: null,
+    prunable: false,
+    prunableReason: null,
+    dirty: false,
+    mergedIntoBase: false,
+  };
+  const freshWorktree: LinkedWorktree = { ...oldWorktree, path: "/repos/fresh-wt", branch: "fresh" };
+
+  const staleStashRefresh = deferred<ServiceResult<StashEntry[]>>();
+  const oldWorktrees = deferred<ServiceResult<LinkedWorktree[]>>();
+  const freshWorktrees = deferred<ServiceResult<LinkedWorktree[]>>();
+  let stashCalls = 0;
+  let worktreeCalls = 0;
+  let relocated = false;
+
+  const { state, dispose } = createTestHarness(repos, {
+    overview: async () => succeeded(relocated ? after : before),
+    activateRepository: async (id) =>
+      succeeded({ id, root: relocated ? "/repos/a2" : "/repos/a" }),
+    relocateRepository: async (id, folder) => {
+      relocated = true;
+      return succeeded({ id, root: folder });
+    },
+    listStashes: async () => {
+      stashCalls++;
+      if (stashCalls === 1) return succeeded([stashEntry]);
+      if (stashCalls === 2) return staleStashRefresh.promise;
+      return succeeded<StashEntry[]>([]);
+    },
+    stashDetail: async () => succeeded({ entry: stashEntry, files: [] }),
+    stashFileDiff: async () => succeeded<DiffContent>({ kind: "text", text: "", truncated: false }),
+    listWorktrees: async () => {
+      worktreeCalls++;
+      return (worktreeCalls === 1 ? oldWorktrees : freshWorktrees).promise;
+    },
+  });
+
+  try {
+    await flushMicrotasks();
+    expect(state.settledRepo()).toBe("repo-a");
+    await flushMicrotasks();
+    expect(state.stashState.entries().length).toBe(1);
+
+    const pendingStaleList = state.stashState.refreshList();
+    state.setTab("worktrees");
+    await flushMicrotasks();
+    expect(worktreeCalls).toBeGreaterThanOrEqual(1);
+
+    await state.relocateRepository("repo-a", "/repos/a2");
+    await flushMicrotasks();
+    expect(state.stashState.entries()).toEqual([]);
+    expect(state.worktreeState.items()).toEqual([]);
+
+    oldWorktrees.resolve(succeeded([oldWorktree]));
+    staleStashRefresh.resolve(succeeded([staleEntry]));
+    await pendingStaleList;
+    await flushMicrotasks();
+    expect(state.worktreeState.items()).toEqual([]);
+    expect(state.stashState.entries()).toEqual([]);
+
+    freshWorktrees.resolve(succeeded([freshWorktree]));
+    await flushMicrotasks();
+    expect(state.worktreeState.items().map((item) => item.path)).toEqual([freshWorktree.path]);
+  } finally {
+    dispose();
+  }
+});

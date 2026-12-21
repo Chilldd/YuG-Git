@@ -31,6 +31,16 @@ test("禁止应用状态依赖视图或同层壳层", () => {
   rejects("app/operations.ts", 'import { Diff } from "../features/Diff";', /应用状态不能依赖视图/);
   rejects("app/state.ts", 'import { Shell } from "./Shell";', /应用状态不能依赖同层视图/);
   rejects("app/state.ts", 'import { Shell } from "./Shell.tsx";', /应用状态不能依赖同层视图/);
+  for (const view of [
+    "ShellBanners",
+    "ShellChrome",
+    "ConfirmDialog",
+    "DiffViews",
+    "WorktreeViews",
+  ]) {
+    rejects("app/state.ts", `import { x } from "./${view}";`, /应用状态不能依赖同层视图/);
+    rejects("app/operations.ts", `import { x } from "./${view}.tsx";`, /应用状态不能依赖同层视图/);
+  }
 });
 
 test("禁止原生服务与模拟服务互相导入", () => {

@@ -1,0 +1,128 @@
+import { computed, effect, setColorScheme, signal, Storage } from "nsh";
+import { titleBar } from "nsh/desktop";
+import { windowSize } from "nsh";
+import { dim } from "../design/theme";
+
+export type Appearance = "system" | "dark" | "light";
+
+export interface UiPreferences {
+  theme: Appearance;
+  left: number;
+  log: number;
+  wrap: boolean;
+  split: boolean;
+  tree: boolean;
+  historyTree: boolean;
+}
+
+function pickUiPreferences(raw: unknown): Partial<UiPreferences> {
+  if (!raw || typeof raw !== "object") return {};
+  const record = raw as Record<string, unknown>;
+  const next: Partial<UiPreferences> = {};
+  if (record.theme === "system" || record.theme === "dark" || record.theme === "light") {
+    next.theme = record.theme;
+  }
+  if (typeof record.left === "number" && Number.isFinite(record.left)) next.left = record.left;
+  if (typeof record.log === "number" && Number.isFinite(record.log)) next.log = record.log;
+  if (typeof record.wrap === "boolean") next.wrap = record.wrap;
+  if (typeof record.split === "boolean") next.split = record.split;
+  if (typeof record.tree === "boolean") next.tree = record.tree;
+  if (typeof record.historyTree === "boolean") next.historyTree = record.historyTree;
+  return next;
+}
+
+const PREF_SAVE_DEBOUNCE_MS = 200;
+
+export function createPreferences(options: {
+  isDisposed: () => boolean;
+  onStatus: (text: string) => void;
+}) {
+  const pref = signal<UiPreferences>({
+    theme: "system",
+    left: dim.left,
+    log: dim.log,
+    wrap: false,
+    split: true,
+    tree: false,
+    historyTree: true,
+  });
+  const dragged = signal<number>();
+  const measured = signal<number>();
+  const minLeft = computed(() => 260 + Math.max(0, titleBar().left));
+  const maxLeft = computed(() => Math.max(minLeft(), Math.min(520, windowSize().width * 0.45)));
+  const left = computed(() =>
+    Math.round(Math.max(minLeft(), Math.min(dragged() ?? pref().left, maxLeft()))),
+  );
+  const maxLog = computed(() => Math.max(140, (windowSize().height - 100) * 0.62));
+  const log = computed(() => Math.round(Math.max(140, Math.min(pref().log, maxLog()))));
+
+  let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  let pendingPayload: string | undefined;
+  let writeQueue = Promise.resolve();
+  let writeQueued = false;
+
+  function flushSave(): Promise<void> {
+    if (saveTimer !== undefined) {
+      clearTimeout(saveTimer);
+      saveTimer = undefined;
+    }
+    if (pendingPayload === undefined || writeQueued) return writeQueue;
+    writeQueued = true;
+    writeQueue = writeQueue.then(async () => {
+      try {
+        while (pendingPayload !== undefined) {
+          const payload = pendingPayload;
+          pendingPayload = undefined;
+          try {
+            await Storage.setItem("preferences", payload);
+          } catch {
+            if (!options.isDisposed()) options.onStatus("偏好保存失败");
+          }
+        }
+      } finally {
+        writeQueued = false;
+      }
+    });
+    return writeQueue;
+  }
+
+  function save(change: Partial<UiPreferences>) {
+    const prev = pref();
+    const next = { ...prev, ...change };
+    if (
+      next.theme === prev.theme &&
+      next.left === prev.left &&
+      next.log === prev.log &&
+      next.wrap === prev.wrap &&
+      next.split === prev.split &&
+      next.tree === prev.tree &&
+      next.historyTree === prev.historyTree
+    ) {
+      return;
+    }
+    pref.set(next);
+    pendingPayload = JSON.stringify(next);
+    if (saveTimer !== undefined) clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      saveTimer = undefined;
+      void flushSave();
+    }, PREF_SAVE_DEBOUNCE_MS);
+  }
+
+  const theme = computed(() => pref().theme);
+  effect(() => setColorScheme(theme()));
+
+  function load() {
+    // 仅恢复界面偏好，忽略旧版 preferences 中的置顶与提交模式字段。
+    Storage.getItem("preferences")
+      .then((value) => {
+        if (value && !options.isDisposed()) {
+          const parsed = JSON.parse(value);
+          pref.set({ ...pref(), ...pickUiPreferences(parsed) });
+        }
+      })
+      .catch(() => options.onStatus("偏好读取失败"));
+  }
+
+  return { pref, dragged, measured, minLeft, maxLeft, left, maxLog, log, save, flushSave, load };
+}

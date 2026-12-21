@@ -17,6 +17,7 @@ export interface StashStateOptions {
   service: GitService;
   open?: Signal<boolean>;
   repo: () => string;
+  epoch?: () => number;
   refsRefreshSeq: () => number;
   coordinator: WriteCoordinator;
   onOverviewUpdated: (repoId: string, overview: WorkspaceOverview) => void;
@@ -33,6 +34,7 @@ export interface StashFeedback {
 
 export function createStash(options: StashStateOptions) {
   const { service, repo, refsRefreshSeq } = options;
+  const currentEpoch = options.epoch ?? (() => 0);
   const open = options.open ?? signal(false);
   const entries = signal<StashEntry[]>([]);
   const count = computed(() => entries().length);
@@ -94,11 +96,12 @@ export function createStash(options: StashStateOptions) {
       });
       return;
     }
+    const epoch = currentEpoch();
     const ticket = ++listSeq;
     if (!silent) loading.set(true);
     error.set(undefined);
     const result = await service.listStashes(id);
-    if (ticket !== listSeq || repo() !== id) return;
+    if (ticket !== listSeq || repo() !== id || currentEpoch() !== epoch) return;
     if (!result.ok) {
       batch(() => {
         loading.set(false);
@@ -121,28 +124,47 @@ export function createStash(options: StashStateOptions) {
     });
   }
 
-  // 切换仓库或引用变化时静默刷新数量角标；关闭状态下不抢占焦点或弹错误。
+  // 切换仓库、重定位代际变化或引用变化时刷新数量角标；关闭状态下不抢占焦点或弹错误。
+  let lastScope = "";
   effect(() => {
     const id = repo();
+    const epoch = currentEpoch();
     void refsRefreshSeq();
+    const scope = id ? `${id}:${epoch}` : "";
+    const scopeChanged = scope !== lastScope;
+    lastScope = scope;
     let active = true;
     cleanup(() => {
       active = false;
+      listSeq++;
     });
+    const clearCache = () => {
+      batch(() => {
+        entries.set([]);
+        loading.set(false);
+        error.set(undefined);
+        selectedCommitId.set("");
+        detail.set(undefined);
+        detailLoading.set(false);
+        selectedFileKey.set("");
+        fileDiff.set(undefined);
+        fileDiffLoading.set(false);
+        dropTarget.set(undefined);
+        feedback.set(undefined);
+      });
+    };
     if (!id || !service.capabilities.stash) {
       queueMicrotask(() => {
         if (!active) return;
-        batch(() => {
-          entries.set([]);
-          selectedCommitId.set("");
-          detail.set(undefined);
-          selectedFileKey.set("");
-          fileDiff.set(undefined);
-          dropTarget.set(undefined);
-          feedback.set(undefined);
-        });
+        clearCache();
       });
       return;
+    }
+    if (scopeChanged) {
+      queueMicrotask(() => {
+        if (!active) return;
+        clearCache();
+      });
     }
     queueMicrotask(() => {
       if (active) void refreshList(!open());
@@ -153,6 +175,7 @@ export function createStash(options: StashStateOptions) {
   effect(() => {
     if (!open()) return;
     const id = repo();
+    const epoch = currentEpoch();
     const entry = selectedEntry();
     let active = true;
     cleanup(() => {
@@ -177,7 +200,7 @@ export function createStash(options: StashStateOptions) {
       detailLoading.set(true);
       fileDiff.set(undefined);
       void service.stashDetail(id, entry.commitId).then((res) => {
-        if (!active || ticket !== detailSeq || repo() !== id || !open()) return;
+        if (!active || ticket !== detailSeq || repo() !== id || currentEpoch() !== epoch || !open()) return;
         batch(() => {
           detailLoading.set(false);
           detail.set(res);
@@ -196,6 +219,7 @@ export function createStash(options: StashStateOptions) {
   effect(() => {
     if (!open()) return;
     const id = repo();
+    const epoch = currentEpoch();
     const entry = selectedEntry();
     const file = selectedFile();
     let active = true;
@@ -220,7 +244,7 @@ export function createStash(options: StashStateOptions) {
       void service
         .stashFileDiff(id, entry.commitId, file.path, file.originalPath, file.source, false)
         .then((res) => {
-          if (!active || ticket !== diffSeq || repo() !== id || !open()) return;
+          if (!active || ticket !== diffSeq || repo() !== id || currentEpoch() !== epoch || !open()) return;
           batch(() => {
             fileDiffLoading.set(false);
             fileDiff.set(res);
@@ -260,6 +284,7 @@ export function createStash(options: StashStateOptions) {
   async function create(message: string, includeUntracked: boolean): Promise<boolean> {
     const id = repo();
     if (!id || blocked() || !service.capabilities.stash) return false;
+    const epoch = currentEpoch();
     feedback.set(undefined);
     const result = await options.coordinator.runWrite(
       "stash",
@@ -268,6 +293,7 @@ export function createStash(options: StashStateOptions) {
       message.trim() || undefined,
     );
     if (!result) return false;
+    if (repo() !== id || currentEpoch() !== epoch) return false;
     if (!result.ok) {
       feedback.set({
         tone: "danger",
@@ -296,6 +322,7 @@ export function createStash(options: StashStateOptions) {
   async function applyOrPop(kind: "apply" | "pop", entry: StashEntry): Promise<boolean> {
     const id = repo();
     if (!id || blocked() || !service.capabilities.stash) return false;
+    const epoch = currentEpoch();
     feedback.set(undefined);
     dropTarget.set(undefined);
     const result = await options.coordinator.runWrite(
@@ -308,6 +335,7 @@ export function createStash(options: StashStateOptions) {
       entry.reference,
     );
     if (!result) return false;
+    if (repo() !== id || currentEpoch() !== epoch) return false;
     if (!result.ok) {
       feedback.set({
         tone: "danger",
@@ -356,6 +384,7 @@ export function createStash(options: StashStateOptions) {
     const target = dropTarget();
     const id = repo();
     if (!target || !id || blocked() || !service.capabilities.stash) return false;
+    const epoch = currentEpoch();
     feedback.set(undefined);
     const result = await options.coordinator.runWrite(
       "stash",
@@ -364,6 +393,7 @@ export function createStash(options: StashStateOptions) {
       target.reference,
     );
     if (!result) return false;
+    if (repo() !== id || currentEpoch() !== epoch) return false;
     dropTarget.set(undefined);
     if (!result.ok) {
       feedback.set({
