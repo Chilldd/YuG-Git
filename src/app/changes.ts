@@ -99,6 +99,7 @@ export function createPatchReader(
     const current = file();
     return current ? fileDiffStatus(current, comparison()) : "M";
   });
+  const layered = computed(() => isLayeredFile(file()));
   // 等待下一份差异时，文件、比较方式和正文必须来自同一次读取。
   const result = signal<{
     repoId: string;
@@ -185,6 +186,7 @@ export function createPatchReader(
     result,
     comparison,
     status,
+    layered,
     fullContext,
     select(mode: Comparison) {
       const target = file();

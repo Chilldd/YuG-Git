@@ -1,0 +1,202 @@
+import { computed, Text, View } from "nsh";
+import { pathOf, shortSha, type Change, type FileStatus } from "../contracts/git";
+import { palette as c, dim, fill, font, row } from "../design/theme";
+import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
+import { Badge, Banner, Btn } from "../ui/controls";
+import { Diff, Patch } from "../features/Diff";
+import type { State } from "./state";
+
+type EmptyPatchHint = { title: string; detail?: string };
+
+function overviewEmptyHint(file: FileStatus): EmptyPatchHint {
+  const { state } = file;
+  if (state.kind === "untracked" || state.index === "added") {
+    return { title: "新增的空文件", detail: "当前暂无内容" };
+  }
+  if (state.index === "deleted" || state.worktree === "deleted") {
+    return { title: "已删除的空文件" };
+  }
+  if (state.index === "renamed" || state.worktree === "renamed" || file.originalPath) {
+    return {
+      title: "文件已重命名，内容无变化",
+      detail: file.originalPath ? `${file.originalPath} → ${file.path}` : undefined,
+    };
+  }
+  return { title: "没有文本行变化" };
+}
+
+function historyEmptyHint(file: Change): EmptyPatchHint {
+  if (file.status === "A") return { title: "新增的空文件", detail: "该提交中此文件暂无内容" };
+  if (file.status === "D") return { title: "已删除的空文件" };
+  if (file.originalPath) {
+    return { title: "文件已重命名，内容无变化", detail: `${file.originalPath} → ${pathOf(file)}` };
+  }
+  return { title: "没有文本行变化" };
+}
+
+const comparisons = ["headToWorktree", "headToIndex", "indexToWorktree"] as const;
+
+export function OverviewDetail(p: { s: State; file?: FileStatus }) {
+  const s = p.s;
+  const reader = s.createPatchReader();
+  const displayedFile = computed(() => reader.result()?.file ?? p.file);
+  const displayedMode = computed(() => reader.result()?.comparison ?? reader.comparison());
+  const displayedStatus = computed<Change["status"]>(() => reader.result()?.status ?? reader.status());
+  const hasFile = computed(() => !!p.file);
+  const labels = computed(() => [
+    "修改前 · " + (displayedMode() === "indexToWorktree" ? "暂存区" :
+      s.overview()?.head.kind === "unborn" ? "空目录" : "HEAD"),
+    "修改后 · " + (displayedMode() === "headToIndex" ? "暂存区" : "工作区"),
+  ]);
+  return (
+    <View style={{ ...fill, backgroundColor: c().canvas }}>
+      {hasFile() ? (
+        <View style={fill}>
+          {displayedFile() && !displayedFile()!.eligibility.allowed ? (
+            <Banner style={{ ...row, gap: 8 }}>
+              <Badge label="暂不可按文件提交" tone="del" />
+              <Text style={{ ...fill, ...font(12, c().warnInk) }}>{displayedFile()!.eligibility.reasonMessage}</Text>
+            </Banner>
+          ) : null}
+          <Patch
+            s={s}
+            path={displayedFile()?.path ?? ""}
+            switching={
+              displayedFile()?.path !== p.file?.path ||
+              displayedMode() !== reader.comparison() ||
+              (reader.result()?.fullContext ?? false) !== reader.fullContext()
+            }
+            fileStatus={displayedFile()}
+            status={displayedStatus()}
+            readOnly={false}
+            labels={labels()}
+            fullContext={reader.fullContext()}
+            onToggleFullContext={reader.toggleFullContext}
+            comparisonTabs={
+              reader.layered()
+                ? {
+                    options: ["整体改动", "已暂存", "未暂存"],
+                    active: comparisons.indexOf(reader.comparison()),
+                    onSelect: (i) => {
+                      if (displayedFile()?.path === p.file?.path) reader.select(comparisons[i]);
+                    },
+                  }
+                : undefined
+            }
+            result={reader.result()?.response}
+            retry={reader.retry}
+            emptyHint={displayedFile() ? overviewEmptyHint(displayedFile()!) : undefined}
+          />
+        </View>
+      ) : <Diff s={s} />}
+    </View>
+  );
+}
+
+export function HistoryDetail(p: { s: State }) {
+  const h = p.s.logState;
+  const failure = computed(() => {
+    const result = h.detail();
+    return result && !result.ok ? result.error : undefined;
+  });
+  const showRaw = createDiagnosticsToggle(() => failure());
+  const hasCurrent = computed(() => !!h.current());
+  const hasInfo = computed(() => !!h.info());
+  const hasFile = computed(() => !!h.file());
+  const displayedFile = computed(() => h.patch()?.file ?? h.file());
+  const base = computed(() => h.info()?.parentId ? "父提交 " + shortSha(h.info()!.parentId) : "空目录");
+  return (
+    <View style={{ ...fill, backgroundColor: c().canvas }}>
+      {!hasCurrent() ? null : failure() ? (
+        <Banner tone="danger" style={{ gap: 6 }}>
+          <View style={{ ...row, gap: 10 }}>
+            <View style={{ ...fill, gap: 2 }}>
+              <Text style={{ ...font(12.5, c().dangerInk), fontWeight: 500 }}>{failure()!.reason}</Text>
+              {failure()!.nextStep ? (
+                <Text style={{ ...font(12, c().ink2), lineHeight: 17 }}>{failure()!.nextStep}</Text>
+              ) : null}
+            </View>
+            {failure()!.diagnostics ? (
+              <Btn
+                id="toggleHistoryDetailDiagnostics"
+                label={showRaw() ? "收起原始输出" : "查看原始输出"}
+                size={12}
+                framed
+                density="sm" style={{ backgroundColor: c().surface }}
+                onPress={() => showRaw.set(!showRaw())}
+              />
+            ) : null}
+            <Btn
+              id="retryHistoryDetail"
+              label="重试读取详情"
+              size={12}
+              framed
+              density="sm" style={{ backgroundColor: c().surface }}
+              onPress={h.retryDetail}
+            />
+          </View>
+          <DiagnosticsBox open={showRaw()} text={failure()!.diagnostics} />
+        </Banner>
+      ) : !hasInfo() ? <Text style={{ ...font(12, c().ink3), padding: 16 }}>正在读取提交详情…</Text> : (
+        <View style={fill}>
+          {(h.info()?.commit.parentIds.length ?? 0) > 1 ? (
+            <View
+              testID="mergeParentBar"
+              style={{
+                ...row,
+                height: 34,
+                paddingHorizontal: dim.pad,
+                gap: 8,
+                backgroundColor: c().chrome,
+                borderBottomWidth: 1,
+                borderColor: c().line,
+              }}
+            >
+              <Text style={{ ...font(11.5, c().ink3), fontWeight: 500, numberOfLines: 1 }}>
+                合并提交对比基准
+              </Text>
+              <View style={{ ...row, gap: 4 }}>
+                {h.info()!.commit.parentIds.map((parentId, idx) => {
+                  const active = () => h.info()?.parentId === parentId;
+                  return (
+                    <Btn
+                      id={"mergeParent-" + idx}
+                      label={`父提交 #${idx + 1} (${shortSha(parentId)})`}
+                      size={11.5}
+                      density="xs"
+                      framed={!active()}
+                      selected={active()}
+                      style={{ backgroundColor: active() ? c().selected : c().canvas }}
+                      onPress={() => h.selectParent(parentId)}
+                    />
+                  );
+                })}
+              </View>
+            </View>
+          ) : null}
+          {hasFile() ? (
+            <Patch
+              s={p.s}
+              path={displayedFile() ? pathOf(displayedFile()!) : ""}
+              switching={
+                displayedFile() !== h.file() ||
+                (h.patch()?.fullContext ?? false) !== h.fullContext() ||
+                (h.patch()?.parentId ?? null) !== (h.info()?.parentId ?? null)
+              }
+              status={displayedFile()?.status}
+              readOnly
+              fullContext={h.fullContext()}
+              onToggleFullContext={h.toggleFullContext}
+              result={h.patch()?.response}
+              retry={h.retryPatch}
+              labels={["修改前 · " + base(), "修改后 · 当前提交"]}
+              emptyHint={displayedFile() ? historyEmptyHint(displayedFile()!) : undefined}
+            />
+          ) : (
+            <Text style={{ ...font(12.5, c().ink3), padding: 20 }}>此提交没有文件改动</Text>
+          )}
+        </View>
+      )}
+    </View>
+  );
+}

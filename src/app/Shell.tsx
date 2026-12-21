@@ -12,7 +12,7 @@ import {
 import { dim, fill, font, monoFont, palette as c, row, border, tabular } from "../design/theme";
 import { BrandLogo, Btn, EmptyState, Flyout, PanelHeader, Skeleton } from "../ui/controls";
 import { Files, OverviewFiles } from "../features/Files";
-import { OverviewDetail, HistoryDetail } from "../features/Diff";
+import { OverviewDetail, HistoryDetail } from "./DiffViews";
 import { TopBar } from "../features/Navigation";
 import { BranchesFlyout } from "../features/BranchesFlyout";
 import { RepositoriesBar } from "../features/RepositoriesBar";
