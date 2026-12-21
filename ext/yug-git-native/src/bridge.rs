@@ -1,7 +1,8 @@
 //! 同步业务实现：持有共享服务实例、已打开工作树和仓库标识映射。
 //!
-//! 所有操作都显式绑定工作树；设置写入通过服务实例串行化，读取使用共享锁，
-//! 后续提交写入可在同一工作树内由核心库的并发保护直接拒绝。
+//! 所有操作都显式绑定工作树；`BridgeState` 仅在初始化与克隆 `Arc<WorkspaceService>` 时
+//! 短暂持有外层锁，设置持久化由核心服务内部的窄锁串行化，Git 子进程与网络操作无锁并发，
+//! 同一工作树的写入由核心库的并发保护直接拒绝。
 
 use crate::model::BridgeResult;
 use std::collections::HashMap;
@@ -25,7 +26,7 @@ struct Catalog {
 
 pub(crate) struct BridgeState {
     version_git: GitCli,
-    core: RwLock<Option<WorkspaceService>>,
+    core: RwLock<Option<Arc<WorkspaceService>>>,
     catalog: Mutex<Catalog>,
 }
 
@@ -38,16 +39,23 @@ impl BridgeState {
         }
     }
 
-    fn read_core(&self) -> RwLockReadGuard<'_, Option<WorkspaceService>> {
+    fn read_core(&self) -> RwLockReadGuard<'_, Option<Arc<WorkspaceService>>> {
         self.core
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn write_core(&self) -> RwLockWriteGuard<'_, Option<WorkspaceService>> {
+    fn write_core(&self) -> RwLockWriteGuard<'_, Option<Arc<WorkspaceService>>> {
         self.core
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn service(&self, operation: &str, target: &str) -> BridgeResult<Arc<WorkspaceService>> {
+        self.read_core()
+            .as_ref()
+            .cloned()
+            .ok_or_else(|| GitError::not_initialized(operation, target))
     }
 
     fn catalog(&self) -> std::sync::MutexGuard<'_, Catalog> {
@@ -93,7 +101,7 @@ impl BridgeState {
             ));
         }
         let settings_path = data_dir.join(SETTINGS_FILE_NAME);
-        let service = WorkspaceService::with_git(settings_path, service_git)?;
+        let service = Arc::new(WorkspaceService::with_git(settings_path, service_git)?);
         let entries = service.repositories();
         let mut guard = self.write_core();
         if guard.is_some() {
@@ -114,21 +122,13 @@ impl BridgeState {
     }
 
     pub(crate) fn repositories(&self) -> BridgeResult<Vec<RepositoryDto>> {
-        let entries = {
-            let guard = self.read_core();
-            let Some(service) = guard.as_ref() else {
-                return Err(GitError::not_initialized("读取仓库列表", "Git 服务"));
-            };
-            service.repositories()
-        };
+        let service = self.service("读取仓库列表", "Git 服务")?;
+        let entries = service.repositories();
         entries.iter().map(RepositoryDto::from_entry).collect()
     }
 
     pub(crate) fn open_folder(&self, folder: &str) -> BridgeResult<WorktreeDto> {
-        let mut guard = self.write_core();
-        let Some(service) = guard.as_mut() else {
-            return Err(GitError::not_initialized("打开工作树", folder));
-        };
+        let service = self.service("打开工作树", folder)?;
         let worktree = service.open_folder(Path::new(folder))?;
         let worktree_dto = WorktreeDto::from_worktree(&worktree, "打开工作树")?;
         self.store_worktree(worktree);
@@ -136,10 +136,7 @@ impl BridgeState {
     }
 
     pub(crate) fn activate_repository(&self, id: &str) -> BridgeResult<WorktreeDto> {
-        let mut guard = self.write_core();
-        let Some(service) = guard.as_mut() else {
-            return Err(GitError::not_initialized("切换仓库", id));
-        };
+        let service = self.service("切换仓库", id)?;
         let repository_id = self.repository_id("切换仓库", id)?;
         let worktree = service.activate_repository(&repository_id)?;
         let worktree_dto = WorktreeDto::from_worktree(&worktree, "切换仓库")?;
@@ -148,10 +145,7 @@ impl BridgeState {
     }
 
     pub(crate) fn set_pinned(&self, id: &str, pinned: bool) -> BridgeResult<()> {
-        let mut guard = self.write_core();
-        let Some(service) = guard.as_mut() else {
-            return Err(GitError::not_initialized("更新仓库置顶", id));
-        };
+        let service = self.service("更新仓库置顶", id)?;
         let repository_id = self.repository_id("更新仓库置顶", id)?;
         service
             .set_pinned(&repository_id, pinned)
@@ -159,10 +153,7 @@ impl BridgeState {
     }
 
     pub(crate) fn remove_repository(&self, id: &str) -> BridgeResult<()> {
-        let mut guard = self.write_core();
-        let Some(service) = guard.as_mut() else {
-            return Err(GitError::not_initialized("从列表移除仓库", id));
-        };
+        let service = self.service("从列表移除仓库", id)?;
         let repository_id = self.repository_id("从列表移除仓库", id)?;
         service.remove_repository(&repository_id)?;
         let mut catalog = self.catalog();
@@ -172,10 +163,7 @@ impl BridgeState {
     }
 
     pub(crate) fn relocate_repository(&self, id: &str, folder: &str) -> BridgeResult<WorktreeDto> {
-        let mut guard = self.write_core();
-        let Some(service) = guard.as_mut() else {
-            return Err(GitError::not_initialized("重新定位仓库", id));
-        };
+        let service = self.service("重新定位仓库", id)?;
         let repository_id = self.repository_id("重新定位仓库", id)?;
         let worktree = service.relocate_repository(&repository_id, Path::new(folder))?;
         let worktree_dto = WorktreeDto::from_worktree(&worktree, "重新定位仓库")?;
@@ -263,10 +251,7 @@ impl BridgeState {
         id: &str,
         draft: Option<yug_git_core::CommitDraft>,
     ) -> BridgeResult<()> {
-        let mut guard = self.write_core();
-        let service = guard
-            .as_mut()
-            .ok_or_else(|| GitError::not_initialized("保存提交草稿", id))?;
+        let service = self.service("保存提交草稿", id)?;
         let tree = self
             .catalog()
             .opened
@@ -286,10 +271,7 @@ impl BridgeState {
         operation: &str,
         read: impl FnOnce(&WorkspaceService, &Worktree) -> Result<T, yug_git_core::CoreError>,
     ) -> BridgeResult<T> {
-        let guard = self.read_core();
-        let Some(service) = guard.as_ref() else {
-            return Err(GitError::not_initialized(operation, id));
-        };
+        let service = self.service(operation, id)?;
         let worktree = {
             let catalog = self.catalog();
             let Some(repository_id) = catalog.ids.get(id) else {
@@ -315,7 +297,7 @@ impl BridgeState {
             }
             worktree.clone()
         };
-        read(service, &worktree).map_err(Into::into)
+        read(&service, &worktree).map_err(Into::into)
     }
 }
 

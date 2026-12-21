@@ -405,5 +405,272 @@ fn worktree_management_uses_temp_repositories_and_isolated_config() {
     assert!(persisted[0].pinned);
 }
 
+#[cfg(unix)]
+fn install_slow_git_wrapper(sandbox: &TempSandbox, name: &str, body: &str) -> GitCli {
+    use std::os::unix::fs::PermissionsExt;
+
+    let script_path = sandbox.path(name);
+    fs::write(&script_path, body).expect("写入自定义 Git 包装脚本");
+    let mut permissions = fs::metadata(&script_path).expect("读取脚本权限").permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&script_path, permissions).expect("设置脚本可执行权限");
+
+    let mut cli = GitCli::with_program(script_path);
+    for (key, value) in &sandbox.envs {
+        cli = cli.with_env(key.clone(), value.clone());
+    }
+    cli
+}
+
+#[cfg(unix)]
+#[test]
+fn slow_repo_a_command_and_settings_write_do_not_block_repo_b_overview() {
+    use std::sync::Arc;
+    use std::thread;
+    use std::time::{Duration, Instant};
+    use yug_git_core::{CommitDraft, HistoryRequest};
+
+    let sandbox = TempSandbox::new();
+    let repo_a = sandbox.init_repo("repo-a");
+    let repo_b = sandbox.init_repo("repo-b");
+    for repo in [&repo_a, &repo_b] {
+        sandbox.git_ok(repo, &["config", "user.name", "测试用户"]);
+        sandbox.git_ok(repo, &["config", "user.email", "test@example.com"]);
+        sandbox.git_ok(repo, &["config", "commit.gpgsign", "false"]);
+        fs::write(repo.join("README.md"), "hello\n").expect("写入测试文件");
+        sandbox.git_ok(repo, &["add", "--", "README.md"]);
+        sandbox.git_ok(repo, &["commit", "-m", "init"]);
+    }
+    fs::write(repo_b.join("README.md"), "modified-b\n").expect("修改仓库 B 文件");
+
+    let bare_remote = sandbox.path("remote-a.git");
+    fs::create_dir_all(&bare_remote).expect("创建裸远端目录");
+    sandbox.git_ok(&bare_remote, &["init", "--bare", "-b", "main"]);
+    let bare_url = bare_remote.to_string_lossy().replace('\\', "/");
+    sandbox.git_ok(&repo_a, &["remote", "add", "origin", &bare_url]);
+    sandbox.git_ok(&repo_a, &["push", "-u", "origin", "main"]);
+
+    let started = sandbox.path("repo-a-started");
+    let release = sandbox.path("repo-a-release");
+    let wrapper_body = format!(
+        "#!/bin/sh\n\
+         if [ \"$PWD\" = \"{repo_a}\" ]; then\n\
+           for arg in \"$@\"; do\n\
+             if [ \"$arg\" = \"fetch\" ]; then\n\
+               : > \"{started}\"\n\
+               i=0\n\
+               while [ ! -f \"{release}\" ] && [ $i -lt 500 ]; do\n\
+                 sleep 0.01\n\
+                 i=$((i + 1))\n\
+               done\n\
+               break\n\
+             fi\n\
+           done\n\
+         fi\n\
+         exec git \"$@\"\n",
+        repo_a = repo_a.display(),
+        started = started.display(),
+        release = release.display(),
+    );
+    let slow_git = install_slow_git_wrapper(&sandbox, "slow-git-gate.sh", &wrapper_body);
+
+    let state = Arc::new(BridgeState::new(slow_git.clone()));
+    state
+        .initialize(Some(sandbox.path("appdata")), slow_git)
+        .expect("初始化桥接状态");
+    let wt_a = state
+        .open_folder(repo_a.to_str().unwrap())
+        .expect("打开仓库 A");
+    let wt_b = state
+        .open_folder(repo_b.to_str().unwrap())
+        .expect("打开仓库 B");
+
+    let state_a = Arc::clone(&state);
+    let id_a = wt_a.id.clone();
+    let fetch_handle = thread::spawn(move || state_a.fetch(&id_a));
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !started.exists() {
+        assert!(Instant::now() < deadline, "仓库 A 的 fetch 未在预期时间内启动");
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    // 仓库 A 的 fetch 仍阻塞在 release 之前；并发写设置和读取仓库 B 都应立即完成
+    let state_draft = Arc::clone(&state);
+    let id_a_draft = wt_a.id.clone();
+    let draft_handle = thread::spawn(move || {
+        state_draft.update_draft(
+            &id_a_draft,
+            Some(CommitDraft {
+                message: "并发草稿".to_owned(),
+                selected_paths: vec!["README.md".to_owned()],
+            }),
+        )
+    });
+
+    let state_pin = Arc::clone(&state);
+    let id_b_pin = wt_b.id.clone();
+    let pin_handle = thread::spawn(move || state_pin.set_pinned(&id_b_pin, true));
+
+    let overview_b = state
+        .overview(&wt_b.id)
+        .expect("仓库 B overview 不应被仓库 A 或设置写入阻塞");
+    assert!(!overview_b.is_clean);
+    assert!(overview_b.files.iter().any(|f| f.path == "README.md"));
+
+    let diff_b = state
+        .with_tree(&wt_b.id, "读取文件差异", |service, tree| {
+            service.file_diff(tree, "README.md", yug_git_core::DiffComparison::HeadToWorktree)
+        })
+        .expect("仓库 B file_diff 不应被阻塞");
+    assert!(matches!(diff_b.content, yug_git_core::DiffContent::Text { .. }));
+
+    let history_b = state
+        .with_tree(&wt_b.id, "读取历史", |service, tree| {
+            service.history(
+                tree,
+                HistoryRequest {
+                    start_commit: None,
+                    offset: 0,
+                    limit: 5,
+                },
+            )
+        })
+        .expect("仓库 B history 不应被阻塞");
+    assert_eq!(history_b.commits.len(), 1);
+
+    draft_handle
+        .join()
+        .expect("草稿线程不应 panic")
+        .expect("并发 save_draft 应在仓库 A fetch 完成前成功");
+    pin_handle
+        .join()
+        .expect("置顶线程不应 panic")
+        .expect("并发 set_pinned 应在仓库 A fetch 完成前成功");
+
+    // 确认此时仓库 A 的 fetch 仍未结束（release 尚未写入）
+    assert!(
+        !fetch_handle.is_finished(),
+        "仓库 B 读取与设置写入必须在仓库 A 慢命令结束前完成"
+    );
+
+    fs::write(&release, b"go").expect("释放仓库 A 慢命令");
+    fetch_handle
+        .join()
+        .expect("仓库 A 线程不应 panic")
+        .expect("仓库 A fetch 应成功完成");
+}
+
+#[cfg(unix)]
+#[test]
+fn repo_b_overview_and_save_draft_latency_under_500ms_slow_repo_a() {
+    use std::sync::Arc;
+    use std::thread;
+    use std::time::{Duration, Instant};
+    use yug_git_core::CommitDraft;
+
+    let sandbox = TempSandbox::new();
+    let repo_a = sandbox.init_repo("bench-repo-a");
+    let repo_b = sandbox.init_repo("bench-repo-b");
+    for repo in [&repo_a, &repo_b] {
+        sandbox.git_ok(repo, &["config", "user.name", "测试用户"]);
+        sandbox.git_ok(repo, &["config", "user.email", "test@example.com"]);
+        sandbox.git_ok(repo, &["config", "commit.gpgsign", "false"]);
+        fs::write(repo.join("file.txt"), "v1\n").expect("写入测试文件");
+        sandbox.git_ok(repo, &["add", "--", "file.txt"]);
+        sandbox.git_ok(repo, &["commit", "-m", "init"]);
+    }
+
+    let bare_remote = sandbox.path("bench-remote-a.git");
+    fs::create_dir_all(&bare_remote).expect("创建裸远端目录");
+    sandbox.git_ok(&bare_remote, &["init", "--bare", "-b", "main"]);
+    let bare_url = bare_remote.to_string_lossy().replace('\\', "/");
+    sandbox.git_ok(&repo_a, &["remote", "add", "origin", &bare_url]);
+    sandbox.git_ok(&repo_a, &["push", "-u", "origin", "main"]);
+
+    let started = sandbox.path("bench-started");
+    let wrapper_body = format!(
+        "#!/bin/sh\n\
+         if [ \"$PWD\" = \"{repo_a}\" ]; then\n\
+           for arg in \"$@\"; do\n\
+             if [ \"$arg\" = \"fetch\" ]; then\n\
+               : > \"{started}\"\n\
+               sleep 0.5\n\
+               break\n\
+             fi\n\
+           done\n\
+         fi\n\
+         exec git \"$@\"\n",
+        repo_a = repo_a.display(),
+        started = started.display(),
+    );
+    let slow_git = install_slow_git_wrapper(&sandbox, "slow-git-500ms.sh", &wrapper_body);
+
+    let state = Arc::new(BridgeState::new(slow_git.clone()));
+    state
+        .initialize(Some(sandbox.path("appdata")), slow_git)
+        .expect("初始化桥接状态");
+    let wt_a = state
+        .open_folder(repo_a.to_str().unwrap())
+        .expect("打开仓库 A");
+    let wt_b = state
+        .open_folder(repo_b.to_str().unwrap())
+        .expect("打开仓库 B");
+
+    let state_a = Arc::clone(&state);
+    let id_a = wt_a.id.clone();
+    let slow_handle = thread::spawn(move || state_a.fetch(&id_a));
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !started.exists() {
+        assert!(Instant::now() < deadline, "仓库 A 500ms fetch 未启动");
+        thread::sleep(Duration::from_millis(2));
+    }
+
+    let state_draft = Arc::clone(&state);
+    let id_a_draft = wt_a.id.clone();
+    let draft_handle = thread::spawn(move || {
+        let start = Instant::now();
+        state_draft
+            .update_draft(
+                &id_a_draft,
+                Some(CommitDraft {
+                    message: "延迟基准草稿".to_owned(),
+                    selected_paths: vec!["file.txt".to_owned()],
+                }),
+            )
+            .expect("save_draft 应成功");
+        start.elapsed()
+    });
+
+    // 短暂让出调度，使基线下的写锁请求先进入等待队列，暴露读者被写者阻塞的真实场景
+    thread::sleep(Duration::from_millis(15));
+    let overview_start = Instant::now();
+    let overview_b = state.overview(&wt_b.id).expect("仓库 B overview 应成功");
+    let overview_elapsed = overview_start.elapsed();
+    assert!(overview_b.is_clean);
+
+    let draft_elapsed = draft_handle.join().expect("草稿线程不应 panic");
+    slow_handle
+        .join()
+        .expect("仓库 A 线程不应 panic")
+        .expect("仓库 A fetch 应成功");
+
+    eprintln!(
+        "[latency-benchmark] repo_b_overview={:?}, save_draft={:?}",
+        overview_elapsed, draft_elapsed
+    );
+    assert!(
+        overview_elapsed < Duration::from_millis(200),
+        "仓库 B overview 延迟过高: {:?}",
+        overview_elapsed
+    );
+    assert!(
+        draft_elapsed < Duration::from_millis(200),
+        "save_draft 延迟过高: {:?}",
+        draft_elapsed
+    );
+}
+
 #[path = "tests_workspace.rs"]
 mod workspace;

@@ -117,7 +117,11 @@ impl TestSandbox {
     }
 
     pub fn git_cli(&self) -> GitCli {
-        let mut cli = GitCli::new();
+        self.git_cli_with_program("git")
+    }
+
+    pub fn git_cli_with_program(&self, program: impl Into<OsString>) -> GitCli {
+        let mut cli = GitCli::with_program(program);
         for (key, value) in &self.envs {
             cli = cli.with_env(key.clone(), value.clone());
         }
