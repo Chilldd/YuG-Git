@@ -10,6 +10,7 @@ import {
   signal,
   View,
   windowSize,
+  type AccessibilityRole,
   type JSX,
   type ShaderUniform,
   type ViewStyle,
@@ -106,6 +107,8 @@ type MotionSurface = "chrome" | "canvas";
 
 type MotionProps = {
   style?: ViewStyle;
+  role?: AccessibilityRole;
+  accessibilityLiveRegion?: "none" | "polite" | "assertive";
   children: JSX.Element;
 } & (
   | { scene: "reveal" }
@@ -116,7 +119,13 @@ type MotionProps = {
 
 // 场景固定，value 只标识正在查看的内容。刷新同一内容时不重播。
 export function Motion(p: MotionProps) {
-  if (p.scene === "reveal") return <Reveal style={p.style}>{p.children}</Reveal>;
+  if (p.scene === "reveal") {
+    return (
+      <Reveal style={p.style} role={p.role} accessibilityLiveRegion={p.accessibilityLiveRegion}>
+        {p.children}
+      </Reveal>
+    );
+  }
   return ContentTransition(p);
 }
 
@@ -194,7 +203,12 @@ export function delayedLoading(pending: () => boolean) {
   return visible;
 }
 
-function Reveal(p: { style?: ViewStyle; children: JSX.Element }) {
+function Reveal(p: {
+  style?: ViewStyle;
+  role?: AccessibilityRole;
+  accessibilityLiveRegion?: "none" | "polite" | "assertive";
+  children: JSX.Element;
+}) {
   const { duration, shift } = motionTokens.reveal;
   const fade = createMotion(
     reduceMotion()
@@ -209,7 +223,15 @@ function Reveal(p: { style?: ViewStyle; children: JSX.Element }) {
         },
   );
   cleanup(() => fade.stop());
-  return <View style={{ ...p.style, ...fade.style }}>{p.children}</View>;
+  return (
+    <View
+      role={p.role}
+      accessibilityLiveRegion={p.accessibilityLiveRegion}
+      style={{ ...p.style, ...fade.style }}
+    >
+      {p.children}
+    </View>
+  );
 }
 
 // 原生 UI 线程高度弹簧展开/收起，下方内容自动跟随推移。

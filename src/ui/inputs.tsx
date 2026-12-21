@@ -7,6 +7,7 @@ import {
   type JSX,
   type KeyEvent,
   type Signal,
+  type ViewRef,
   type ViewStyle,
 } from "nsh";
 import { Button, Checkbox, Input } from "nsh/base";
@@ -184,6 +185,9 @@ export function Search(p: {
   value: Signal<string>;
   hint: string;
   id?: string;
+  accessibilityLabel?: string;
+  accessibilityDescribedBy?: ViewRef | null;
+  invalid?: boolean;
   submit?: () => void;
   focus?: boolean;
 }) {
@@ -193,22 +197,25 @@ export function Search(p: {
         ...row,
         ...border(dim.radiusMd),
         height: controlSize.lg.height,
-        borderColor: c().controlBorder,
+        borderColor: p.invalid ? c().delInk : c().controlBorder,
         paddingHorizontal: 10,
         gap: 8,
         backgroundColor: c().canvas,
         ...feedback("field", "border-color, background-color"),
       }}
       focusWithinStyle={{
-        borderColor: c().focusRing,
+        borderColor: p.invalid ? c().delInk : c().focusRing,
         outlineWidth: 1,
-        outlineColor: c().focusRing,
+        outlineColor: p.invalid ? c().delInk : c().focusRing,
         outlineOffset: 0,
       }}
     >
       <Icon name="search" size={13} color={c().ink3} />
       <Input
         testID={p.id}
+        accessibilityLabel={p.accessibilityLabel ?? p.hint}
+        accessibilityDescribedBy={p.accessibilityDescribedBy}
+        accessibilityState={p.invalid ? { invalid: true } : undefined}
         value={p.value()}
         autoFocus={p.focus}
         placeholder={p.hint}

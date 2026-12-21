@@ -1,14 +1,66 @@
-import { Text, View, computed, reduceMotion, windowSize, type Signal, type ViewStyle } from "nsh";
+import { Text, View, computed, reduceMotion, signal, windowSize, type JSX, type Signal, type ViewRef, type ViewStyle } from "nsh";
 import { Input, Select as BaseSelect, type SelectItem } from "nsh/base";
 import { border, controlSize, dim, fill, focusRingStyle, font, monoFont, palette as c, row } from "../design/theme";
 import { feedback } from "./motion";
 import { Icon } from "./icons";
+
+export function FormField(p: {
+  label?: string;
+  accessibilityLabel?: string;
+  error?: string;
+  hint?: string;
+  errorTestID?: string;
+  style?: ViewStyle;
+  children: (field: {
+    accessibilityLabel: string;
+    accessibilityDescribedBy: ViewRef | null;
+    invalid: boolean;
+  }) => JSX.Element;
+}) {
+  const descriptionRef = signal<ViewRef | null>(null);
+  const label = () => p.accessibilityLabel ?? p.label ?? "";
+  const invalid = () => !!p.error;
+  return (
+    <View style={{ gap: 6, ...p.style }}>
+      {p.label ? <Text style={{ ...font(12, c().ink2), fontWeight: 500 }}>{p.label}</Text> : null}
+      {p.children({
+        accessibilityLabel: label(),
+        accessibilityDescribedBy: p.error || p.hint ? descriptionRef() : null,
+        invalid: invalid(),
+      })}
+      {p.error ? (
+        <Text
+          testID={p.errorTestID}
+          ref={(el) => {
+            if (descriptionRef() !== (el ?? null)) descriptionRef.set(el ?? null);
+          }}
+          role="alert"
+          accessibilityLiveRegion="assertive"
+          style={{ ...font(11.5, c().delInk), lineHeight: 16, paddingHorizontal: 2 }}
+        >
+          {p.error}
+        </Text>
+      ) : p.hint ? (
+        <Text
+          ref={(el) => {
+            if (descriptionRef() !== (el ?? null)) descriptionRef.set(el ?? null);
+          }}
+          style={{ ...font(11.5, c().ink3), lineHeight: 16, paddingHorizontal: 2 }}
+        >
+          {p.hint}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
 
 export function TextField(p: {
   value: Signal<string>;
   hint?: string;
   id?: string;
   accessibilityLabel?: string;
+  accessibilityDescribedBy?: ViewRef | null;
+  invalid?: boolean;
   disabled?: boolean;
   mono?: boolean;
   focus?: boolean;
@@ -21,7 +73,7 @@ export function TextField(p: {
         ...row,
         ...border(dim.radiusMd),
         height: controlSize.lg.height,
-        borderColor: c().controlBorder,
+        borderColor: p.invalid ? c().delInk : c().controlBorder,
         paddingHorizontal: 10,
         backgroundColor: p.disabled ? c().surface : c().canvas,
         opacity: p.disabled ? 0.6 : 1,
@@ -32,9 +84,9 @@ export function TextField(p: {
         p.disabled
           ? undefined
           : {
-              borderColor: c().focusRing,
+              borderColor: p.invalid ? c().delInk : c().focusRing,
               outlineWidth: 1,
-              outlineColor: c().focusRing,
+              outlineColor: p.invalid ? c().delInk : c().focusRing,
               outlineOffset: 0,
             }
       }
@@ -42,6 +94,8 @@ export function TextField(p: {
       <Input
         testID={p.id}
         accessibilityLabel={p.accessibilityLabel ?? p.hint}
+        accessibilityDescribedBy={p.accessibilityDescribedBy}
+        accessibilityState={p.invalid ? { invalid: true } : undefined}
         value={p.value()}
         disabled={p.disabled}
         autoFocus={p.focus}

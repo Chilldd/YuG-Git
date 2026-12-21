@@ -54,11 +54,15 @@ export function Banner(p: {
   label?: string;
   busy?: boolean;
   reveal?: boolean;
+  role?: "alert" | "status";
+  liveRegion?: "none" | "polite" | "assertive";
   style?: ViewStyle;
   children: JSX.Element | (JSX.Element | null)[];
 }) {
   const tone = () => p.tone ?? "warn";
   const tokens = () => bannerPalette(tone());
+  const resolvedRole = () => p.role ?? (tone() === "danger" || tone() === "warn" ? "alert" : "status");
+  const resolvedLive = () => p.liveRegion ?? (tone() === "danger" ? "assertive" : "polite");
   const boxStyle = (): ViewStyle => ({
     paddingHorizontal: dim.pad,
     paddingVertical: 10,
@@ -100,11 +104,22 @@ export function Banner(p: {
     </>
   );
   return p.reveal ? (
-    <Motion scene="reveal" style={boxStyle()}>
+    <Motion
+      scene="reveal"
+      role={resolvedRole()}
+      accessibilityLiveRegion={resolvedLive()}
+      style={boxStyle()}
+    >
       {content}
     </Motion>
   ) : (
-    <View style={boxStyle()}>{content}</View>
+    <View
+      role={resolvedRole()}
+      accessibilityLiveRegion={resolvedLive()}
+      style={boxStyle()}
+    >
+      {content}
+    </View>
   );
 }
 
@@ -124,6 +139,8 @@ export function EmptyState(p: {
   return (
     <View
       testID={p.testID}
+      role={p.tone === "danger" ? "alert" : undefined}
+      accessibilityLiveRegion={p.tone === "danger" ? "assertive" : undefined}
       style={{
         alignItems: "center",
         justifyContent: "center",

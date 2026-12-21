@@ -1,6 +1,6 @@
-import { DialogSurface, Motion, feedback, pulse, dialogAnimation } from "../ui/motion";
+import { Motion, feedback, pulse } from "../ui/motion";
 import { computed, effect, lifecycle, linkedSignal, signal, untracked, wakeCount, Scroll, Text, View, type JSX } from "nsh";
-import { Dialog, ResizablePanelGroup, ResizablePanel } from "nsh/base";
+import { ResizablePanelGroup, ResizablePanel } from "nsh/base";
 import { Window } from "nsh/desktop";
 import {
   formatHeadSummary,
@@ -10,7 +10,7 @@ import {
   type GitService,
 } from "../contracts/git";
 import { dim, fill, font, monoFont, palette as c, row, border, tabular } from "../design/theme";
-import { BrandLogo, Btn, EmptyState, Flyout, PanelHeader, SectionHeading, Skeleton } from "../ui/controls";
+import { BrandLogo, Btn, EmptyState, Flyout, ModalDialog, PanelHeader, SectionHeading, Skeleton } from "../ui/controls";
 import { Files, OverviewFiles } from "../features/Files";
 import { OverviewDetail, HistoryDetail } from "./DiffViews";
 import { TopBar } from "../features/Navigation";
@@ -113,6 +113,8 @@ function ErrorPanel(props: {
   return (
     <View style={{ ...fill, alignItems: "center", justifyContent: "center", padding: 32 }}>
       <View
+        role="alert"
+        accessibilityLiveRegion="assertive"
         style={{
           width: 460,
           maxWidth: "100%",
@@ -466,73 +468,70 @@ export function Shell(props: { service: GitService }) {
         <Footer s={s} />
         <PreviewDialog s={s} />
         <StashDialog s={s} />
-        <Dialog
+        <ModalDialog
+          testID="confirmDialog"
           role="alertdialog"
-          backdropStyle={{ backgroundColor: c().scrim }}
+          title={s.confirm()?.message ?? "确认操作"}
+          description={(() => {
+            const dialog = s.confirm();
+            return dialog?.kind === "deleteBranch" ? dialog.detail : undefined;
+          })()}
+          hideHeading
           open={!!s.confirm()}
           onOpenChange={(e) => {
             if (!e.open) s.confirm.set(undefined);
           }}
-          animation={dialogAnimation()}
-          style={{
-            margin: "auto",
-            backgroundColor: "transparent",
+          surfaceStyle={{
+            gap: 20,
+            width: 388,
           }}
         >
-          <DialogSurface
-            open={!!s.confirm()}
-            style={{
-              gap: 20,
-              width: 388,
-            }}
-          >
-            <View style={{ gap: 8 }}>
-              <Text style={{ ...font(14, c().ink), lineHeight: 22, fontWeight: 500 }}>
-                {s.confirm()?.message}
-              </Text>
-              {(() => {
-                const dialog = s.confirm();
-                return dialog?.kind === "deleteBranch" && dialog.detail ? (
-                  <Text style={{ ...font(12.5, c().ink2), lineHeight: 19 }}>{dialog.detail}</Text>
-                ) : null;
-              })()}
-            </View>
-            <View style={{ ...row, justifyContent: "flex-end", gap: 8 }}>
-              <Btn
-                label={t("cancel")}
-                framed
-                density="lg"
-                style={{ paddingHorizontal: 14 }}
-                onPress={() => s.confirm.set(undefined)}
-              />
-              {(() => {
-                const dialog = s.confirm();
-                const destructive = dialog?.kind === "deleteBranch" && dialog.force;
-                const label =
-                  dialog?.kind === "deleteBranch" && dialog.confirmLabel
-                    ? dialog.confirmLabel
-                    : t("confirm");
-                return (
-                  <Btn
-                    id="confirmAction"
-                    main={!destructive}
-                    framed={destructive}
-                    color={destructive ? c().delInk : undefined}
-                    label={label}
-                    density="lg"
-                    style={{
-                      paddingHorizontal: 16,
-                      ...(destructive
-                        ? { backgroundColor: c().delBg, borderColor: c().delBar }
-                        : {}),
-                    }}
-                    onPress={() => s.confirmDialogAction()}
-                  />
-                );
-              })()}
-            </View>
-          </DialogSurface>
-        </Dialog>
+          <View style={{ gap: 8 }}>
+            <SectionHeading level={2} style={{ ...font(14, c().ink), lineHeight: 22, fontWeight: 500 }}>
+              {s.confirm()?.message ?? ""}
+            </SectionHeading>
+            {(() => {
+              const dialog = s.confirm();
+              return dialog?.kind === "deleteBranch" && dialog.detail ? (
+                <Text style={{ ...font(12.5, c().ink2), lineHeight: 19 }}>{dialog.detail}</Text>
+              ) : null;
+            })()}
+          </View>
+          <View style={{ ...row, justifyContent: "flex-end", gap: 8 }}>
+            <Btn
+              label={t("cancel")}
+              framed
+              density="lg"
+              style={{ paddingHorizontal: 14 }}
+              onPress={() => s.confirm.set(undefined)}
+            />
+            {(() => {
+              const dialog = s.confirm();
+              const destructive = dialog?.kind === "deleteBranch" && dialog.force;
+              const label =
+                dialog?.kind === "deleteBranch" && dialog.confirmLabel
+                  ? dialog.confirmLabel
+                  : t("confirm");
+              return (
+                <Btn
+                  id="confirmAction"
+                  main={!destructive}
+                  framed={destructive}
+                  color={destructive ? c().delInk : undefined}
+                  label={label}
+                  density="lg"
+                  style={{
+                    paddingHorizontal: 16,
+                    ...(destructive
+                      ? { backgroundColor: c().delBg, borderColor: c().delBar }
+                      : {}),
+                  }}
+                  onPress={() => s.confirmDialogAction()}
+                />
+              );
+            })()}
+          </View>
+        </ModalDialog>
       </View>
     </Window>
   );

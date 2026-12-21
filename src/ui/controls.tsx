@@ -1,9 +1,9 @@
 export type { DiffSeparator, DiffStats, SelectItem } from "nsh/base";
 export { BrandLogo, Icon } from "./icons";
 export { Btn, Kbd, Search, Check, FocusableRow } from "./inputs";
-export { TextField, Select } from "./fields";
+export { FormField, TextField, Select } from "./fields";
 export { CodeDiffView } from "./diff";
-export { Flyout } from "./overlay";
+export { Flyout, ModalDialog } from "./overlay";
 export {
   Badge,
   DiffStat,

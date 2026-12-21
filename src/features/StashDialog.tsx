@@ -1,7 +1,6 @@
 import { formatLocalDateTime } from "../contracts/history";
-import { DialogSurface, dialogAnimation, feedback } from "../ui/motion";
+import { feedback } from "../ui/motion";
 import { computed, signal, Scroll, Text, View } from "nsh";
-import { Dialog } from "nsh/base";
 import { hasTextPatch } from "../contracts/diff";
 import { splitGitPath, stashFileKey } from "../contracts/git";
 import type { State } from "../app/state";
@@ -15,6 +14,7 @@ import {
   EmptyState,
   FocusableRow,
   Icon,
+  ModalDialog,
   SectionHeading,
   Skeleton,
   StatusCodeMark,
@@ -55,26 +55,23 @@ export function StashDialog(props: { s: State }) {
   }
 
   return (
-    <Dialog
+    <ModalDialog
       role="dialog"
-      backdropStyle={{ backgroundColor: c().scrim }}
+      title="暂存箱"
+      description={`共 ${st.count()} 条暂存记录`}
+      hideHeading
       open={st.open()}
       onOpenChange={(e) => {
         if (!e.open) st.closeDialog();
       }}
-      animation={dialogAnimation()}
-      style={{ margin: "auto", backgroundColor: "transparent" }}
+      surfaceStyle={{
+        width: 820,
+        height: 560,
+        padding: 0,
+        gap: 0,
+      }}
     >
-      <DialogSurface
-        open={st.open()}
-        style={{
-          width: 820,
-          height: 560,
-          padding: 0,
-          gap: 0,
-        }}
-      >
-        <View testID="stashDialog" style={fill}>
+      <View testID="stashDialog" style={fill}>
           {/* 顶部标题栏 */}
           <View
             style={{
@@ -435,7 +432,6 @@ export function StashDialog(props: { s: State }) {
             </View>
           </View>
         </View>
-      </DialogSurface>
-    </Dialog>
+    </ModalDialog>
   );
 }

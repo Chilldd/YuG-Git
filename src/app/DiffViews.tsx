@@ -137,7 +137,11 @@ export function HistoryDetail(p: { s: State }) {
           </View>
           <DiagnosticsBox open={showRaw()} text={failure()!.diagnostics} />
         </Banner>
-      ) : !hasInfo() ? <Text style={{ ...font(12, c().ink3), padding: 16 }}>正在读取提交详情…</Text> : (
+      ) : !hasInfo() ? (
+        <Text role="status" accessibilityLiveRegion="polite" style={{ ...font(12, c().ink3), padding: 16 }}>
+          正在读取提交详情…
+        </Text>
+      ) : (
         <View style={fill}>
           {(h.info()?.commit.parentIds.length ?? 0) > 1 ? (
             <View

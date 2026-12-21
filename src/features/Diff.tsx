@@ -216,7 +216,11 @@ export function Diff(p: {
         headerExtra={() => (
           <>
             <DiffStat added={stats().added} deleted={stats().deleted} />
-            {showLoading() ? <Text style={font(12, c().ink2)}>正在读取差异…</Text> : null}
+            {showLoading() ? (
+              <Text role="status" accessibilityLiveRegion="polite" style={font(12, c().ink2)}>
+                正在读取差异…
+              </Text>
+            ) : null}
             <View style={fill} />
             {p.comparisonTabs ? <Segmented accessibilityLabel="差异比较范围" options={p.comparisonTabs.options} active={p.comparisonTabs.active} onSelect={p.comparisonTabs.onSelect} /> : null}
             {supportsSplit() ? <Segmented accessibilityLabel="差异视图布局" options={[t("split"), t("unified")]} active={split() ? 0 : 1} onSelect={(i) => s.save({ split: i === 0 })} /> : null}
@@ -432,7 +436,11 @@ export function Patch(p: {
               {p.path}
             </Text>
             <View style={{ width: 22, height: 1, backgroundColor: c().lineStrong, marginVertical: 1 }} />
-            <Text style={{ ...font(15, diffError() ? c().dangerInk : c().ink), fontWeight: 500, letterSpacing: -0.15 }}>
+            <Text
+              role={diffError() ? "alert" : "status"}
+              accessibilityLiveRegion={diffError() ? "assertive" : "polite"}
+              style={{ ...font(15, diffError() ? c().dangerInk : c().ink), fontWeight: 500, letterSpacing: -0.15 }}
+            >
               {emptyTitle()}
             </Text>
             {diffError()?.nextStep ? (

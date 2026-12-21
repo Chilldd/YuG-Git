@@ -1,7 +1,7 @@
 import { Collapse, Motion, feedback } from "../ui/motion";
 import { computed, linkedSignal, signal, Scroll, View, Text, windowSize } from "nsh";
 import { formatHeadSummary, shortSha, type LocalBranch, type UpstreamTracking } from "../contracts/git";
-import { Badge, Btn, EmptyState, Flyout, FocusableRow, Icon, Search } from "../ui/controls";
+import { Badge, Btn, EmptyState, Flyout, FocusableRow, FormField, Icon, Search } from "../ui/controls";
 import { palette as c, row, fill, font, monoFont, controlSize, dim } from "../design/theme";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
@@ -93,7 +93,7 @@ export function BranchesFlyout(props: { s: State }) {
     >
       <View style={{ ...row, gap: 8 }}>
         <View style={fill}>
-          <Search focus value={q} hint={t("branchSearch")} />
+          <Search focus value={q} hint={t("branchSearch")} accessibilityLabel="搜索分支" />
         </View>
         <Btn
           icon="plus"
@@ -112,26 +112,36 @@ export function BranchesFlyout(props: { s: State }) {
         />
       </View>
       <Collapse open={adding() && s.capabilities.branchWrite}>
-        <View style={{ gap: 6 }}>
-          <View style={{ ...row, gap: 8 }}>
-            <View style={fill}>
-              <Search focus id="newBranch" value={name} hint="输入新分支名称" submit={create} />
+        <FormField
+          accessibilityLabel="新分支名称"
+          error={createError() || undefined}
+          errorTestID="createBranchError"
+        >
+          {(field) => (
+            <View style={{ ...row, gap: 8 }}>
+              <View style={fill}>
+                <Search
+                  focus
+                  id="newBranch"
+                  value={name}
+                  hint="输入新分支名称"
+                  accessibilityLabel={field.accessibilityLabel}
+                  accessibilityDescribedBy={field.accessibilityDescribedBy}
+                  invalid={field.invalid}
+                  submit={create}
+                />
+              </View>
+              <Btn
+                id="createBranchSubmit"
+                main
+                label="创建"
+                disabled={!!s.busy()}
+                density="lg"
+                onPress={create}
+              />
             </View>
-            <Btn
-              id="createBranchSubmit"
-              main
-              label="创建"
-              disabled={!!s.busy()}
-              density="lg"
-              onPress={create}
-            />
-          </View>
-          {createError() ? (
-            <Text style={{ ...font(11.5, c().delInk), lineHeight: 16, paddingHorizontal: 2 }}>
-              {createError()}
-            </Text>
-          ) : null}
-        </View>
+          )}
+        </FormField>
       </Collapse>
       {head()?.kind === "unborn" ? (
         <View

@@ -1,5 +1,5 @@
 import { feedback } from "../ui/motion";
-import { cleanup, keymap, signal, Text, View, type JSX } from "nsh";
+import { cleanup, keymap, signal, Text, View, type JSX, type ViewRef } from "nsh";
 import { Input } from "nsh/base";
 import { palette as c, border, row, fill, font, monoFont, dim, controlSize, tabular } from "../design/theme";
 import { Badge, Btn, Flyout, FocusableRow, Kbd } from "../ui/controls";
@@ -46,7 +46,8 @@ function CommitModeMenu(props: { s: State; trigger: JSX.Element }) {
 export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummary }) {
   const s = props.s;
   const mode = () => s.commitMode(),
-    composing = signal(false);
+    composing = signal(false),
+    blockReasonRef = signal<ViewRef | null>(null);
   cleanup(
     keymap.bind(
       {
@@ -226,6 +227,8 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
         </View>
         <Input
           testID="message"
+          accessibilityLabel="提交说明"
+          accessibilityDescribedBy={s.commitGate.submitBlockReason() ? blockReasonRef() : null}
           value={s.draft()}
           onChange={(e) => s.submission.setMessage(e.value)}
           onCompositionChange={(e) => composing.set(e.composing)}
@@ -310,7 +313,14 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
           </View>
         </View>
         {s.commitGate.submitBlockReason() ? (
-          <View style={{ ...row, gap: 6 }}>
+          <View
+            ref={(el) => {
+              if (blockReasonRef() !== (el ?? null)) blockReasonRef.set(el ?? null);
+            }}
+            role="status"
+            accessibilityLiveRegion="polite"
+            style={{ ...row, gap: 6 }}
+          >
             <View
               style={{
                 width: 5,

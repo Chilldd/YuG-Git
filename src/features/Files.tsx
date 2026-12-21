@@ -154,7 +154,7 @@ function FileList<T>(p: {
       </PanelHeader>
       <Collapse open={search()}>
         <View style={{ paddingHorizontal: 10, paddingTop: 10, paddingBottom: 4 }}>
-          <Search focus id="filter" value={q} hint={t("fileSearch")} />
+          <Search focus id="filter" value={q} hint={t("fileSearch")} accessibilityLabel="按文件名过滤" />
         </View>
       </Collapse>
       <Motion

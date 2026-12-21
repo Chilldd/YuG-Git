@@ -75,7 +75,7 @@ export function History(props: { s: State; h: State["logState"] }) {
           }}
         />
         <View style={{ ...fill, maxWidth: 340 }}>
-          <Search value={h.query} id="historySearch" hint="搜索提交说明、作者或 SHA" />
+          <Search value={h.query} id="historySearch" hint="搜索提交说明、作者或 SHA" accessibilityLabel="搜索提交历史" />
         </View>
       </PanelHeader>
       {h.pending() && !h.commits().length && !h.query() ? (
@@ -201,7 +201,11 @@ export function History(props: { s: State; h: State["logState"] }) {
               <SlidingActiveBar index={activeIndex()} row={{ height: dim.row }} inset={8} left={0} />
             </View>
           </View>
-          {h.pending() ? <Text style={{ ...font(12, c().ink3), padding: 12 }}>正在读取历史…</Text> : null}
+          {h.pending() ? (
+            <Text role="status" accessibilityLiveRegion="polite" style={{ ...font(12, c().ink3), padding: 12 }}>
+              正在读取历史…
+            </Text>
+          ) : null}
           {h.pageError() ? (
             <Banner tone="danger" style={{ gap: 6 }}>
               <View style={{ ...row, gap: 10 }}>
@@ -240,6 +244,8 @@ export function History(props: { s: State; h: State["logState"] }) {
           {!h.pending() && !h.pageError() && h.scanTruncated() ? (
             <Text
               testID="historyScanTruncated"
+              role="status"
+              accessibilityLiveRegion="polite"
               style={{ ...font(11.5, c().ink3), paddingHorizontal: 14, paddingVertical: 8 }}
             >
               已达到 50,000 条提交扫描上限，请缩小搜索范围或按分支筛选

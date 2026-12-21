@@ -185,7 +185,7 @@ export function RepositoriesBar(props: { s: State }) {
       >
         <View style={{ ...row, gap: 8 }}>
           <View style={fill}>
-            <Search focus id="repoSearch" value={q} hint={t("repoSearch")} />
+            <Search focus id="repoSearch" value={q} hint={t("repoSearch")} accessibilityLabel="搜索仓库" />
           </View>
           <Btn
             id="openRepo"

@@ -1,9 +1,7 @@
-import { DialogSurface, dialogAnimation } from "../ui/motion";
 import { Scroll, Text, View, windowSize, type JSX } from "nsh";
-import { Dialog } from "nsh/base";
 import type { State } from "../app/state";
 import { palette as c, border, fill, row, font, monoFont, dim, tabular } from "../design/theme";
-import { Badge, Banner, Btn, type BannerTone } from "../ui/controls";
+import { Badge, Banner, Btn, ModalDialog, type BannerTone } from "../ui/controls";
 
 function actionTone(action: string): "neutral" | "accent" | "add" | "del" {
   if (action === "新增" || action === "A") return "add";
@@ -69,18 +67,24 @@ export function PreviewDialog(props: { s: State }) {
     if (p.amend) return p.head ? `原提交 ${p.head.slice(0, 7)}（${p.head}）` : "原提交";
     return p.head ?? "首次提交";
   };
+  const dialogDescription = () => {
+    const p = preview();
+    if (!p) return undefined;
+    const countText = p.amend && p.files.length === 0 ? "仅修改提交说明" : `共 ${p.files.length} 个文件`;
+    return `${p.root}，${countText}`;
+  };
   const bodyMaxHeight = () =>
     Math.max(120, Math.min(320, windowSize().height - dim.overlayMargin * 2 - (preview()?.rewritePublishedWarning ? 171 : 121)));
   return (
-    <Dialog testID="commitPreview" role="alertdialog" accessibilityLabel={confirmLabel()}
-      backdropStyle={{ backgroundColor: c().scrim }} open={!!preview()}
+    <ModalDialog
+      testID="commitPreview"
+      role="alertdialog"
+      title={dialogTitle() || confirmLabel()}
+      description={dialogDescription()}
+      open={!!preview()}
       onOpenChange={(e) => { if (!e.open && !submitting()) cancel(); }}
-      animation={dialogAnimation()}
-      style={{ margin: "auto", backgroundColor: "transparent" }}>
-      <DialogSurface
-        open={!!preview()}
-        style={{ width: 520, gap: 14 }}>
-      <Text style={{ ...font(16, c().ink), fontWeight: 600 }}>{dialogTitle()}</Text>
+      surfaceStyle={{ width: 520, gap: 14 }}
+    >
       {preview()?.rewritePublishedWarning ? (
         <View
           style={{
@@ -201,8 +205,7 @@ export function PreviewDialog(props: { s: State }) {
           onPress={() => void props.s.confirmCommit()}
         />
       </View>
-      </DialogSurface>
-    </Dialog>
+    </ModalDialog>
   );
 }
 

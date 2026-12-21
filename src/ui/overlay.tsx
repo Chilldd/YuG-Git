@@ -1,7 +1,43 @@
-import { reduceMotion, windowSize, type JSX, type Signal } from "nsh";
-import { Popover } from "nsh/base";
-import { border, dim, palette as c } from "../design/theme";
-import { feedback } from "./motion";
+import { reduceMotion, windowSize, type JSX, type Signal, type ViewStyle } from "nsh";
+import { Dialog, Popover } from "nsh/base";
+import { border, dim, font, palette as c } from "../design/theme";
+import { DialogSurface, dialogAnimation, feedback } from "./motion";
+import { SectionHeading } from "./feedback";
+
+export function ModalDialog(p: {
+  testID?: string;
+  role?: "dialog" | "alertdialog";
+  title: string;
+  description?: string;
+  open: boolean;
+  onOpenChange?: (e: { open: boolean }) => void;
+  surfaceStyle?: ViewStyle;
+  hideHeading?: boolean;
+  children: JSX.Element | (JSX.Element | null)[];
+}) {
+  return (
+    <Dialog
+      testID={p.testID}
+      role={p.role ?? "dialog"}
+      accessibilityLabel={p.title}
+      accessibilityDescription={p.description}
+      backdropStyle={{ backgroundColor: c().scrim }}
+      open={p.open}
+      onOpenChange={p.onOpenChange}
+      animation={dialogAnimation()}
+      style={{ margin: "auto", backgroundColor: "transparent" }}
+    >
+      <DialogSurface open={p.open} style={p.surfaceStyle}>
+        {p.hideHeading ? null : (
+          <SectionHeading level={2} style={{ ...font(16, c().ink), fontWeight: 600 }}>
+            {p.title}
+          </SectionHeading>
+        )}
+        {p.children}
+      </DialogSurface>
+    </Dialog>
+  );
+}
 
 export function Flyout(p: {
   id: string;
