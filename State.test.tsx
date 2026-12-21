@@ -442,3 +442,87 @@ test("切仓期间阻止暂存与工作树写入，且暂存/工作树/推送/�
     dispose();
   }
 });
+
+test("提交后刷新失败再通过静默刷新或操作回写恢复时，不得复活已清空的文件选择", async () => {
+  for (const recovery of ["silentRefresh", "applyOverview"] as const) {
+    const repos: RepositoryEntry[] = [
+      { id: "repo-a", path: "/repos/a", pinned: true },
+      { id: "repo-b", path: "/repos/b", pinned: true },
+    ];
+    const beforeCommit = makeOverview("main", "1".repeat(40), [
+      makeFile("a.txt"),
+      makeFile("b.txt"),
+    ]);
+    const afterCommit = makeOverview("main", "2".repeat(40), [makeFile("b.txt")]);
+    const overviewB = makeOverview("dev", "3".repeat(40), [makeFile("c.txt")]);
+    let committed = false;
+    const draftOps: string[] = [];
+
+    const { state, dispose } = createTestHarness(repos, {
+      overview: async (id) => {
+        if (id === "repo-b") return succeeded(overviewB);
+        return succeeded(committed ? afterCommit : beforeCommit);
+      },
+      saveDraft: async (id, draft) => {
+        draftOps.push(`save:${id}:${draft.message}:${draft.selectedPaths.join(",")}`);
+        return succeeded(undefined);
+      },
+      clearDraft: async (id) => {
+        draftOps.push(`clear:${id}`);
+        return succeeded(undefined);
+      },
+      commit: async () => {
+        committed = true;
+        return succeeded({
+          commitId: "2".repeat(40),
+          verification: "matched",
+          differences: [],
+          verificationError: null,
+          overview: null,
+          refreshError: makeError("刷新工作树", "repo-a", "临时刷新失败"),
+        });
+      },
+      fetch: async () => succeeded({ overview: afterCommit, refreshError: null }),
+    });
+
+    try {
+      await flushMicrotasks();
+      expect(state.settledRepo()).toBe("repo-a");
+      state.submission.setSelection(["a.txt", "b.txt"]);
+      state.submission.setMessage("feat: partial commit");
+      await state.submission.prepare("commit");
+      await state.confirmCommit();
+      await flushMicrotasks();
+
+      expect(state.submission.report()?.refresh).toBe(true);
+      draftOps.length = 0;
+
+      if (recovery === "silentRefresh") {
+        // 模拟静默刷新（例如唤醒/焦点恢复）补刷提交后状态
+        state.onSystemWake();
+        await flushMicrotasks();
+      } else {
+        // 模拟通过 fetchRemote -> applyWorkspaceOverview 补刷提交后状态
+        await state.fetchRemote();
+        await flushMicrotasks();
+      }
+
+      expect(state.submission.report()?.refresh).toBe(false);
+      expect(state.chosen()).toEqual([]);
+      expect(state.draft()).toBe("");
+      expect(draftOps).toEqual(["clear:repo-a"]);
+
+      // 切到 repo-b 再切回 repo-a，内存缓存也不得复活旧草稿或旧选择
+      state.switchRepo("repo-b");
+      await flushMicrotasks();
+      expect(state.settledRepo()).toBe("repo-b");
+      state.switchRepo("repo-a");
+      await flushMicrotasks();
+      expect(state.settledRepo()).toBe("repo-a");
+      expect(state.chosen()).toEqual([]);
+      expect(state.draft()).toBe("");
+    } finally {
+      dispose();
+    }
+  }
+});

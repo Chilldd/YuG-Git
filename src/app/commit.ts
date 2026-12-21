@@ -207,10 +207,11 @@ export function createCommit(
     });
   }
 
-  function refreshed(id: string) {
+  function refreshed(id: string): boolean {
     const current = reports().get(id);
-    if (!current?.refresh) return;
-    if (!current.review) clearSubmitted(id);
+    if (!current?.refresh) return false;
+    const cleared = !current.review;
+    if (cleared) clearSubmitted(id);
     show(id, {
       ...current,
       tone: current.review || current.retryPush ? "warn" : "success",
@@ -218,6 +219,7 @@ export function createCommit(
       refreshDetails: undefined,
       title: current.title + " · 已刷新",
     });
+    return cleared;
   }
 
   function reportPushSuccess(

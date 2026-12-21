@@ -479,6 +479,23 @@ export function createState(service: GitService) {
     return cached.entry;
   }
 
+  function syncSelectionAfterRefresh(
+    id: string,
+    cleared: boolean,
+    options: { nextChosen: string[]; persist: boolean },
+  ) {
+    if (cleared) {
+      selections.set(id, []);
+      drafts.set(id, "");
+      return;
+    }
+    if (options.persist) {
+      submission.setSelection(options.nextChosen);
+      void submission.flush();
+    }
+    selections.set(id, options.nextChosen);
+  }
+
   async function fetchWorkspaceState(id: string, ticket: number, epoch: number, isRefresh: boolean) {
     const restoring = !selections.has(id);
     const [ovResult, saved] = await Promise.all([
@@ -531,6 +548,7 @@ export function createState(service: GitService) {
     clearSkeletonTimer();
     markSynced();
     const mustResetCommitMode = !canAmendWorkspace(ovResult.value);
+    let cleared = false;
     batch(() => {
       if (!isRefresh) selected.set("");
       overview.set(ovResult.value);
@@ -542,8 +560,7 @@ export function createState(service: GitService) {
       if (saved?.value) draft.set(saved.value.message);
       else if (!isRefresh) draft.set(drafts.get(id) ?? "");
       chosen.set(paths);
-      submission.refreshed(id);
-      selections.set(id, chosen());
+      cleared = submission.refreshed(id);
       status.set(isRefresh ? "已刷新" : "就绪");
       settledRepo.set(id);
       loading.set(false);
@@ -551,6 +568,7 @@ export function createState(service: GitService) {
       refreshing.set(false);
       if (isRefresh) diffRefreshSeq.update((n) => n + 1);
     });
+    syncSelectionAfterRefresh(id, cleared, { nextChosen: paths, persist: false });
   }
 
   async function load(id: string, options?: { skipActivate?: boolean; skipRefreshRepos?: boolean }) {
@@ -830,7 +848,8 @@ export function createState(service: GitService) {
         !restoring &&
         (nextChosen.length !== chosen().length ||
           nextChosen.some((p, i) => p !== chosen()[i]));
-    const mustResetCommitMode = !canAmendWorkspace(nextOverview);
+      const mustResetCommitMode = !canAmendWorkspace(nextOverview);
+      let cleared = false;
       batch(() => {
         prefetchedDiff = undefined;
         overview.set(nextOverview);
@@ -843,7 +862,6 @@ export function createState(service: GitService) {
         }
         if (restoring) {
           chosen.set(nextChosen);
-          selections.set(id, nextChosen);
         }
         if (mustResetCommitMode && commitMode() !== "commit") {
           commitMode.set("commit");
@@ -852,16 +870,12 @@ export function createState(service: GitService) {
         if (selected() && !nextOverview.files.some((f) => f.path === selected())) {
           selected.set("");
         }
-        submission.refreshed(id);
+        cleared = submission.refreshed(id);
         settledRepo.set(id);
         if (shouldRefreshDiff) diffRefreshSeq.update((n) => n + 1);
         if (shouldRefreshRefs) refsRefreshSeq.update((n) => n + 1);
       });
-      if (chosenChanged) {
-        submission.setSelection(nextChosen);
-        void submission.flush();
-        selections.set(id, nextChosen);
-      }
+      syncSelectionAfterRefresh(id, cleared, { nextChosen, persist: chosenChanged });
     } catch {
       // 静默刷新遇到临时异常时保留当前工作区界面，不标记已同步，等待下次刷新重试。
     } finally {
@@ -1309,6 +1323,7 @@ export function createState(service: GitService) {
     const chosenChanged = nextChosen.length !== prevChosen.length;
     const mustResetCommitMode = !canAmendWorkspace(resolvedOverview);
     markSynced();
+    let cleared = false;
     batch(() => {
       prefetchedDiff = undefined;
       overview.set(resolvedOverview);
@@ -1323,15 +1338,11 @@ export function createState(service: GitService) {
       } else if (selected() && !resolvedOverview.files.some((f) => f.path === selected())) {
         selected.set("");
       }
-      submission.refreshed(id);
+      cleared = submission.refreshed(id);
       if (shouldRefreshDiff) diffRefreshSeq.update((n) => n + 1);
       if (shouldRefreshRefs) refsRefreshSeq.update((n) => n + 1);
     });
-    if (chosenChanged) {
-      submission.setSelection(nextChosen);
-      void submission.flush();
-      selections.set(id, nextChosen);
-    }
+    syncSelectionAfterRefresh(id, cleared, { nextChosen, persist: chosenChanged });
   }
 
   function applyRemoteOverview(
