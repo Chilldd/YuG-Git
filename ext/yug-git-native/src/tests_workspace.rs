@@ -1184,3 +1184,55 @@ fn bridge_stash_and_history_v02_roundtrip() {
     assert_eq!(d2.parent_id.as_deref(), Some(c_side.as_str()));
     assert!(d2.files.iter().any(|f| f.path == "main.txt"));
 }
+
+#[test]
+fn bridge_stash_detail_exposes_index_only_source_and_diff() {
+    use crate::model::DiffResult;
+    use crate::model::stash::{StashDetailResult, StashFileSourceDto, StashListResult};
+    use yug_git_core::{CreateStashRequest, StashFileSource};
+
+    let sandbox = TempSandbox::new();
+    let repo = sandbox.init_repo("stash-index-only-bridge");
+    configure_repo(&sandbox, &repo);
+    commit_file(&sandbox, &repo, "a.txt", "base\n", "init");
+
+    let state = BridgeState::new(sandbox.git_cli());
+    state
+        .initialize(Some(sandbox.path("data")), sandbox.git_cli())
+        .unwrap();
+    let opened = state.open_folder(repo.to_str().unwrap()).unwrap();
+
+    fs::write(repo.join("a.txt"), "staged\n").unwrap();
+    sandbox.git_ok(&repo, &["add", "a.txt"]);
+    fs::write(repo.join("a.txt"), "base\n").unwrap();
+
+    state
+        .create_stash(
+            &opened.id,
+            CreateStashRequest {
+                message: Some("only index".to_owned()),
+                include_untracked: false,
+            },
+        )
+        .unwrap();
+    let listed: StashListResult = state.list_stashes(&opened.id).into();
+    let commit_id = &listed.stashes[0].commit_id;
+
+    let detail: StashDetailResult = state.stash_detail(&opened.id, commit_id).into();
+    assert!(detail.ok);
+    let files = &detail.detail.as_ref().unwrap().files;
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, "a.txt");
+    assert_eq!(files[0].source, StashFileSourceDto::Index);
+
+    let diff = DiffResult::from_result(state.stash_file_diff(
+        &opened.id,
+        commit_id,
+        "a.txt",
+        None,
+        StashFileSource::Index,
+        false,
+    ));
+    assert!(diff.ok);
+    assert!(diff.content.unwrap().text.contains("+staged"));
+}

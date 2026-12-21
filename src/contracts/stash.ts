@@ -1,7 +1,7 @@
 import type { WorkspaceOverview } from "./overview";
 import type { GitError } from "./result";
 
-export type StashFileSource = "tracked" | "untracked";
+export type StashFileSource = "tracked" | "index" | "untracked";
 
 export interface StashEntry {
   index: number;

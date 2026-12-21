@@ -1,4 +1,4 @@
-import type { GitService, StashEntry } from "../../contracts/git";
+import type { GitService, StashEntry, StashFileSource } from "../../contracts/git";
 import { pathOf } from "../../contracts/diff";
 import { succeeded } from "../../contracts/result";
 import {
@@ -43,12 +43,13 @@ export function stashApi(store: MockStore): StashApi {
       }
       return succeeded(stashDetailOf(found));
     },
-    async stashFileDiff(id, commitId, path, _originalPath, _source, _fullContext = false) {
+    async stashFileDiff(id, commitId, path, _originalPath, source, _fullContext = false) {
       if (!store.ready) return notInitialized("读取暂存文件差异", path);
       if (!repository(store, id)) return missingRepository("读取暂存文件差异", id);
-      const found = stashList(store, id)
-        .find((item) => item.entry.commitId === commitId)
-        ?.files.find((f) => f.path === path);
+      const files = stashList(store, id).find((item) => item.entry.commitId === commitId)?.files;
+      const found =
+        files?.find((f) => f.path === path && f.source === source) ??
+        files?.find((f) => f.path === path);
       if (!found) {
         return mockError("invalidRequest", "读取暂存文件差异", path, "暂存中不存在该文件", "刷新暂存详情");
       }
@@ -71,7 +72,7 @@ export function stashApi(store: MockStore): StashApi {
         createdAt: Math.floor(Date.now() / 1000),
       };
       const files = w.files.map((file) => {
-        const source = (file.status === "A" ? "untracked" : "tracked") as "tracked" | "untracked";
+        const source: StashFileSource = file.status === "A" ? "untracked" : "tracked";
         return stashFile({ ...file }, source);
       });
       stashList(store, id).unshift({ entry, files });

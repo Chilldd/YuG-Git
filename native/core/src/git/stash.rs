@@ -120,6 +120,16 @@ pub(crate) fn resolve_stash_ref(
     .with_stderr(&output.stderr))
 }
 
+/// 检查指定 Stash 提交是否包含暂存区父提交（`<commit_id>^2`）。
+pub(crate) fn has_index_parent(
+    git: &GitCli,
+    root: &Path,
+    commit_id: &str,
+    operation: &'static str,
+) -> Result<bool, CoreError> {
+    has_stash_parent(git, root, commit_id, 2, "暂存区父提交", operation)
+}
+
 /// 检查指定 Stash 提交是否包含未跟踪文件父提交（`<commit_id>^3`）。
 pub(crate) fn has_untracked_parent(
     git: &GitCli,
@@ -127,8 +137,19 @@ pub(crate) fn has_untracked_parent(
     commit_id: &str,
     operation: &'static str,
 ) -> Result<bool, CoreError> {
+    has_stash_parent(git, root, commit_id, 3, "未跟踪父提交", operation)
+}
+
+fn has_stash_parent(
+    git: &GitCli,
+    root: &Path,
+    commit_id: &str,
+    parent_index: u8,
+    label: &str,
+    operation: &'static str,
+) -> Result<bool, CoreError> {
     let target = root.display().to_string();
-    let expr = format!("{commit_id}^3^{{commit}}");
+    let expr = format!("{commit_id}^{parent_index}^{{commit}}");
     let output = execute(
         git,
         root,
@@ -152,7 +173,7 @@ pub(crate) fn has_untracked_parent(
         ErrorKind::GitCommandFailed,
         operation,
         target,
-        format!("检查暂存未跟踪父提交失败（{}）", output.exit_description()),
+        format!("检查暂存{label}失败（{}）", output.exit_description()),
         "确认仓库状态后重试",
     )
     .with_stderr(&output.stderr))

@@ -315,3 +315,70 @@ fn create_stash_handles_noop_phrase_in_message_and_same_second_identical_stash()
     assert!(second.overview.as_ref().is_some_and(|ov| ov.is_clean()));
     assert_eq!(fs::read_to_string(repo.join("tracked.txt")).unwrap(), "base\n");
 }
+
+#[test]
+fn stash_detail_and_diff_include_index_only_staged_changes_without_duplicating_tracked() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "staged-only.txt", "base\n", "init staged-only");
+    sandbox.commit_file(&repo, "both.txt", "base\n", "init both");
+
+    let service = make_service(&sandbox);
+    let wt = service.open_folder(&repo).expect("open");
+
+    // staged-only.txt：暂存修改后再还原工作区，使 ^1..S 无差异而 ^1..^2 有差异
+    fs::write(repo.join("staged-only.txt"), "staged change\n").unwrap();
+    sandbox.git_ok(&repo, &["add", "staged-only.txt"]);
+    fs::write(repo.join("staged-only.txt"), "base\n").unwrap();
+
+    // both.txt：暂存区与工作区均偏离 HEAD，应归为 Tracked 且不重复出现 Index 项
+    fs::write(repo.join("both.txt"), "staged\n").unwrap();
+    sandbox.git_ok(&repo, &["add", "both.txt"]);
+    fs::write(repo.join("both.txt"), "worktree\n").unwrap();
+
+    service
+        .create_stash(
+            &wt,
+            CreateStashRequest {
+                message: Some("index only test".to_owned()),
+                include_untracked: false,
+            },
+        )
+        .expect("create stash");
+
+    let stashes = service.list_stashes(&wt).expect("list stashes");
+    assert_eq!(stashes.len(), 1);
+    let oid = &stashes[0].commit_id;
+
+    let detail = service.stash_detail(&wt, oid).expect("stash detail");
+    let index_file = detail
+        .files
+        .iter()
+        .find(|f| f.path == "staged-only.txt" && f.source == StashFileSource::Index)
+        .expect("staged-only.txt must appear with Index source");
+    assert_eq!(index_file.status, CommitFileStatus::Modified);
+
+    let both_matches: Vec<_> = detail.files.iter().filter(|f| f.path == "both.txt").collect();
+    assert_eq!(both_matches.len(), 1);
+    assert_eq!(both_matches[0].source, StashFileSource::Tracked);
+
+    let index_diff = service
+        .stash_file_diff(
+            &wt,
+            oid,
+            "staged-only.txt",
+            None,
+            StashFileSource::Index,
+            false,
+        )
+        .expect("read index-only stash diff");
+    match index_diff {
+        DiffContent::Text { patch, truncated } => {
+            assert!(!truncated);
+            assert!(patch.contains("-base"));
+            assert!(patch.contains("+staged change"));
+        }
+        other => panic!("expected text diff, got {other:?}"),
+    }
+}

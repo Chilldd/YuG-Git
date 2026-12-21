@@ -1,5 +1,11 @@
 import type { Draft } from "../../contracts/commit";
-import type { LinkedWorktree, StashDetail, StashEntry, StashFileChange } from "../../contracts/git";
+import type {
+  LinkedWorktree,
+  StashDetail,
+  StashEntry,
+  StashFileChange,
+  StashFileSource,
+} from "../../contracts/git";
 import { pathOf, type Change } from "../../contracts/diff";
 import type { Commit } from "../../contracts/history";
 import type { FileStatus, WorkspaceOverview } from "../../contracts/overview";
@@ -211,7 +217,7 @@ export function worktreeList(store: MockStore, id: string): LinkedWorktree[] {
   return list;
 }
 
-export function stashFile(change: Change, source: "tracked" | "untracked"): MockStashFile {
+export function stashFile(change: Change, source: StashFileSource): MockStashFile {
   return {
     path: pathOf(change),
     originalPath: change.originalPath ?? null,

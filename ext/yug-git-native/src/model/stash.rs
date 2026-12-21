@@ -31,10 +31,11 @@ impl From<StashEntry> for StashEntryDto {
     }
 }
 
-/// Stash 文件变动来源：已跟踪改动或未跟踪文件。
+/// Stash 文件变动来源：已跟踪改动、仅暂存区改动或未跟踪文件。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum)]
 pub enum StashFileSourceDto {
     Tracked,
+    Index,
     Untracked,
 }
 
@@ -42,6 +43,7 @@ impl From<StashFileSourceDto> for StashFileSource {
     fn from(source: StashFileSourceDto) -> Self {
         match source {
             StashFileSourceDto::Tracked => Self::Tracked,
+            StashFileSourceDto::Index => Self::Index,
             StashFileSourceDto::Untracked => Self::Untracked,
         }
     }
@@ -51,6 +53,7 @@ impl From<StashFileSource> for StashFileSourceDto {
     fn from(source: StashFileSource) -> Self {
         match source {
             StashFileSource::Tracked => Self::Tracked,
+            StashFileSource::Index => Self::Index,
             StashFileSource::Untracked => Self::Untracked,
         }
     }

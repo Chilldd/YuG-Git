@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use crate::changes::{self, DiffContent, DIFF_PREVIEW_LIMIT_BYTES};
 use crate::error::{CoreError, ErrorKind};
 use crate::git::diff::{self, DiffMode};
@@ -35,10 +37,11 @@ pub struct StashEntry {
     pub created_at: i64,
 }
 
-/// Stash 中改动文件的来源：跟踪改动（`^1..S`）或未跟踪文件（`empty_tree..^3`）。
+/// Stash 中改动文件的来源：工作区跟踪改动（`^1..S`）、仅暂存区改动（`^1..^2`）或未跟踪文件（`empty_tree..^3`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StashFileSource {
     Tracked,
+    Index,
     Untracked,
 }
 
@@ -109,10 +112,23 @@ pub(crate) fn stash_detail(
 
     let parent1 = format!("{commit_id}^1");
     let tracked = history::read_changed_files(git, &ctx.root, &parent1, &commit_id, OP_DETAIL)?;
+    let tracked_paths: HashSet<String> = tracked.iter().map(|file| file.path.clone()).collect();
     let mut files: Vec<StashFileChange> = tracked
         .into_iter()
         .map(|file| map_stash_file(file, StashFileSource::Tracked))
         .collect();
+
+    if git_stash::has_index_parent(git, &ctx.root, &commit_id, OP_DETAIL)? {
+        let parent2 = format!("{commit_id}^2");
+        let index_only =
+            history::read_changed_files(git, &ctx.root, &parent1, &parent2, OP_DETAIL)?;
+        files.extend(
+            index_only
+                .into_iter()
+                .filter(|file| !tracked_paths.contains(&file.path))
+                .map(|file| map_stash_file(file, StashFileSource::Index)),
+        );
+    }
 
     if git_stash::has_untracked_parent(git, &ctx.root, &commit_id, OP_DETAIL)? {
         let empty_tree = diff::empty_tree_oid(git, &ctx.root, OP_DETAIL)?;
@@ -163,6 +179,32 @@ pub(crate) fn stash_file_diff(
                 DiffMode::CommitToCommit {
                     base: format!("{commit_id}^1"),
                     commit: commit_id,
+                },
+                paths,
+                renamed,
+            )
+        }
+        StashFileSource::Index => {
+            if !git_stash::has_index_parent(git, &ctx.root, &commit_id, OP_DIFF)? {
+                return Err(invalid_request(
+                    OP_DIFF,
+                    path,
+                    "该暂存记录不包含暂存区父提交",
+                    "请刷新暂存详情后重新选择文件",
+                ));
+            }
+            let mut paths = vec![path.to_owned()];
+            let mut renamed = false;
+            if let Some(orig) = original_path {
+                if !orig.is_empty() && orig != path {
+                    paths.insert(0, orig.to_owned());
+                    renamed = true;
+                }
+            }
+            (
+                DiffMode::CommitToCommit {
+                    base: format!("{commit_id}^1"),
+                    commit: format!("{commit_id}^2"),
                 },
                 paths,
                 renamed,

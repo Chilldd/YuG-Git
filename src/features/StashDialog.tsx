@@ -375,6 +375,8 @@ export function StashDialog(props: { s: State }) {
                               </Text>
                               {file.source === "untracked" ? (
                                 <Badge label="未跟踪" tone="add" size={10} />
+                              ) : file.source === "index" ? (
+                                <Badge label="暂存区" tone="accent" size={10} />
                               ) : null}
                               <StatusCodeMark
                                 label={file.status}
