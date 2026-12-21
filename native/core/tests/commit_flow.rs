@@ -1568,3 +1568,107 @@ fn large_commit_over_600_files_succeeds_without_exceeding_command_line_limits() 
         b"keep1\n"
     );
 }
+
+#[test]
+fn tracked_crlf_files_respect_gitattributes_text_auto_and_explicit_rules_under_autocrlf_false() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo-attr-crlf");
+    sandbox.init_repo(&repo);
+    sandbox.git_ok(&repo, &["config", "core.autocrlf", "false"]);
+
+    // 先在未启用 text=auto 时将 auto-crlf.txt 以 CRLF 写入 HEAD，确保索引旧 blob 含 CRLF。
+    fs::write(repo.join("auto-crlf.txt"), b"a1\r\na2\r\n").unwrap();
+    fs::write(repo.join("plain-crlf.txt"), b"p1\r\np2\r\n").unwrap();
+    fs::write(repo.join("force-lf.txt"), b"f1\nf2\n").unwrap();
+    fs::write(repo.join("bin.dat"), b"b1\r\nb2\r\n").unwrap();
+    fs::write(repo.join("lf-only.txt"), b"l1\nl2\n").unwrap();
+    sandbox.git_ok(
+        &repo,
+        &[
+            "add",
+            "--",
+            "auto-crlf.txt",
+            "plain-crlf.txt",
+            "force-lf.txt",
+            "bin.dat",
+            "lf-only.txt",
+        ],
+    );
+    sandbox.git_ok(&repo, &["commit", "-m", "initial blobs before attributes"]);
+
+    fs::write(
+        repo.join(".gitattributes"),
+        "auto-crlf.txt text=auto\nforce-lf.txt text eol=lf\nbin.dat -text\n",
+    )
+    .unwrap();
+    sandbox.git_ok(&repo, &["add", "--", ".gitattributes"]);
+    sandbox.git_ok(&repo, &["commit", "-m", "enable gitattributes"]);
+
+    // 分别修改各类已跟踪文件，涵盖 text=auto、无属性 CRLF、显式 text eol=lf、-text 与纯 LF。
+    fs::write(repo.join("auto-crlf.txt"), b"a1\r\na2 updated\r\n").unwrap();
+    fs::write(repo.join("plain-crlf.txt"), b"p1\r\np2 updated\r\n").unwrap();
+    fs::write(repo.join("force-lf.txt"), b"f1\r\nf2 updated\r\n").unwrap();
+    fs::write(repo.join("bin.dat"), b"b1\r\nb2 updated\r\n").unwrap();
+    fs::write(repo.join("lf-only.txt"), b"l1\nl2 updated\n").unwrap();
+
+    let service = service(&sandbox);
+    let worktree = service.open_folder(&repo).expect("open repo");
+    let commit_preview = preview(
+        &service,
+        &worktree,
+        "覆盖 gitattributes 与 autocrlf=false 的分流哈希",
+        &[
+            "auto-crlf.txt",
+            "plain-crlf.txt",
+            "force-lf.txt",
+            "bin.dat",
+            "lf-only.txt",
+        ],
+    );
+    let result = commit(&service, &worktree, commit_preview);
+    assert_eq!(result.committed.verification, CommitVerification::Matched);
+
+    let commit_id = result.commit_id();
+    assert_eq!(
+        sandbox
+            .git(
+                &repo,
+                &["cat-file", "blob", &format!("{commit_id}:auto-crlf.txt")]
+            )
+            .stdout,
+        b"a1\r\na2 updated\r\n"
+    );
+    assert_eq!(
+        sandbox
+            .git(
+                &repo,
+                &["cat-file", "blob", &format!("{commit_id}:plain-crlf.txt")]
+            )
+            .stdout,
+        b"p1\r\np2 updated\r\n"
+    );
+    assert_eq!(
+        sandbox
+            .git(
+                &repo,
+                &["cat-file", "blob", &format!("{commit_id}:force-lf.txt")]
+            )
+            .stdout,
+        b"f1\nf2 updated\n"
+    );
+    assert_eq!(
+        sandbox
+            .git(&repo, &["cat-file", "blob", &format!("{commit_id}:bin.dat")])
+            .stdout,
+        b"b1\r\nb2 updated\r\n"
+    );
+    assert_eq!(
+        sandbox
+            .git(
+                &repo,
+                &["cat-file", "blob", &format!("{commit_id}:lf-only.txt")]
+            )
+            .stdout,
+        b"l1\nl2 updated\n"
+    );
+}

@@ -49,10 +49,45 @@ pub(crate) fn read_core_filemode(
 
 pub(crate) struct CommitEnvInfo {
     pub core_filemode: bool,
+    pub core_autocrlf_enabled: Option<bool>,
     pub has_strict_identity: bool,
 }
 
-/// 单次执行 `git var -l` 同时读取 `core.filemode` 与严格身份信息，避免提交阶段重复启动子进程。
+/// 读取仓库的 `core.autocrlf` 配置是否启用自动换行转换（`true` 或 `input`）。
+pub(crate) fn read_core_autocrlf_enabled(
+    git: &GitCli,
+    root: &Path,
+    operation: &'static str,
+) -> Result<bool, CoreError> {
+    let target = root.display().to_string();
+    let output = execute(
+        git,
+        root,
+        &["--no-optional-locks", "config", "--get", "core.autocrlf"],
+        operation,
+        &target,
+    )?;
+    if output.success {
+        let raw = String::from_utf8_lossy(&output.stdout);
+        return Ok(parse_autocrlf_value(Some(raw.trim())).unwrap_or(true));
+    }
+    if output.exit_code == Some(1) {
+        return Ok(false);
+    }
+    Err(CoreError::new(
+        ErrorKind::GitCommandFailed,
+        operation,
+        target,
+        format!(
+            "读取仓库 core.autocrlf 配置失败（{}）",
+            output.exit_description()
+        ),
+        "确认仓库配置正常后重试",
+    )
+    .with_stderr(&output.stderr))
+}
+
+/// 单次执行 `git var -l` 同时读取 `core.filemode`、`core.autocrlf` 与严格身份信息，避免提交阶段重复启动子进程。
 pub(crate) fn read_commit_env(
     git: &GitCli,
     root: &Path,
@@ -73,13 +108,51 @@ pub(crate) fn read_commit_env(
         };
         return Ok(CommitEnvInfo {
             core_filemode,
+            core_autocrlf_enabled: parse_core_autocrlf_enabled_from_var_list(&output.stdout),
             has_strict_identity: has_strict_identity_in_var_list(&output.stdout),
         });
     }
     Ok(CommitEnvInfo {
         core_filemode: read_core_filemode(git, root, operation)?,
+        core_autocrlf_enabled: None,
         has_strict_identity: false,
     })
+}
+
+fn parse_core_autocrlf_enabled_from_var_list(stdout: &[u8]) -> Option<bool> {
+    let text = std::str::from_utf8(stdout).ok()?;
+    let mut last_value: Option<&str> = None;
+    for raw_line in text.lines() {
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        if let Some(value) = line.strip_prefix("core.autocrlf=") {
+            last_value = Some(value.trim());
+        }
+    }
+    parse_autocrlf_value(last_value)
+}
+
+pub(crate) fn parse_autocrlf_value(value: Option<&str>) -> Option<bool> {
+    match value {
+        None => Some(false),
+        Some(v)
+            if v.eq_ignore_ascii_case("true")
+                || v.eq_ignore_ascii_case("yes")
+                || v.eq_ignore_ascii_case("on")
+                || v == "1"
+                || v.eq_ignore_ascii_case("input") =>
+        {
+            Some(true)
+        }
+        Some(v)
+            if v.eq_ignore_ascii_case("false")
+                || v.eq_ignore_ascii_case("no")
+                || v.eq_ignore_ascii_case("off")
+                || v == "0" =>
+        {
+            Some(false)
+        }
+        Some(_) => None,
+    }
 }
 
 fn parse_core_filemode_from_var_list(stdout: &[u8]) -> Option<bool> {
@@ -422,6 +495,32 @@ mod tests {
         assert_eq!(
             parse_core_filemode_from_var_list(b"user.name=Alice\n"),
             Some(cfg!(unix))
+        );
+    }
+
+    #[test]
+    fn parses_core_autocrlf_from_var_list_with_last_value_wins() {
+        assert_eq!(
+            parse_core_autocrlf_enabled_from_var_list(b"user.name=Alice\n"),
+            Some(false)
+        );
+        assert_eq!(
+            parse_core_autocrlf_enabled_from_var_list(b"core.autocrlf=true\n"),
+            Some(true)
+        );
+        assert_eq!(
+            parse_core_autocrlf_enabled_from_var_list(b"core.autocrlf=input\n"),
+            Some(true)
+        );
+        assert_eq!(
+            parse_core_autocrlf_enabled_from_var_list(
+                b"core.autocrlf=true\ncore.autocrlf=false\n"
+            ),
+            Some(false)
+        );
+        assert_eq!(
+            parse_core_autocrlf_enabled_from_var_list(b"core.autocrlf=unknown\n"),
+            None
         );
     }
 }

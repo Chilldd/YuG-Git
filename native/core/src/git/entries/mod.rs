@@ -12,6 +12,7 @@ mod tests;
 
 pub(crate) use hash::{
     hash_worktree_content, hash_worktree_contents, hash_worktree_contents_with_base,
+    hash_worktree_contents_with_base_and_autocrlf,
 };
 #[allow(unused_imports)]
 pub(crate) use head::read_symbolic_branch;

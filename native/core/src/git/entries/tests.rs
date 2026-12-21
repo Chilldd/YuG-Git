@@ -1,4 +1,7 @@
-use super::hash::{hash_worktree_content, hash_worktree_contents, requires_single_path_hash};
+use super::hash::{
+    file_contains_cr, hash_worktree_content, hash_worktree_contents,
+    parse_check_attr_crlf_output, requires_single_path_hash, uses_auto_crlf, CrlfAttrState,
+};
 use super::head::parse_rev_list_parents_line;
 use super::index::parse_index_entries_with_flags;
 use super::parse::{chunk_paths_by_bytes, MAX_PATHSPEC_CHUNK_BYTES};
@@ -215,4 +218,93 @@ fn hash_worktree_batch_and_single_paths_do_not_execute_repo_local_clean_filter()
         !marker.exists(),
         "repo-local clean filter must not execute in batch or single hash paths"
     );
+}
+
+#[test]
+fn file_contains_cr_distinguishes_lf_and_crlf_files() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let lf = dir.path().join("lf.txt");
+    let crlf = dir.path().join("crlf.txt");
+    std::fs::write(&lf, b"line1\nline2\n").unwrap();
+    std::fs::write(&crlf, b"line1\r\nline2\r\n").unwrap();
+
+    assert!(!file_contains_cr(&lf));
+    assert!(file_contains_cr(&crlf));
+    assert!(file_contains_cr(&dir.path().join("missing.txt")));
+}
+
+#[test]
+fn uses_auto_crlf_matches_git_crlf_auto_matrix() {
+    let unspecified = CrlfAttrState {
+        text: Some("unspecified"),
+        eol: Some("unspecified"),
+        crlf: Some("unspecified"),
+    };
+    assert!(!uses_auto_crlf(unspecified, false));
+    assert!(uses_auto_crlf(unspecified, true));
+
+    let text_auto = CrlfAttrState {
+        text: Some("auto"),
+        eol: Some("unspecified"),
+        crlf: Some("unspecified"),
+    };
+    assert!(uses_auto_crlf(text_auto, false));
+    assert!(uses_auto_crlf(text_auto, true));
+
+    let text_auto_eol_lf = CrlfAttrState {
+        text: Some("auto"),
+        eol: Some("lf"),
+        crlf: Some("unspecified"),
+    };
+    assert!(uses_auto_crlf(text_auto_eol_lf, false));
+
+    let text_set = CrlfAttrState {
+        text: Some("set"),
+        eol: Some("unspecified"),
+        crlf: Some("unspecified"),
+    };
+    assert!(!uses_auto_crlf(text_set, true));
+
+    let binary = CrlfAttrState {
+        text: Some("unset"),
+        eol: Some("lf"),
+        crlf: Some("unspecified"),
+    };
+    assert!(!uses_auto_crlf(binary, true));
+
+    let eol_lf_only = CrlfAttrState {
+        text: Some("unspecified"),
+        eol: Some("lf"),
+        crlf: Some("unspecified"),
+    };
+    assert!(!uses_auto_crlf(eol_lf_only, true));
+
+    let legacy_crlf_unset = CrlfAttrState {
+        text: Some("unspecified"),
+        eol: Some("unspecified"),
+        crlf: Some("unset"),
+    };
+    assert!(!uses_auto_crlf(legacy_crlf_unset, true));
+
+    let unknown_text = CrlfAttrState {
+        text: Some("weird"),
+        eol: Some("unspecified"),
+        crlf: Some("unspecified"),
+    };
+    assert!(uses_auto_crlf(unknown_text, false));
+}
+
+#[test]
+fn parses_check_attr_z_output_including_empty_values() {
+    let raw = b"a.txt\0text\0auto\0a.txt\0eol\0\0a.txt\0crlf\0unspecified\0";
+    let parsed = parse_check_attr_crlf_output(raw).expect("parse check-attr");
+    assert_eq!(
+        parsed["a.txt"],
+        CrlfAttrState {
+            text: Some("auto"),
+            eol: Some(""),
+            crlf: Some("unspecified"),
+        }
+    );
+    assert!(parse_check_attr_crlf_output(b"truncated").is_none());
 }

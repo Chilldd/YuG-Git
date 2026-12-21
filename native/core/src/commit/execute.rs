@@ -33,6 +33,7 @@ pub(crate) fn execute_commit_in_context(
         &ctx,
         &preview,
         commit_env.core_filemode,
+        commit_env.core_autocrlf_enabled,
         OPERATION,
     )?;
     if let Some(lock) = worktree::find_lock_file_in_context(&ctx) {

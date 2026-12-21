@@ -31,6 +31,7 @@ pub(crate) fn validate_preview(
     ctx: &WorktreeContext,
     preview: &CommitPreview,
     core_filemode: bool,
+    core_autocrlf_enabled: Option<bool>,
     operation: &'static str,
 ) -> Result<PreparedCommit, CoreError> {
     let canonical_root = &ctx.root;
@@ -241,12 +242,13 @@ pub(crate) fn validate_preview(
                 base_entries.extend(queried);
             }
         }
-        let hashes = entries::hash_worktree_contents_with_base(
+        let hashes = entries::hash_worktree_contents_with_base_and_autocrlf(
             git,
             canonical_root,
             Some(git_common_dir),
             &paths_to_hash,
             &base_entries,
+            core_autocrlf_enabled,
             operation,
         )?;
         for (endpoint, mode) in worktree_checks {
