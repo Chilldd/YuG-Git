@@ -26,24 +26,23 @@ pub(crate) fn discard_file(
         |_| validate_request_path(path),
     )?;
 
-    let status = status::read_status_with_operation(git, &ctx.root, OPERATION)?;
-    let file = status
+    let status = status::read_status_for_path(git, &ctx.root, path, OPERATION)?;
+    let mut file = status
         .files
         .iter()
         .find(|item| item.path == path)
+        .cloned()
         .ok_or_else(|| invalid_request(path, "当前工作树状态中没有该文件"))?;
+    super::diff::reconcile_staged_rename(git, &ctx.root, &status.head, &mut file, OPERATION)?;
 
-    validate_discardable(file)?;
+    validate_discardable(&file)?;
 
-    let renamed_original = if is_renamed(file) {
+    let renamed_original = if is_renamed(&file) {
         match &file.original_path {
             Some(orig) if orig != &file.path => {
                 validate_safe_file_path(orig)?;
-                if status
-                    .files
-                    .iter()
-                    .any(|item| item.path != file.path && git_paths_overlap(&item.path, orig))
-                {
+                let orig_status = status::read_status_for_path(git, &ctx.root, orig, OPERATION)?;
+                if has_overlapping_change_at_original(&orig_status.files, &file.path, orig) {
                     return Err(CoreError::new(
                         ErrorKind::InvalidRequest,
                         OPERATION,
@@ -121,6 +120,31 @@ fn is_renamed(file: &ParsedFile) -> bool {
             ..
         }
     )
+}
+
+fn has_overlapping_change_at_original(
+    orig_status_files: &[ParsedFile],
+    renamed_path: &str,
+    orig: &str,
+) -> bool {
+    orig_status_files.iter().any(|item| {
+        if item.path == renamed_path {
+            return false;
+        }
+        // 单路径查询 `orig` 时，重命名本身在索引中的删除会表现为 `D.`，不应视作冲突改动。
+        if item.path == orig
+            && matches!(
+                item.state,
+                ParsedFileState::Changed {
+                    index: ParsedCode::Deleted,
+                    worktree: ParsedCode::Unchanged,
+                }
+            )
+        {
+            return false;
+        }
+        git_paths_overlap(&item.path, orig)
+    })
 }
 
 fn git_paths_overlap(left: &str, right: &str) -> bool {

@@ -30,7 +30,7 @@ pub(crate) fn read_file_diff(
         .find(|file| file.path == path)
         .cloned()
         .ok_or_else(|| invalid_request(path, "当前工作树状态中没有该文件"))?;
-    reconcile_staged_rename(git, &canonical_root, &status.head, &mut file)?;
+    reconcile_staged_rename(git, &canonical_root, &status.head, &mut file, OPERATION)?;
     let content = build_content(
         git,
         &canonical_root,
@@ -49,11 +49,12 @@ pub(crate) fn read_file_diff(
 
 /// 单路径 `git status -- <path>` 无法跨路径匹配暂存区重命名/复制；
 /// 仅当存在 HEAD 提交且暂存区状态为 Added/Deleted 时，用不扫描工作树的 `diff --cached --name-status` 校正。
-fn reconcile_staged_rename(
+pub(super) fn reconcile_staged_rename(
     git: &GitCli,
     root: &Path,
     head: &ParsedHead,
     file: &mut ParsedFile,
+    operation: &'static str,
 ) -> Result<(), CoreError> {
     if matches!(head, ParsedHead::Unborn { .. }) {
         return Ok(());
@@ -64,7 +65,7 @@ fn reconcile_staged_rename(
     if !matches!(index, ParsedCode::Added | ParsedCode::Deleted) {
         return Ok(());
     }
-    let staged = diff::read_staged_name_status(git, root, OPERATION)?;
+    let staged = diff::read_staged_name_status(git, root, operation)?;
     match index {
         ParsedCode::Added => {
             if let Some(entry) = staged.into_iter().find(|entry| entry.path == file.path) {
@@ -96,7 +97,13 @@ fn reconcile_staged_rename(
                 if worktree == ParsedCode::Untracked {
                     file.state = ParsedFileState::Untracked;
                 } else {
-                    return Err(invalid_request(&file.path, "当前工作树状态中没有该文件"));
+                    return Err(CoreError::new(
+                        ErrorKind::InvalidRequest,
+                        operation,
+                        &file.path,
+                        "当前工作树状态中没有该文件",
+                        "刷新文件列表后重新选择文件",
+                    ));
                 }
             }
         }

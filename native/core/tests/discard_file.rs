@@ -510,3 +510,109 @@ fn discard_and_preview_commit_succeed_when_file_replaces_tracked_directory() {
         .expect("discard_file must succeed when regular file replaces tracked directory");
     assert!(!repo.join("nested").exists());
 }
+
+#[test]
+fn discard_single_file_reuses_worktree_context_and_uses_single_path_status() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo-spawn-check");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "target.txt", "v1\n", "init");
+    fs::write(repo.join("target.txt"), "v2\n").unwrap();
+
+    let log_file = sandbox.path("discard-spawns.log");
+    let wrapper = if cfg!(windows) {
+        let path = sandbox.path("git-discard-wrapper.cmd");
+        let script = format!(
+            "@echo off\r\n:retry\r\n(echo %*)>>\"{}\" 2>nul || goto retry\r\ngit %*\r\n",
+            log_file.display()
+        );
+        fs::write(&path, script).unwrap();
+        path
+    } else {
+        let path = sandbox.path("git-discard-wrapper.sh");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"{}\"\nexec git \"$@\"\n",
+            log_file.display()
+        );
+        fs::write(&path, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = fs::metadata(&path).unwrap().permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(&path, perms).unwrap();
+        }
+        path
+    };
+
+    let svc = WorkspaceService::with_git(
+        sandbox.path("settings.json"),
+        sandbox.git_cli_with_program(&wrapper),
+    )
+    .expect("create service");
+    let tree = svc.open_folder(&repo).expect("open repo");
+
+    // 清空 open_folder 阶段的记录，仅统计 discard_file 调用。
+    fs::write(&log_file, b"").unwrap();
+
+    let res = svc
+        .discard_file(&tree, "target.txt")
+        .expect("discard target");
+    assert!(unwrap_overview(res.refresh).is_clean());
+
+    let log_text = fs::read_to_string(&log_file).expect("read spawn log");
+    let mut logged = Vec::new();
+    let mut rev_parse_count = 0usize;
+    let mut full_status_count = 0usize;
+    let mut scoped_status_count = 0usize;
+    for raw_line in log_text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.contains("rev-parse") {
+            rev_parse_count += 1;
+        }
+        if line.contains("status") && line.contains("porcelain") {
+            if line.contains("target.txt") {
+                scoped_status_count += 1;
+            } else {
+                full_status_count += 1;
+            }
+        }
+        logged.push(line.to_owned());
+    }
+    assert_eq!(
+        rev_parse_count, 1,
+        "discard_file must resolve worktree context once via rev-parse, logged={logged:?}"
+    );
+    assert_eq!(
+        scoped_status_count, 1,
+        "discard_file must query target path via single-path status, logged={logged:?}"
+    );
+    assert_eq!(
+        full_status_count, 1,
+        "discard_file must only run one full-worktree status (during post-discard overview refresh), logged={logged:?}"
+    );
+    assert!(
+        logged.len() <= 6,
+        "expected <= 6 total git spawns for tracked file discard, got {}: {logged:?}",
+        logged.len()
+    );
+}
+
+#[test]
+fn discard_rejects_rename_source_path_when_not_present_in_worktree() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo-rename-source");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "old.txt", "content\n", "init");
+    sandbox.git_ok(&repo, &["mv", "old.txt", "new.txt"]);
+
+    let svc = service(&sandbox);
+    let tree = svc.open_folder(&repo).expect("open repo");
+    let err = svc
+        .discard_file(&tree, "old.txt")
+        .expect_err("rename source should not be discardable directly");
+    assert_eq!(err.kind(), ErrorKind::InvalidRequest);
+}
