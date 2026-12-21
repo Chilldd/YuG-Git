@@ -221,6 +221,13 @@ impl OverviewRefresh {
             Err(error) => Self::Failed(error),
         }
     }
+
+    pub fn into_parts(self) -> (Option<WorkspaceOverview>, Option<CoreError>) {
+        match self {
+            Self::Refreshed(overview) => (Some(overview), None),
+            Self::Failed(error) => (None, Some(error)),
+        }
+    }
 }
 
 /// 提交成功后的工作树重新读取结果。

@@ -1,4 +1,5 @@
 mod branch;
+mod failure;
 mod model;
 mod overview;
 mod remote;

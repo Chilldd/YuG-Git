@@ -1,0 +1,202 @@
+use crate::changes::{self, DiffContent, DIFF_PREVIEW_LIMIT_BYTES};
+use crate::error::{CoreError, ErrorKind};
+use crate::git::diff::{self, DiffMode};
+use crate::git::history;
+use crate::git::stash as git_stash;
+use crate::git::worktree::WorktreeContext;
+use crate::git::GitCli;
+use crate::history::CommitFileStatus;
+
+use super::model::WorkspaceOverview;
+
+mod support;
+mod validation;
+mod write;
+
+use support::{invalid_request, map_entry, map_stash_file, validated_commit_id};
+pub(crate) use write::{apply_stash, create_stash, drop_stash, pop_stash};
+
+const OP_LIST: &str = "读取暂存列表";
+const OP_DETAIL: &str = "读取暂存详情";
+const OP_DIFF: &str = "读取暂存文件差异";
+const OP_CREATE: &str = "创建暂存";
+const OP_APPLY: &str = "应用暂存";
+const OP_POP: &str = "弹出暂存";
+const OP_DROP: &str = "删除暂存";
+
+/// 暂存箱中的单条 Stash 记录。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StashEntry {
+    pub index: usize,
+    pub reference: String,
+    pub commit_id: String,
+    pub branch: Option<String>,
+    pub message: String,
+    pub created_at: i64,
+}
+
+/// Stash 中改动文件的来源：跟踪改动（`^1..S`）或未跟踪文件（`empty_tree..^3`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StashFileSource {
+    Tracked,
+    Untracked,
+}
+
+/// 单条 Stash 中的单个改动文件。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StashFileChange {
+    pub path: String,
+    pub original_path: Option<String>,
+    pub status: CommitFileStatus,
+    pub source: StashFileSource,
+}
+
+/// 单条 Stash 的完整详情：元信息与拆分后的改动文件列表。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StashDetail {
+    pub entry: StashEntry,
+    pub files: Vec<StashFileChange>,
+}
+
+/// 创建 Stash 的请求参数。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreateStashRequest {
+    pub message: Option<String>,
+    pub include_untracked: bool,
+}
+
+/// Stash 写操作（Create / Apply / Pop / Drop）的结构化返回结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StashActionResult {
+    pub reference: String,
+    pub conflicted: bool,
+    pub conflicted_paths: Vec<String>,
+    pub partial_warning: Option<String>,
+    pub overview: Option<WorkspaceOverview>,
+    pub refresh_error: Option<CoreError>,
+}
+
+pub(crate) fn list_stashes(
+    git: &GitCli,
+    ctx: &WorktreeContext,
+) -> Result<Vec<StashEntry>, CoreError> {
+    let parsed = git_stash::list_stashes(git, &ctx.root, OP_LIST)?;
+    Ok(parsed.into_iter().map(map_entry).collect())
+}
+
+pub(crate) fn stash_detail(
+    git: &GitCli,
+    ctx: &WorktreeContext,
+    commit_id: &str,
+) -> Result<StashDetail, CoreError> {
+    let commit_id = validated_commit_id(commit_id, OP_DETAIL)?;
+    history::ensure_commit(git, &ctx.root, &commit_id, OP_DETAIL)?;
+
+    let entries = git_stash::list_stashes(git, &ctx.root, OP_DETAIL)?;
+    let entry = entries
+        .into_iter()
+        .find(|item| item.commit_id == commit_id)
+        .map(map_entry)
+        .ok_or_else(|| {
+            CoreError::new(
+                ErrorKind::VersionChanged,
+                OP_DETAIL,
+                commit_id.clone(),
+                "暂存列表中已找不到该暂存记录，可能已被其他操作移除或变更",
+                "请刷新暂存箱列表后重新选择",
+            )
+        })?;
+
+    let parent1 = format!("{commit_id}^1");
+    let tracked = history::read_changed_files(git, &ctx.root, &parent1, &commit_id, OP_DETAIL)?;
+    let mut files: Vec<StashFileChange> = tracked
+        .into_iter()
+        .map(|file| map_stash_file(file, StashFileSource::Tracked))
+        .collect();
+
+    if git_stash::has_untracked_parent(git, &ctx.root, &commit_id, OP_DETAIL)? {
+        let empty_tree = diff::empty_tree_oid(git, &ctx.root, OP_DETAIL)?;
+        let parent3 = format!("{commit_id}^3");
+        let untracked =
+            history::read_changed_files(git, &ctx.root, &empty_tree, &parent3, OP_DETAIL)?;
+        files.extend(
+            untracked
+                .into_iter()
+                .map(|file| map_stash_file(file, StashFileSource::Untracked)),
+        );
+    }
+
+    Ok(StashDetail { entry, files })
+}
+
+pub(crate) fn stash_file_diff(
+    git: &GitCli,
+    ctx: &WorktreeContext,
+    commit_id: &str,
+    path: &str,
+    original_path: Option<&str>,
+    source: StashFileSource,
+    full_context: bool,
+) -> Result<DiffContent, CoreError> {
+    if path.is_empty() {
+        return Err(invalid_request(
+            OP_DIFF,
+            path,
+            "未指定文件路径",
+            "请从暂存文件列表中选择文件后重试",
+        ));
+    }
+    let commit_id = validated_commit_id(commit_id, OP_DIFF)?;
+    history::ensure_commit(git, &ctx.root, &commit_id, OP_DIFF)?;
+
+    let (mode, paths, renamed) = match source {
+        StashFileSource::Tracked => {
+            let mut paths = vec![path.to_owned()];
+            let mut renamed = false;
+            if let Some(orig) = original_path {
+                if !orig.is_empty() && orig != path {
+                    paths.insert(0, orig.to_owned());
+                    renamed = true;
+                }
+            }
+            (
+                DiffMode::CommitToCommit {
+                    base: format!("{commit_id}^1"),
+                    commit: commit_id,
+                },
+                paths,
+                renamed,
+            )
+        }
+        StashFileSource::Untracked => {
+            if !git_stash::has_untracked_parent(git, &ctx.root, &commit_id, OP_DIFF)? {
+                return Err(invalid_request(
+                    OP_DIFF,
+                    path,
+                    "该暂存记录不包含未跟踪文件",
+                    "请刷新暂存详情后重新选择文件",
+                ));
+            }
+            let empty_tree = diff::empty_tree_oid(git, &ctx.root, OP_DIFF)?;
+            (
+                DiffMode::CommitToCommit {
+                    base: empty_tree,
+                    commit: format!("{commit_id}^3"),
+                },
+                vec![path.to_owned()],
+                false,
+            )
+        }
+    };
+
+    let raw = diff::diff_tracked(
+        git,
+        &ctx.root,
+        &mode,
+        &paths,
+        full_context,
+        DIFF_PREVIEW_LIMIT_BYTES,
+        OP_DIFF,
+    )?;
+    Ok(changes::raw_to_content(raw, renamed))
+}

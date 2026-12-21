@@ -5,7 +5,7 @@ use crate::changes;
 use crate::error::{CoreError, ErrorKind};
 use crate::git::branches;
 use crate::git::diff::{self, DiffMode};
-use crate::git::history::{self, ParsedCommit, ParsedCommitStatus, ParsedRefs};
+use crate::git::history::{self, ParsedCommit, ParsedRefs};
 use crate::git::status::validate_oid;
 use crate::git::worktree::{self, WorktreeContext};
 use crate::git::GitCli;
@@ -14,8 +14,8 @@ use super::cache::{
     CachedTopoOids, HistoryCache, RefsFingerprint, TopoCacheKey, MAX_TOPO_OIDS_PER_ENTRY,
 };
 use super::model::{
-    CommitBase, CommitDetail, CommitFileChange, CommitFileDiff, CommitFileStatus, CommitSummary,
-    HistoryPage, HistoryRequest, HistoryScope,
+    CommitBase, CommitDetail, CommitFileChange, CommitFileDiff, CommitSummary, HistoryPage,
+    HistoryRequest, HistoryScope,
 };
 
 const OPERATION_HISTORY: &str = "读取本地历史";
@@ -891,14 +891,7 @@ fn map_file_change(file: history::ParsedCommitFile) -> CommitFileChange {
     CommitFileChange {
         path: file.path,
         original_path: file.original_path,
-        status: match file.status {
-            ParsedCommitStatus::Added => CommitFileStatus::Added,
-            ParsedCommitStatus::Modified => CommitFileStatus::Modified,
-            ParsedCommitStatus::Deleted => CommitFileStatus::Deleted,
-            ParsedCommitStatus::Renamed => CommitFileStatus::Renamed,
-            ParsedCommitStatus::Copied => CommitFileStatus::Copied,
-            ParsedCommitStatus::TypeChanged => CommitFileStatus::TypeChanged,
-        },
+        status: super::map_commit_file_status(file.status),
     }
 }
 
