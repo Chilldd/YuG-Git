@@ -1,0 +1,96 @@
+import type { BannerTone } from "../ui/controls";
+
+export type OperationKind =
+  | "commit"
+  | "amend"
+  | "push"
+  | "pull"
+  | "fetch"
+  | "switch"
+  | "create"
+  | "merge"
+  | "update"
+  | "delete"
+  | "discard"
+  | "openRepo"
+  | "relocate"
+  | "pin"
+  | "remove";
+
+export interface ActiveOperation {
+  id: number;
+  kind: OperationKind;
+  label: string;
+  detail?: string;
+  repoId?: string;
+  blocksRepoSwitch: boolean;
+  blocksBranchOps: boolean;
+  blocksCommit: boolean;
+  showBanner: boolean;
+}
+
+export interface OperationReport {
+  tone: BannerTone;
+  title: string;
+  details?: string;
+  refresh?: boolean;
+  retry?: { label: string; run: () => void };
+}
+
+export interface NoticeRetry {
+  label: string;
+  run: () => void;
+}
+
+const BRANCH_OPS = new Set<OperationKind>(["switch", "create", "merge", "update", "delete"]);
+
+export function isBranchOperation(kind?: OperationKind): boolean {
+  return !!kind && BRANCH_OPS.has(kind);
+}
+
+let nextOperationId = 1;
+
+export function createOperation(
+  kind: OperationKind,
+  label: string,
+  options?: { detail?: string; repoId?: string },
+): ActiveOperation {
+  const id = nextOperationId++;
+  if (kind === "pin") {
+    return {
+      id,
+      kind,
+      label,
+      detail: options?.detail,
+      repoId: options?.repoId,
+      blocksRepoSwitch: false,
+      blocksBranchOps: false,
+      blocksCommit: false,
+      showBanner: false,
+    };
+  }
+  if (kind === "openRepo") {
+    return {
+      id,
+      kind,
+      label,
+      detail: options?.detail,
+      repoId: options?.repoId,
+      blocksRepoSwitch: false,
+      blocksBranchOps: true,
+      blocksCommit: true,
+      showBanner: true,
+    };
+  }
+  return {
+    id,
+    kind,
+    label,
+    detail: options?.detail,
+    repoId: options?.repoId,
+    blocksRepoSwitch: true,
+    blocksBranchOps: true,
+    blocksCommit: true,
+    showBanner: true,
+  };
+}

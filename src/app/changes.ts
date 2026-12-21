@@ -1,5 +1,5 @@
 import { cleanup, computed, effect, signal, untracked } from "nsh";
-import type { FileStatus, GitService, ServiceResult } from "../contracts/git";
+import type { Change, FileStatus, GitService, ServiceResult, StatusCode } from "../contracts/git";
 import { hasTextPatch, type Comparison, type DiffContent } from "../contracts/diff";
 
 export type PrefetchedDiff =
@@ -18,6 +18,39 @@ function isLayeredFile(file?: FileStatus): boolean {
     file.state.index !== "unchanged" &&
     file.state.worktree !== "unchanged"
   );
+}
+
+function statusOf(code: StatusCode | null): Change["status"] {
+  switch (code) {
+    case "added":
+    case "untracked":
+      return "A";
+    case "deleted":
+      return "D";
+    case "renamed":
+      return "R";
+    case "copied":
+      return "C";
+    case "typeChanged":
+      return "T";
+    default:
+      return "M";
+  }
+}
+
+// 按当前比较范围映射 Git 真实状态，新增和删除文件据此走全宽差异视图。
+function fileDiffStatus(file: FileStatus, mode: Comparison): Change["status"] {
+  if (file.state.kind === "untracked") return "A";
+  if (file.state.kind === "unmerged") return "M";
+  const { index, worktree } = file.state;
+  if (mode === "headToIndex") return statusOf(index === "unchanged" ? worktree : index);
+  if (mode === "indexToWorktree") return statusOf(worktree === "unchanged" ? index : worktree);
+  if (index === "added" || worktree === "added") return "A";
+  if (index === "deleted" || worktree === "deleted") return "D";
+  if (index === "renamed" || worktree === "renamed") return "R";
+  if (index === "copied" || worktree === "copied") return "C";
+  if (index === "typeChanged" || worktree === "typeChanged") return "T";
+  return "M";
 }
 
 function diffResponseEquals(
@@ -54,11 +87,16 @@ export function createPatchReader(
       ? selected.comparison
       : "headToWorktree";
   });
+  const status = computed<Change["status"]>(() => {
+    const current = file();
+    return current ? fileDiffStatus(current, comparison()) : "M";
+  });
   // 等待下一份差异时，文件、比较方式和正文必须来自同一次读取。
   const result = signal<{
     repoId: string;
     file: FileStatus;
     comparison: Comparison;
+    status: Change["status"];
     response: ServiceResult<DiffContent>;
   }>();
   const retry = signal(0);
@@ -79,7 +117,13 @@ export function createPatchReader(
         ? takePrefetched(id, target.path, mode)
         : undefined;
     if (prefetched?.ready) {
-      result.set({ repoId: id, file: target, comparison: mode, response: prefetched.result });
+      result.set({
+        repoId: id,
+        file: target,
+        comparison: mode,
+        status: fileDiffStatus(target, mode),
+        response: prefetched.result,
+      });
       return;
     }
     // 保留同仓库的代码到下一份补丁到达，让过渡容器始终有上一帧可用。
@@ -100,11 +144,17 @@ export function createPatchReader(
       ) {
         return;
       }
-      result.set({ repoId: id, file: target, comparison: mode, response });
+      result.set({
+        repoId: id,
+        file: target,
+        comparison: mode,
+        status: fileDiffStatus(target, mode),
+        response,
+      });
     });
   });
   return {
-    result, comparison,
+    result, comparison, status,
     select(mode: Comparison) {
       const target = file();
       if (target) selection.set({ path: target.path, comparison: mode });

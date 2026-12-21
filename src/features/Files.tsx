@@ -88,6 +88,66 @@ const TREE_BASE_PAD = 8;
 const TREE_INDENT_STEP = 14;
 const treeRow = { height: 28, marginBottom: 0 };
 const flatRow = { height: 52, marginBottom: 2 };
+const VIRTUALIZE_MIN_ITEMS = 50;
+const VIRTUALIZE_OVERSCAN = 10;
+const DEFAULT_VIEWPORT_HEIGHT = 900;
+
+type VirtualWindow = {
+  start: number;
+  end: number;
+  topSpacer: number;
+  bottomSpacer: number;
+};
+
+function computeVirtualWindow(
+  totalCount: number,
+  rowStep: number,
+  scrollTop: number,
+  viewportHeight: number,
+): VirtualWindow {
+  if (totalCount <= 0) {
+    return { start: 0, end: 0, topSpacer: 0, bottomSpacer: 0 };
+  }
+  if (totalCount <= VIRTUALIZE_MIN_ITEMS || rowStep <= 0) {
+    return { start: 0, end: totalCount, topSpacer: 0, bottomSpacer: 0 };
+  }
+  const viewH = viewportHeight > 0 ? viewportHeight : DEFAULT_VIEWPORT_HEIGHT;
+  const totalHeight = totalCount * rowStep;
+  const clampedScroll = Math.min(Math.max(0, scrollTop), Math.max(0, totalHeight - viewH));
+  const firstVisible = Math.floor(clampedScroll / rowStep);
+  const visibleCount = Math.ceil(viewH / rowStep) + 1;
+  const start = Math.max(0, firstVisible - VIRTUALIZE_OVERSCAN);
+  const end = Math.min(totalCount, firstVisible + visibleCount + VIRTUALIZE_OVERSCAN);
+  return {
+    start,
+    end,
+    topSpacer: start * rowStep,
+    bottomSpacer: Math.max(0, totalCount - end) * rowStep,
+  };
+}
+
+function createVirtualWindow(
+  count: () => number,
+  rowStep: () => number,
+  scrollTop: () => number,
+  viewportHeight: () => number,
+) {
+  let prev: VirtualWindow | undefined;
+  return computed(() => {
+    const next = computeVirtualWindow(count(), rowStep(), scrollTop(), viewportHeight());
+    if (
+      prev &&
+      prev.start === next.start &&
+      prev.end === next.end &&
+      prev.topSpacer === next.topSpacer &&
+      prev.bottomSpacer === next.bottomSpacer
+    ) {
+      return prev;
+    }
+    prev = next;
+    return next;
+  });
+}
 
 type TreeDirNode<T> = {
   key: string;
@@ -159,12 +219,12 @@ function buildFileTree<T>(items: T[], getPath: (item: T) => string): CompactDirN
   return compactDir(root, true);
 }
 
-function flattenFileTree<T>(root: CompactDirNode<T>, collapsed: string[]): TreeRow<T>[] {
+function flattenFileTree<T>(root: CompactDirNode<T>, collapsed: ReadonlySet<string>): TreeRow<T>[] {
   const rows: TreeRow<T>[] = [];
 
   function walk(node: CompactDirNode<T>, depth: number) {
     for (const dir of node.dirs) {
-      const isCollapsed = collapsed.includes(dir.key);
+      const isCollapsed = collapsed.has(dir.key);
       rows.push({ kind: "dir", key: dir.key, name: dir.name, depth, collapsed: isCollapsed });
       if (!isCollapsed) walk(dir, depth + 1);
     }
@@ -205,11 +265,20 @@ function formatVisibleCounter(activeIndex: number, visibleCount: number, totalCo
   return visibleCount !== totalCount ? `${base} · 共 ${totalCount}` : base;
 }
 
-function EmptyListHint(p: { label: string }) {
+function EmptyListHint(p: { label: string; actionLabel?: string; onAction?: () => void }) {
   return (
     <View style={{ alignItems: "center", justifyContent: "center", paddingHorizontal: 24, paddingVertical: 32, gap: 10 }}>
       <View style={{ width: 20, height: 1, backgroundColor: c().lineStrong }} />
       <Text style={{ ...font(12.5, c().ink3), textAlign: "center" }}>{p.label}</Text>
+      {p.actionLabel && p.onAction ? (
+        <Btn
+          label={p.actionLabel}
+          size={12}
+          framed
+          style={{ height: 26, paddingHorizontal: 10, backgroundColor: c().surface }}
+          onPress={p.onAction}
+        />
+      ) : null}
     </View>
   );
 }
@@ -276,9 +345,30 @@ function FileList<T>(p: {
   const tree = () => p.tree;
   const search = signal(false);
   const q = signal("");
-  const collapsed = signal<string[]>([]);
+  const collapsed = signal<ReadonlySet<string>>(new Set());
+  const scrollTop = signal(0);
+  const viewportHeight = signal(0);
   const filtered = computed(() => p.filter(q().toLowerCase()));
-  const treeRows = computed(() => flattenFileTree(buildFileTree(filtered(), p.path), collapsed()));
+  // 建树与排序仅依赖筛选结果，折叠/展开目录只重新执行 O(N) 扁平化。
+  const fileTree = computed(() => (tree() ? buildFileTree(filtered(), p.path) : null));
+  const treeRows = computed(() => {
+    const root = fileTree();
+    return root ? flattenFileTree(root, collapsed()) : [];
+  });
+  const rowSpec = computed(() => (tree() ? treeRow : flatRow));
+  const rowStep = computed(() => rowSpec().height + rowSpec().marginBottom);
+  const totalRowCount = computed(() => (tree() ? treeRows().length : filtered().length));
+  const win = createVirtualWindow(totalRowCount, rowStep, scrollTop, viewportHeight);
+  const visibleTreeRows = computed(() => {
+    if (!tree()) return [];
+    const { start, end } = win();
+    return treeRows().slice(start, end);
+  });
+  const visibleFlatItems = computed(() => {
+    if (tree()) return [];
+    const { start, end } = win();
+    return filtered().slice(start, end);
+  });
   // 计数器只数文件，选中条的位置还要计入目录行。
   const visibleFiles = computed(() =>
     tree()
@@ -305,6 +395,7 @@ function FileList<T>(p: {
   );
   const counterDirection = indexDirection(visibleFiles, activeVisibleIndex);
   const emptyLabel = () => (model.items.length ? "未匹配到相关文件" : p.empty);
+  const filtering = () => model.items.length > 0 && !!q().trim();
 
   return (
     <View style={fill}>
@@ -361,11 +452,31 @@ function FileList<T>(p: {
         style={fill}
       >
         <View style={fill}>
-          <Scroll style={{ ...fill, paddingTop: 6, paddingBottom: 8 }} smoothWheel>
+          <Scroll
+            style={{ ...fill, paddingTop: 6, paddingBottom: 8 }}
+            smoothWheel
+            onLayout={(e) => {
+              const h = e.bounds.size.height;
+              if (h > 0 && h !== viewportHeight()) viewportHeight.set(h);
+            }}
+            onScroll={(e) => {
+              const y = Math.max(0, e.offset.y);
+              if (y !== scrollTop()) scrollTop.set(y);
+              const h = e.size.height;
+              if (h > 0 && h !== viewportHeight()) viewportHeight.set(h);
+            }}
+          >
             <View>
-              {!filtered().length && emptyLabel() ? <EmptyListHint label={emptyLabel()} /> : null}
+              {!filtered().length && emptyLabel() ? (
+                <EmptyListHint
+                  label={emptyLabel()}
+                  actionLabel={filtering() ? "重置筛选" : undefined}
+                  onAction={filtering() ? () => q.set("") : undefined}
+                />
+              ) : null}
+              {win().topSpacer > 0 ? <View style={{ height: win().topSpacer }} /> : null}
               {tree()
-                ? treeRows().map((item) =>
+                ? visibleTreeRows().map((item) =>
                     item.kind === "dir" ? (
                       <TreeDirRow
                         dirKey={item.key}
@@ -373,17 +484,21 @@ function FileList<T>(p: {
                         depth={item.depth}
                         collapsed={item.collapsed}
                         onToggle={() =>
-                          collapsed.update((list) =>
-                            list.includes(item.key) ? list.filter((d) => d !== item.key) : [...list, item.key],
-                          )
+                          collapsed.update((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(item.key)) next.delete(item.key);
+                            else next.add(item.key);
+                            return next;
+                          })
                         }
                       />
                     ) : (
                       p.entry(item.item, item.depth)
                     ),
                   )
-                : filtered().map((f) => p.entry(f, 0))}
-              <SlidingActiveBar index={activeRow()} row={tree() ? treeRow : flatRow} inset={tree() ? 6 : 11} />
+                : visibleFlatItems().map((f) => p.entry(f, 0))}
+              {win().bottomSpacer > 0 ? <View style={{ height: win().bottomSpacer }} /> : null}
+              <SlidingActiveBar index={activeRow()} row={rowSpec()} inset={tree() ? 6 : 11} />
             </View>
           </Scroll>
           {model.footer ?? null}

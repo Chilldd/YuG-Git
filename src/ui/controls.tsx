@@ -7,6 +7,7 @@ import {
   computed,
   reduceMotion,
   signal,
+  windowSize,
   type JSX,
   type ViewStyle,
   type Signal,
@@ -14,6 +15,7 @@ import {
 import { Button, Checkbox, Input, Popover } from "nsh/base";
 import {
   border,
+  controlSize,
   dim,
   fill,
   font,
@@ -25,8 +27,10 @@ import {
 
 const paths = {
   down: "m6 9 6 6 6-6",
+  fetch: "M12 3v10m-4-3 4 4 4-4M4 17v2q0 2 2 2h12q2 0 2-2v-2",
   pull: "M12 4v11m-4.5-4.5 4.5 4.5 4.5-4.5M5 20h14",
   push: "M12 20V9m-4.5 4.5 4.5-4.5 4.5 4.5M5 4h14",
+  close: "M6 6l12 12M18 6 6 18",
   branch: "M6 3v12M9 18q9 0 9-9 M21 6a3 3 0 1 1-6 0 3 3 0 1 1 6 0M9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
   folder: "M4 20h16q2 0 2-2V8q0-2-2-2h-8L9 3H4Q2 3 2 5v13q0 2 2 2Z",
   tree: "M3 4h6v5H3zM13 14h8v5h-8zM6 9v7h7M13 4h8v5h-8z",
@@ -38,6 +42,8 @@ const paths = {
   refresh: "M21 12a9 9 0 1 1-2.64-6.36L21 8m0-5v5h-5",
   error: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M15 9l-6 6M9 9l6 6",
   warn: "M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0ZM12 9v4M12 17h.01",
+  info: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 16v-4M12 8h.01",
+  success: "M22 11.08V12a10 10 0 1 1-5.93-9.14M22 4 12 14.01l-3-3",
   blocked: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M4.93 4.93l14.14 14.14",
 };
 
@@ -125,9 +131,11 @@ export function Btn(p: {
   style?: ViewStyle;
   color?: string;
   size?: number;
+  density?: keyof typeof controlSize;
   children?: JSX.Element;
 }) {
   const ink = () => p.color ?? (p.main ? c().ctaInk : p.selected ? c().ink : c().ink2);
+  const density = () => (p.density ? controlSize[p.density] : undefined);
   return (
     <Button
       testID={p.id ?? p.tip}
@@ -139,11 +147,11 @@ export function Btn(p: {
         ...row,
         justifyContent: "center",
         gap: 6,
-        height: dim.control,
+        height: density()?.height ?? dim.control,
         minHeight: 0,
-        paddingHorizontal: p.label ? 10 : 7,
+        paddingHorizontal: density()?.paddingHorizontal ?? (p.label ? 10 : 7),
         paddingVertical: 0,
-        borderRadius: dim.radius,
+        borderRadius: density()?.radius ?? dim.radius,
         borderCurve: "continuous",
         borderWidth: p.framed || p.main ? 1 : 0,
         borderColor: p.main ? c().ctaBorder : p.framed ? c().line : "transparent",
@@ -194,6 +202,7 @@ export function Btn(p: {
             textAlignVertical: "center",
             fontWeight: p.weight ?? (p.main || p.selected ? 500 : 400),
             flexShrink: 1,
+            ...tabular,
           }}
         >
           {p.label}
@@ -242,8 +251,8 @@ export function Search(p: {
     <View
       style={{
         ...row,
-        ...border(8),
-        height: 34,
+        ...border(dim.radiusMd),
+        height: controlSize.lg.height,
         borderColor: c().line,
         paddingHorizontal: 10,
         gap: 8,
@@ -277,6 +286,21 @@ export function Search(p: {
         }}
         focusVisibleStyle={{ outlineWidth: 0 }}
       />
+      {p.value() ? (
+        <Btn
+          icon="close"
+          tip="清空搜索"
+          color={c().ink3}
+          style={{
+            width: controlSize.xs.height,
+            height: controlSize.xs.height,
+            paddingHorizontal: 0,
+            borderRadius: dim.radiusXs,
+            flexShrink: 0,
+          }}
+          onPress={() => p.value.set("")}
+        />
+      ) : null}
     </View>
   );
 }
@@ -290,19 +314,25 @@ export function Flyout(p: {
   above?: boolean;
   end?: boolean;
 }) {
+  const viewportWidth = () => Math.max(0, windowSize().width - dim.overlayMargin * 2);
+  const viewportHeight = () => Math.max(0, windowSize().height - dim.overlayMargin * 2);
   const enterFrom = () =>
     reduceMotion()
       ? {}
       : {
           opacity: 0,
-          clipPath: p.above ? "inset(12% 0 0 0 round 12px)" : "inset(0 0 12% 0 round 12px)",
+          clipPath: p.above
+            ? `inset(12% 0 0 0 round ${dim.radiusOverlay}px)`
+            : `inset(0 0 12% 0 round ${dim.radiusOverlay}px)`,
         };
   const exitTo = () =>
     reduceMotion()
       ? {}
       : {
           opacity: 0,
-          clipPath: p.above ? "inset(10% 0 0 0 round 12px)" : "inset(0 0 10% 0 round 12px)",
+          clipPath: p.above
+            ? `inset(10% 0 0 0 round ${dim.radiusOverlay}px)`
+            : `inset(0 0 10% 0 round ${dim.radiusOverlay}px)`,
           ...feedback("popupExit", "opacity, clip-path"),
         };
   return (
@@ -316,18 +346,22 @@ export function Flyout(p: {
       placement={p.above ? "top" : "bottom"}
       align={p.end ? "end" : "start"}
       offset={8}
+      margin={dim.overlayMargin}
       popupStartingStyle={enterFrom()}
       popupEndingStyle={exitTo()}
       popupStyle={{
         ...border(dim.radiusOverlay),
         borderColor: c().lineStrong,
-        width: p.width,
+        width: Math.min(p.width, viewportWidth()),
+        maxWidth: viewportWidth(),
+        maxHeight: viewportHeight(),
+        overflow: "hidden",
         backgroundColor: c().overlayBg,
         boxShadow: c().overlayShadow,
         padding: 10,
         gap: 8,
         opacity: 1,
-        clipPath: "inset(0 0 0 0 round 12px)",
+        clipPath: `inset(0 0 0 0 round ${dim.radiusOverlay}px)`,
         ...feedback("popup", "opacity, clip-path"),
       }}
     >
@@ -511,7 +545,7 @@ export function StatusCodeMark(p: { label: string; tone?: Tone; emphasize?: bool
 }
 
 // 首次测量或恢复初始选择时直接定位，用户选择后再启用弹簧过渡。
-export function indicatorSelection<T extends number | string>(active: () => T, select: (key: T) => void) {
+export function indicatorSelection<T extends number | string | boolean>(active: () => T, select: (key: T) => void) {
   const initial = active();
   const moved = signal(false);
   return {
@@ -533,6 +567,13 @@ export function SlidingUnderline(p: {
   const inset = () => p.inset ?? 0;
   const x = () => (p.rect?.x ?? 0) + inset();
   const width = () => Math.max(0, (p.rect?.width ?? 0) - 2 * inset());
+  let lastRect: { x: number; width: number } | undefined;
+  const animate = () => {
+    const rect = p.rect;
+    const moved = p.animate !== false && rect !== undefined && lastRect !== undefined;
+    lastRect = rect;
+    return moved;
+  };
   return (
     <View
       style={{
@@ -547,7 +588,7 @@ export function SlidingUnderline(p: {
         transform: `translateX(${x()}px) scaleX(${width() / 100})`,
         opacity: p.rect ? 1 : 0,
         pointerEvents: "none",
-        ...(p.animate === false ? {} : springMotion("indicator")),
+        ...(animate() ? springMotion("indicator") : {}),
       }}
     />
   );
@@ -603,10 +644,9 @@ export function Segmented(p: { options: readonly string[]; active: number; onSel
             <Btn
               label={label}
               size={12}
+              density="xs"
               style={{
-                height: 22,
                 paddingHorizontal: 9,
-                borderRadius: dim.radiusSm,
                 borderWidth: 0,
                 backgroundColor: "transparent",
                 boxShadow: undefined,
@@ -621,22 +661,69 @@ export function Segmented(p: { options: readonly string[]; active: number; onSel
   );
 }
 
+export type BannerTone = "success" | "info" | "warn" | "danger";
+
+export function bannerPalette(tone: BannerTone) {
+  const colors = c();
+  switch (tone) {
+    case "success":
+      return {
+        bg: colors.successBg,
+        border: colors.successBorder,
+        ink: colors.successInk,
+        accent: colors.addInk,
+        icon: "success" as const,
+        label: "成功",
+      };
+    case "info":
+      return {
+        bg: colors.infoBg,
+        border: colors.infoBorder,
+        ink: colors.infoInk,
+        accent: colors.infoInk,
+        icon: "info" as const,
+        label: "提示",
+      };
+    case "danger":
+      return {
+        bg: colors.dangerBg,
+        border: colors.dangerBorder,
+        ink: colors.dangerInk,
+        accent: colors.delInk,
+        icon: "error" as const,
+        label: "错误",
+      };
+    case "warn":
+    default:
+      return {
+        bg: colors.warnBg,
+        border: colors.warnBorder,
+        ink: colors.warnInk,
+        accent: colors.accent,
+        icon: "warn" as const,
+        label: "警告",
+      };
+  }
+}
+
 export function Banner(p: {
-  tone?: "warn" | "danger";
+  tone?: BannerTone;
+  label?: string;
+  busy?: boolean;
   reveal?: boolean;
   style?: ViewStyle;
   children: JSX.Element | (JSX.Element | null)[];
 }) {
-  const isDanger = () => p.tone === "danger";
-  const toneColor = () => (isDanger() ? c().delInk : c().warnInk);
+  const tone = () => p.tone ?? "warn";
+  const tokens = () => bannerPalette(tone());
   const boxStyle = (): ViewStyle => ({
-    paddingHorizontal: 16,
+    paddingHorizontal: dim.pad,
     paddingVertical: 10,
-    backgroundColor: c().warnBg,
+    backgroundColor: tokens().bg,
     borderBottomWidth: 1,
-    borderColor: c().warnBorder,
+    borderColor: tokens().border,
     borderLeftWidth: 3,
-    borderLeftColor: isDanger() ? c().delInk : c().accent,
+    borderLeftColor: tokens().accent,
     ...(p.style ? { gap: 6 } : { ...row, gap: 8 }),
     ...p.style,
   });
@@ -650,15 +737,20 @@ export function Banner(p: {
           alignSelf: !p.style || p.style.flexDirection === "row" ? undefined : "flex-start",
         }}
       >
-        <Icon name={isDanger() ? "error" : "warn"} size={13} color={toneColor()} />
+        <Icon
+          name={p.busy ? "refresh" : tokens().icon}
+          size={13}
+          color={tokens().ink}
+          busy={p.busy}
+        />
         <Text
           style={{
-            ...font(12, toneColor()),
+            ...font(12, tokens().ink),
             fontWeight: 600,
             numberOfLines: 1,
           }}
         >
-          {isDanger() ? "错误" : "警告"}
+          {p.label ?? (p.busy ? "进行中" : tokens().label)}
         </Text>
       </View>
       {p.children}
@@ -698,15 +790,18 @@ export function SlidingActiveBar(p: {
   left?: number;
 }) {
   let lastY: number | undefined;
-  let hasChanged = false;
+  let lastVisible = false;
   const visible = () => p.index >= 0;
-  const currentY = () => {
-    if (visible()) {
-      const next = p.index * (p.row.height + (p.row.marginBottom ?? 0)) + p.inset;
-      if (lastY !== undefined && next !== lastY) hasChanged = true;
-      lastY = next;
-    }
-    return lastY ?? 0;
+  const currentY = () => p.index * (p.row.height + (p.row.marginBottom ?? 0)) + p.inset;
+  const animate = () => {
+    const shown = visible();
+    const next = shown ? currentY() : undefined;
+    const moved = lastY !== undefined && next !== undefined && next !== lastY;
+    const revealed = !lastVisible && shown && lastY !== undefined;
+    const hidden = lastVisible && !shown;
+    lastVisible = shown;
+    if (shown) lastY = next;
+    return moved || revealed || hidden;
   };
   return (
     <View
@@ -719,11 +814,57 @@ export function SlidingActiveBar(p: {
         borderRadius: 2,
         backgroundColor: c().accent,
         opacity: visible() ? 1 : 0,
-        transform: `translateY(${currentY()}px) scaleY(${visible() ? 1 : 0.25})`,
+        transform: `translateY(${visible() ? currentY() : (lastY ?? 0)}px) scaleY(${visible() ? 1 : 0.25})`,
         pointerEvents: "none",
-        ...(hasChanged ? springMotion("indicator") : {}),
+        ...(animate() ? springMotion("indicator") : {}),
       }}
     />
+  );
+}
+
+export function EmptyState(p: {
+  testID?: string;
+  label: string;
+  tone?: "muted" | "danger";
+  divider?: boolean;
+  actionId?: string;
+  actionLabel?: string;
+  onAction?: () => void;
+  actionMain?: boolean;
+  style?: ViewStyle;
+  children?: JSX.Element | (JSX.Element | null)[];
+}) {
+  const ink = () => (p.tone === "danger" ? c().dangerInk : c().ink3);
+  return (
+    <View
+      testID={p.testID}
+      style={{
+        alignItems: "center",
+        justifyContent: "center",
+        paddingHorizontal: 24,
+        paddingVertical: 32,
+        gap: 10,
+        ...p.style,
+      }}
+    >
+      {p.divider === false ? null : (
+        <View style={{ width: 20, height: 1, backgroundColor: c().lineStrong }} />
+      )}
+      <Text style={{ ...font(12.5, ink()), textAlign: "center" }}>{p.label}</Text>
+      {p.children}
+      {p.actionLabel && p.onAction ? (
+        <Btn
+          id={p.actionId}
+          label={p.actionLabel}
+          size={12}
+          density="sm"
+          framed={!p.actionMain}
+          main={p.actionMain}
+          style={p.actionMain ? undefined : { backgroundColor: c().surface }}
+          onPress={p.onAction}
+        />
+      ) : null}
+    </View>
   );
 }
 
@@ -733,7 +874,7 @@ export function PanelHeader(p: { style?: ViewStyle; children: JSX.Element | (JSX
       style={{
         ...row,
         height: dim.subbar,
-        paddingHorizontal: 16,
+        paddingHorizontal: dim.pad,
         gap: 8,
         borderBottomWidth: 1,
         borderColor: c().line,
@@ -747,7 +888,7 @@ export function PanelHeader(p: { style?: ViewStyle; children: JSX.Element | (JSX
 
 export function Skeleton(p: { code?: boolean; log?: boolean }) {
   return (
-    <View style={{ ...fill, padding: 16, overflow: "hidden", gap: p.code ? 11 : 18, ...pulse("skeleton") }}>
+    <View style={{ ...fill, padding: dim.pad, overflow: "hidden", gap: p.code ? 11 : 18, ...pulse("skeleton") }}>
       {Array.from({ length: p.code ? 22 : 6 }, (_, i) => (
         <View style={{ ...row, gap: 12 }}>
           <View

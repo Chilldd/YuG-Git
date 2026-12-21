@@ -8,12 +8,13 @@ import {
   shadersAvailable,
   signal,
   View,
+  windowSize,
   type JSX,
   type ShaderUniform,
   type ViewStyle,
 } from "nsh";
 import { Collapsible } from "nsh/base";
-import { motionTokens, palette } from "../design/theme";
+import { border, dim, motionTokens, palette } from "../design/theme";
 
 // 代码和行号原位交接。上方先淡入，下方稍后跟上，不移动字形或分栏线。
 const diffShader = `
@@ -72,7 +73,32 @@ export function DialogSurface(p: { open: boolean; style?: ViewStyle; children: J
     });
   });
   cleanup(() => surface.stop());
-  return <View style={{ ...p.style, ...surface.style }}>{p.children}</View>;
+  const boxStyle = (): ViewStyle => {
+    const base = p.style ?? {};
+    const { width: windowWidth, height: windowHeight } = windowSize();
+    const maxWidth = Math.max(0, windowWidth - dim.overlayMargin * 2);
+    const maxHeight = Math.max(0, windowHeight - dim.overlayMargin * 2);
+    const width = base.width;
+    const height = base.height;
+    return {
+      ...border(dim.radiusDialog),
+      borderColor: palette().lineStrong,
+      backgroundColor: palette().overlayBg,
+      boxShadow: palette().dialogShadow,
+      padding: dim.dialogPad,
+      ...base,
+      ...(width !== undefined
+        ? { width: typeof width === "number" ? Math.min(width, maxWidth) : width }
+        : {}),
+      ...(height !== undefined
+        ? { height: typeof height === "number" ? Math.min(height, maxHeight) : height }
+        : {}),
+      maxWidth: typeof base.maxWidth === "number" ? Math.min(base.maxWidth, maxWidth) : maxWidth,
+      maxHeight: typeof base.maxHeight === "number" ? Math.min(base.maxHeight, maxHeight) : maxHeight,
+      overflow: base.overflow ?? "hidden",
+    };
+  };
+  return <View style={{ ...boxStyle(), ...surface.style }}>{p.children}</View>;
 }
 
 type MotionSurface = "chrome" | "canvas";

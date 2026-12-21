@@ -1,9 +1,9 @@
 import { Collapse, Motion, feedback } from "../ui/motion";
-import { computed, effect, reduceMotion, signal, Scroll, View, Text, windowSize, type ScrollRef } from "nsh";
+import { computed, effect, platform, reduceMotion, signal, Scroll, View, Text, windowSize, type ScrollRef } from "nsh";
 import { TitleBar } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import type { HeadInfo, LocalBranch, UpstreamTracking } from "../contracts/git";
-import { ActiveBar, Badge, BrandLogo, Btn, Flyout, Icon, Search, SlidingUnderline, indicatorSelection } from "../ui/controls";
+import { ActiveBar, Badge, BrandLogo, Btn, EmptyState, Flyout, Icon, Search, SlidingUnderline, indicatorSelection } from "../ui/controls";
 import {
   palette as c,
   row,
@@ -11,6 +11,7 @@ import {
   font,
   monoFont,
   border,
+  controlSize,
   dim,
   tabular,
 } from "../design/theme";
@@ -34,6 +35,21 @@ function branchUpstreamBadge(upstream: UpstreamTracking | null): string {
   if (!upstream) return "无上游";
   if (!upstream.aheadBehind) return `${upstream.name} · ?`;
   return `${upstream.name} ↑${upstream.aheadBehind.ahead} ↓${upstream.aheadBehind.behind}`;
+}
+
+function upstreamHasDelta(upstream: UpstreamTracking | null): boolean {
+  return !!upstream?.aheadBehind && (upstream.aheadBehind.ahead > 0 || upstream.aheadBehind.behind > 0);
+}
+
+const WINDOWS_CAPTION_FALLBACK = 130;
+
+// TitleBar 已按系统窗口控制按钮自动留白；系统尚未报告标题栏区域时，Windows 上仍预留标准按钮宽度。
+function titleBarInsets() {
+  const area = titleBar();
+  const left = Math.max(0, area.left);
+  const right = Math.max(0, area.right);
+  const rightControls = right > 0 || platform.os !== "windows" ? 0 : WINDOWS_CAPTION_FALLBACK;
+  return { left, right, rightControls };
 }
 
 function Branches(props: { s: State }) {
@@ -73,6 +89,7 @@ function Branches(props: { s: State }) {
       }
     });
   }
+  const branchBlocked = () => !!s.activeOperation()?.blocksBranchOps;
   return (
     <Flyout
       open={s.popup}
@@ -81,9 +98,9 @@ function Branches(props: { s: State }) {
       trigger={
         <Btn
           id="branch"
-          tip={branchLabel()}
+          tip={branchBlocked() ? s.activeOperation()!.label : branchLabel()}
           framed
-          disabled={!s.repo()}
+          disabled={!s.repo() || branchBlocked()}
           style={{
             backgroundColor: "transparent",
             borderColor: c().lineSoft,
@@ -92,7 +109,7 @@ function Branches(props: { s: State }) {
             width: Math.max(92, Math.min(148, windowSize().width - s.left() - 500)),
           }}
         >
-          <Icon name="branch" color={c().ink} />
+          <Icon name={s.isBranchBusy() ? "refresh" : "branch"} color={c().ink} busy={s.isBranchBusy()} />
           <Motion scene="label" value={branchLabel()} direction={s.repoDirection()} style={fill}>
             <Text
               style={{
@@ -118,14 +135,12 @@ function Branches(props: { s: State }) {
           icon="plus"
           label="新建"
           tip={s.capabilities.branchWrite ? "新建分支" : "暂不支持新建分支"}
-          disabled={!s.capabilities.branchWrite}
+          disabled={!s.capabilities.branchWrite || branchBlocked()}
           framed
           size={12.5}
           color={c().ink}
+          density="lg"
           style={{
-            height: 34,
-            borderRadius: 8,
-            paddingHorizontal: 11,
             borderColor: c().line,
             backgroundColor: c().surface,
           }}
@@ -143,7 +158,7 @@ function Branches(props: { s: State }) {
               main
               label="创建"
               disabled={!!s.busy()}
-              style={{ height: 34, paddingHorizontal: 12 }}
+              density="lg"
               onPress={create}
             />
           </View>
@@ -160,7 +175,7 @@ function Branches(props: { s: State }) {
             ...row,
             paddingHorizontal: 10,
             paddingVertical: 6,
-            borderRadius: 8,
+            borderRadius: dim.radiusMd,
             backgroundColor: c().selectedSoft,
             justifyContent: "space-between",
           }}
@@ -175,7 +190,7 @@ function Branches(props: { s: State }) {
             ...row,
             paddingHorizontal: 10,
             paddingVertical: 6,
-            borderRadius: 8,
+            borderRadius: dim.radiusMd,
             backgroundColor: c().warnBg,
             justifyContent: "space-between",
           }}
@@ -186,7 +201,10 @@ function Branches(props: { s: State }) {
           <Badge label={s.capabilities.branchWrite ? "可切回分支" : "只读"} tone="neutral" />
         </View>
       ) : null}
-      <Scroll style={{ maxHeight: 320 }} smoothWheel>
+      <Scroll
+        style={{ maxHeight: Math.min(320, Math.max(120, windowSize().height - dim.overlayMargin * 2 - 220)) }}
+        smoothWheel
+      >
         {localBranches().map((b) => {
           const isCurrent = () => b.isCurrent;
           const isHover = () => hover() === b.name;
@@ -194,13 +212,14 @@ function Branches(props: { s: State }) {
             <View
               style={{
                 ...row,
-                height: 36,
+                height: 48,
                 marginBottom: 2,
                 marginRight: 4,
-                borderRadius: 8,
+                borderRadius: dim.radiusMd,
                 borderCurve: "continuous",
                 backgroundColor: isCurrent() ? c().selectedSoft : "transparent",
                 paddingHorizontal: 10,
+                paddingVertical: 5,
                 gap: 8,
                 ...feedback("row", "background-color"),
               }}
@@ -210,20 +229,32 @@ function Branches(props: { s: State }) {
             >
               <View
                 testID={"branch-" + b.name}
-                focusable
+                focusable={!branchBlocked()}
                 role="button"
-                tooltip={s.capabilities.branchWrite || isCurrent() ? b.name : "暂不支持切换分支"}
+                tooltip={
+                  branchBlocked()
+                    ? s.activeOperation()!.label
+                    : s.capabilities.branchWrite || isCurrent()
+                      ? b.name
+                      : "暂不支持切换分支"
+                }
                 onFocus={() => hover.set(b.name)}
                 onPress={() => {
+                  if (branchBlocked()) return;
                   if (isCurrent()) s.popup.set("");
                   else if (s.capabilities.branchWrite) void s.switchBranch(b.name);
                 }}
                 style={{
                   ...row,
                   ...fill,
-                  gap: 7,
+                  gap: 8,
                   height: "100%",
-                  cursor: s.capabilities.branchWrite || isCurrent() ? "pointer" : "default",
+                  opacity: branchBlocked() && !isCurrent() ? 0.5 : 1,
+                  cursor: branchBlocked()
+                    ? "not-allowed"
+                    : s.capabilities.branchWrite || isCurrent()
+                      ? "pointer"
+                      : "default",
                 }}
               >
                 <View
@@ -232,27 +263,37 @@ function Branches(props: { s: State }) {
                     height: 6,
                     borderRadius: 3,
                     backgroundColor: isCurrent() ? c().accent : c().lineStrong,
+                    flexShrink: 0,
                   }}
                 />
-                <Text
-                  style={{
-                    ...monoFont(12.5, isCurrent() || isHover() ? c().ink : c().ink2),
-                    fontWeight: isCurrent() ? 500 : 400,
-                    numberOfLines: 1,
-                    flexShrink: 1,
-                  }}
-                >
-                  {b.name}
-                </Text>
-              </View>
-              {isCurrent() ? (
-                <View style={{ ...row, gap: 4, flexShrink: 0 }}>
+                <View style={{ ...fill, gap: 3, justifyContent: "center" }}>
+                  <View style={{ ...row, gap: 6, minWidth: 0 }}>
+                    <Text
+                      style={{
+                        ...monoFont(12.5, isCurrent() || isHover() ? c().ink : c().ink2),
+                        fontWeight: isCurrent() ? 500 : 400,
+                        numberOfLines: 1,
+                        flexShrink: 1,
+                      }}
+                    >
+                      {b.name}
+                    </Text>
+                    {isCurrent() ? <Badge label="当前分支" tone="accent" /> : null}
+                  </View>
                   {!s.capabilities.demoControls ? (
-                    <Badge label={branchUpstreamBadge(b.upstream)} tone="neutral" mono size={10.5} />
+                    <View style={{ ...row, gap: 4, minWidth: 0 }}>
+                      <Badge
+                        label={branchUpstreamBadge(b.upstream)}
+                        tone={upstreamHasDelta(b.upstream) ? "accent" : "neutral"}
+                        mono
+                        size={10.5}
+                        style={{ flexShrink: 1 }}
+                      />
+                    </View>
                   ) : null}
-                  <Badge label="当前分支" tone="accent" />
                 </View>
-              ) : s.capabilities.branchWrite && isHover() ? (
+              </View>
+              {!isCurrent() && s.capabilities.branchWrite && isHover() ? (
                 <View style={{ ...row, gap: 4, flexShrink: 0 }}>
                   <Btn
                     id={"updateBranch-" + b.name}
@@ -260,7 +301,7 @@ function Branches(props: { s: State }) {
                     size={11.5}
                     main
                     disabled={!!s.busy()}
-                    style={{ height: 24, paddingHorizontal: 8, borderRadius: 6 }}
+                    density="dense"
                     onPress={() => void s.updateAndMergeBranch(b.name)}
                   />
                   <Btn
@@ -269,7 +310,8 @@ function Branches(props: { s: State }) {
                     size={11.5}
                     framed
                     disabled={!!s.busy()}
-                    style={{ height: 24, paddingHorizontal: 8, borderRadius: 6, backgroundColor: c().surface }}
+                    density="dense"
+                    style={{ backgroundColor: c().surface }}
                     onPress={() => void s.mergeBranch(b.name)}
                   />
                   <Btn
@@ -277,20 +319,22 @@ function Branches(props: { s: State }) {
                     tip={"删除分支 " + b.name}
                     disabled={!!s.busy()}
                     color={c().delInk}
-                    style={{ height: 24, width: 24, paddingHorizontal: 0, borderRadius: 6 }}
+                    density="dense"
+                    style={{ width: controlSize.dense.height, paddingHorizontal: 0 }}
                     onPress={() => s.requestDeleteBranch(b.name)}
                   />
                 </View>
-              ) : !s.capabilities.demoControls && b.upstream ? (
-                <Badge label={branchUpstreamBadge(b.upstream)} tone="neutral" mono size={10.5} />
               ) : null}
             </View>
           );
         })}
         {!localBranches().length && head()?.kind !== "unborn" ? (
-          <Text style={{ ...font(12.5, c().ink3), paddingVertical: 20, textAlign: "center" }}>
-            没有匹配的分支
-          </Text>
+          <EmptyState
+            label={q().trim() && (s.overview()?.branches.length ?? 0) > 0 ? "没有匹配的分支" : "暂无本地分支"}
+            actionLabel={q().trim() && (s.overview()?.branches.length ?? 0) > 0 ? "重置筛选" : undefined}
+            onAction={q().trim() && (s.overview()?.branches.length ?? 0) > 0 ? () => q.set("") : undefined}
+            style={{ paddingVertical: 20 }}
+          />
         ) : null}
       </Scroll>
     </Flyout>
@@ -406,10 +450,16 @@ function Repositories(props: { s: State }) {
                     weight={500}
                     size={12.5}
                     color={active() ? c().ink : c().ink3}
+                    disabled={!active() && !!s.activeOperation()?.blocksRepoSwitch}
+                    tip={
+                      !active() && s.activeOperation()?.blocksRepoSwitch
+                        ? s.activeOperation()!.label
+                        : undefined
+                    }
                     style={{
-                      height: 28,
+                      height: dim.control,
                       paddingHorizontal: 9,
-                      borderRadius: 6,
+                      borderRadius: dim.radiusXs,
                       borderWidth: 0,
                       backgroundColor: "transparent",
                       boxShadow: undefined,
@@ -446,7 +496,8 @@ function Repositories(props: { s: State }) {
             id="repos"
             label={"全部 " + s.repos().length}
             size={12}
-            style={{ height: 26, paddingHorizontal: 8 }}
+            density="sm"
+            style={{ paddingHorizontal: 8 }}
           >
             <Icon name="down" size={11.5} color={c().ink3} />
           </Btn>
@@ -465,17 +516,18 @@ function Repositories(props: { s: State }) {
             size={12.5}
             color={c().ink}
             disabled={!!s.busy()}
+            density="lg"
             style={{
-              height: 34,
-              borderRadius: 8,
-              paddingHorizontal: 11,
               borderColor: c().line,
               backgroundColor: c().surface,
             }}
             onPress={() => void s.pickAndOpenFolder()}
           />
         </View>
-        <Scroll style={{ maxHeight: 380 }} smoothWheel>
+        <Scroll
+          style={{ maxHeight: Math.min(380, Math.max(140, windowSize().height - dim.overlayMargin * 2 - 140)) }}
+          smoothWheel
+        >
           {[true, false].map((pin) => {
             const group = () => matches().filter((r) => r.pinned === pin);
             return (
@@ -501,7 +553,7 @@ function Repositories(props: { s: State }) {
                         ...row,
                         paddingHorizontal: 10,
                         height: 48,
-                        borderRadius: 8,
+                        borderRadius: dim.radiusMd,
                         borderCurve: "continuous",
                         marginBottom: 2,
                         gap: 4,
@@ -514,12 +566,19 @@ function Repositories(props: { s: State }) {
                       <View
                         testID={"repoItem-" + r.id}
                         role="button"
-                        focusable
+                        focusable={!(!active() && !!s.activeOperation()?.blocksRepoSwitch)}
                         onPress={() => {
+                          if (!active() && s.activeOperation()?.blocksRepoSwitch) return;
                           q.set("");
-                          s.switchRepo(r.id);
+                          selection.select(r.id);
                         }}
-                        style={{ ...fill, gap: 2, cursor: "pointer", justifyContent: "center" }}
+                        style={{
+                          ...fill,
+                          gap: 2,
+                          cursor: !active() && s.activeOperation()?.blocksRepoSwitch ? "not-allowed" : "pointer",
+                          opacity: !active() && s.activeOperation()?.blocksRepoSwitch ? 0.5 : 1,
+                          justifyContent: "center",
+                        }}
                       >
                         <Text
                           style={{
@@ -535,7 +594,8 @@ function Repositories(props: { s: State }) {
                       <Btn
                         id={(pin ? "unpin-" : "pin-") + r.id}
                         tip={pin ? "取消置顶" : "置顶"}
-                        style={{ width: 26, height: 26, paddingHorizontal: 0 }}
+                        disabled={!!s.activeOperation()}
+                        style={{ width: controlSize.sm.height, height: controlSize.sm.height, paddingHorizontal: 0 }}
                         onPress={() => void s.togglePin(r.id)}
                       >
                         <Icon name="star" size={13} solid={pin} color={pin ? c().accent : c().ink3} />
@@ -543,7 +603,8 @@ function Repositories(props: { s: State }) {
                       <Btn
                         id={"relocate-" + r.id}
                         tip={"重新定位 " + s.displayName(r)}
-                        style={{ width: 26, height: 26, paddingHorizontal: 0 }}
+                        disabled={!!s.activeOperation()}
+                        style={{ width: controlSize.sm.height, height: controlSize.sm.height, paddingHorizontal: 0 }}
                         onPress={() => void s.pickAndRelocate(r.id)}
                       >
                         <Icon name="folder" size={13} color={c().ink3} />
@@ -551,7 +612,8 @@ function Repositories(props: { s: State }) {
                       <Btn
                         id={"remove-" + r.id}
                         tip={"从列表移除 " + s.displayName(r)}
-                        style={{ width: 26, height: 26, paddingHorizontal: 0 }}
+                        disabled={!!s.activeOperation()}
+                        style={{ width: controlSize.sm.height, height: controlSize.sm.height, paddingHorizontal: 0 }}
                         onPress={() => s.requestRemoveRepository(r.id)}
                       >
                         <Icon name="trash" size={13} color={c().delInk} />
@@ -563,9 +625,12 @@ function Repositories(props: { s: State }) {
             );
           })}
           {!matches().length ? (
-            <Text style={{ ...font(12.5, c().ink3), paddingVertical: 20, textAlign: "center" }}>
-              {s.repos().length ? "未匹配到仓库" : "尚未打开任何仓库"}
-            </Text>
+            <EmptyState
+              label={s.repos().length ? "未匹配到仓库" : "尚未打开任何仓库"}
+              actionLabel={s.repos().length && q().trim() ? "重置筛选" : undefined}
+              onAction={s.repos().length && q().trim() ? () => q.set("") : undefined}
+              style={{ paddingVertical: 20 }}
+            />
           ) : null}
         </Scroll>
       </Flyout>
@@ -578,11 +643,19 @@ export function TopBar(props: { s: State }) {
   const tabWidths = [74, 54];
   const tabGap = 6;
   const brandWidth = 33;
-  const tabsOffset = 14 + brandWidth + tabGap;
+  const tabsOffset = dim.barInset + brandWidth + tabGap;
+  const tabSelection = indicatorSelection(() => s.history(), (next) => s.setHistory(next));
   const changesCount = () => {
     if (s.workspaceError() || !s.repo()) return "0";
     return String(s.capabilities.demoControls ? s.files().length : s.overviewFiles().length);
   };
+  const remoteDisabled = () =>
+    !s.repo() ||
+    !!s.busy() ||
+    s.loading() ||
+    s.refreshing() ||
+    !s.capabilities.remoteSync ||
+    (!s.capabilities.demoControls && !s.overview());
   return (
     <TitleBar
       style={{
@@ -597,9 +670,10 @@ export function TopBar(props: { s: State }) {
         testID="tabs"
         style={{
           ...row,
-          width: s.measured() ?? s.left(),
+          // TitleBar 已为左侧控制按钮留白；扣除后标题栏分隔线与下方侧栏保持对齐。
+          width: Math.max(0, (s.measured() ?? s.left()) - titleBarInsets().left),
           height: "100%",
-          paddingLeft: 14,
+          paddingLeft: dim.barInset,
           gap: tabGap,
           borderRightWidth: 1,
           borderColor: c().line,
@@ -621,14 +695,13 @@ export function TopBar(props: { s: State }) {
               size={13.5}
               weight={active() ? 600 : 400}
               color={active() ? c().ink : c().ink3}
+              density="item"
               style={{
                 width: tabWidths[i],
                 paddingHorizontal: 8,
-                height: 32,
-                borderRadius: 7,
                 backgroundColor: "transparent",
               }}
-              onPress={() => s.setHistory(i === 1)}
+              onPress={() => tabSelection.select(i === 1)}
             >
               {i === 0 ? (
                 <Motion scene="label" value={changesCount()}>
@@ -649,6 +722,7 @@ export function TopBar(props: { s: State }) {
         <SlidingUnderline
           left={tabsOffset}
           rect={s.history() ? { x: tabWidths[0] + tabGap, width: tabWidths[1] } : { x: 0, width: tabWidths[0] }}
+          animate={tabSelection.animate()}
         />
         <View
           testID="titleResize"
@@ -669,8 +743,8 @@ export function TopBar(props: { s: State }) {
         style={{
           ...row,
           ...fill,
-          paddingLeft: 14,
-          paddingRight: Math.max(14, 144 - titleBar().right),
+          paddingLeft: dim.barInset,
+          paddingRight: dim.barInset + titleBarInsets().rightControls,
           gap: 8,
         }}
       >
@@ -697,49 +771,58 @@ export function TopBar(props: { s: State }) {
             borderColor: c().lineSoft,
           }}
         >
-          {(["pull", "push"] as const).map((kind) => {
+          {(["fetch", "pull", "push"] as const).map((kind) => {
+            const demo = () => s.capabilities.demoControls;
             const counts = () => s.overview()?.head.upstream?.aheadBehind ?? null;
-            const count = () =>
-              s.capabilities.demoControls
-                ? ((kind === "pull" ? s.data()?.behind : s.data()?.ahead) ?? 0)
-                : (counts() ? (kind === "pull" ? counts()!.behind : counts()!.ahead) : 0);
-            const showCount = () =>
-              s.capabilities.demoControls ? count() > 0 : counts() !== null && count() > 0;
-            const highlight = () => kind === "pull" && showCount();
-            const iconColor = () => (highlight() ? c().ink : c().ink2);
-            const disabled = () =>
-              !s.repo() ||
-              !!s.busy() ||
-              s.loading() ||
-              s.refreshing() ||
-              !s.capabilities.remoteSync ||
-              (!s.capabilities.demoControls && !s.overview());
+            const behind = () => (demo() ? (s.data()?.behind ?? 0) : (counts()?.behind ?? 0));
+            const ahead = () => (demo() ? (s.data()?.ahead ?? 0) : (counts()?.ahead ?? 0));
+            const behindVisible = () => (demo() ? behind() > 0 : counts() !== null && behind() > 0);
+            const aheadVisible = () => (demo() ? ahead() > 0 : counts() !== null && ahead() > 0);
+            const unpublished = () =>
+              !demo() && kind === "push" && s.overview()?.head.kind === "branch" && !s.overview()?.head.upstream;
+            const count = () => (kind === "push" ? ahead() : behind());
+            const showCount = () => {
+              if (kind === "fetch") return false;
+              return kind === "pull" ? behindVisible() : aheadVisible();
+            };
+            const highlight = () => {
+              if (kind === "fetch") return false;
+              if (kind === "pull") return behindVisible();
+              return aheadVisible() || unpublished();
+            };
+            const label = () =>
+              kind === "fetch" ? "获取" : kind === "pull" ? "拉取" : unpublished() ? "发布" : "推送";
+            const tip = () => {
+              if (!s.capabilities.remoteSync) return "暂不支持远程同步";
+              if (kind === "fetch") {
+                return demo() ? "演示模式不支持获取远端状态" : "从远端获取分支与提交状态（不改动本地）";
+              }
+              if (kind === "pull") return "仅快进拉取并同步远端更新";
+              return unpublished() ? "发布当前分支到远端" : "推送当前分支到远端";
+            };
+            const highlightColor = () => (highlight() ? c().ink : c().ink2);
             return (
               <Btn
                 id={kind}
-                tip={
-                  !s.capabilities.remoteSync
-                    ? "暂不支持拉取与推送"
-                    : kind === "pull"
-                      ? "仅快进拉取远端更新"
-                      : "推送当前分支到远端"
-                }
+                tip={tip()}
                 style={{
                   height: dim.control - 2,
-                  paddingHorizontal: 10,
+                  paddingHorizontal: 9,
                   borderRadius: 0,
                   borderWidth: 0,
                   boxShadow: undefined,
-                  borderLeftWidth: kind === "push" ? 1 : 0,
+                  borderLeftWidth: kind === "fetch" ? 0 : 1,
                   borderColor: c().lineSoft,
                 }}
-                disabled={disabled()}
-                onPress={() => void s.syncRemote(kind)}
+                disabled={remoteDisabled() || (kind === "fetch" && demo())}
+                onPress={() =>
+                  kind === "fetch" ? void s.fetchRemote() : void s.syncRemote(kind)
+                }
               >
                 <View style={{ ...row, gap: 5 }}>
                   <View style={{ width: 14, height: 14, alignItems: "center", justifyContent: "center" }}>
-                    <Icon name={kind} color={iconColor()} busy={s.busy() === kind} />
-                    {kind === "pull" ? (
+                    <Icon name={kind} color={highlightColor()} busy={s.busy() === kind} />
+                    {kind !== "fetch" ? (
                       <View
                         style={{
                           position: "absolute",
@@ -764,13 +847,14 @@ export function TopBar(props: { s: State }) {
                       ...tabular,
                     }}
                   >
-                    {kind === "pull" ? "拉取" : "推送"}
+                    {label()}
                     <Text
                       style={{
                         fontSize: 12,
                         fontWeight: 600,
                         color: highlight() ? c().dotAccent : c().ink2,
                         visibility: showCount() ? "visible" : "hidden",
+                        ...tabular,
                       }}
                     >
                       {" " + count()}

@@ -2,6 +2,14 @@ import { createCommit } from "./commit";
 import { createHistory } from "./history";
 import { createPatchReader, type PrefetchedDiff } from "./changes";
 import {
+  createOperation,
+  isBranchOperation,
+  type ActiveOperation,
+  type NoticeRetry,
+  type OperationKind,
+  type OperationReport,
+} from "./operations";
+import {
   createWatchController,
   mergePendingRefresh,
   shouldRefreshDiffForWatch,
@@ -96,8 +104,12 @@ export function createState(service: GitService) {
   const initError = signal<GitError | undefined>(undefined);
   const workspaceError = signal<GitError | undefined>(undefined);
   const noticeError = signal<GitError | undefined>(undefined);
+  const noticeRetry = signal<NoticeRetry | undefined>(undefined);
   const status = signal("就绪");
-  const busy = signal("");
+  const activeOperation = signal<ActiveOperation | undefined>(undefined);
+  const busy = computed(() => activeOperation()?.kind ?? "");
+  const operationReports = signal(new Map<string, OperationReport>());
+  const operationReport = computed(() => operationReports().get(repo()));
   const loading = signal(true);
   const skeleton = signal(true);
   const refreshing = signal(false);
@@ -145,7 +157,45 @@ export function createState(service: GitService) {
   let autoFilledAmendMessage: string | undefined;
 
   const selections = new Map<string, string[]>();
-  const submission = createCommit(service, repo, (error) => noticeError.set(error));
+  function setNotice(error: GitError | undefined, retry?: NoticeRetry) {
+    batch(() => {
+      noticeError.set(error);
+      noticeRetry.set(error ? retry : undefined);
+    });
+  }
+  function dismissNotice() {
+    setNotice(undefined);
+  }
+  function setOperationReport(id: string, value?: OperationReport) {
+    const next = new Map(operationReports());
+    if (value) next.set(id, value);
+    else next.delete(id);
+    operationReports.set(next);
+  }
+  function dismissOperationReport() {
+    setOperationReport(repo());
+  }
+  function beginOperation(
+    kind: OperationKind,
+    label: string,
+    options?: { detail?: string; repoId?: string },
+  ): ActiveOperation | undefined {
+    if (activeOperation()) return undefined;
+    const op = createOperation(kind, label, options);
+    activeOperation.set(op);
+    return op;
+  }
+  function endOperation(op: ActiveOperation | undefined) {
+    if (!op) return;
+    if (activeOperation()?.id === op.id) activeOperation.set(undefined);
+  }
+  const canEditDraft = () => !loading() && !!settledRepo() && repo() === settledRepo();
+  const submission = createCommit(
+    service,
+    settledRepo,
+    (error) => setNotice(error),
+    canEditDraft,
+  );
   const chosen = submission.chosen;
   const selected = signal("");
   const draft = submission.message;
@@ -297,15 +347,16 @@ export function createState(service: GitService) {
       autoFilledAmendMessage = undefined;
     }
     if (!capabilities.demoControls && mode === "amend" && !draft().trim()) {
-      const id = repo();
+      const id = settledRepo();
       const headCommit = overview()?.head.kind === "branch" ? overview()?.head.commit : null;
-      if (id && headCommit) {
+      if (id && canEditDraft() && headCommit) {
         const epoch = epochOf(id);
         void service.commitDetail(id, headCommit).then((detail) => {
           if (
             disposed ||
             !detail.ok ||
-            repo() !== id ||
+            !canEditDraft() ||
+            settledRepo() !== id ||
             epoch !== epochOf(id) ||
             commitMode() !== "amend" ||
             draft().trim()
@@ -339,7 +390,7 @@ export function createState(service: GitService) {
     const listed = await service.repositories();
     if (disposed || ticket !== listRequest) return undefined;
     if (!listed.ok) {
-      noticeError.set(listed.error);
+      setNotice(listed.error, { label: "重试", run: () => void refreshRepositories() });
       status.set(errorMessage(listed.error));
       return undefined;
     }
@@ -347,20 +398,21 @@ export function createState(service: GitService) {
     return listed.value;
   }
 
-  async function prefetchFirstDiff(id: string, path: string): Promise<PrefetchedDiff> {
+  function startPrefetchFirstDiff(id: string, path: string, ticket: number, epoch: number) {
     const promise = service.fileDiff(id, path, "headToWorktree");
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      const raced = await Promise.race([
-        promise.then((result): PrefetchedDiff => ({ ready: true, result })),
-        new Promise<PrefetchedDiff>((resolve) => {
-          timer = setTimeout(() => resolve({ ready: false, promise }), 260);
-        }),
-      ]);
-      return raced;
-    } finally {
-      if (timer !== undefined) clearTimeout(timer);
-    }
+    const record: { repoId: string; path: string; comparison: Comparison; entry: PrefetchedDiff } = {
+      repoId: id,
+      path,
+      comparison: "headToWorktree",
+      entry: { ready: false, promise },
+    };
+    prefetchedDiff = record;
+    void promise.then((result) => {
+      if (disposed || ticket !== version || epoch !== epochOf(id)) return;
+      if (prefetchedDiff === record) {
+        record.entry = { ready: true, result };
+      }
+    });
   }
 
   function takePrefetchedDiff(
@@ -455,10 +507,10 @@ export function createState(service: GitService) {
       return;
     }
     const firstFile = !isRefresh && !history() ? ovResult.value.files[0] : undefined;
-    let firstDiff: PrefetchedDiff | undefined;
     if (firstFile) {
-      firstDiff = await prefetchFirstDiff(id, firstFile.path);
-      if (disposed || ticket !== version || epoch !== epochOf(id)) return;
+      startPrefetchFirstDiff(id, firstFile.path, ticket, epoch);
+    } else {
+      prefetchedDiff = undefined;
     }
     const previous = restoring ? saved?.value?.selectedPaths : (isRefresh ? chosen() : selections.get(id));
     const paths = ovResult.value.files.filter(({ path, state, eligibility }) =>
@@ -467,9 +519,6 @@ export function createState(service: GitService) {
     ).map((file) => file.path);
     clearSkeletonTimer();
     markSynced();
-    prefetchedDiff = firstFile && firstDiff
-      ? { repoId: id, path: firstFile.path, comparison: "headToWorktree", entry: firstDiff }
-      : undefined;
     const mustResetCommitMode =
       ovResult.value.head.kind !== "branch" || !!ovResult.value.operation;
     batch(() => {
@@ -494,8 +543,8 @@ export function createState(service: GitService) {
     });
   }
 
-  async function load(id: string, options?: { skipActivate?: boolean }) {
-    if (!id || busy()) return;
+  async function load(id: string, options?: { skipActivate?: boolean; skipRefreshRepos?: boolean }) {
+    if (!id || activeOperation()?.blocksRepoSwitch) return;
     submission.cancel();
     void submission.flush();
     clearSkeletonTimer();
@@ -505,9 +554,10 @@ export function createState(service: GitService) {
     navigation++;
     const ticket = ++version;
     const epoch = epochOf(id);
-    if (repo() && (data() || selections.has(repo()))) {
-      selections.set(repo(), chosen());
-      drafts.set(repo(), draft());
+    const prevSettled = settledRepo();
+    if (!loading() && prevSettled && prevSettled === repo() && (data() || selections.has(prevSettled))) {
+      selections.set(prevSettled, chosen());
+      drafts.set(prevSettled, draft());
     }
     const order = pinOrder().length ? pinOrder() : repos().map((r) => r.id);
     const prevIdx = order.indexOf(repo());
@@ -523,7 +573,7 @@ export function createState(service: GitService) {
     loading.set(true);
     refreshing.set(false);
     reset();
-    noticeError.set(undefined);
+    dismissNotice();
 
     const hasContent = !workspaceError() && (!!overview() || !!data());
     if (hasContent) {
@@ -571,7 +621,12 @@ export function createState(service: GitService) {
         });
         return;
       }
-      void refreshRepositories();
+      const list = repos();
+      const target = list.find((entry) => entry.id === id);
+      const firstInGroup = target ? list.find((entry) => entry.pinned === target.pinned) : undefined;
+      if (!options?.skipRefreshRepos && (!target || firstInGroup?.id !== id)) {
+        void refreshRepositories();
+      }
     }
     // 激活成功后先启动文件监听再读初始概览，覆盖首次读取期间的外部修改。
     if (!capabilities.demoControls) {
@@ -588,7 +643,7 @@ export function createState(service: GitService) {
     clearPendingRefresh();
     submission.cancel();
     refreshing.set(true);
-    noticeError.set(undefined);
+    dismissNotice();
     if (!overview() && !data()) {
       const activated = await service.activateRepository(id);
       if (disposed || ticket !== version || epoch !== epochOf(id)) return;
@@ -871,7 +926,7 @@ export function createState(service: GitService) {
     initError.set(undefined);
     gitError.set(undefined);
     workspaceError.set(undefined);
-    noticeError.set(undefined);
+    dismissNotice();
 
     const [versionResult, initialized] = await Promise.all([
       service.gitVersion(),
@@ -919,12 +974,12 @@ export function createState(service: GitService) {
       });
       return;
     }
-    await load(listed.value[0].id);
+    await load(listed.value[0].id, { skipRefreshRepos: true });
   }
 
   function switchRepo(id: string) {
     popup.set("");
-    if (busy()) return;
+    if (activeOperation()?.blocksRepoSwitch) return;
     navigation++;
     if (id === repo()) {
       if (loading() || workspaceError()) void load(id);
@@ -933,43 +988,61 @@ export function createState(service: GitService) {
     void load(id);
   }
 
-  async function openFolder(folder: string) {
-    if (busy()) return;
+  async function openFolder(folder: string, existingOp?: ActiveOperation) {
+    const ownsOp = !existingOp;
+    const op = existingOp ?? beginOperation("openRepo", "正在打开仓库…", { detail: folder });
+    if (!op) return;
     const ticket = ++navigation;
     popup.set("");
-    noticeError.set(undefined);
-    const opened = await service.openFolder(folder);
-    if (disposed) return;
-    if (!opened.ok) {
-      if (ticket !== navigation) return;
-      noticeError.set(opened.error);
-      status.set(errorMessage(opened.error));
-      return;
+    dismissNotice();
+    let openedId: string | undefined;
+    try {
+      const opened = await service.openFolder(folder);
+      if (disposed) return;
+      if (!opened.ok) {
+        if (ticket !== navigation) return;
+        setNotice(opened.error, { label: "重试打开", run: () => void openFolder(folder) });
+        status.set(errorMessage(opened.error));
+        return;
+      }
+      const list = await refreshRepositories();
+      if (disposed || ticket !== navigation || !list?.some((r) => r.id === opened.value.id)) return;
+      openedId = opened.value.id;
+    } finally {
+      if (ownsOp && !disposed) endOperation(op);
     }
-    const list = await refreshRepositories();
-    if (disposed || ticket !== navigation || !list?.some((r) => r.id === opened.value.id)) return;
-    await load(opened.value.id, { skipActivate: true });
+    if (openedId) {
+      if (!disposed) endOperation(op);
+      await load(openedId, { skipActivate: true });
+    }
   }
 
   async function pickAndOpenFolder() {
-    if (busy()) return;
+    const op = beginOperation("openRepo", "正在选择并打开仓库…");
+    if (!op) return;
     popup.set("");
-    noticeError.set(undefined);
-    const picked = await service.pickFolder();
-    if (disposed) return;
-    if (!picked.ok) {
-      noticeError.set(picked.error);
-      status.set(errorMessage(picked.error));
-      return;
+    dismissNotice();
+    try {
+      const picked = await service.pickFolder();
+      if (disposed) return;
+      if (!picked.ok) {
+        setNotice(picked.error, { label: "重试", run: () => void pickAndOpenFolder() });
+        status.set(errorMessage(picked.error));
+        return;
+      }
+      if (!picked.value) return;
+      await openFolder(picked.value, op);
+    } finally {
+      if (!disposed) endOperation(op);
     }
-    if (!picked.value) return;
-    await openFolder(picked.value);
   }
 
-  async function relocateRepository(id: string, folder: string) {
-    if (busy()) return;
+  async function relocateRepository(id: string, folder: string, existingOp?: ActiveOperation) {
+    const ownsOp = !existingOp;
+    const op = existingOp ?? beginOperation("relocate", "正在重新定位仓库…", { detail: folder, repoId: id });
+    if (!op) return;
     popup.set("");
-    noticeError.set(undefined);
+    dismissNotice();
     submission.cancel();
     void submission.flush();
     // 重新定位保留原 ID，推进绑定代际以丢弃重定位前发出的旧读取响应。
@@ -978,7 +1051,10 @@ export function createState(service: GitService) {
       clearSkeletonTimer();
       clearPendingRefresh();
       await watchController.stopAndWait();
-      if (disposed) return;
+      if (disposed) {
+        if (ownsOp) endOperation(op);
+        return;
+      }
       version++;
       navigation++;
       batch(() => {
@@ -991,60 +1067,84 @@ export function createState(service: GitService) {
         workspaceError.set(undefined);
       });
     }
-    const relocated = await service.relocateRepository(id, folder);
-    if (disposed) return;
-    if (!relocated.ok) {
-      if (id === repo()) {
-        batch(() => {
-          workspaceError.set(relocated.error);
-          settledRepo.set(id);
-          loading.set(false);
-          skeleton.set(false);
-        });
-      } else {
-        noticeError.set(relocated.error);
+    let relocatedRoot: string | undefined;
+    try {
+      const relocated = await service.relocateRepository(id, folder);
+      if (disposed) return;
+      if (!relocated.ok) {
+        if (id === repo()) {
+          batch(() => {
+            workspaceError.set(relocated.error);
+            settledRepo.set(id);
+            loading.set(false);
+            skeleton.set(false);
+          });
+        } else {
+          setNotice(relocated.error, {
+            label: "重试重新定位",
+            run: () => void relocateRepository(id, folder),
+          });
+        }
+        status.set(errorMessage(relocated.error));
+        return;
       }
-      status.set(errorMessage(relocated.error));
-      return;
+      bumpEpoch(id);
+      selections.delete(id);
+      await refreshRepositories();
+      if (disposed) return;
+      relocatedRoot = relocated.value.root;
+    } finally {
+      if (ownsOp && !disposed) endOperation(op);
     }
-    bumpEpoch(id);
-    selections.delete(id);
-    await refreshRepositories();
-    if (disposed) return;
-    if (id === repo()) {
-      await load(id, { skipActivate: true });
+    if (relocatedRoot) {
+      if (!disposed) endOperation(op);
+      if (id === repo()) {
+        await load(id, { skipActivate: true });
+      }
+      const summary = "已重新定位 · " + repoName(relocatedRoot);
+      setOperationReport(id, { tone: "success", title: summary, details: relocatedRoot });
+      status.set(summary);
     }
-    status.set("已重新定位 · " + repoName(relocated.value.root));
   }
 
   async function pickAndRelocate(id: string) {
-    if (busy()) return;
+    const op = beginOperation("relocate", "正在选择新的仓库目录…", { repoId: id });
+    if (!op) return;
     popup.set("");
-    noticeError.set(undefined);
-    const picked = await service.pickFolder();
-    if (disposed) return;
-    if (!picked.ok) {
-      noticeError.set(picked.error);
-      status.set(errorMessage(picked.error));
-      return;
+    dismissNotice();
+    try {
+      const picked = await service.pickFolder();
+      if (disposed) return;
+      if (!picked.ok) {
+        setNotice(picked.error, { label: "重试", run: () => void pickAndRelocate(id) });
+        status.set(errorMessage(picked.error));
+        return;
+      }
+      if (!picked.value) return;
+      await relocateRepository(id, picked.value, op);
+    } finally {
+      if (!disposed) endOperation(op);
     }
-    if (!picked.value) return;
-    await relocateRepository(id, picked.value);
   }
 
   async function togglePin(id: string) {
-    if (busy()) return;
     const entry = repos().find((item) => item.id === id);
     if (!entry) return;
+    const op = beginOperation("pin", entry.pinned ? "正在取消置顶…" : "正在置顶仓库…", { repoId: id });
+    if (!op) return;
     const nextPinned = !entry.pinned;
-    const result = await service.setPinned(id, nextPinned);
-    if (disposed) return;
-    if (!result.ok) {
-      noticeError.set(result.error);
-      status.set(errorMessage(result.error));
-      return;
+    try {
+      const result = await service.setPinned(id, nextPinned);
+      if (disposed) return;
+      if (!result.ok) {
+        setNotice(result.error, { label: "重试", run: () => void togglePin(id) });
+        status.set(errorMessage(result.error));
+        return;
+      }
+      await refreshRepositories();
+    } finally {
+      if (!disposed) endOperation(op);
     }
-    await refreshRepositories();
   }
 
   function requestRemoveRepository(id: string) {
@@ -1059,31 +1159,38 @@ export function createState(service: GitService) {
   }
 
   async function removeRepository(id: string) {
-    if (busy()) return;
+    const op = beginOperation("remove", "正在移除仓库记录…", { repoId: id });
+    if (!op) return;
     confirm.set(undefined);
     submission.cancel();
-    busy.set("remove");
-    await submission.flush();
-    if (repo() === id) {
-      clearPendingRefresh();
-      await watchController.stopAndWait();
+    let removedOk = false;
+    let nextList: RepositoryEntry[] = [];
+    try {
+      await submission.flush();
+      if (repo() === id) {
+        clearPendingRefresh();
+        await watchController.stopAndWait();
+        if (disposed) return;
+      }
+      const removed = await service.removeRepository(id);
       if (disposed) return;
+      if (!removed.ok) {
+        setNotice(removed.error);
+        status.set(errorMessage(removed.error));
+        return;
+      }
+      removedOk = true;
+      selections.delete(id);
+      drafts.delete(id);
+      submission.forget(id);
+      setOperationReport(id);
+      bumpEpoch(id);
+      repos.update((list) => list.filter((entry) => entry.id !== id));
+      nextList = (await refreshRepositories()) ?? repos();
+    } finally {
+      if (!disposed) endOperation(op);
     }
-    const removed = await service.removeRepository(id);
-    if (disposed) return;
-    busy.set("");
-    if (!removed.ok) {
-      noticeError.set(removed.error);
-      status.set(errorMessage(removed.error));
-      return;
-    }
-    selections.delete(id);
-    drafts.delete(id);
-    submission.forget(id);
-    bumpEpoch(id);
-    repos.update((list) => list.filter((entry) => entry.id !== id));
-    const nextList = (await refreshRepositories()) ?? repos();
-    if (disposed) return;
+    if (disposed || !removedOk) return;
     if (repo() === id) {
       version++;
       overview.set(undefined);
@@ -1151,7 +1258,10 @@ export function createState(service: GitService) {
       update: "更新并合入",
     };
     const title = names[action.kind];
-    busy.set(action.kind);
+    const opKind: OperationKind = action.kind === "commit" && action.mode === "amend" ? "amend" : action.kind;
+    const op = beginOperation(opKind, "正在" + title + "…", { repoId: id });
+    if (!op) return;
+    setOperationReport(id);
     status.set("正在" + title + "…");
     later(
       async () => {
@@ -1173,7 +1283,7 @@ export function createState(service: GitService) {
         } catch (e) {
           if (!disposed) status.set(e instanceof Error ? e.message : String(e));
         } finally {
-          if (!disposed) busy.set("");
+          if (!disposed) endOperation(op);
         }
       },
       action.kind === "pull" || action.kind === "push" ? 650 : 180,
@@ -1216,20 +1326,26 @@ export function createState(service: GitService) {
     }
     const id = repo();
     if (!id || !overview()) return;
+    const op = beginOperation("discard", "正在撤销改动 · " + path, { repoId: id, detail: path });
+    if (!op) return;
     const ticket = ++navigation;
     const epoch = epochOf(id);
     discardTarget.set("");
     popup.set("");
     submission.cancel();
-    noticeError.set(undefined);
-    busy.set("discard");
+    dismissNotice();
+    setOperationReport(id);
     status.set("正在撤销改动 · " + path);
-    const result = await service.discardFile(id, path);
+    let result: Awaited<ReturnType<GitService["discardFile"]>>;
+    try {
+      result = await service.discardFile(id, path);
+    } finally {
+      if (!disposed) endOperation(op);
+    }
     if (disposed) return;
-    busy.set("");
     if (!result.ok) {
       if (repo() === id && epoch === epochOf(id) && ticket === navigation) {
-        noticeError.set(result.error);
+        setNotice(result.error);
         status.set(errorMessage(result.error));
       }
       return;
@@ -1249,6 +1365,7 @@ export function createState(service: GitService) {
         overview.set(nextOverview);
         if (selected() === path) selected.set("");
         submission.refreshed(id);
+        setOperationReport(id, { tone: "success", title: "已撤销改动 · " + path });
         status.set("已撤销改动 · " + path);
         diffRefreshSeq.update((n) => n + 1);
       });
@@ -1259,38 +1376,57 @@ export function createState(service: GitService) {
       }
       return;
     }
-    if (refreshError) noticeError.set(refreshError);
+    if (refreshError) setNotice(refreshError, { label: "重新读取", run: () => void refresh() });
+    setOperationReport(id, {
+      tone: "warn",
+      title: "已撤销改动 · " + path + "（状态刷新失败，请手动刷新）",
+      refresh: true,
+    });
     status.set("已撤销改动 · " + path + "（状态刷新失败，请手动刷新）");
   }
 
   function applyWorkspaceOverview(
     id: string,
     nextOverview: WorkspaceOverview,
-    focusPath?: string,
+    options?: { focusPath?: string; refreshDiff?: boolean },
   ) {
+    const focusPath = options?.focusPath;
+    const prevFiles = overview()?.files;
+    const preservedFiles =
+      options?.refreshDiff === false &&
+      prevFiles &&
+      prevFiles.length === nextOverview.files.length &&
+      JSON.stringify(prevFiles) === JSON.stringify(nextOverview.files)
+        ? prevFiles
+        : nextOverview.files;
+    const resolvedOverview =
+      preservedFiles === nextOverview.files
+        ? nextOverview
+        : { ...nextOverview, files: preservedFiles };
+    const shouldRefreshDiff = (options?.refreshDiff ?? true) && resolvedOverview.files.length > 0;
     const allowed = new Set(
-      nextOverview.files.filter((f) => f.eligibility.allowed).map((f) => f.path),
+      resolvedOverview.files.filter((f) => f.eligibility.allowed).map((f) => f.path),
     );
     const prevChosen = chosen();
     const nextChosen = prevChosen.filter((p) => allowed.has(p));
     const chosenChanged = nextChosen.length !== prevChosen.length;
     const mustResetCommitMode =
-      nextOverview.head.kind !== "branch" || !!nextOverview.operation;
+      resolvedOverview.head.kind !== "branch" || !!resolvedOverview.operation;
     markSynced();
     batch(() => {
       prefetchedDiff = undefined;
-      overview.set(nextOverview);
+      overview.set(resolvedOverview);
       if (mustResetCommitMode && commitMode() !== "commit") {
         commitMode.set("commit");
         autoFilledAmendMessage = undefined;
       }
-      if (focusPath && nextOverview.files.some((f) => f.path === focusPath)) {
+      if (focusPath && resolvedOverview.files.some((f) => f.path === focusPath)) {
         selected.set(focusPath);
-      } else if (selected() && !nextOverview.files.some((f) => f.path === selected())) {
+      } else if (selected() && !resolvedOverview.files.some((f) => f.path === selected())) {
         selected.set("");
       }
       submission.refreshed(id);
-      diffRefreshSeq.update((n) => n + 1);
+      if (shouldRefreshDiff) diffRefreshSeq.update((n) => n + 1);
     });
     if (chosenChanged) {
       submission.setSelection(nextChosen);
@@ -1299,8 +1435,12 @@ export function createState(service: GitService) {
     }
   }
 
-  function applyRemoteOverview(id: string, nextOverview: WorkspaceOverview) {
-    applyWorkspaceOverview(id, nextOverview);
+  function applyRemoteOverview(
+    id: string,
+    nextOverview: WorkspaceOverview,
+    options?: { refreshDiff?: boolean },
+  ) {
+    applyWorkspaceOverview(id, nextOverview, { refreshDiff: options?.refreshDiff ?? false });
   }
 
   async function switchBranch(branch: string) {
@@ -1311,32 +1451,38 @@ export function createState(service: GitService) {
     }
     const id = repo();
     if (!id || !overview()) return;
+    const op = beginOperation("switch", "正在切换分支 · " + branch, { repoId: id, detail: branch });
+    if (!op) return;
     const ticket = ++navigation;
     const epoch = epochOf(id);
     popup.set("");
     confirm.set(undefined);
     discardTarget.set("");
     submission.cancel();
-    noticeError.set(undefined);
-    busy.set("switch");
+    dismissNotice();
+    setOperationReport(id);
     status.set("正在切换分支 · " + branch);
-    const result = await service.switchBranch(id, branch);
+    let result: Awaited<ReturnType<GitService["switchBranch"]>>;
+    try {
+      result = await service.switchBranch(id, branch);
+    } finally {
+      if (!disposed) endOperation(op);
+    }
     if (disposed) return;
-    busy.set("");
     if (repo() !== id || epoch !== epochOf(id) || ticket !== navigation) return;
     if (!result.ok) {
-      noticeError.set(result.error);
+      setNotice(result.error, { label: "重试切换", run: () => void switchBranch(branch) });
       status.set(errorMessage(result.error));
       return;
     }
     const { overview: nextOverview, refreshError } = result.value;
     if (nextOverview) applyWorkspaceOverview(id, nextOverview);
-    if (refreshError) noticeError.set(refreshError);
-    status.set(
-      refreshError
-        ? `已切换到分支 ${branch}（状态刷新失败，请手动刷新）`
-        : `已切换到分支 ${branch}`,
-    );
+    if (refreshError) setNotice(refreshError, { label: "重新读取", run: () => void refresh() });
+    const summary = refreshError
+      ? `已切换到分支 ${branch}（状态刷新失败，请手动刷新）`
+      : `已切换到分支 ${branch}`;
+    setOperationReport(id, { tone: refreshError ? "warn" : "success", title: summary, refresh: !!refreshError });
+    status.set(summary);
   }
 
   async function createBranch(name: string): Promise<boolean> {
@@ -1349,32 +1495,38 @@ export function createState(service: GitService) {
     }
     const id = repo();
     if (!id || !overview()) return false;
+    const op = beginOperation("create", "正在新建分支 · " + (trimmed || name), { repoId: id, detail: trimmed || name });
+    if (!op) return false;
     const ticket = ++navigation;
     const epoch = epochOf(id);
     confirm.set(undefined);
     discardTarget.set("");
     submission.cancel();
-    noticeError.set(undefined);
-    busy.set("create");
+    dismissNotice();
+    setOperationReport(id);
     status.set("正在新建分支 · " + (trimmed || name));
-    const result = await service.createBranch(id, trimmed);
+    let result: Awaited<ReturnType<GitService["createBranch"]>>;
+    try {
+      result = await service.createBranch(id, trimmed);
+    } finally {
+      if (!disposed) endOperation(op);
+    }
     if (disposed) return false;
-    busy.set("");
     if (repo() !== id || epoch !== epochOf(id) || ticket !== navigation) return false;
     if (!result.ok) {
-      noticeError.set(result.error);
+      setNotice(result.error, trimmed ? { label: "重试创建", run: () => void createBranch(trimmed) } : undefined);
       status.set(errorMessage(result.error));
       return false;
     }
     popup.set("");
     const { branch: created, overview: nextOverview, refreshError } = result.value;
-    if (nextOverview) applyWorkspaceOverview(id, nextOverview);
-    if (refreshError) noticeError.set(refreshError);
-    status.set(
-      refreshError
-        ? `已新建并切换到分支 ${created}（状态刷新失败，请手动刷新）`
-        : `已新建并切换到分支 ${created}`,
-    );
+    if (nextOverview) applyWorkspaceOverview(id, nextOverview, { refreshDiff: false });
+    if (refreshError) setNotice(refreshError, { label: "重新读取", run: () => void refresh() });
+    const summary = refreshError
+      ? `已新建并切换到分支 ${created}（状态刷新失败，请手动刷新）`
+      : `已新建并切换到分支 ${created}`;
+    setOperationReport(id, { tone: refreshError ? "warn" : "success", title: summary, refresh: !!refreshError });
+    status.set(summary);
     return true;
   }
 
@@ -1386,23 +1538,33 @@ export function createState(service: GitService) {
     }
     const id = repo();
     if (!id || !overview()) return;
+    const label = updateFirst ? `正在更新 ${branch} 并合入当前分支…` : `正在合并分支 ${branch}…`;
+    const op = beginOperation(updateFirst ? "update" : "merge", label, { repoId: id, detail: branch });
+    if (!op) return;
     const ticket = ++navigation;
     const epoch = epochOf(id);
     popup.set("");
     confirm.set(undefined);
     discardTarget.set("");
     submission.cancel();
-    noticeError.set(undefined);
-    busy.set(updateFirst ? "update" : "merge");
-    status.set(updateFirst ? `正在更新 ${branch} 并合入当前分支…` : `正在合并分支 ${branch}…`);
-    const result = updateFirst
-      ? await service.updateAndMergeBranch(id, branch)
-      : await service.mergeBranch(id, branch);
+    dismissNotice();
+    setOperationReport(id);
+    status.set(label);
+    let result: Awaited<ReturnType<GitService["mergeBranch"]>>;
+    try {
+      result = updateFirst
+        ? await service.updateAndMergeBranch(id, branch)
+        : await service.mergeBranch(id, branch);
+    } finally {
+      if (!disposed) endOperation(op);
+    }
     if (disposed) return;
-    busy.set("");
     if (repo() !== id || epoch !== epochOf(id) || ticket !== navigation) return;
     if (!result.ok) {
-      noticeError.set(result.error);
+      setNotice(result.error, {
+        label: updateFirst ? "重试更新并合入" : "重试合并",
+        run: () => void runMergeBranch(branch, updateFirst),
+      });
       status.set(errorMessage(result.error));
       return;
     }
@@ -1417,9 +1579,12 @@ export function createState(service: GitService) {
       refreshError,
     } = result.value;
     if (nextOverview) {
-      applyWorkspaceOverview(id, nextOverview, conflicted ? conflictedPaths[0] : undefined);
+      applyWorkspaceOverview(id, nextOverview, {
+        focusPath: conflicted ? conflictedPaths[0] : undefined,
+        refreshDiff: !alreadyUpToDate,
+      });
     }
-    if (refreshError) noticeError.set(refreshError);
+    if (refreshError) setNotice(refreshError, { label: "重新读取", run: () => void refresh() });
     if (conflicted) {
       const count = conflictedPaths.length || (nextOverview?.files.filter((f) => f.state.kind === "unmerged").length ?? 0);
       const summary =
@@ -1438,7 +1603,9 @@ export function createState(service: GitService) {
           ? `已更新 ${targetBranch} 并合入 ${currentBranch}`
           : `已将 ${targetBranch} 合入 ${currentBranch}（远端无新提交）`
         : `已将 ${targetBranch} 合入 ${currentBranch}`;
-    status.set(refreshError ? `${summary}（状态刷新失败，请手动刷新）` : summary);
+    const fullSummary = refreshError ? `${summary}（状态刷新失败，请手动刷新）` : summary;
+    setOperationReport(id, { tone: refreshError ? "warn" : "success", title: fullSummary, refresh: !!refreshError });
+    status.set(fullSummary);
   }
 
   function mergeBranch(branch: string) {
@@ -1474,18 +1641,25 @@ export function createState(service: GitService) {
     if (!capabilities.branchWrite || !branch || busy() || loading() || refreshing()) return;
     const id = repo();
     if (!id || !overview()) return;
+    const label = force ? `正在强制删除分支 ${branch}…` : `正在删除分支 ${branch}…`;
+    const op = beginOperation("delete", label, { repoId: id, detail: branch });
+    if (!op) return;
     const ticket = ++navigation;
     const epoch = epochOf(id);
     popup.set("");
     confirm.set(undefined);
     discardTarget.set("");
     submission.cancel();
-    noticeError.set(undefined);
-    busy.set("delete");
-    status.set(force ? `正在强制删除分支 ${branch}…` : `正在删除分支 ${branch}…`);
-    const result = await service.deleteBranch(id, branch, force);
+    dismissNotice();
+    setOperationReport(id);
+    status.set(label);
+    let result: Awaited<ReturnType<GitService["deleteBranch"]>>;
+    try {
+      result = await service.deleteBranch(id, branch, force);
+    } finally {
+      if (!disposed) endOperation(op);
+    }
     if (disposed) return;
-    busy.set("");
     if (repo() !== id || epoch !== epochOf(id) || ticket !== navigation) return;
     if (!result.ok) {
       if (!force && result.error.kind === "branchNotMerged") {
@@ -1500,15 +1674,17 @@ export function createState(service: GitService) {
         });
         return;
       }
-      noticeError.set(result.error);
+      setNotice(result.error);
       status.set(errorMessage(result.error));
       return;
     }
     const { overview: nextOverview, refreshError } = result.value;
-    if (nextOverview) applyWorkspaceOverview(id, nextOverview);
-    if (refreshError) noticeError.set(refreshError);
+    if (nextOverview) applyWorkspaceOverview(id, nextOverview, { refreshDiff: false });
+    if (refreshError) setNotice(refreshError, { label: "重新读取", run: () => void refresh() });
     const summary = force ? `已强制删除分支 ${branch}` : `已删除分支 ${branch}`;
-    status.set(refreshError ? `${summary}（状态刷新失败，请手动刷新）` : summary);
+    const fullSummary = refreshError ? `${summary}（状态刷新失败，请手动刷新）` : summary;
+    setOperationReport(id, { tone: refreshError ? "warn" : "success", title: fullSummary, refresh: !!refreshError });
+    status.set(fullSummary);
   }
 
   async function syncRemote(kind: "pull" | "push") {
@@ -1519,88 +1695,122 @@ export function createState(service: GitService) {
     }
     const id = repo();
     if (!id || !overview()) return;
+    const label = kind === "pull" ? "正在拉取更新…" : "正在推送提交…";
+    const op = beginOperation(kind, label, { repoId: id });
+    if (!op) return;
     const ticket = ++navigation;
     const epoch = epochOf(id);
     popup.set("");
     if (kind === "pull") submission.cancel();
-    noticeError.set(undefined);
-    busy.set(kind);
-    status.set(kind === "pull" ? "正在拉取更新…" : "正在推送提交…");
+    dismissNotice();
+    setOperationReport(id);
+    status.set(label);
 
     if (kind === "pull") {
-      const result = await service.pull(id);
+      let result: Awaited<ReturnType<GitService["pull"]>>;
+      try {
+        result = await service.pull(id);
+      } finally {
+        if (!disposed) endOperation(op);
+      }
       if (disposed) return;
-      busy.set("");
       if (repo() !== id || epoch !== epochOf(id) || ticket !== navigation) return;
       if (!result.ok) {
-        noticeError.set(result.error);
+        setNotice(result.error, { label: "重试拉取", run: () => void syncRemote("pull") });
         status.set(errorMessage(result.error));
         return;
       }
       const { overview: nextOverview, refreshError, updated, afterHead, branch } = result.value;
-      if (nextOverview) applyRemoteOverview(id, nextOverview);
-      if (refreshError) noticeError.set(refreshError);
+      if (nextOverview) applyRemoteOverview(id, nextOverview, { refreshDiff: updated });
+      if (refreshError) setNotice(refreshError, { label: "重新读取", run: () => void refresh() });
       const summary = updated
         ? `拉取成功 · 已更新至 ${afterHead.slice(0, 7)}`
         : `已是最新 · ${branch}`;
-      status.set(refreshError ? `${summary}（状态刷新失败，请手动刷新）` : summary);
+      const fullSummary = refreshError ? `${summary}（状态刷新失败，请手动刷新）` : summary;
+      setOperationReport(id, { tone: refreshError ? "warn" : "success", title: fullSummary, refresh: !!refreshError });
+      status.set(fullSummary);
       return;
     }
 
-    const result = await service.push(id);
+    let result: Awaited<ReturnType<GitService["push"]>>;
+    try {
+      result = await service.push(id);
+    } finally {
+      if (!disposed) endOperation(op);
+    }
     if (disposed) return;
-    busy.set("");
     if (repo() !== id || epoch !== epochOf(id) || ticket !== navigation) return;
     if (!result.ok) {
-      noticeError.set(result.error);
+      setNotice(result.error, { label: "重试推送", run: () => void syncRemote("push") });
       status.set(errorMessage(result.error));
       return;
     }
     const { overview: nextOverview, refreshError, published, remoteBranch } = result.value;
     if (nextOverview) applyRemoteOverview(id, nextOverview);
-    if (refreshError) noticeError.set(refreshError);
+    if (refreshError) setNotice(refreshError, { label: "重新读取", run: () => void refresh() });
     const summary = published
       ? `已发布分支并推送至 ${remoteBranch}`
       : `推送成功 · ${remoteBranch}`;
-    status.set(refreshError ? `${summary}（状态刷新失败，请手动刷新）` : summary);
+    const fullSummary = refreshError ? `${summary}（状态刷新失败，请手动刷新）` : summary;
+    setOperationReport(id, { tone: refreshError ? "warn" : "success", title: fullSummary, refresh: !!refreshError });
+    status.set(fullSummary);
   }
 
   async function fetchRemote() {
     if (!capabilities.remoteSync || capabilities.demoControls || busy() || loading() || refreshing()) return;
     const id = repo();
     if (!id || !overview()) return;
+    const op = beginOperation("fetch", "正在获取远端状态…", { repoId: id });
+    if (!op) return;
     const ticket = ++navigation;
     const epoch = epochOf(id);
-    noticeError.set(undefined);
-    busy.set("fetch");
+    dismissNotice();
+    setOperationReport(id);
     status.set("正在获取远端状态…");
-    const result = await service.fetch(id);
+    let result: Awaited<ReturnType<GitService["fetch"]>>;
+    try {
+      result = await service.fetch(id);
+    } finally {
+      if (!disposed) endOperation(op);
+    }
     if (disposed) return;
-    busy.set("");
     if (repo() !== id || epoch !== epochOf(id) || ticket !== navigation) return;
     if (!result.ok) {
-      noticeError.set(result.error);
+      setNotice(result.error, { label: "重试获取", run: () => void fetchRemote() });
       status.set(errorMessage(result.error));
       return;
     }
     if (result.value.overview) applyRemoteOverview(id, result.value.overview);
-    if (result.value.refreshError) noticeError.set(result.value.refreshError);
-    status.set(result.value.refreshError ? "已获取远端状态（刷新概览失败）" : "已获取远端状态");
+    if (result.value.refreshError) {
+      setNotice(result.value.refreshError, { label: "重新读取", run: () => void refresh() });
+    }
+    const summary = result.value.refreshError ? "已获取远端状态（刷新概览失败）" : "已获取远端状态";
+    setOperationReport(id, {
+      tone: result.value.refreshError ? "warn" : "success",
+      title: summary,
+      refresh: !!result.value.refreshError,
+    });
+    status.set(summary);
   }
 
   async function retryPushAfterCommit() {
     const currentReport = submission.report();
     const id = repo();
     if (!currentReport?.retryPush || !id || busy() || loading() || refreshing() || !capabilities.remoteSync) return;
+    const op = beginOperation("push", "正在重新推送提交…", { repoId: id });
+    if (!op) return;
     const commitId = currentReport.commitId ?? overview()?.head.commit ?? "";
     const ticket = ++navigation;
     const epoch = epochOf(id);
-    noticeError.set(undefined);
-    busy.set("push");
+    dismissNotice();
     status.set("正在重新推送提交…");
-    const pushed = await service.push(id);
+    let pushed: Awaited<ReturnType<GitService["push"]>>;
+    try {
+      pushed = await service.push(id);
+    } finally {
+      if (!disposed) endOperation(op);
+    }
     if (disposed) return;
-    busy.set("");
     if (repo() !== id || epoch !== epochOf(id) || ticket !== navigation) return;
     if (!pushed.ok) {
       submission.reportPushFailure(id, commitId, pushed.error);
@@ -1625,13 +1835,21 @@ export function createState(service: GitService) {
   async function confirmCommit() {
     const target = submission.preview();
     if (!target || target.id !== repo() || busy() || refreshing() || loading()) return;
+    const opKind: OperationKind = target.mode === "amend" ? "amend" : "commit";
+    const opLabel = target.mode === "amend" ? "正在追加提交…" : "正在提交…";
+    const op = beginOperation(opKind, opLabel, { repoId: target.id });
+    if (!op) return;
     const ticket = ++navigation;
     const epoch = epochOf(target.id);
-    busy.set("commit");
+    setOperationReport(target.id);
     status.set(target.mode === "amend" ? "正在追加提交" : "正在提交");
-    const result = await submission.execute();
+    let result: Awaited<ReturnType<typeof submission.execute>>;
+    try {
+      result = await submission.execute();
+    } finally {
+      if (!disposed) endOperation(op);
+    }
     if (disposed) return;
-    busy.set("");
     status.set(submission.report()!.title);
     if (!result.ok) {
       if (result.error.kind === "versionChanged") await refresh();
@@ -1641,7 +1859,9 @@ export function createState(service: GitService) {
     if (receipt.overview) {
       markSynced();
       overview.set(receipt.overview);
-      diffRefreshSeq.update((n) => n + 1);
+      if (receipt.overview.files.length > 0) {
+        diffRefreshSeq.update((n) => n + 1);
+      }
       if (receipt.verification === "matched") submission.clearSubmitted(target.id);
       else {
         const allowed = receipt.overview.files.filter(f => f.eligibility.allowed).map(f => f.path);
@@ -1667,11 +1887,18 @@ export function createState(service: GitService) {
         selections.set(target.id, chosen());
         drafts.set(target.id, draft());
       }
-      busy.set("push");
+      const pushOp = beginOperation("push", `已提交 ${receipt.commitId.slice(0, 7)}，正在推送…`, {
+        repoId: target.id,
+      });
+      if (!pushOp) return;
       status.set(`已提交 ${receipt.commitId.slice(0, 7)}，正在推送…`);
-      const pushed = await service.push(target.id);
+      let pushed: Awaited<ReturnType<GitService["push"]>>;
+      try {
+        pushed = await service.push(target.id);
+      } finally {
+        if (!disposed) endOperation(pushOp);
+      }
       if (disposed) return;
-      busy.set("");
       if (repo() !== target.id || epoch !== epochOf(target.id) || ticket !== navigation) return;
       if (!pushed.ok) {
         submission.reportPushFailure(
@@ -1773,7 +2000,13 @@ export function createState(service: GitService) {
     initError,
     workspaceError,
     noticeError,
+    noticeRetry,
+    dismissNotice,
     status,
+    activeOperation,
+    isBranchBusy: computed(() => isBranchOperation(activeOperation()?.kind)),
+    operationReport,
+    dismissOperationReport,
     busy,
     loading,
     skeleton,

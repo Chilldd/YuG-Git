@@ -1,25 +1,27 @@
 import { Collapse, DialogSurface, Motion, feedback, pulse, dialogAnimation } from "../ui/motion";
-import { computed, effect, lifecycle, signal, wakeCount, Scroll, Text, View } from "nsh";
+import { computed, effect, lifecycle, signal, untracked, wakeCount, Scroll, Text, View, type JSX } from "nsh";
 import { Dialog, ResizablePanelGroup, ResizablePanel } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { pathOf, type GitError, type GitService, type OngoingOperation } from "../contracts/git";
-import { dim, fill, font, monoFont, palette as c, row, border } from "../design/theme";
+import { dim, fill, font, monoFont, palette as c, row, border, tabular } from "../design/theme";
 import {
   Banner,
   BrandLogo,
   Btn,
+  EmptyState,
   Flyout,
-  Icon,
+  PanelHeader,
   Skeleton,
 } from "../ui/controls";
 import { Files, OverviewFiles } from "../features/Files";
-import { Diff, OverviewDetail, HistoryDetail, HistoryCommitCard } from "../features/Diff";
+import { Diff, OverviewDetail, HistoryDetail } from "../features/Diff";
 import { TopBar } from "../features/Navigation";
-import { CommitReport, PreviewDialog } from "../features/PreviewDialog";
+import { CommitReport, OperationStatusBanner, PreviewDialog } from "../features/PreviewDialog";
 import { CommitPanel } from "../features/CommitPanel";
 import { History } from "../features/History";
 import { t } from "nsh/i18n";
 import { createState, type State } from "./state";
+import type { NoticeRetry } from "./operations";
 
 const operationLabel: Record<OngoingOperation, string> = {
   merge: "合并 (Merge)",
@@ -54,7 +56,7 @@ function Footer(props: { s: State }) {
       style={{
         ...row,
         height: dim.foot,
-        paddingHorizontal: 14,
+        paddingHorizontal: dim.barInset,
         gap: 8,
         backgroundColor: c().chrome,
         borderTopWidth: 1,
@@ -81,7 +83,10 @@ function Footer(props: { s: State }) {
           <Text style={{ ...font(11.5, c().ink3), fontWeight: 500, numberOfLines: 1 }}>{footerHeadLabel(s)}</Text>
         </Motion>
         <View style={{ width: 1, height: 12, backgroundColor: c().line }} />
-        <Text accessibilityLiveRegion="polite" style={{ ...fill, ...font(11.5, c().ink2), numberOfLines: 1 }}>
+        <Text
+          accessibilityLiveRegion="polite"
+          style={{ ...fill, ...font(11.5, c().ink2), numberOfLines: 1, ...tabular }}
+        >
           {s.status()}
         </Text>
       </View>
@@ -92,7 +97,7 @@ function Footer(props: { s: State }) {
               label={["空工作区", "模拟受阻", "模拟冲突"][i]}
               selected={s[k]()}
               size={11}
-              style={{ height: 22, paddingHorizontal: 8, borderRadius: 5 }}
+              density="xs"
               onPress={() => scenario(k)}
             />
           ))}
@@ -105,13 +110,14 @@ function Footer(props: { s: State }) {
         width={148}
         end
         above
-        trigger={<Btn label={t("theme")} size={11} style={{ height: 22, paddingHorizontal: 8, borderRadius: 5 }} />}
+        trigger={<Btn label={t("theme")} size={11} density="xs" />}
       >
         {(["system", "light", "dark"] as const).map((theme, i) => (
           <Btn
             label={[t("system"), t("light"), t("dark")][i]}
             selected={s.pref().theme === theme}
-            style={{ justifyContent: "flex-start", height: 30, paddingHorizontal: 10 }}
+            density="item"
+            style={{ justifyContent: "flex-start" }}
             onPress={() => {
               s.save({ theme });
               s.popup.set("");
@@ -123,29 +129,32 @@ function Footer(props: { s: State }) {
   );
 }
 
-function Blocker(props: { s: State }) {
+function Blocker(props: { s: State; overflow?: JSX.Element | null }) {
   const s = props.s;
   const paths = () => s.files().slice(0, 2).map(pathOf).join("    ");
+  const ink = () => (s.conflict() ? c().dangerInk : c().warnInk);
   return (
     <Banner reveal tone={s.conflict() ? "danger" : "warn"} style={{ gap: 6 }}>
       <View style={{ ...row, gap: 8 }}>
-        <Text style={{ ...fill, ...font(12.5, c().warnInk), fontWeight: 500 }}>
+        <Text style={{ ...fill, ...font(12.5, ink()), fontWeight: 500 }}>
           操作受阻 · {s.conflict() ? "请先解决文件冲突" : "本地修改可能被覆盖，请先提交或撤销相关改动"}
         </Text>
         <Btn
           label={s.raw() ? "收起原始输出" : "查看 Git 原始输出"}
           size={12}
           framed
-          style={{ height: 26, backgroundColor: c().surface }}
+          density="sm"
+          style={{ backgroundColor: c().surface }}
           onPress={() => s.raw.set(!s.raw())}
         />
-        <Btn label="知道了" size={12} framed style={{ height: 26 }} onPress={() => s.blocked.set(false)} />
+        <Btn label="知道了" size={12} framed density="sm" onPress={() => s.blocked.set(false)} />
+        {props.overflow ?? null}
       </View>
-      <Text style={monoFont(11.5, c().warnInk)}>{paths()}</Text>
+      <Text style={monoFont(11.5, ink())}>{paths()}</Text>
       <Collapse open={s.raw()}>
         <View
           style={{
-            ...border(7),
+            ...border(dim.radius),
             borderColor: c().line,
             backgroundColor: c().canvas,
             padding: 10,
@@ -164,17 +173,23 @@ function Blocker(props: { s: State }) {
   );
 }
 
-function NoticeBanner(props: { error: () => GitError | undefined; onDismiss: () => void }) {
+function NoticeBanner(props: {
+  error: () => GitError | undefined;
+  retry?: () => NoticeRetry | undefined;
+  disabled?: () => boolean;
+  overflow?: JSX.Element | null;
+  onDismiss: () => void;
+}) {
   const showRaw = signal(false);
   effect(() => {
     void props.error();
     showRaw.set(false);
   });
   return (
-    <Banner reveal tone="warn" style={{ gap: 6 }}>
+    <Banner reveal tone="danger" style={{ gap: 6 }}>
       <View style={{ ...row, gap: 10 }}>
         <View style={{ ...fill, gap: 2 }}>
-          <Text style={{ ...font(12.5, c().warnInk), fontWeight: 500 }}>
+          <Text style={{ ...font(12.5, c().dangerInk), fontWeight: 500 }}>
             {props.error()?.operation}失败 · {props.error()?.reason}
           </Text>
           {props.error()?.nextStep ? (
@@ -183,13 +198,26 @@ function NoticeBanner(props: { error: () => GitError | undefined; onDismiss: () 
             </Text>
           ) : null}
         </View>
+        {props.retry?.() ? (
+          <Btn
+            id="retryNotice"
+            label={props.retry()!.label}
+            size={12}
+            framed
+            disabled={props.disabled?.()}
+            density="sm"
+            style={{ backgroundColor: c().surface }}
+            onPress={() => props.retry?.()?.run()}
+          />
+        ) : null}
         {props.error()?.diagnostics ? (
           <Btn
             id="toggleNoticeDiagnostics"
             label={showRaw() ? "收起原始输出" : "查看原始输出"}
             size={12}
             framed
-            style={{ height: 26, backgroundColor: c().surface }}
+            density="sm"
+            style={{ backgroundColor: c().surface }}
             onPress={() => showRaw.set(!showRaw())}
           />
         ) : null}
@@ -198,16 +226,18 @@ function NoticeBanner(props: { error: () => GitError | undefined; onDismiss: () 
           label="知道了"
           size={12}
           framed
-          style={{ height: 26, backgroundColor: c().surface }}
+          density="sm"
+          style={{ backgroundColor: c().surface }}
           onPress={props.onDismiss}
         />
+        {props.overflow ?? null}
       </View>
       {props.error()?.affectedPaths.length ? (
         <View style={{ gap: 2 }}>
-          <Text style={{ ...font(11.5, c().ink3), fontWeight: 500 }}>
+          <Text style={{ ...font(11.5, c().ink3), fontWeight: 500, ...tabular }}>
             受影响文件（{props.error()!.affectedPaths.length}）
           </Text>
-          <Text style={{ ...monoFont(11.5, c().warnInk), lineHeight: 17, userSelect: "text" }}>
+          <Text style={{ ...monoFont(11.5, c().dangerInk), lineHeight: 17, userSelect: "text" }}>
             {props.error()!.affectedPaths.join("    ")}
           </Text>
         </View>
@@ -215,7 +245,7 @@ function NoticeBanner(props: { error: () => GitError | undefined; onDismiss: () 
       <Collapse open={showRaw() && !!props.error()?.diagnostics}>
         <View
           style={{
-            ...border(7),
+            ...border(dim.radius),
             borderColor: c().line,
             backgroundColor: c().canvas,
             padding: 10,
@@ -230,6 +260,264 @@ function NoticeBanner(props: { error: () => GitError | undefined; onDismiss: () 
         </View>
       </Collapse>
     </Banner>
+  );
+}
+
+type BannerEntry = {
+  key: string;
+  render: (overflow: JSX.Element | null) => JSX.Element;
+};
+
+function WorkspaceBannerSlot(props: { s: State }) {
+  const s = props.s;
+  const selectedKey = signal("");
+  const entries = computed<BannerEntry[]>(() => {
+    const list: BannerEntry[] = [];
+    const gitErr = s.gitError();
+    if (gitErr) {
+      list.push({
+        key: "gitError",
+        render: (overflow) => (
+          <Banner tone="danger" style={{ ...row, gap: 10 }}>
+            <Text style={{ ...fill, ...font(12.5, c().dangerInk), fontWeight: 500 }}>
+              Git 不可用 · {gitErr.reason}（{gitErr.nextStep}）
+            </Text>
+            <Btn
+              id="retryGit"
+              label="重新检测"
+              size={12}
+              framed
+              density="sm"
+              style={{ backgroundColor: c().surface }}
+              onPress={() => void s.bootstrap()}
+            />
+            {overflow}
+          </Banner>
+        ),
+      });
+    }
+    const activeOp = s.activeOperation();
+    if (activeOp?.showBanner) {
+      list.push({
+        key: `activeOp:${activeOp.id}`,
+        render: (overflow) => (
+          <OperationStatusBanner
+            tone="info"
+            busy
+            reveal
+            title={activeOp.label}
+            details={activeOp.detail}
+            overflow={overflow}
+          />
+        ),
+      });
+    }
+    const conflicts = !s.capabilities.demoControls ? s.conflictFiles() : [];
+    if (conflicts.length > 0) {
+      const ongoing = s.overview()?.operation;
+      list.push({
+        key: "conflict",
+        render: (overflow) => (
+          <Banner reveal tone="danger" style={{ ...row, gap: 10 }}>
+            <Text style={{ ...fill, ...font(12.5, c().dangerInk), fontWeight: 500, ...tabular }}>
+              {ongoing
+                ? `${operationLabel[ongoing]}产生冲突`
+                : "工作树存在合并冲突"}
+              {" · "}共 {conflicts.length} 个冲突文件，请在编辑器中解决后点击刷新
+            </Text>
+            <Btn
+              id="refreshConflict"
+              label="刷新状态"
+              size={12}
+              framed
+              disabled={!!s.busy() || s.refreshing()}
+              density="sm"
+              style={{ backgroundColor: c().surface }}
+              onPress={() => void s.refresh()}
+            />
+            {overflow}
+          </Banner>
+        ),
+      });
+    }
+    if (s.blocked()) {
+      list.push({
+        key: "blocked",
+        render: (overflow) => <Blocker s={s} overflow={overflow} />,
+      });
+    }
+    if (s.noticeError()) {
+      list.push({
+        key: "notice",
+        render: (overflow) => (
+          <NoticeBanner
+            error={s.noticeError}
+            retry={s.noticeRetry}
+            disabled={() => !!s.busy() || s.refreshing()}
+            overflow={overflow}
+            onDismiss={s.dismissNotice}
+          />
+        ),
+      });
+    }
+    const commitReport = s.submission.report();
+    const highPriorityCommit =
+      !!commitReport &&
+      (commitReport.review || commitReport.refresh || !!commitReport.retryPush || commitReport.tone === "danger");
+    if (highPriorityCommit) {
+      list.push({
+        key: "commitReport",
+        render: (overflow) => <CommitReport s={s} overflow={overflow} />,
+      });
+    }
+    if (!s.capabilities.demoControls && s.overview()?.operation && conflicts.length === 0) {
+      const ongoing = s.overview()!.operation!;
+      list.push({
+        key: "ongoingOp",
+        render: (overflow) => (
+          <Banner tone="warn" style={{ ...row, gap: 10 }}>
+            <Text style={{ ...fill, ...font(12.5, c().warnInk), fontWeight: 500 }}>
+              正在进行 {operationLabel[ongoing]}，当前工作树只读
+            </Text>
+            {overflow}
+          </Banner>
+        ),
+      });
+    }
+    if (!s.capabilities.demoControls && s.overview()?.head.kind === "detached") {
+      const sha = (s.overview()!.head.commit ?? "").slice(0, 7);
+      list.push({
+        key: "detached",
+        render: (overflow) => (
+          <Banner tone="warn" style={{ ...row, gap: 10 }}>
+            <Text style={{ ...fill, ...font(12.5, c().warnInk), fontWeight: 500, ...tabular }}>
+              当前处于分离 HEAD 状态（{sha}），提交功能只读
+            </Text>
+            {overflow}
+          </Banner>
+        ),
+      });
+    }
+    if (commitReport && !highPriorityCommit) {
+      list.push({
+        key: "commitReport",
+        render: (overflow) => <CommitReport s={s} overflow={overflow} />,
+      });
+    }
+    const opReport = s.operationReport();
+    if (opReport) {
+      list.push({
+        key: "opReport",
+        render: (overflow) => (
+          <OperationStatusBanner
+            tone={opReport.tone}
+            reveal
+            title={opReport.title}
+            details={opReport.details}
+            overflow={overflow}
+            actions={
+              <>
+                {opReport.refresh ? (
+                  <Btn
+                    label="重新读取"
+                    size={12}
+                    framed
+                    disabled={!!s.busy() || s.refreshing()}
+                    density="sm"
+                    style={{ backgroundColor: c().surface }}
+                    onPress={() => void s.refresh()}
+                  />
+                ) : null}
+                {opReport.retry ? (
+                  <Btn
+                    label={opReport.retry.label}
+                    size={12}
+                    framed
+                    disabled={!!s.busy() || s.refreshing()}
+                    density="sm"
+                    style={{ backgroundColor: c().surface }}
+                    onPress={opReport.retry.run}
+                  />
+                ) : null}
+                <Btn
+                  id="dismissOperationReport"
+                  label="关闭提示"
+                  size={12}
+                  framed
+                  density="sm"
+                  style={{ backgroundColor: c().surface }}
+                  onPress={s.dismissOperationReport}
+                />
+              </>
+            }
+          />
+        ),
+      });
+    }
+    return list;
+  });
+
+  let prevTopKey = "";
+  effect(() => {
+    const list = entries();
+    const topKey = list[0]?.key ?? "";
+    const picked = untracked(selectedKey);
+    if (topKey !== prevTopKey) {
+      prevTopKey = topKey;
+      if (picked !== "") selectedKey.set("");
+    } else if (picked && !list.some((item) => item.key === picked)) {
+      selectedKey.set("");
+    }
+  });
+
+  const activeIndex = computed(() => {
+    const list = entries();
+    if (!list.length) return -1;
+    const picked = selectedKey();
+    const idx = picked ? list.findIndex((item) => item.key === picked) : 0;
+    return idx >= 0 ? idx : 0;
+  });
+
+  const current = computed(() => {
+    const idx = activeIndex();
+    return idx >= 0 ? entries()[idx] : undefined;
+  });
+
+  return (
+    <View testID="workspaceBannerSlot">
+      {(() => {
+        const item = current();
+        if (!item) return null;
+        const total = entries().length;
+        const idx = activeIndex();
+        const overflow =
+          total > 1 ? (
+            <View style={{ ...row, gap: 6, flexShrink: 0 }}>
+              <Text
+                testID="bannerOverflowCount"
+                style={{ ...monoFont(11, c().ink3), fontWeight: 500 }}
+              >
+                {`${idx + 1}/${total}`}
+              </Text>
+              <Btn
+                id="bannerOverflowNext"
+                label="下一条"
+                tip={`共 ${total} 条提示，点击切换查看`}
+                size={11.5}
+                framed
+                density="dense"
+                style={{ backgroundColor: c().surface }}
+                onPress={() => {
+                  const list = entries();
+                  const nextIdx = (idx + 1) % list.length;
+                  selectedKey.set(list[nextIdx]!.key);
+                }}
+              />
+            </View>
+          ) : null;
+        return item.render(overflow);
+      })()}
+    </View>
   );
 }
 
@@ -249,7 +537,7 @@ function ErrorPanel(props: {
           padding: 22,
           gap: 12,
           backgroundColor: c().surface,
-          ...border(12),
+          ...border(dim.radiusOverlay),
           borderColor: c().line,
         }}
       >
@@ -290,6 +578,122 @@ function ErrorPanel(props: {
   );
 }
 
+function splitCommitMessage(message: string): { subject: string; body: string } {
+  const lines = message.trim().split(/\r?\n/);
+  const subject = (lines[0] ?? "").trim();
+  const body = lines.slice(1).join("\n").trim();
+  return { subject, body };
+}
+
+function SidebarCommitCard(props: { s: State }) {
+  const h = props.s.logState;
+  const fullMessage = computed(() => {
+    const current = h.current();
+    if (!current) return "";
+    const detailInfo = h.info();
+    if (detailInfo && detailInfo.commit.id === current.fullSha) {
+      return detailInfo.commit.message;
+    }
+    return h.currentSummary()?.message ?? current.subject;
+  });
+  const message = computed(() => splitCommitMessage(fullMessage()));
+  return (
+    <View>
+      {h.current() ? (
+        <View
+          testID="historyCommitCard"
+          style={{
+            paddingHorizontal: dim.barInset,
+            paddingTop: 11,
+            paddingBottom: 11,
+            gap: 8,
+            backgroundColor: c().chrome,
+            borderTopWidth: 1,
+            borderColor: c().line,
+          }}
+        >
+          <Scroll style={{ maxHeight: 140 }} smoothWheel>
+            <View
+              role="button"
+              focusable
+              tooltip="点击复制提交说明"
+              onPress={() => void props.s.copy(fullMessage())}
+              style={{
+                gap: 5,
+                paddingVertical: 2,
+                borderRadius: dim.radiusSm,
+                borderCurve: "continuous",
+                cursor: "pointer",
+                ...feedback("row", "background-color"),
+              }}
+              hoverStyle={{ backgroundColor: c().hover }}
+              focusVisibleStyle={{ outlineColor: c().accentBorder, outlineWidth: 1.5, outlineOffset: 1 }}
+            >
+              <Text style={{ ...font(13.5, c().ink), fontWeight: 600, lineHeight: 19 }}>
+                {message().subject || "(无提交说明)"}
+              </Text>
+              {message().body ? <Text style={{ ...font(12, c().ink2), lineHeight: 18 }}>{message().body}</Text> : null}
+            </View>
+          </Scroll>
+          <View style={{ ...row, gap: 6, justifyContent: "space-between" }}>
+            <View style={{ ...row, ...fill, gap: 5 }}>
+              <Text style={{ ...font(11.5, c().ink2), fontWeight: 500, numberOfLines: 1, flexShrink: 1 }}>
+                {h.current()!.author}
+              </Text>
+              <Text style={font(11, c().ink3)}>·</Text>
+              <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 1 }}>
+                {h.current()!.date}
+              </Text>
+            </View>
+            <Btn
+              id="copyCommitSha"
+              tip="点击复制完整提交 ID"
+              density="xs"
+              style={{
+                paddingHorizontal: 5,
+                flexShrink: 0,
+              }}
+              onPress={() => void props.s.copy(h.current()!.fullSha)}
+            >
+              <Text style={{ ...monoFont(11, c().ink3), fontWeight: 400, numberOfLines: 1 }}>
+                {h.current()!.sha}
+              </Text>
+            </Btn>
+          </View>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function SidebarHistoryDetailError(props: { s: State; error: GitError; footer?: JSX.Element | null }) {
+  const h = props.s.logState;
+  return (
+    <View style={fill}>
+      <PanelHeader style={{ paddingHorizontal: dim.barInset, gap: 8 }}>
+        <Text style={{ ...font(12.5, c().ink2), lineHeight: 16, fontWeight: 500, numberOfLines: 1 }}>
+          改动文件
+        </Text>
+      </PanelHeader>
+      <EmptyState
+        testID="sidebarHistoryDetailError"
+        tone="danger"
+        divider={false}
+        label="提交文件读取失败"
+        style={{ ...fill, paddingHorizontal: 20 }}
+        actionId="retrySidebarHistoryDetail"
+        actionLabel="重试读取"
+        onAction={h.retryDetail}
+      >
+        <Text style={{ ...font(12, c().ink2), lineHeight: 17, textAlign: "center" }}>
+          {props.error.reason}
+        </Text>
+      </EmptyState>
+      {props.footer ?? null}
+    </View>
+  );
+}
+
 function EmptyRepoPanel(props: { s: State }) {
   const s = props.s;
   return (
@@ -308,7 +712,7 @@ function EmptyRepoPanel(props: { s: State }) {
           main
           icon="plus"
           label="打开仓库…"
-          style={{ height: 32, paddingHorizontal: 14 }}
+          density="lg"
           onPress={() => void s.pickAndOpenFolder()}
         />
       </View>
@@ -389,28 +793,38 @@ function Workspace(props: { s: State }) {
             {s.skeleton() ? (
               <Skeleton />
             ) : hasInitError() || !hasRepo() || hasWorkspaceError() ? (
-              <View style={{ ...fill, alignItems: "center", justifyContent: "center", padding: 24 }}>
-                <Text style={{ ...font(12.5, c().ink3), textAlign: "center" }}>
-                  {hasInitError()
+              <EmptyState
+                divider={false}
+                label={
+                  hasInitError()
                     ? "设置初始化未完成"
                     : !hasRepo()
                       ? "尚未打开仓库"
-                      : "工作树读取失败"}
-                </Text>
-              </View>
+                      : "工作树读取失败"
+                }
+                style={{ ...fill, padding: 24 }}
+              />
             ) : s.history() || s.capabilities.demoControls ? (
               s.history() ? (
-                <Files
-                  s={s}
-                  items={items()}
-                  active={active()}
-                  readOnly
-                  loading={h.detailLoading()}
-                  select={(f) => h.path.set(pathOf(f))}
-                  scope={listScope()}
-                  revision={historyCommit()}
-                  footer={ready() && !s.capabilities.demoControls ? <HistoryCommitCard s={s} /> : null}
-                />
+                !s.capabilities.demoControls && h.detailError() ? (
+                  <SidebarHistoryDetailError
+                    s={s}
+                    error={h.detailError()!}
+                    footer={ready() ? <SidebarCommitCard s={s} /> : null}
+                  />
+                ) : (
+                  <Files
+                    s={s}
+                    items={items()}
+                    active={active()}
+                    readOnly
+                    loading={h.detailLoading()}
+                    select={(f) => h.path.set(pathOf(f))}
+                    scope={listScope()}
+                    revision={historyCommit()}
+                    footer={ready() && !s.capabilities.demoControls ? <SidebarCommitCard s={s} /> : null}
+                  />
+                )
               ) : (
                 <Files
                   s={s}
@@ -440,10 +854,29 @@ function Workspace(props: { s: State }) {
         <ResizablePanel minSize={340}>
           <Motion scene="pane" surface="canvas" value={rightPaneKey()} direction={s.transitionDirection()} style={fill}>
             {s.skeleton() ? (
-              <View style={{ ...fill, flexDirection: "row" }}>
-                <Skeleton code />
-                {s.pref().split ? <Skeleton code /> : null}
-              </View>
+              s.history() ? (
+                <View testID="historyPaneSkeleton" style={fill}>
+                  <View
+                    style={{
+                      height: s.log(),
+                      backgroundColor: c().chrome,
+                      borderBottomWidth: 1,
+                      borderColor: c().line,
+                    }}
+                  >
+                    <Skeleton log />
+                  </View>
+                  <View style={{ ...fill, flexDirection: "row" }}>
+                    <Skeleton code />
+                    {s.pref().split ? <Skeleton code /> : null}
+                  </View>
+                </View>
+              ) : (
+                <View testID="changesPaneSkeleton" style={{ ...fill, flexDirection: "row" }}>
+                  <Skeleton code />
+                  {s.pref().split ? <Skeleton code /> : null}
+                </View>
+              )
             ) : hasInitError() ? (
               <ErrorPanel
                 error={s.initError()!}
@@ -538,7 +971,7 @@ export function Shell(props: { service: GitService }) {
     <Window
       id="main"
       title="yug-git"
-      titleBar={{ style: "hidden", height: 46 }}
+      titleBar={{ style: "hidden", height: dim.bar }}
       defaultSize={{ width: 1280, height: 800 }}
       minSize={{ width: 900, height: 540 }}
       restoreBounds
@@ -552,59 +985,7 @@ export function Shell(props: { service: GitService }) {
     >
       <View style={{ ...fill, backgroundColor: c().canvas }}>
         <TopBar s={s} />
-        {s.gitError() ? (
-          <Banner tone="danger" style={{ ...row, gap: 10 }}>
-            <Text style={{ ...fill, ...font(12.5, c().warnInk), fontWeight: 500 }}>
-              Git 不可用 · {s.gitError()!.reason}（{s.gitError()!.nextStep}）
-            </Text>
-            <Btn
-              id="retryGit"
-              label="重新检测"
-              size={12}
-              framed
-              style={{ height: 26, backgroundColor: c().surface }}
-              onPress={() => void s.bootstrap()}
-            />
-          </Banner>
-        ) : null}
-        {s.submission.report() ? <CommitReport s={s} /> : null}
-        {s.noticeError() ? (
-          <NoticeBanner error={s.noticeError} onDismiss={() => s.noticeError.set(undefined)} />
-        ) : null}
-        {!s.capabilities.demoControls && s.conflictFiles().length > 0 ? (
-          <Banner reveal tone="danger" style={{ ...row, gap: 10 }}>
-            <Text style={{ ...fill, ...font(12.5, c().warnInk), fontWeight: 500 }}>
-              {s.overview()?.operation
-                ? `${operationLabel[s.overview()!.operation!]}产生冲突`
-                : "工作树存在合并冲突"}
-              {" · "}共 {s.conflictFiles().length} 个冲突文件，请在编辑器中解决后点击刷新
-            </Text>
-            <Btn
-              id="refreshConflict"
-              label="刷新状态"
-              size={12}
-              framed
-              disabled={!!s.busy() || s.refreshing()}
-              style={{ height: 26, backgroundColor: c().surface }}
-              onPress={() => void s.refresh()}
-            />
-          </Banner>
-        ) : null}
-        {!s.capabilities.demoControls && s.overview()?.operation && s.conflictFiles().length === 0 ? (
-          <Banner tone="warn" style={{ ...row, gap: 10 }}>
-            <Text style={{ ...fill, ...font(12.5, c().warnInk), fontWeight: 500 }}>
-              正在进行 {operationLabel[s.overview()!.operation!]}，当前工作树只读
-            </Text>
-          </Banner>
-        ) : null}
-        {!s.capabilities.demoControls && s.overview()?.head.kind === "detached" ? (
-          <Banner tone="warn" style={{ ...row, gap: 10 }}>
-            <Text style={{ ...fill, ...font(12.5, c().warnInk), fontWeight: 500 }}>
-              当前处于分离 HEAD 状态（{(s.overview()!.head.commit ?? "").slice(0, 7)}），提交功能只读
-            </Text>
-          </Banner>
-        ) : null}
-        {s.blocked() ? <Blocker s={s} /> : null}
+        <WorkspaceBannerSlot s={s} />
         <Workspace s={s} />
         <Footer s={s} />
         <PreviewDialog s={s} />
@@ -624,11 +1005,6 @@ export function Shell(props: { service: GitService }) {
           <DialogSurface
             open={!!s.confirm()}
             style={{
-              ...border(14),
-              borderColor: c().lineStrong,
-              backgroundColor: c().overlayBg,
-              boxShadow: c().dialogShadow,
-              padding: 22,
               gap: 20,
               width: 388,
             }}
@@ -645,7 +1021,13 @@ export function Shell(props: { service: GitService }) {
               })()}
             </View>
             <View style={{ ...row, justifyContent: "flex-end", gap: 8 }}>
-              <Btn label={t("cancel")} framed style={{ height: 30, paddingHorizontal: 14 }} onPress={() => s.confirm.set(undefined)} />
+              <Btn
+                label={t("cancel")}
+                framed
+                density="lg"
+                style={{ paddingHorizontal: 14 }}
+                onPress={() => s.confirm.set(undefined)}
+              />
               {(() => {
                 const dialog = s.confirm();
                 const destructive = dialog?.kind === "deleteBranch" && dialog.force;
@@ -660,8 +1042,8 @@ export function Shell(props: { service: GitService }) {
                     framed={destructive}
                     color={destructive ? c().delInk : undefined}
                     label={label}
+                    density="lg"
                     style={{
-                      height: 30,
                       paddingHorizontal: 16,
                       ...(destructive
                         ? { backgroundColor: c().delBg, borderColor: c().delBar }

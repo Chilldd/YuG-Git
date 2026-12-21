@@ -1,8 +1,10 @@
 import { cleanup, computed, signal } from "nsh";
 import type { Draft, Mode, Preview, Receipt } from "../contracts/commit";
 import type { GitError, GitService } from "../contracts/git";
+import type { BannerTone } from "../ui/controls";
 
-type Report = {
+export type CommitReportData = {
+  tone: BannerTone;
   title: string;
   details: string;
   review: boolean;
@@ -20,11 +22,12 @@ function previewDetails(p: Preview) {
   return [p.root, p.branch, p.message, ...p.files.map(f => f.originalPath ? f.originalPath + " → " + f.path : f.path)];
 }
 
-function created(c: Receipt, target: Preview): Report {
+function created(c: Receipt, target: Preview): CommitReportData {
   const matched = c.verification === "matched";
   const summary = matched ? "内容一致" : c.verification === "mismatched" ? "与预览不一致" : "无法核对内容";
   const prefix = target.amend ? "已追加提交 " : "已提交 ";
   return {
+    tone: matched && !!c.overview ? "success" : "warn",
     title: prefix + c.commitId.slice(0, 7) + " · " + summary,
     details: [
       c.commitId,
@@ -38,11 +41,12 @@ function created(c: Receipt, target: Preview): Report {
   };
 }
 
-function failure(e: GitError, p?: Preview): Report {
+function failure(e: GitError, p?: Preview): CommitReportData {
   const unknown = !!p && ["commitResultUnknown", "communication", "unknown"].includes(e.kind);
   const changed = e.kind === "versionChanged";
   const target = p && unknown ? previewDetails(p) : [];
   return {
+    tone: changed ? "warn" : "danger",
     title: unknown ? "提交结果未知，请核对历史、暂存区和工作区" :
       changed ? "版本已变化，请重新预览" : e.operation + "失败",
     details: [...target, describe(unknown && e.kind === "communication" ? { ...e, nextStep: "连接中断，无法判断提交是否创建。核对前请勿再次提交。" } : e)].join("\n"),
@@ -50,14 +54,20 @@ function failure(e: GitError, p?: Preview): Report {
   };
 }
 
-export function createCommit(service: GitService, repo: () => string, notify: (error: GitError) => void) {
+export function createCommit(
+  service: GitService,
+  repo: () => string,
+  notify: (error: GitError) => void,
+  canEdit: () => boolean = () => true,
+) {
   const message = signal("");
   const chosen = signal<string[]>([]);
   const preview = signal<(Preview & { id: string; mode: Mode })>();
   const preparing = signal(false);
-  const reports = signal(new Map<string, Report>());
+  const executing = signal(false);
+  const reports = signal(new Map<string, CommitReportData>());
   const report = computed(() => reports().get(repo()));
-  function show(id: string, value?: Report) {
+  function show(id: string, value?: CommitReportData) {
     const next = new Map(reports());
     if (value) next.set(id, value);
     else next.delete(id);
@@ -97,11 +107,13 @@ export function createCommit(service: GitService, repo: () => string, notify: (e
   }
 
   function edit(text: string, paths: string[]) {
+    if (!canEdit()) return;
+    const id = repo();
+    if (!id) return;
     cancel();
     message.set(text);
     chosen.set(paths);
     if (service.capabilities.demoControls) return;
-    const id = repo();
     const draft = snapshot();
     local.set(id, draft);
     pending = { id, draft };
@@ -116,10 +128,12 @@ export function createCommit(service: GitService, repo: () => string, notify: (e
   }
 
   async function prepare(mode: Mode = "commit") {
+    if (!canEdit()) return;
     const amend = mode === "amend";
     if (blocked() || preparing() || preview() || (!amend && !chosen().length) || !message().trim()) return;
     const ticket = ++generation;
     const id = repo();
+    if (!id) return;
     const draft = snapshot();
     preparing.set(true);
     void flush();
@@ -136,11 +150,16 @@ export function createCommit(service: GitService, repo: () => string, notify: (e
   // 调用前同步移走预览。正常关闭弹层时不能再取消已送往 Rust 的请求。
   async function execute() {
     const target = preview()!;
+    executing.set(true);
     preview.set(undefined);
     show(target.id);
-    const result = await service.commit(target.id, target.token);
-    if (!disposed) show(target.id, result.ok ? created(result.value, target) : failure(result.error, target));
-    return result;
+    try {
+      const result = await service.commit(target.id, target.token);
+      if (!disposed) show(target.id, result.ok ? created(result.value, target) : failure(result.error, target));
+      return result;
+    } finally {
+      if (!disposed) executing.set(false);
+    }
   }
 
   function clearSubmitted(id: string) {
@@ -158,7 +177,13 @@ export function createCommit(service: GitService, repo: () => string, notify: (e
     const current = reports().get(id);
     if (!current?.refresh) return;
     if (!current.review) clearSubmitted(id);
-    show(id, { ...current, refresh: false, refreshDetails: undefined, title: current.title + " · 已刷新" });
+    show(id, {
+      ...current,
+      tone: current.review || current.retryPush ? "warn" : "success",
+      refresh: false,
+      refreshDetails: undefined,
+      title: current.title + " · 已刷新",
+    });
   }
 
   function reportPushSuccess(
@@ -171,6 +196,7 @@ export function createCommit(service: GitService, repo: () => string, notify: (e
     const shortSha = commitId.slice(0, 7);
     const actionText = published ? "并发布分支至 " : "并推送至 ";
     show(id, {
+      tone: refreshError ? "warn" : "success",
       title: `已提交 ${shortSha} ${actionText}${remoteBranch}`,
       details: commitId,
       review: false,
@@ -189,6 +215,7 @@ export function createCommit(service: GitService, repo: () => string, notify: (e
   ) {
     const shortSha = commitId.slice(0, 7);
     show(id, {
+      tone: "warn",
       title: `本地提交已创建 (${shortSha})，但推送失败`,
       details: [commitId, `推送失败：${error.reason}`, error.nextStep, error.diagnostics].filter(Boolean).join("\n"),
       review: false,
@@ -206,7 +233,7 @@ export function createCommit(service: GitService, repo: () => string, notify: (e
   });
 
   return {
-    message, chosen, cancel, prepare, preview, preparing, restore, flush,
+    message, chosen, cancel, prepare, preview, preparing, executing, restore, flush,
     report, blocked, execute, refreshed, clearSubmitted,
     reportPushSuccess, reportPushFailure,
     dismiss: () => show(repo()),

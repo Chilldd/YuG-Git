@@ -282,8 +282,13 @@ async function confirmScenario(message: string) {
 test("执行期间禁止切换、重复快捷键，完成后显示实际提交并刷新列表", async () => {
   const app = await confirmScenario("普通提交");
   await app.keyboard.press("Control+Enter");
-  await app.press("id:repoTab-wt-b");
+  await app.waitFor("进行中");
+  expect(app.texts()).toContain("正在提交…");
+  await expect(app.press("id:repoTab-wt-b")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+  await expect(app.press("id:branch")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+  await expect(app.press("id:submit")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
   await app.waitFor("已提交 abcdef0 · 内容一致");
+  expect(app.texts()).toContain("成功");
   await app.waitFor("工作区干净，暂无未提交改动");
   expect(app.shows("确认提交")).toBe(false);
   await app.press("查看历史");
@@ -346,6 +351,11 @@ test("清除草稿失败时仍显示已创建的提交", async () => {
   await app.waitFor("清除草稿失败 · 写入受限");
   expect(app.texts()).toContain("已提交 abcdef0 · 内容一致");
   expect(app.shows("确认提交")).toBe(false);
+  // 单一状态槽收敛多条 Banner，支持溢出切换查看提交报告
+  expect(app.texts()).toContain("1/2");
+  await app.press("id:bannerOverflowNext");
+  await app.waitFor("2/2");
+  expect(app.texts()).toContain("成功");
 });
 
 test("旧工作树迟到的草稿不覆盖新输入", async () => {
@@ -361,6 +371,63 @@ test("旧工作树迟到的草稿不覆盖新输入", async () => {
   await app.waitFor("确认提交");
   await app.waitFor("B 的新草稿");
   expect(app.texts().join(" ")).not.toContain("A 的旧草稿");
+});
+
+test("仓库切换防闪烁窗口期编辑不会覆盖目标仓库草稿与勾选", async () => {
+  const app = await openScenario("draftSwitchIsolation");
+  await app.waitFor("id:overviewFile-a.txt");
+  await app.press("全选");
+  await app.type("id:message", "A 的草稿");
+  await app.waitFor("预览提交 (1)");
+
+  // 切向慢速加载的 wt-b（220ms，处于 480ms 防闪烁窗口内，界面仍展示 wt-a 内容）
+  await app.press("id:repoTab-wt-b");
+  await app.wait(20);
+  await app.press("全选");
+  await app.type("id:message", "切换窗口期误输入");
+
+  // 等待 wt-b 落定，验证 wt-b 原始草稿和勾选未被污染
+  await app.waitFor("id:overviewFile-b.txt");
+  expect(app.value("id:message")).toBe("B 的原始草稿");
+  expect(app.texts()).toContain("预览提交 (1)");
+
+  // 切回 wt-a，验证 wt-a 自身草稿和勾选完好保留
+  await app.press("id:repoTab-wt-a");
+  await app.waitFor("id:overviewFile-a.txt");
+  expect(app.value("id:message")).toBe("A 的草稿");
+  expect(app.texts()).toContain("预览提交 (1)");
+});
+
+test("快速连续切仓不会把旧仓库草稿与勾选串写到未落定的中间仓库", async () => {
+  const app = await openScenario("draftSwitchIsolation");
+  await app.waitFor("id:overviewFile-a.txt");
+
+  // 先访问一次 wt-b，使其进入已缓存选择状态
+  await app.press("id:repoTab-wt-b");
+  await app.waitFor("id:overviewFile-b.txt");
+  expect(app.value("id:message")).toBe("B 的原始草稿");
+  expect(app.texts()).toContain("预览提交 (1)");
+
+  // 回到 wt-a 编辑草稿与勾选
+  await app.press("id:repoTab-wt-a");
+  await app.waitFor("id:overviewFile-a.txt");
+  await app.press("全选");
+  await app.type("id:message", "A 独有草稿");
+  await app.waitFor("预览提交 (1)");
+
+  // 快速切向 wt-b（220ms 慢加载），在 wt-b 尚未落定时立即切向 wt-c
+  await app.press("id:repoTab-wt-b");
+  await app.wait(25);
+  await app.press("id:repoTab-wt-c");
+  await app.waitFor("id:overviewFile-c.txt");
+  expect(app.value("id:message")).toBe("C 的原始草稿");
+  expect(app.texts()).toContain("预览提交 (0)");
+
+  // 再切回 wt-b，确认 wt-b 原始草稿与勾选未被 wt-a 覆盖
+  await app.press("id:repoTab-wt-b");
+  await app.waitFor("id:overviewFile-b.txt");
+  expect(app.value("id:message")).toBe("B 的原始草稿");
+  expect(app.texts()).toContain("预览提交 (1)");
 });
 
 test("窄窗口下预览居中，中文输入和键盘焦点在取消后恢复", async () => {
@@ -723,4 +790,125 @@ test("文件系统实时监听：Git 锁失败后短退避自动重试，后台�
   // 3. 恢复前台后立刻自动排空并显示后台期间产生的新文件
   await app.setLifecycle("active");
   await app.waitFor("id:overviewFile-src/from-bg.ts");
+});
+
+test("长耗时拉取锁定冲突控件、失败支持安全重试、成功展示持久化状态条且 Diff/History 失败展示建议与诊断", async () => {
+  const app = await openScenario("busyAndBannerUX");
+  await app.waitFor("id:overviewFile-src/fail-diff.ts");
+
+  // 1. Diff 失败视图展示 nextStep、可折叠诊断信息，并支持重试恢复
+  await app.waitFor("差异读取失败");
+  expect(app.texts()).toContain("请确认文件未被占用后重新读取差异");
+  await app.press("id:toggleDiffDiagnostics");
+  await app.waitFor("text:error: unable to read sha1 file of src/fail-diff.ts");
+  await app.press("id:retryDiff");
+  await app.waitFor("recovered-diff");
+
+  // 2. 长耗时拉取期间显示进行中状态条并禁用冲突的仓库切换、分支菜单与提交按钮
+  await app.press("id:pull");
+  await app.waitFor("进行中");
+  expect(app.texts()).toContain("正在拉取更新…");
+  await expect(app.press("id:repoTab-wt-ux-b")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+  await expect(app.press("id:branch")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+
+  // 3. 首次拉取失败展示错误语义 NoticeBanner 与安全重试按钮，点击重试后成功并展示持久化成功横幅
+  await app.waitFor("拉取更新失败 · 远端连接临时超时");
+  expect(app.texts()).toContain("错误");
+  await app.waitFor("id:retryNotice");
+  await app.press("id:retryNotice");
+  await app.waitFor("进行中");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("拉取成功")));
+  expect(app.texts()).toContain("成功");
+  await app.press("id:dismissOperationReport");
+  await app.waitUntil(() => !app.shows("id:dismissOperationReport"));
+
+  // 4. History 提交详情与分页失败视图展示 nextStep 与可折叠诊断信息，并支持重试恢复
+  await app.press("id:tabHistory");
+  await app.waitFor("提交对象读取失败");
+  expect(app.texts()).toContain("请核对对象库完整性后重试读取详情");
+  await app.press("id:toggleHistoryDetailDiagnostics");
+  await app.waitFor("text:fatal: loose object corrupted");
+  await app.press("id:retryHistoryDetail");
+  await app.waitFor("id:file-合并主题.txt");
+
+  await app.press("加载更多提交");
+  await app.waitFor("分页读取失败");
+  expect(app.texts()).toContain("请检查仓库索引后重试加载历史");
+  await app.press("id:toggleHistoryDiagnostics");
+  await app.waitFor("text:fatal: bad object HEAD~2");
+  await app.press("id:retryHistory");
+  await app.waitFor("首次提交");
+});
+
+test("首绘不被慢差异预取阻塞，跳过启动重复刷新与推送后重拉差异，切离历史保留分页并缓存提交详情与补丁", async () => {
+  const app = await openScenario("startupAndHistoryCache");
+  // 1. 慢速 fileDiff（220ms）不阻塞工作区文件列表首绘，且启动不重复拉取仓库列表
+  await app.waitFor("id:overviewFile-src/slow.ts");
+  expect(app.texts().join("\n")).not.toContain("slow-ok");
+  await app.waitFor("slow-ok repos=1 diffs=1");
+
+  // 2. Push 成功后不重复触发 fileDiff 拉取
+  await app.press("id:push");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("推送成功")));
+  await app.wait(260);
+  expect(app.texts().join("\n")).toContain("slow-ok repos=1 diffs=1");
+
+  // 3. 历史视图加载分页后，切离再切回保留已加载分页与选中状态且不重跑 IPC；重复访问提交命中 LRU 缓存
+  await app.press("id:tabHistory");
+  await app.waitFor("h=1 d=1 cd=1 → 合并主题.txt");
+  await app.press("加载更多提交");
+  await app.waitFor("首次提交");
+  await app.press("修改说明");
+  await app.waitFor("h=2 d=2 cd=2 → 修改说明.txt");
+  await app.press("首次提交");
+  await app.waitFor("h=2 d=3 cd=3 → 首次提交.txt");
+  // 切回已访问提交直接命中 LRU 缓存，不增加 detail / commitFileDiff 调用次数
+  await app.press("修改说明");
+  await app.waitFor("h=2 d=2 cd=2 → 修改说明.txt");
+
+  // 切离到改动视图再切回历史（HEAD 未变）：保留第 2 页与当前选中，不重跑 3 跳 IPC
+  await app.press("id:tabChanges");
+  await app.waitFor("id:overviewFile-src/slow.ts");
+  await app.press("id:tabHistory");
+  await app.waitFor("h=2 d=2 cd=2 → 修改说明.txt");
+  expect(app.texts()).toContain("首次提交");
+});
+
+test("历史视图加载骨架屏、视图感知切仓骨架屏、提交卡片不闪塌、详情失败侧边栏展示重试且第 0 页失败重试替换陈旧行", async () => {
+  const app = await openScenario("historySkeletonsAndErrors");
+  await app.waitFor("main");
+
+  // 1. 首次进入历史视图加载日志时渲染列表骨架屏
+  await app.press("id:tabHistory");
+  await app.waitFor("id:historyListSkeleton");
+  await app.waitFor("合并主题");
+  await app.waitFor("id:historyCommitCard");
+
+  // 2. 切换提交详情耗时 > 120ms 时，侧边栏提交卡片基于 summary 保持挂载不闪塌
+  await app.press("修改说明");
+  await app.wait(160);
+  expect(app.shows("id:historyCommitCard")).toBe(true);
+  expect(app.texts()).toContain("修改说明");
+  await app.waitFor("id:file-修改说明.txt");
+
+  // 3. 提交详情加载失败时，侧边栏展示错误与重试入口（不伪装为空文件列表）且提交卡片保持挂载
+  await app.press("首次提交");
+  await app.waitFor("id:sidebarHistoryDetailError");
+  expect(app.texts()).toContain("提交文件读取失败");
+  expect(app.texts()).not.toContain("暂无文件");
+  expect(app.texts()).not.toContain("0/0");
+  expect(app.shows("id:historyCommitCard")).toBe(true);
+  await app.press("id:retrySidebarHistoryDetail");
+  await app.waitFor("id:file-首次提交.txt");
+
+  // 4. 在历史视图切仓慢加载时展示匹配历史布局的视图感知骨架屏，且第 0 页失败重试后替换而非合并陈旧行
+  await app.press("id:repoTab-wt-hist-b");
+  await app.wait(500);
+  expect(app.shows("id:historyPaneSkeleton")).toBe(true);
+  expect(app.shows("id:changesPaneSkeleton")).toBe(false);
+  await app.waitFor("仓库 B 历史读取失败");
+  expect(app.texts()).not.toContain("合并主题");
+  await app.press("id:retryHistory");
+  await app.waitFor("仓库B提交");
+  expect(app.texts()).not.toContain("合并主题");
 });

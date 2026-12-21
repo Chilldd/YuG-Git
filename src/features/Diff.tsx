@@ -6,7 +6,7 @@ import { DiffView } from "nsh/base";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import { pathOf, type Change, type Commit, type FileStatus } from "../contracts/git";
-import { palette as c, font, monoFont, mono, dim, row, fill } from "../design/theme";
+import { palette as c, border, font, monoFont, mono, dim, row, fill } from "../design/theme";
 import { Badge, Banner, Btn, DiffStat, Icon, PanelHeader, Segmented } from "../ui/controls";
 
 function splitCommitMessage(message: string): { subject: string; body: string } {
@@ -50,6 +50,90 @@ function DiscardConfirmBanner(p: { s: State; path: string; willDelete?: boolean 
   );
 }
 
+function PathButton(p: { s: State; path: string; testID?: string }) {
+  const parts = () => splitGitPath(p.path);
+  return (
+    <View
+      testID={p.testID ?? "diffPath"}
+      role="button"
+      focusable={!!p.path}
+      accessibilityLabel={"复制路径 " + p.path}
+      tooltip={p.path || undefined}
+      onPress={() => {
+        if (p.path) void p.s.copy(p.path);
+      }}
+      style={{
+        ...row,
+        paddingHorizontal: 5,
+        paddingVertical: 3,
+        marginLeft: -5,
+        borderRadius: dim.radiusSm,
+        borderCurve: "continuous",
+        cursor: p.path ? "pointer" : "default",
+        flexShrink: 1,
+        minWidth: 0,
+        ...feedback("row", "background-color"),
+      }}
+      hoverStyle={p.path ? { backgroundColor: c().hover } : undefined}
+      focusVisibleStyle={{ outlineColor: c().accentBorder, outlineWidth: 1.5, outlineOffset: 1 }}
+    >
+      <Text
+        style={{
+          ...monoFont(12, c().ink3),
+          numberOfLines: 1,
+          textOverflow: "ellipsis-middle",
+          flexShrink: 1,
+        }}
+      >
+        {parts().dir ? parts().dir + "/" : ""}
+        <Text style={{ fontSize: 13, color: c().ink, fontWeight: 600 }}>{parts().name}</Text>
+      </Text>
+    </View>
+  );
+}
+
+function statusFallback(file: FileStatus | undefined): Change["status"] {
+  if (!file) return "M";
+  if (file.state.kind === "untracked") return "A";
+  if (file.state.kind === "unmerged") return "M";
+  const { index, worktree } = file.state;
+  if (index === "added" || worktree === "added") return "A";
+  if (index === "deleted" || worktree === "deleted") return "D";
+  if (index === "renamed" || worktree === "renamed") return "R";
+  if (index === "copied" || worktree === "copied") return "C";
+  if (index === "typeChanged" || worktree === "typeChanged") return "T";
+  return "M";
+}
+
+function statusBannerLabel(status: Change["status"]): string {
+  switch (status) {
+    case "A":
+      return "新增文件 · 展示完整内容";
+    case "D":
+      return "已删除文件 · 展示删除前内容";
+    case "R":
+      return "已重命名文件 · 展示改动内容";
+    case "C":
+      return "已复制文件 · 展示改动内容";
+    case "T":
+      return "类型变更文件 · 展示改动内容";
+    default:
+      return "";
+  }
+}
+
+function statusBannerBg(status: Change["status"]): string {
+  if (status === "A") return c().addBg;
+  if (status === "D") return c().delBg;
+  return c().warnBg;
+}
+
+function statusBannerInk(status: Change["status"]): string {
+  if (status === "A") return c().addInk;
+  if (status === "D") return c().delInk;
+  return c().warnInk;
+}
+
 export function Diff(p: {
   s: State;
   file?: Change;
@@ -58,6 +142,11 @@ export function Diff(p: {
   labels?: string[];
   readOnly?: boolean;
   switching?: boolean;
+  comparisonTabs?: {
+    options: readonly string[];
+    active: number;
+    onSelect: (index: number) => void;
+  };
 }) {
   const s = p.s,
     expanded = signal(false),
@@ -74,7 +163,8 @@ export function Diff(p: {
         : p.fileStatus?.state.kind === "unmerged"),
   );
   const discardBlocked = computed(() => s.discardBlockReason(p.fileStatus));
-  const split = computed(() => p.file?.status === "M" && s.pref().split);
+  const supportsSplit = computed(() => !!p.file && p.file.status !== "A" && p.file.status !== "D");
+  const split = computed(() => supportsSplit() && s.pref().split);
   const diffBodyKey = computed(
     () =>
       `${fileKey()}:${split() ? "s" : "u"}:${p.labels?.join("|") ?? ""}:${p.commit?.fullSha ?? ""}:${expanded() ? "e" : "c"}`,
@@ -183,22 +273,19 @@ export function Diff(p: {
               </Btn>
             </View>
           ) : (
-            <Text
-              style={{
-                flexShrink: 1,
-                ...monoFont(12, c().ink3),
-                numberOfLines: 1,
-                textOverflow: "ellipsis-middle",
-              }}
-            >
-              {p.file?.dir ? p.file.dir + "/" : ""}
-              <Text style={{ fontSize: 13, color: c().ink, fontWeight: 600 }}>{p.file?.name ?? ""}</Text>
-            </Text>
+            <PathButton s={s} path={fileKey()} />
           )}
           <DiffStat added={stats().added} deleted={stats().deleted} />
           {showLoading() ? <Text style={font(12, c().ink2)}>正在读取差异…</Text> : null}
           <View style={fill} />
-          {p.file?.status === "M" ? (
+          {p.comparisonTabs ? (
+            <Segmented
+              options={p.comparisonTabs.options}
+              active={p.comparisonTabs.active}
+              onSelect={p.comparisonTabs.onSelect}
+            />
+          ) : null}
+          {supportsSplit() ? (
             <Segmented
               options={[t("split"), t("unified")]}
               active={split() ? 0 : 1}
@@ -237,7 +324,7 @@ export function Diff(p: {
         </Collapse>
         {isUnmerged() ? (
           <Banner tone="danger" style={{ ...row, gap: 10 }}>
-            <Text style={{ ...fill, ...font(12.5, c().warnInk), fontWeight: 500 }}>
+            <Text style={{ ...fill, ...font(12.5, c().dangerInk), fontWeight: 500 }}>
               此文件存在合并冲突，请在编辑器中解决。
             </Text>
             <Btn
@@ -272,9 +359,9 @@ export function Diff(p: {
                   {p.commit.date}
                 </Text>
                 <View style={{ width: 1, height: 11, backgroundColor: c().line, flexShrink: 0 }} />
-                <Text style={{ ...fill, ...monoFont(11.5, c().ink2), numberOfLines: 1, textOverflow: "ellipsis-middle" }}>
-                  {fileKey()}
-                </Text>
+                <View style={{ ...row, ...fill, minWidth: 0 }}>
+                  <PathButton s={s} path={fileKey()} testID="diffCommitPath" />
+                </View>
               </View>
             ) : null}
             {split() ? (
@@ -320,7 +407,7 @@ export function Diff(p: {
                   paddingHorizontal: 16,
                   height: 32,
                   gap: 7,
-                  backgroundColor: p.file.status === "A" ? c().addBg : c().delBg,
+                  backgroundColor: statusBannerBg(p.file.status),
                   borderBottomWidth: 1,
                   borderColor: c().lineSoft,
                 }}
@@ -330,11 +417,11 @@ export function Diff(p: {
                     width: 6,
                     height: 6,
                     borderRadius: 3,
-                    backgroundColor: p.file.status === "A" ? c().addInk : c().delInk,
+                    backgroundColor: statusBannerInk(p.file.status),
                   }}
                 />
-                <Text style={{ ...font(12, p.file.status === "A" ? c().addInk : c().delInk), fontWeight: 500 }}>
-                  {p.file.status === "A" ? "新增文件 · 展示完整内容" : "已删除文件 · 展示删除前内容"}
+                <Text style={{ ...font(12, statusBannerInk(p.file.status)), fontWeight: 500 }}>
+                  {statusBannerLabel(p.file.status)}
                 </Text>
               </View>
             ) : null}
@@ -414,18 +501,30 @@ export function Patch(p: {
   retry: () => void;
   labels: string[];
   emptyHint?: EmptyPatchHint;
+  status?: Change["status"];
+  comparisonTabs?: {
+    options: readonly string[];
+    active: number;
+    onSelect: (index: number) => void;
+  };
 }) {
   const isReadOnly = computed(() => p.readOnly ?? p.s.history());
+  const showRaw = signal(false);
+  effect(() => {
+    void p.result;
+    showRaw.set(false);
+  });
   const content = computed(() => p.result?.ok ? p.result.value : undefined);
+  const diffError = computed(() => (p.result && !p.result.ok ? p.result.error : undefined));
+  const status = () => p.status ?? statusFallback(p.fileStatus);
   const patch = computed(() => {
     const value = content();
     if (!value || !hasTextPatch(value)) return undefined;
-    return { ...splitGitPath(p.path), path: p.path, checked: false, status: "M" as const, patch: value.text };
+    return { ...splitGitPath(p.path), path: p.path, checked: false, status: status(), patch: value.text };
   });
   const hasPatch = computed(() => !!patch());
   const discardBlocked = computed(() => p.s.discardBlockReason(p.fileStatus));
   const asking = computed(() => !isReadOnly() && !!p.path && p.s.discardTarget() === p.path);
-  const pathParts = computed(() => splitGitPath(p.path));
   const emptyTitle = () => {
     if (!p.result) return "正在读取差异…";
     if (!p.result.ok) return p.result.error.reason;
@@ -447,23 +546,21 @@ export function Patch(p: {
           fileStatus={p.fileStatus}
           labels={p.labels}
           readOnly={isReadOnly()}
+          comparisonTabs={p.comparisonTabs}
         />
       ) : (
         <View style={fill}>
           {!isReadOnly() && p.path ? (
             <PanelHeader>
-              <Text
-                style={{
-                  flexShrink: 1,
-                  ...monoFont(12, c().ink3),
-                  numberOfLines: 1,
-                  textOverflow: "ellipsis-middle",
-                }}
-              >
-                {pathParts().dir ? pathParts().dir + "/" : ""}
-                <Text style={{ fontSize: 13, color: c().ink, fontWeight: 600 }}>{pathParts().name}</Text>
-              </Text>
+              <PathButton s={p.s} path={p.path} />
               <View style={fill} />
+              {p.comparisonTabs ? (
+                <Segmented
+                  options={p.comparisonTabs.options}
+                  active={p.comparisonTabs.active}
+                  onSelect={p.comparisonTabs.onSelect}
+                />
+              ) : null}
               <Btn
                 id="discardFile"
                 label={t("discard")}
@@ -485,7 +582,7 @@ export function Patch(p: {
           </Collapse>
           {!isReadOnly() && !p.s.capabilities.demoControls && p.fileStatus?.state.kind === "unmerged" ? (
             <Banner tone="danger" style={{ ...row, gap: 10 }}>
-              <Text style={{ ...fill, ...font(12.5, c().warnInk), fontWeight: 500 }}>
+              <Text style={{ ...fill, ...font(12.5, c().dangerInk), fontWeight: 500 }}>
                 此文件存在合并冲突，请在编辑器中解决。
               </Text>
               <Btn
@@ -503,9 +600,47 @@ export function Patch(p: {
               {p.path}
             </Text>
             <View style={{ width: 22, height: 1, backgroundColor: c().lineStrong, marginVertical: 1 }} />
-            <Text style={{ ...font(15, c().ink), fontWeight: 500, letterSpacing: -0.15 }}>{emptyTitle()}</Text>
-            {emptyDetail() ? <Text style={{ ...font(12, c().ink3), textAlign: "center" }}>{emptyDetail()}</Text> : null}
-            {p.result && !p.result.ok ? <Btn label="重新读取差异" framed onPress={p.retry} /> : null}
+            <Text style={{ ...font(15, diffError() ? c().dangerInk : c().ink), fontWeight: 500, letterSpacing: -0.15 }}>
+              {emptyTitle()}
+            </Text>
+            {diffError()?.nextStep ? (
+              <Text style={{ ...font(12.5, c().ink2), lineHeight: 18, maxWidth: 460, textAlign: "center" }}>
+                {diffError()!.nextStep}
+              </Text>
+            ) : emptyDetail() ? (
+              <Text style={{ ...font(12, c().ink3), textAlign: "center" }}>{emptyDetail()}</Text>
+            ) : null}
+            {diffError() ? (
+              <View style={{ alignItems: "center", gap: 8, width: "100%", maxWidth: 520, paddingTop: 4 }}>
+                <View style={{ ...row, gap: 8 }}>
+                  <Btn id="retryDiff" label="重新读取差异" framed onPress={p.retry} />
+                  {diffError()!.diagnostics ? (
+                    <Btn
+                      id="toggleDiffDiagnostics"
+                      label={showRaw() ? "收起原始输出" : "查看原始输出"}
+                      framed
+                      onPress={() => showRaw.set(!showRaw())}
+                    />
+                  ) : null}
+                </View>
+                <Collapse open={showRaw() && !!diffError()!.diagnostics} style={{ width: "100%" }}>
+                  <View
+                    style={{
+                      ...border(8),
+                      borderColor: c().line,
+                      backgroundColor: c().surface,
+                      padding: 10,
+                    }}
+                  >
+                    <Scroll style={{ maxHeight: 140 }} smoothWheel>
+                      <Text style={{ ...monoFont(11.5, c().ink2), lineHeight: 18, userSelect: "text" }}>
+                        {diffError()!.diagnostics}
+                      </Text>
+                    </Scroll>
+                  </View>
+                </Collapse>
+              </View>
+            ) : null}
           </View>
         </View>
       )}
@@ -520,6 +655,7 @@ export function OverviewDetail(p: { s: State; file?: FileStatus }) {
   const reader = s.createPatchReader();
   const displayedFile = computed(() => reader.result()?.file ?? p.file);
   const displayedMode = computed(() => reader.result()?.comparison ?? reader.comparison());
+  const displayedStatus = computed<Change["status"]>(() => reader.result()?.status ?? reader.status());
   const hasFile = computed(() => !!p.file);
   const layered = computed(() => {
     const state = displayedFile()?.state;
@@ -534,15 +670,6 @@ export function OverviewDetail(p: { s: State; file?: FileStatus }) {
     <View style={{ ...fill, backgroundColor: c().canvas }}>
       {hasFile() ? (
         <View style={fill}>
-          {layered() ? (
-            <PanelHeader>
-              <Segmented options={["整体改动", "已暂存", "未暂存"]}
-                active={comparisons.indexOf(reader.comparison())}
-                onSelect={(i) => {
-                  if (displayedFile()?.path === p.file?.path) reader.select(comparisons[i]);
-                }} />
-            </PanelHeader>
-          ) : null}
           {displayedFile() && !displayedFile()!.eligibility.allowed ? (
             <Banner style={{ ...row, gap: 8 }}>
               <Badge label="暂不可按文件提交" tone="del" />
@@ -554,8 +681,20 @@ export function OverviewDetail(p: { s: State; file?: FileStatus }) {
             path={displayedFile()?.path ?? ""}
             switching={displayedFile()?.path !== p.file?.path || displayedMode() !== reader.comparison()}
             fileStatus={displayedFile()}
+            status={displayedStatus()}
             readOnly={false}
             labels={labels()}
+            comparisonTabs={
+              layered()
+                ? {
+                    options: ["整体改动", "已暂存", "未暂存"],
+                    active: comparisons.indexOf(reader.comparison()),
+                    onSelect: (i) => {
+                      if (displayedFile()?.path === p.file?.path) reader.select(comparisons[i]);
+                    },
+                  }
+                : undefined
+            }
             result={reader.result()?.response}
             retry={reader.retry}
             emptyHint={displayedFile() ? overviewEmptyHint(displayedFile()!) : undefined}
@@ -640,9 +779,14 @@ export function HistoryCommitCard(p: { s: State }) {
 
 export function HistoryDetail(p: { s: State }) {
   const h = p.s.logState;
+  const showRaw = signal(false);
   const failure = computed(() => {
     const result = h.detail();
-    return result && !result.ok ? result.error.reason : "";
+    return result && !result.ok ? result.error : undefined;
+  });
+  effect(() => {
+    void failure();
+    showRaw.set(false);
   });
   const hasCurrent = computed(() => !!h.current());
   const hasInfo = computed(() => !!h.info());
@@ -652,9 +796,50 @@ export function HistoryDetail(p: { s: State }) {
   return (
     <View style={{ ...fill, backgroundColor: c().canvas }}>
       {!hasCurrent() ? null : failure() ? (
-        <Banner style={{ ...row, gap: 8 }}>
-          <Text style={{ ...fill, ...font(12, c().warnInk) }}>{failure()}</Text>
-          <Btn label="重试读取详情" onPress={h.retryDetail} />
+        <Banner tone="danger" style={{ gap: 6 }}>
+          <View style={{ ...row, gap: 10 }}>
+            <View style={{ ...fill, gap: 2 }}>
+              <Text style={{ ...font(12.5, c().dangerInk), fontWeight: 500 }}>{failure()!.reason}</Text>
+              {failure()!.nextStep ? (
+                <Text style={{ ...font(12, c().ink2), lineHeight: 17 }}>{failure()!.nextStep}</Text>
+              ) : null}
+            </View>
+            {failure()!.diagnostics ? (
+              <Btn
+                id="toggleHistoryDetailDiagnostics"
+                label={showRaw() ? "收起原始输出" : "查看原始输出"}
+                size={12}
+                framed
+                style={{ height: 26, backgroundColor: c().surface }}
+                onPress={() => showRaw.set(!showRaw())}
+              />
+            ) : null}
+            <Btn
+              id="retryHistoryDetail"
+              label="重试读取详情"
+              size={12}
+              framed
+              style={{ height: 26, backgroundColor: c().surface }}
+              onPress={h.retryDetail}
+            />
+          </View>
+          <Collapse open={showRaw() && !!failure()!.diagnostics}>
+            <View
+              style={{
+                ...border(7),
+                borderColor: c().line,
+                backgroundColor: c().canvas,
+                padding: 10,
+                marginTop: 2,
+              }}
+            >
+              <Scroll style={{ maxHeight: 120 }} smoothWheel>
+                <Text style={{ ...monoFont(11.5, c().ink2), lineHeight: 18, userSelect: "text" }}>
+                  {failure()!.diagnostics}
+                </Text>
+              </Scroll>
+            </View>
+          </Collapse>
         </Banner>
       ) : !hasInfo() ? <Text style={{ ...font(12, c().ink3), padding: 16 }}>正在读取提交详情…</Text> : (
         <View style={fill}>
@@ -663,6 +848,7 @@ export function HistoryDetail(p: { s: State }) {
               s={p.s}
               path={displayedFile() ? pathOf(displayedFile()!) : ""}
               switching={displayedFile() !== h.file()}
+              status={displayedFile()?.status}
               readOnly
               result={h.patch()?.response}
               retry={h.retryPatch}

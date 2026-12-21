@@ -50,6 +50,16 @@ function createScenarioClient(): NativeGitClient {
   let pageAttempts = 0;
   let gitAttempts = 0;
   let initAttempts = 0;
+  let retryPullAttempts = 0;
+  let diffFailAttempts = 0;
+  let detailFailAttempts = 0;
+  let perfRepoCalls = 0;
+  let perfDiffCalls = 0;
+  let perfHistoryCalls = 0;
+  let perfDetailCalls = 0;
+  let perfCommitDiffCalls = 0;
+  let histSwitchPage0Attempts = 0;
+  let histDetailFailAttempts = 0;
   const drafts = new Map<string, { message: string; selectedPaths: string[] }>();
   let refreshCount = 0;
   let focusOverviewCalls = 0;
@@ -260,6 +270,38 @@ function createScenarioClient(): NativeGitClient {
           ],
           isClean: false,
         });
+      } else if (scenario === "draftSwitchIsolation") {
+        repos = [
+          { id: "wt-a", path: "D:/Repos/draft-a", pinned: true },
+          { id: "wt-b", path: "D:/Repos/draft-b", pinned: true },
+          { id: "wt-c", path: "D:/Repos/draft-c", pinned: true },
+        ];
+        delays.set("wt-a", 15);
+        delays.set("wt-b", 220);
+        delays.set("wt-c", 15);
+        drafts.set("wt-b", { message: "B 的原始草稿", selectedPaths: ["b.txt"] });
+        drafts.set("wt-c", { message: "C 的原始草稿", selectedPaths: [] });
+        for (const [id, branch, filePath] of [
+          ["wt-a", "branch-a", "a.txt"],
+          ["wt-b", "branch-b", "b.txt"],
+          ["wt-c", "branch-c", "c.txt"],
+        ] as const) {
+          overviews.set(id, {
+            head: { kind: "branch", branch, commit: "1".repeat(40), upstream: null },
+            branches: [{ name: branch, commit: "1".repeat(40), isCurrent: true, upstream: null }],
+            operation: null,
+            files: [
+              {
+                path: filePath,
+                originalPath: null,
+                state: { kind: "untracked", index: null, worktree: null },
+                kind: "regular",
+                eligibility: { allowed: true, blockReason: null, reasonMessage: null },
+              },
+            ],
+            isClean: false,
+          });
+        }
       } else if (scenario === "remoteAndModes") {
         repos = [{ id: "wt-sync", path: "D:/Repos/sync-repo", pinned: true }];
         overviews.set("wt-sync", {
@@ -488,6 +530,100 @@ function createScenarioClient(): NativeGitClient {
           ],
           isClean: false,
         });
+      } else if (scenario === "busyAndBannerUX") {
+        repos = [
+          { id: "wt-ux-a", path: "D:/Repos/ux-a", pinned: true },
+          { id: "wt-ux-b", path: "D:/Repos/ux-b", pinned: true },
+        ];
+        overviews.set("wt-ux-a", {
+          head: {
+            kind: "branch",
+            branch: "main",
+            commit: "1".repeat(40),
+            upstream: { name: "origin/main", aheadBehind: { ahead: 0, behind: 1 } },
+          },
+          branches: [
+            {
+              name: "main",
+              commit: "1".repeat(40),
+              isCurrent: true,
+              upstream: { name: "origin/main", aheadBehind: { ahead: 0, behind: 1 } },
+            },
+            {
+              name: "dev",
+              commit: "2".repeat(40),
+              isCurrent: false,
+              upstream: null,
+            },
+          ],
+          operation: null,
+          files: [
+            {
+              path: "src/fail-diff.ts",
+              originalPath: null,
+              state: { kind: "changed", index: "unchanged", worktree: "modified" },
+              kind: "regular",
+              eligibility: { allowed: true, blockReason: null, reasonMessage: null },
+            },
+          ],
+          isClean: false,
+        });
+        overviews.set("wt-ux-b", {
+          head: { kind: "branch", branch: "dev", commit: "2".repeat(40), upstream: null },
+          branches: [{ name: "dev", commit: "2".repeat(40), isCurrent: true, upstream: null }],
+          operation: null,
+          files: [],
+          isClean: true,
+        });
+      } else if (scenario === "startupAndHistoryCache") {
+        repos = [{ id: "wt-perf-a", path: "D:/Repos/perf-a", pinned: true }];
+        overviews.set("wt-perf-a", {
+          head: {
+            kind: "branch",
+            branch: "main",
+            commit: "1".repeat(40),
+            upstream: { name: "origin/main", aheadBehind: { ahead: 1, behind: 0 } },
+          },
+          branches: [
+            {
+              name: "main",
+              commit: "1".repeat(40),
+              isCurrent: true,
+              upstream: { name: "origin/main", aheadBehind: { ahead: 1, behind: 0 } },
+            },
+          ],
+          operation: null,
+          files: [
+            {
+              path: "src/slow.ts",
+              originalPath: null,
+              state: { kind: "changed", index: "unchanged", worktree: "modified" },
+              kind: "regular",
+              eligibility: { allowed: true, blockReason: null, reasonMessage: null },
+            },
+          ],
+          isClean: false,
+        });
+      } else if (scenario === "historySkeletonsAndErrors") {
+        repos = [
+          { id: "wt-hist-a", path: "D:/Repos/hist-a", pinned: true },
+          { id: "wt-hist-b", path: "D:/Repos/hist-b", pinned: true },
+        ];
+        delays.set("wt-hist-b", 560);
+        overviews.set("wt-hist-a", {
+          head: { kind: "branch", branch: "main", commit: "1".repeat(40), upstream: null },
+          branches: [{ name: "main", commit: "1".repeat(40), isCurrent: true, upstream: null }],
+          operation: null,
+          files: [],
+          isClean: true,
+        });
+        overviews.set("wt-hist-b", {
+          head: { kind: "branch", branch: "dev", commit: "b".repeat(40), upstream: null },
+          branches: [{ name: "dev", commit: "b".repeat(40), isCurrent: true, upstream: null }],
+          operation: null,
+          files: [],
+          isClean: true,
+        });
       }
     })();
     return scenarioPromise;
@@ -531,6 +667,7 @@ function createScenarioClient(): NativeGitClient {
     },
     async repositories() {
       await ensureScenario();
+      if (scenario === "startupAndHistoryCache") perfRepoCalls++;
       const sorted = [...repos.filter((r) => r.pinned), ...repos.filter((r) => !r.pinned)];
       return { ok: true, repositories: sorted.map((r) => ({ ...r })), error: null };
     },
@@ -704,6 +841,32 @@ function createScenarioClient(): NativeGitClient {
     },
     async pull(id) {
       await ensureScenario();
+      if (scenario === "busyAndBannerUX") {
+        await delay(140);
+        retryPullAttempts++;
+        if (retryPullAttempts === 1) {
+          return {
+            ok: false,
+            branch: null,
+            upstream: null,
+            beforeHead: null,
+            afterHead: null,
+            updated: false,
+            overview: null,
+            refreshError: null,
+            error: {
+              ...makeError(
+                "gitCommandFailed",
+                "拉取更新",
+                id,
+                "远端连接临时超时",
+                "请检查网络连接后点击重试拉取",
+              ),
+              diagnostics: "fatal: unable to access remote: Connection timed out",
+            },
+          };
+        }
+      }
       if (scenario === "remoteDiverged") {
         return {
           ok: false,
@@ -1047,8 +1210,56 @@ function createScenarioClient(): NativeGitClient {
       overviews.set(id, nextOverview);
       return { ok: true, branch, forced: force, overview: nextOverview, refreshError: null, error: null };
     },
-    async history(_id, start, offset) {
+    async history(repoId, start, offset) {
       if (scenario === "firstLaunch") return { ok: true, page: { commits: [] }, error: null };
+      if (scenario === "startupAndHistoryCache") {
+        perfHistoryCalls++;
+        return {
+          ok: true,
+          page: {
+            startCommit: commits[0].id,
+            nextOffset: offset ? null : 2,
+            commits: offset ? commits.slice(2) : commits.slice(0, 2),
+          },
+          error: null,
+        };
+      }
+      if (scenario === "historySkeletonsAndErrors") {
+        if (repoId === "wt-hist-a") {
+          await delay(120);
+          return {
+            ok: true,
+            page: { startCommit: commits[0].id, nextOffset: null, commits },
+            error: null,
+          };
+        }
+        if (repoId === "wt-hist-b") {
+          histSwitchPage0Attempts++;
+          if (histSwitchPage0Attempts === 1) {
+            return {
+              ok: false,
+              error: makeError("gitCommandFailed", "历史", repoId, "仓库 B 历史读取失败", "重试加载历史"),
+            };
+          }
+          const repoBCommits = [
+            {
+              id: "b".repeat(40),
+              parentIds: [],
+              message: "仓库B提交",
+              authorName: "李四",
+              authorEmail: "b@example.com",
+              authorTime: 1700000200,
+              branches: ["dev"],
+              tags: [],
+            },
+          ];
+          return {
+            ok: true,
+            page: { startCommit: repoBCommits[0].id, nextOffset: null, commits: repoBCommits },
+            error: null,
+          };
+        }
+      }
       if (scenario === "fileWatch") {
         const watchCommits = commits.map((c, idx) =>
           idx === 1 && watchRefsUpdated ? { ...c, branches: ["feature-live"] } : c,
@@ -1082,12 +1293,58 @@ function createScenarioClient(): NativeGitClient {
         };
       }
       if (offset && (!pageAttempts++ || start !== commits[0].id || offset !== 2)) {
-        return { ok: false, error: makeError("gitCommandFailed", "历史", "", "分页读取失败", "重试") };
+        return {
+          ok: false,
+          error: {
+            ...makeError("gitCommandFailed", "历史", "", "分页读取失败", "请检查仓库索引后重试加载历史"),
+            diagnostics: "fatal: bad object HEAD~2",
+          },
+        };
       }
       return { ok: true, page: { startCommit: commits[0].id, nextOffset: offset ? null : 2,
         commits: offset ? commits.slice(2) : commits.slice(0, 2) }, error: null };
     },
-    async commitDetail(_id, id) {
+    async commitDetail(repoId, id) {
+      if (scenario === "startupAndHistoryCache") perfDetailCalls++;
+      if (scenario === "historySkeletonsAndErrors") {
+        if (repoId === "wt-hist-a" && id === commits[1].id) {
+          await delay(240);
+        }
+        if (repoId === "wt-hist-a" && id === commits[2].id && histDetailFailAttempts++ === 0) {
+          return {
+            ok: false,
+            detail: null,
+            error: makeError("gitCommandFailed", "读取提交详情", id, "首次提交详情损坏", "请点击重试读取"),
+          };
+        }
+        if (repoId === "wt-hist-b") {
+          const commit = {
+            id: "b".repeat(40),
+            parentIds: [],
+            message: "仓库B提交",
+            authorName: "李四",
+            authorEmail: "b@example.com",
+            authorTime: 1700000200,
+            branches: ["dev"],
+            tags: [],
+          };
+          return {
+            ok: true,
+            detail: { commit, parentId: null, files: [{ path: "repo-b.txt", status: "A" }] },
+            error: null,
+          };
+        }
+      }
+      if (scenario === "busyAndBannerUX" && detailFailAttempts++ === 0) {
+        return {
+          ok: false,
+          detail: null,
+          error: {
+            ...makeError("gitCommandFailed", "读取提交详情", id, "提交对象读取失败", "请核对对象库完整性后重试读取详情"),
+            diagnostics: "fatal: loose object corrupted",
+          },
+        };
+      }
       const commit =
         commits.find((c) => c.id === id) ??
         {
@@ -1109,6 +1366,11 @@ function createScenarioClient(): NativeGitClient {
         files: [{ path: commit.message + ".txt", status: "A" }] }, error: null };
     },
     async commitFileDiff(_id, id, parent, path) {
+      if (scenario === "startupAndHistoryCache") {
+        perfCommitDiffCalls++;
+        const text = `h=${perfHistoryCalls} d=${perfDetailCalls} cd=${perfCommitDiffCalls} → ${path}`;
+        return { ok: true, content: { kind: "binary", text, truncated: false }, error: null };
+      }
       if (scenario === "nestedTree") return treeFileDiff(path);
       if (id === commits[0].id) await delay(300);
       const text = (parent?.slice(0, 7) ?? "空目录") + " → " + path;
@@ -1156,6 +1418,37 @@ function createScenarioClient(): NativeGitClient {
       };
     },
     async fileDiff(_id, path, comparison) {
+      if (scenario === "startupAndHistoryCache" && path === "src/slow.ts") {
+        perfDiffCalls++;
+        await delay(220);
+        return {
+          ok: true,
+          content: {
+            kind: "text",
+            text: `@@ -1 +1 @@\n-old\n+slow-ok repos=${perfRepoCalls} diffs=${perfDiffCalls}\n`,
+            truncated: false,
+          },
+          error: null,
+        };
+      }
+      if (scenario === "busyAndBannerUX" && path === "src/fail-diff.ts") {
+        diffFailAttempts++;
+        if (diffFailAttempts === 1) {
+          return {
+            ok: false,
+            content: null,
+            error: {
+              ...makeError("gitCommandFailed", "读取文件差异", path, "差异读取失败", "请确认文件未被占用后重新读取差异"),
+              diagnostics: "error: unable to read sha1 file of src/fail-diff.ts",
+            },
+          };
+        }
+        return {
+          ok: true,
+          content: { kind: "text", text: "@@ -1 +1 @@\n-old\n+recovered-diff\n", truncated: false },
+          error: null,
+        };
+      }
       if (scenario === "nestedTree") return treeFileDiff(path);
       if (scenario === "fileWatch" && path === "src/app.ts") {
         watchDiffCalls++;
