@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use crate::error::CoreError;
@@ -6,8 +6,8 @@ use crate::error::CoreError;
 use super::super::executor::GitCli;
 use super::super::{invalid_output, run_in_worktree};
 use super::parse::{
-    chunk_paths_by_bytes, decode_path, deduplicate_paths, split_nul_records, validate_mode_or_oid,
-    MAX_PATHSPEC_CHUNK_BYTES,
+    chunk_paths_by_bytes, decode_path, deduplicate_paths, is_descendant_of_requested,
+    split_nul_records, validate_mode_or_oid, MAX_PATHSPEC_CHUNK_BYTES,
 };
 use super::{GitFileEntry, GitIndexEntry};
 
@@ -36,10 +36,13 @@ pub(crate) fn read_index_entries(
         ];
         args.extend(chunk.iter().copied());
         let output = run_in_worktree(git, root, &args, operation)?;
-        let requested: BTreeSet<&str> = chunk.iter().copied().collect();
+        let requested: HashSet<&str> = chunk.iter().copied().collect();
         for record in split_nul_records(&output.stdout, operation, &target)? {
             let (entry, path) = parse_stage_record(record, operation, &target)?;
             if !requested.contains(path.as_str()) {
+                if is_descendant_of_requested(&path, &requested) {
+                    continue;
+                }
                 return Err(invalid_output(
                     operation,
                     &target,
@@ -141,7 +144,7 @@ pub(super) fn parse_index_entries_with_flags(
     if bytes.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let requested_set: BTreeSet<&str> = requested.iter().copied().collect();
+    let requested_set: HashSet<&str> = requested.iter().copied().collect();
     let mut entries = BTreeMap::new();
     let mut cursor = 0usize;
     while cursor < bytes.len() {
@@ -185,6 +188,9 @@ pub(super) fn parse_index_entries_with_flags(
             .map_err(|_| invalid_output(operation, target, "索引 flags 字段格式无效"))?;
 
         if !requested_set.contains(path.as_str()) {
+            if is_descendant_of_requested(&path, &requested_set) {
+                continue;
+            }
             return Err(invalid_output(
                 operation,
                 target,

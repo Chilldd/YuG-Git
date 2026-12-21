@@ -6,8 +6,8 @@ use crate::error::CoreError;
 use super::super::executor::GitCli;
 use super::super::{invalid_output, run_in_worktree, run_in_worktree_with_env};
 use super::parse::{
-    chunk_paths_by_bytes, decode_path, deduplicate_paths, split_nul_records, validate_mode_or_oid,
-    MAX_PATHSPEC_CHUNK_BYTES,
+    chunk_paths_by_bytes, decode_path, deduplicate_paths, is_descendant_of_requested,
+    split_nul_records, validate_mode_or_oid, MAX_PATHSPEC_CHUNK_BYTES,
 };
 use super::{GitFileEntry, GitTreeDiffEntry};
 
@@ -29,7 +29,6 @@ pub(crate) fn read_tree_entries(
             "--no-optional-locks",
             "--literal-pathspecs",
             "ls-tree",
-            "-r",
             "-z",
             commit_id,
             "--",
@@ -46,18 +45,24 @@ pub(crate) fn read_tree_entries(
                 .map_err(|_| invalid_output(operation, &target, "树条目头不是有效的 UTF-8"))?;
             let path = decode_path(&record[tab + 1..], operation, &target)?;
             let mut fields = header.split(' ');
-            let (Some(mode), Some(_kind), Some(object_id), None) =
+            let (Some(mode), Some(kind), Some(object_id), None) =
                 (fields.next(), fields.next(), fields.next(), fields.next())
             else {
                 return Err(invalid_output(operation, &target, "树条目字段数量无效"));
             };
             validate_mode_or_oid(mode, object_id, operation, &target)?;
             if !requested.contains(path.as_str()) {
+                if is_descendant_of_requested(&path, &requested) {
+                    continue;
+                }
                 return Err(invalid_output(
                     operation,
                     &target,
                     format!("Git 返回了未请求的树路径：{path}"),
                 ));
+            }
+            if kind == "tree" {
+                continue;
             }
             if entries
                 .insert(

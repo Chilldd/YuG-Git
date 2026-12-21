@@ -479,3 +479,34 @@ fn discard_rejects_staged_rename_with_untracked_content_in_replacement_directory
     assert_eq!(fs::read_to_string(repo.join("new.txt")).unwrap(), "base\n");
     assert!(sandbox.index_stage_line(&repo, "new.txt").is_some());
 }
+
+#[test]
+fn discard_and_preview_commit_succeed_when_file_replaces_tracked_directory() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "nested/inner.txt", "tracked\n", "init");
+
+    fs::remove_dir_all(repo.join("nested")).unwrap();
+    fs::write(repo.join("nested"), "replacement file\n").unwrap();
+
+    let svc = service(&sandbox);
+    let tree = svc.open_folder(&repo).expect("open repo");
+
+    let preview = svc
+        .preview_commit(
+            &tree,
+            CommitSelection {
+                message: "预览目录替换为文件".to_owned(),
+                paths: vec!["nested".to_owned()],
+                amend: false,
+            },
+        )
+        .expect("preview_commit must succeed when regular file replaces tracked directory");
+    assert_eq!(preview.files.len(), 1);
+    assert_eq!(preview.files[0].path, "nested");
+
+    svc.discard_file(&tree, "nested")
+        .expect("discard_file must succeed when regular file replaces tracked directory");
+    assert!(!repo.join("nested").exists());
+}

@@ -69,6 +69,28 @@ fn rejects_unrequested_duplicate_and_malformed_debug_entries() {
 }
 
 #[test]
+fn ignores_descendant_paths_under_requested_directory_in_debug_entries() {
+    let raw = format!(
+        "100644 {OID_A} 0\tdir/child.txt\0  size: 0\tflags: 0\n\
+         100644 {OID_B} 0\tdir/sub/deep.txt\0  size: 1\tflags: 0\n\
+         100644 {OID_B} 0\tdir_other/file.txt\0  size: 1\tflags: 0\n"
+    );
+    let err = parse_index_entries_with_flags(raw.as_bytes(), &["dir"], "测试", "repo")
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::InvalidGitOutput);
+    assert!(err.reason().contains("dir_other/file.txt"));
+
+    let only_children = format!(
+        "100644 {OID_A} 0\tdir/child.txt\0  size: 0\tflags: 0\n\
+         100644 {OID_B} 0\tdir/sub/deep.txt\0  size: 1\tflags: 0\n"
+    );
+    let parsed =
+        parse_index_entries_with_flags(only_children.as_bytes(), &["dir"], "测试", "repo")
+            .expect("directory descendants should be skipped");
+    assert!(parsed.is_empty());
+}
+
+#[test]
 fn chunks_long_path_lists_strictly_under_limit() {
     let paths: Vec<String> = (0..400)
         .map(|i| format!("nested/directory/segment_{i:04}/file_name_{i:04}.txt"))

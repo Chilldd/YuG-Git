@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use crate::error::CoreError;
 
@@ -72,6 +72,18 @@ pub(super) fn decode_line(
         return Err(invalid_output(operation, target, "Git 返回了空输出"));
     }
     Ok(text.to_owned())
+}
+
+/// 判断 `path` 是否位于任一请求路径之下（例如请求 `dir` 时 Git 返回 `dir/child`）。
+pub(super) fn is_descendant_of_requested(path: &str, requested: &HashSet<&str>) -> bool {
+    let mut cursor = path;
+    while let Some((parent, _)) = cursor.rsplit_once('/') {
+        if requested.contains(parent) {
+            return true;
+        }
+        cursor = parent;
+    }
+    false
 }
 
 pub(super) fn deduplicate_paths(paths: &[String]) -> Vec<&str> {
