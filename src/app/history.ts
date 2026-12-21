@@ -129,12 +129,18 @@ export function createHistory(
     query: string | null;
   } | undefined;
 
-  // 220ms 搜索防抖；清空输入时立即生效。
+  // 220ms 搜索防抖；清空输入时通过微任务立即生效。
   effect(() => {
     const raw = query();
     const trimmed = raw.trim();
     if (!trimmed) {
-      if (untracked(debouncedQuery) !== "") debouncedQuery.set("");
+      let active = true;
+      cleanup(() => {
+        active = false;
+      });
+      queueMicrotask(() => {
+        if (active && untracked(debouncedQuery) !== "") debouncedQuery.set("");
+      });
       return;
     }
     const timer = setTimeout(() => {
@@ -151,17 +157,21 @@ export function createHistory(
     const repoChanged = lastRepo !== "" && lastRepo !== id;
     const headChanged = lastHeadKey !== "" && head !== "" && lastHeadKey !== head;
     if (repoChanged) {
-      batch(() => {
-        query.set("");
-        debouncedQuery.set("");
-        scope.set("currentHead");
-        branch.set(null);
-        selectedParent.set(null);
+      queueMicrotask(() => {
+        batch(() => {
+          query.set("");
+          debouncedQuery.set("");
+          scope.set("currentHead");
+          branch.set(null);
+          selectedParent.set(null);
+        });
       });
     } else if (headChanged) {
-      batch(() => {
-        query.set("");
-        debouncedQuery.set("");
+      queueMicrotask(() => {
+        batch(() => {
+          query.set("");
+          debouncedQuery.set("");
+        });
       });
     }
     lastRepo = id;
@@ -269,31 +279,36 @@ export function createHistory(
     cleanup(() => {
       generation++;
       if (clearTimer !== undefined) clearTimeout(clearTimer);
-      if (untracked(pending)) pending.set(false);
-    });
-    if (!hadItems) {
-      batch(() => {
-        summaries.set([]);
-        scanTruncated.set(false);
-        start.set(null);
-        next.set(null);
-        sha.set("");
-        path.set("");
-        selectedParent.set(null);
+      queueMicrotask(() => {
+        if (untracked(pending)) pending.set(false);
       });
-    }
-    void fetchPage(
-      id,
-      null,
-      0,
-      ticket,
-      true,
-      clearTimer,
-      queryKey,
-      currentScope,
-      currentBranch,
-      currentQuery || null,
-    );
+    });
+    queueMicrotask(() => {
+      if (ticket !== generation) return;
+      if (!hadItems) {
+        batch(() => {
+          summaries.set([]);
+          scanTruncated.set(false);
+          start.set(null);
+          next.set(null);
+          sha.set("");
+          path.set("");
+          selectedParent.set(null);
+        });
+      }
+      void fetchPage(
+        id,
+        null,
+        0,
+        ticket,
+        true,
+        clearTimer,
+        queryKey,
+        currentScope,
+        currentBranch,
+        currentQuery || null,
+      );
+    });
   });
 
   // HEAD 未变但分支/标签/远端引用变化时，清理提交详情中的旧 refs 缓存并温和刷新列表。
@@ -419,7 +434,11 @@ export function createHistory(
     const id = selectedId() ?? "";
     if (id !== lastSelectedCommit) {
       lastSelectedCommit = id;
-      selectedParent.set(null);
+      queueMicrotask(() => {
+        if ((untracked(selectedId) ?? "") === id && untracked(selectedParent) !== null) {
+          selectedParent.set(null);
+        }
+      });
     }
   });
 
@@ -449,12 +468,19 @@ export function createHistory(
     if (!visible()) return;
     if (!headKey() || !commit) {
       hasDetail = false;
-      batch(() => {
-        path.set("");
-        detail.set(undefined);
-        detailRepo.set("");
-        detailCommit.set("");
-        detailParent.set("");
+      let active = true;
+      cleanup(() => {
+        active = false;
+      });
+      queueMicrotask(() => {
+        if (!active) return;
+        batch(() => {
+          path.set("");
+          detail.set(undefined);
+          detailRepo.set("");
+          detailCommit.set("");
+          detailParent.set("");
+        });
       });
       return;
     }
@@ -477,29 +503,39 @@ export function createHistory(
           () => detailRepo() === id && detailCommit() === commit && detailParent() === parentKey,
         );
         hasDetail = true;
-        batch(() => {
-          if (!sameSelection) path.set("");
-          detailRepo.set(id);
-          detailCommit.set(commit);
-          detailParent.set(parentKey);
-          detail.set({ ok: true, value: cached });
+        let active = true;
+        cleanup(() => {
+          active = false;
+        });
+        queueMicrotask(() => {
+          if (!active) return;
+          batch(() => {
+            if (!sameSelection) path.set("");
+            detailRepo.set(id);
+            detailCommit.set(commit);
+            detailParent.set(parentKey);
+            detail.set({ ok: true, value: cached });
+          });
         });
         return;
       }
     }
 
     const sameRepo = untracked(() => detailRepo() === id);
+    let active = true;
     if (!sameRepo) {
       hasDetail = false;
-      batch(() => {
-        path.set("");
-        detail.set(undefined);
-        detailRepo.set("");
-        detailCommit.set("");
-        detailParent.set("");
+      queueMicrotask(() => {
+        if (!active) return;
+        batch(() => {
+          path.set("");
+          detail.set(undefined);
+          detailRepo.set("");
+          detailCommit.set("");
+          detailParent.set("");
+        });
       });
     }
-    let active = true;
     const clearTimer =
       hasDetail && sameRepo
         ? setTimeout(() => {
@@ -586,8 +622,14 @@ export function createHistory(
     const full = fullContext();
     const retryCount = retryPatch();
     if (!visible()) return;
+    let active = true;
+    cleanup(() => {
+      active = false;
+    });
     if (!target || !entry) {
-      patch.set(undefined);
+      queueMicrotask(() => {
+        if (active) patch.set(undefined);
+      });
       return;
     }
     const isRetry = retryCount !== lastPatchRetry;
@@ -610,12 +652,15 @@ export function createHistory(
     if (!isRetry) {
       const cached = diffCache.get(cacheKey);
       if (cached) {
-        patch.set({
-          commitId: target.commit.id,
-          parentId,
-          file: entry,
-          fullContext: full,
-          response: { ok: true, value: cached },
+        queueMicrotask(() => {
+          if (!active) return;
+          patch.set({
+            commitId: target.commit.id,
+            parentId,
+            file: entry,
+            fullContext: full,
+            response: { ok: true, value: cached },
+          });
         });
         return;
       }
@@ -627,12 +672,10 @@ export function createHistory(
         !prev.response.ok ||
         !hasTextPatch(prev.response.value))
     ) {
-      patch.set(undefined);
+      queueMicrotask(() => {
+        if (active) patch.set(undefined);
+      });
     }
-    let active = true;
-    cleanup(() => {
-      active = false;
-    });
     void service
       .commitFileDiff(id, target.commit.id, parentId, entryPath, full)
       .then((result) => {

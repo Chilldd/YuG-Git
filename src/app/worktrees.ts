@@ -78,24 +78,36 @@ export function createWorktrees(options: WorktreeStateOptions) {
     const isVisible = visible();
     void refsRefreshSeq();
     if (!isVisible || !id || !service.capabilities.worktreeManage) return;
-    batch(() => {
-      actionError.set(undefined);
-      dirtyConfirm.set(undefined);
-    });
-    void refresh();
+    let active = true;
     cleanup(() => {
+      active = false;
       requestSeq++;
+    });
+    queueMicrotask(() => {
+      if (!active) return;
+      batch(() => {
+        actionError.set(undefined);
+        dirtyConfirm.set(undefined);
+      });
+      void refresh();
     });
   });
 
   effect(() => {
     void repo();
-    batch(() => {
-      creating.set(false);
-      actionError.set(undefined);
-      actionNotice.set(undefined);
-      dirtyConfirm.set(undefined);
-      selectedPath.set("");
+    let active = true;
+    cleanup(() => {
+      active = false;
+    });
+    queueMicrotask(() => {
+      if (!active) return;
+      batch(() => {
+        creating.set(false);
+        actionError.set(undefined);
+        actionNotice.set(undefined);
+        dirtyConfirm.set(undefined);
+        selectedPath.set("");
+      });
     });
   });
 

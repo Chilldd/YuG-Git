@@ -1606,7 +1606,7 @@ function createScenarioClient(): NativeGitClient {
             kind: "text",
             text: fullContext
               ? `@@ -1,4 +1,4 @@\n ctx-top\n-old-${path}\n+new-${path}-${parent?.slice(0, 7) ?? "root"}\n ctx-bottom\n`
-              : `@@ -2,2 +2,2 @@\n-old-${path}\n+new-${path}-${parent?.slice(0, 7) ?? "root"}\n`,
+              : `@@ -2,1 +2,1 @@\n-old-${path}\n+new-${path}-${parent?.slice(0, 7) ?? "root"}\n`,
             truncated: !!fullContext,
           },
           error: null,

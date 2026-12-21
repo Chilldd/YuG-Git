@@ -109,19 +109,28 @@ export function createStash(options: StashStateOptions) {
   effect(() => {
     const id = repo();
     void refsRefreshSeq();
+    let active = true;
+    cleanup(() => {
+      active = false;
+    });
     if (!id || !service.capabilities.stash) {
-      batch(() => {
-        entries.set([]);
-        selectedCommitId.set("");
-        detail.set(undefined);
-        selectedFileKey.set("");
-        fileDiff.set(undefined);
-        dropTarget.set(undefined);
-        feedback.set(undefined);
+      queueMicrotask(() => {
+        if (!active) return;
+        batch(() => {
+          entries.set([]);
+          selectedCommitId.set("");
+          detail.set(undefined);
+          selectedFileKey.set("");
+          fileDiff.set(undefined);
+          dropTarget.set(undefined);
+          feedback.set(undefined);
+        });
       });
       return;
     }
-    void refreshList(!open());
+    queueMicrotask(() => {
+      if (active) void refreshList(!open());
+    });
   });
 
   // 仅在对话框打开期间按需加载选中 Stash 详情。
@@ -129,32 +138,40 @@ export function createStash(options: StashStateOptions) {
     if (!open()) return;
     const id = repo();
     const entry = selectedEntry();
+    let active = true;
+    cleanup(() => {
+      active = false;
+      detailSeq++;
+    });
     if (!id || !entry || !service.capabilities.stash) {
-      batch(() => {
-        detail.set(undefined);
-        detailLoading.set(false);
-        selectedFileKey.set("");
-        fileDiff.set(undefined);
+      queueMicrotask(() => {
+        if (!active) return;
+        batch(() => {
+          detail.set(undefined);
+          detailLoading.set(false);
+          selectedFileKey.set("");
+          fileDiff.set(undefined);
+        });
       });
       return;
     }
     const ticket = ++detailSeq;
-    detailLoading.set(true);
-    fileDiff.set(undefined);
-    cleanup(() => {
-      detailSeq++;
-    });
-    void service.stashDetail(id, entry.commitId).then((res) => {
-      if (ticket !== detailSeq || repo() !== id || !open()) return;
-      batch(() => {
-        detailLoading.set(false);
-        detail.set(res);
-        if (res.ok) {
-          const first = res.value.files[0];
-          selectedFileKey.set(first ? stashFileKey(first) : "");
-        } else {
-          selectedFileKey.set("");
-        }
+    queueMicrotask(() => {
+      if (!active || ticket !== detailSeq) return;
+      detailLoading.set(true);
+      fileDiff.set(undefined);
+      void service.stashDetail(id, entry.commitId).then((res) => {
+        if (!active || ticket !== detailSeq || repo() !== id || !open()) return;
+        batch(() => {
+          detailLoading.set(false);
+          detail.set(res);
+          if (res.ok) {
+            const first = res.value.files[0];
+            selectedFileKey.set(first ? stashFileKey(first) : "");
+          } else {
+            selectedFileKey.set("");
+          }
+        });
       });
     });
   });
@@ -165,27 +182,35 @@ export function createStash(options: StashStateOptions) {
     const id = repo();
     const entry = selectedEntry();
     const file = selectedFile();
+    let active = true;
+    cleanup(() => {
+      active = false;
+      diffSeq++;
+    });
     if (!id || !entry || !file || !service.capabilities.stash) {
-      batch(() => {
-        fileDiff.set(undefined);
-        fileDiffLoading.set(false);
+      queueMicrotask(() => {
+        if (!active) return;
+        batch(() => {
+          fileDiff.set(undefined);
+          fileDiffLoading.set(false);
+        });
       });
       return;
     }
     const ticket = ++diffSeq;
-    fileDiffLoading.set(true);
-    cleanup(() => {
-      diffSeq++;
-    });
-    void service
-      .stashFileDiff(id, entry.commitId, file.path, file.originalPath, file.source, false)
-      .then((res) => {
-        if (ticket !== diffSeq || repo() !== id || !open()) return;
-        batch(() => {
-          fileDiffLoading.set(false);
-          fileDiff.set(res);
+    queueMicrotask(() => {
+      if (!active || ticket !== diffSeq) return;
+      fileDiffLoading.set(true);
+      void service
+        .stashFileDiff(id, entry.commitId, file.path, file.originalPath, file.source, false)
+        .then((res) => {
+          if (!active || ticket !== diffSeq || repo() !== id || !open()) return;
+          batch(() => {
+            fileDiffLoading.set(false);
+            fileDiff.set(res);
+          });
         });
-      });
+    });
   });
 
   function openDialog() {

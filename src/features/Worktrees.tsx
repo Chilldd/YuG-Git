@@ -1,5 +1,5 @@
 import { Motion, feedback } from "../ui/motion";
-import { computed, effect, signal, Scroll, Text, View } from "nsh";
+import { computed, linkedSignal, signal, untracked, Scroll, Text, View } from "nsh";
 import { repoName, type LinkedWorktree } from "../contracts/git";
 import type { State } from "../app/state";
 import { border, dim, fill, font, monoFont, palette as c, row, tabular } from "../design/theme";
@@ -56,8 +56,17 @@ export function WorktreeList(props: { s: State }) {
     <View testID="worktreeList" style={fill}>
       <PanelHeader style={{ paddingHorizontal: dim.barInset, gap: 8 }}>
         <View style={{ ...row, ...fill, gap: 7 }}>
-          <Text style={{ ...font(12.5, c().ink2), fontWeight: 500, numberOfLines: 1 }}>工作树</Text>
-          <Text style={{ ...monoFont(11.5, c().ink3), fontWeight: 500, numberOfLines: 1 }}>
+          <Text style={{ ...font(12.5, c().ink2), lineHeight: 16, fontWeight: 500, numberOfLines: 1 }}>工作树</Text>
+          <Text
+            style={{
+              ...font(11.5, c().ink3),
+              ...tabular,
+              lineHeight: 16,
+              transform: "translateY(1px)",
+              fontWeight: 500,
+              numberOfLines: 1,
+            }}
+          >
             {String(w.items().length)}
           </Text>
         </View>
@@ -170,7 +179,6 @@ function CreateWorktreeForm(props: { s: State }) {
   const s = props.s;
   const w = s.worktreeState;
   const branchName = signal("");
-  const targetPath = signal("");
   const pathTouched = signal(false);
 
   const branchNames = computed(() => {
@@ -181,22 +189,12 @@ function CreateWorktreeForm(props: { s: State }) {
     if (s.capabilities.demoControls) return s.data()?.branch ?? branchNames()[0] ?? "";
     return s.overview()?.head.branch ?? branchNames()[0] ?? "";
   });
-  const baseRef = signal(defaultBase());
-  effect(() => {
-    const names = branchNames();
-    if (!baseRef() || (names.length > 0 && !names.includes(baseRef()))) {
-      baseRef.set(defaultBase());
-    }
-  });
-  effect(() => {
+  const baseRef = linkedSignal(() => defaultBase());
+  const targetPath = linkedSignal((): string => {
     const b = branchName();
-    if (pathTouched()) return;
+    if (pathTouched()) return untracked(() => targetPath());
     const root = s.settledRepoEntry()?.path ?? "";
-    if (root && b.trim()) {
-      targetPath.set(suggestWorktreePath(root, b));
-    } else if (!b.trim()) {
-      targetPath.set("");
-    }
+    return root && b.trim() ? suggestWorktreePath(root, b) : "";
   });
 
   const baseItems = computed<SelectItem[]>(() =>
@@ -311,14 +309,15 @@ function CreateWorktreeForm(props: { s: State }) {
 export function WorktreeDetail(props: { s: State }) {
   const s = props.s;
   const w = s.worktreeState;
-  const confirmingRemove = signal(false);
-  const deleteBranch = signal(true);
-
-  effect(() => {
+  const confirmingRemove = linkedSignal(() => {
     void w.selected()?.path;
     void w.creating();
-    confirmingRemove.set(false);
-    deleteBranch.set(true);
+    return false;
+  });
+  const deleteBranch = linkedSignal(() => {
+    void w.selected()?.path;
+    void w.creating();
+    return true;
   });
 
   const viewKey = computed(() => (w.creating() ? "create" : `detail:${w.selected()?.path ?? "empty"}`));

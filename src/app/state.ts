@@ -19,7 +19,7 @@ import {
   type RefreshTriggerSource,
   type WindowVisibilityMode,
 } from "./refresh";
-import { batch, signal, computed, cleanup, effect, Storage, setColorScheme, windowSize, Clipboard } from "nsh";
+import { batch, signal, computed, cleanup, effect, linkedSignal, Storage, setColorScheme, windowSize, Clipboard } from "nsh";
 import { titleBar } from "nsh/desktop";
 import type { Comparison, DiffContent } from "../contracts/diff";
 import {
@@ -160,7 +160,6 @@ export function createState(service: GitService) {
   const popup = signal("");
   const stashOpen = signal(false);
   const confirm = signal<ConfirmDialog | undefined>(undefined);
-  const discardTarget = signal("");
   const commitMode = signal<Mode>("commit");
   let autoFilledAmendMessage: string | undefined;
 
@@ -206,6 +205,10 @@ export function createState(service: GitService) {
   );
   const chosen = submission.chosen;
   const selected = signal("");
+  const discardTarget = linkedSignal(() => {
+    void selected();
+    return "";
+  });
   const draft = submission.message;
   const drafts = new Map<string, string>();
 
@@ -255,12 +258,6 @@ export function createState(service: GitService) {
 
   const theme = computed(() => pref().theme);
   effect(() => setColorScheme(theme()));
-  effect(() => {
-    const current = selected();
-    if (discardTarget() && current && current !== discardTarget()) {
-      discardTarget.set("");
-    }
-  });
 
   let version = 0;
   let navigation = 0;
@@ -1252,7 +1249,9 @@ export function createState(service: GitService) {
     }
   }
 
-  void bootstrap();
+  queueMicrotask(() => {
+    if (!disposed) void bootstrap();
+  });
 
   function run(action: Action) {
     if (!canRun(action) || busy() || loading() || !data()) return;

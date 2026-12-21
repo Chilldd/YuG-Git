@@ -117,8 +117,14 @@ export function createPatchReader(
     const full = fullContext();
     const retryCount = retry();
     if (refreshSeq) refreshSeq();
+    let current = true;
+    cleanup(() => {
+      current = false;
+    });
     if (!target || !id) {
-      result.set(undefined);
+      queueMicrotask(() => {
+        if (current) result.set(undefined);
+      });
       return;
     }
     const isRetry = retryCount !== lastRetry;
@@ -134,24 +140,25 @@ export function createPatchReader(
         ? takePrefetched(id, target.path, mode)
         : undefined;
     if (prefetched?.ready) {
-      result.set({
-        repoId: id,
-        file: target,
-        comparison: mode,
-        status: fileDiffStatus(target, mode),
-        fullContext: false,
-        response: prefetched.result,
+      queueMicrotask(() => {
+        if (!current) return;
+        result.set({
+          repoId: id,
+          file: target,
+          comparison: mode,
+          status: fileDiffStatus(target, mode),
+          fullContext: false,
+          response: prefetched.result,
+        });
       });
       return;
     }
     // 保留同仓库的代码到下一份补丁到达，让过渡容器始终有上一帧可用。
     if (prev && !isSameTarget && (prev.repoId !== id || !prev.response.ok || !hasTextPatch(prev.response.value))) {
-      result.set(undefined);
+      queueMicrotask(() => {
+        if (current) result.set(undefined);
+      });
     }
-    let current = true;
-    cleanup(() => {
-      current = false;
-    });
     const request = prefetched
       ? prefetched.promise
       : service.fileDiff(id, target.path, mode, full);

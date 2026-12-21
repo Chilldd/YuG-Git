@@ -1,5 +1,5 @@
 import { Collapse, Motion, feedback } from "../ui/motion";
-import { computed, effect, platform, reduceMotion, signal, Scroll, View, Text, windowSize, type ScrollRef } from "nsh";
+import { computed, effect, linkedSignal, platform, reduceMotion, signal, Scroll, View, Text, windowSize, type ScrollRef } from "nsh";
 import { TitleBar } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import type { HeadInfo, LocalBranch, UpstreamTracking } from "../contracts/git";
@@ -57,15 +57,12 @@ function Branches(props: { s: State }) {
   const q = signal("");
   const name = signal("");
   const adding = signal(false);
-  const createError = signal("");
-  const hover = signal("");
-  effect(() => {
+  const createError = linkedSignal(() => {
     void name();
-    createError.set("");
+    void (s.popup() === "branches");
+    return "";
   });
-  effect(() => {
-    if (s.popup() !== "branches") createError.set("");
-  });
+  const hover = signal("");
   const head = () => s.overview()?.head;
   const branchLabel = () =>
     s.capabilities.demoControls
@@ -729,10 +726,16 @@ export function TopBar(props: { s: State }) {
                   onPress={() => tabSelection.select(item.key)}
                 >
                   {item.key === "changes" ? (
-                    <Motion scene="label" value={changesCount()}>
+                    <Motion
+                      scene="label"
+                      value={changesCount()}
+                      style={{ height: 17, justifyContent: "center", marginTop: 1.5 }}
+                    >
                       <Text
                         style={{
-                          ...monoFont(11, active() ? c().accent : c().ink3),
+                          ...font(11.5, active() ? c().accent : c().ink3),
+                          ...tabular,
+                          lineHeight: 17,
                           fontWeight: active() ? 600 : 500,
                           numberOfLines: 1,
                         }}

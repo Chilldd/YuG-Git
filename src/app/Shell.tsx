@@ -1,5 +1,5 @@
 import { Collapse, DialogSurface, Motion, feedback, pulse, dialogAnimation } from "../ui/motion";
-import { computed, effect, lifecycle, signal, untracked, wakeCount, Scroll, Text, View, type JSX } from "nsh";
+import { computed, effect, lifecycle, linkedSignal, signal, untracked, wakeCount, Scroll, Text, View, type JSX } from "nsh";
 import { Dialog, ResizablePanelGroup, ResizablePanel } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { pathOf, type GitError, type GitService, type OngoingOperation } from "../contracts/git";
@@ -183,10 +183,9 @@ function NoticeBanner(props: {
   overflow?: JSX.Element | null;
   onDismiss: () => void;
 }) {
-  const showRaw = signal(false);
-  effect(() => {
+  const showRaw = linkedSignal(() => {
     void props.error();
-    showRaw.set(false);
+    return false;
   });
   return (
     <Banner reveal tone="danger" style={{ gap: 6 }}>
@@ -286,7 +285,6 @@ type BannerEntry = {
 
 function WorkspaceBannerSlot(props: { s: State }) {
   const s = props.s;
-  const selectedKey = signal("");
   const entries = computed<BannerEntry[]>(() => {
     const list: BannerEntry[] = [];
     const gitErr = s.gitError();
@@ -474,17 +472,9 @@ function WorkspaceBannerSlot(props: { s: State }) {
     return list;
   });
 
-  let prevTopKey = "";
-  effect(() => {
-    const list = entries();
-    const topKey = list[0]?.key ?? "";
-    const picked = untracked(selectedKey);
-    if (topKey !== prevTopKey) {
-      prevTopKey = topKey;
-      if (picked !== "") selectedKey.set("");
-    } else if (picked && !list.some((item) => item.key === picked)) {
-      selectedKey.set("");
-    }
+  const selectedKey = linkedSignal(() => {
+    void (entries()[0]?.key ?? "");
+    return "";
   });
 
   const activeIndex = computed(() => {
@@ -764,7 +754,7 @@ function Workspace(props: { s: State }) {
       {s.stashState.count() > 0 ? (
         <Text
           testID="stashCount"
-          style={{ ...monoFont(11, c().accent), fontWeight: 600, numberOfLines: 1 }}
+          style={{ ...font(11, c().accent), ...tabular, lineHeight: 14, fontWeight: 600, numberOfLines: 1 }}
         >
           {String(s.stashState.count())}
         </Text>

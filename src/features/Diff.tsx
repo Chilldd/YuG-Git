@@ -1,7 +1,7 @@
 import { Collapse, Motion, delayedLoading, feedback } from "../ui/motion";
 import { hasTextPatch, type DiffContent } from "../contracts/diff";
 import { splitGitPath, type ServiceResult } from "../contracts/git";
-import { computed, Scroll, Text, View, signal, effect } from "nsh";
+import { computed, linkedSignal, Scroll, Text, View, signal } from "nsh";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import { pathOf, type Change, type Commit, type FileStatus } from "../contracts/git";
@@ -152,11 +152,15 @@ export function Diff(p: {
   };
 }) {
   const s = p.s,
-    localExpanded = signal(false),
     stats = signal({ added: 0, deleted: 0 });
   const hasFile = computed(() => !!p.file);
   const showLoading = delayedLoading(() => !!p.switching);
   const fileKey = computed(() => (p.file ? pathOf(p.file) : ""));
+  const localExpanded = linkedSignal(() => {
+    fileKey();
+    void p.commit?.fullSha;
+    return false;
+  });
   const asking = computed(() => !p.commit && !p.readOnly && !!fileKey() && s.discardTarget() === fileKey());
   const isUnmerged = computed(
     () =>
@@ -180,11 +184,6 @@ export function Diff(p: {
     () =>
       `${fileKey()}:${split() ? "s" : "u"}:${p.labels?.join("|") ?? ""}:${p.commit?.fullSha ?? ""}:${isExpanded() ? "e" : "c"}`,
   );
-  effect(() => {
-    fileKey();
-    void p.commit?.fullSha;
-    localExpanded.set(false);
-  });
 
   function content() {
     const f = () => p.file!;
@@ -513,10 +512,9 @@ export function Patch(p: {
   };
 }) {
   const isReadOnly = computed(() => p.readOnly ?? p.s.history());
-  const showRaw = signal(false);
-  effect(() => {
+  const showRaw = linkedSignal(() => {
     void p.result;
-    showRaw.set(false);
+    return false;
   });
   const content = computed(() => p.result?.ok ? p.result.value : undefined);
   const diffError = computed(() => (p.result && !p.result.ok ? p.result.error : undefined));
@@ -817,14 +815,13 @@ export function HistoryCommitCard(p: { s: State }) {
 
 export function HistoryDetail(p: { s: State }) {
   const h = p.s.logState;
-  const showRaw = signal(false);
   const failure = computed(() => {
     const result = h.detail();
     return result && !result.ok ? result.error : undefined;
   });
-  effect(() => {
+  const showRaw = linkedSignal(() => {
     void failure();
-    showRaw.set(false);
+    return false;
   });
   const hasCurrent = computed(() => !!h.current());
   const hasInfo = computed(() => !!h.info());

@@ -1,5 +1,5 @@
 import { Collapse, feedback } from "../ui/motion";
-import { Canvas, computed, effect, Scroll, signal, Text, View } from "nsh";
+import { Canvas, computed, linkedSignal, Scroll, signal, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import type { Commit } from "../contracts/git";
@@ -336,13 +336,12 @@ function Graph(p: { layout: GraphLayout; start: number; end: number; activeSha?:
 export function History(props: { s: State; h: State["logState"] }) {
   const s = props.s,
     h = props.h;
-  const showRaw = signal(false);
+  const showRaw = linkedSignal(() => {
+    void h.pageError();
+    return false;
+  });
   const scrollTop = signal(0);
   const viewportHeight = signal(0);
-  effect(() => {
-    void h.pageError();
-    showRaw.set(false);
-  });
   const graphLayout = createIncrementalGraphLayout(
     h.commits,
     () => s.capabilities.demoControls,

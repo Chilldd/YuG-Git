@@ -3,6 +3,7 @@ import {
   computed,
   createMotion,
   effect,
+  linkedSignal,
   reduceMotion,
   ShaderTransition,
   shadersAvailable,
@@ -179,13 +180,15 @@ export function indexDirection(items: () => readonly unknown[], index: () => num
 }
 
 export function delayedLoading(pending: () => boolean) {
-  const visible = signal(false);
+  const visible = linkedSignal(() => {
+    void pending();
+    return false;
+  });
   effect(() => {
     if (!pending()) return;
     const timer = setTimeout(() => visible.set(true), 120);
     cleanup(() => {
       clearTimeout(timer);
-      visible.set(false);
     });
   });
   return visible;
