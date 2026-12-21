@@ -5,7 +5,6 @@ mod remote;
 mod service;
 mod stash;
 mod worktree;
-pub(crate) mod write_state;
 
 pub use model::{
     AheadBehind, BranchOpRefresh, CommitRefresh, CommitResult, DeleteBranchResult, DiscardRefresh,

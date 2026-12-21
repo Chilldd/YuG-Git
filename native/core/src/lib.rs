@@ -12,6 +12,7 @@ mod paths;
 pub mod settings;
 mod watch;
 pub mod workspace;
+mod write_state;
 
 pub use changes::{DiffComparison, DiffContent, FileDiff, DIFF_PREVIEW_LIMIT_BYTES};
 pub use commit::{

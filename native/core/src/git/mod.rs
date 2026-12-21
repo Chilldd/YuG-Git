@@ -6,6 +6,7 @@ pub(crate) mod entries;
 mod executor;
 pub(crate) mod history;
 mod history_parse;
+pub(crate) mod ignore;
 pub(crate) mod operations;
 pub(crate) mod remote;
 pub(crate) mod stash;
@@ -24,7 +25,7 @@ use crate::error::{CoreError, ErrorKind};
 use executor::ExecutorError;
 
 /// 执行固定参数的 Git 命令，只把启动或进程交互失败转换为核心错误。
-pub(crate) fn execute(
+fn execute(
     git: &GitCli,
     cwd: &Path,
     args: &[&str],
@@ -35,7 +36,7 @@ pub(crate) fn execute(
         .map_err(|error| executor_error(error, operation, target))
 }
 
-pub(crate) fn execute_with_env(
+fn execute_with_env(
     git: &GitCli,
     cwd: &Path,
     args: &[&str],
@@ -47,7 +48,7 @@ pub(crate) fn execute_with_env(
         .map_err(|error| executor_error(error, operation, target))
 }
 
-pub(crate) fn execute_with_input(
+fn execute_with_input(
     git: &GitCli,
     cwd: &Path,
     args: &[&str],
@@ -59,7 +60,7 @@ pub(crate) fn execute_with_input(
         .map_err(|error| executor_error(error, operation, target))
 }
 
-pub(crate) fn execute_with_env_and_input(
+fn execute_with_env_and_input(
     git: &GitCli,
     cwd: &Path,
     args: &[&str],
@@ -72,7 +73,7 @@ pub(crate) fn execute_with_env_and_input(
         .map_err(|error| executor_error(error, operation, target))
 }
 
-pub(crate) fn execute_with_stdout_limit(
+fn execute_with_stdout_limit(
     git: &GitCli,
     cwd: &Path,
     args: &[&str],

@@ -28,7 +28,7 @@ use super::worktree::{
     self as worktree_ops, CreateWorktreeRequest, LinkedWorktree, RemoveWorktreeRequest,
     RemoveWorktreeResult,
 };
-use super::write_state::{common_write_state_for, write_state_for, WorktreeWriteState};
+use crate::write_state::{common_write_state_for, write_state_for, WorktreeWriteState};
 
 /// 本机 Git 读取操作入口，显式绑定设置文件和 Git 执行器。
 #[derive(Debug)]

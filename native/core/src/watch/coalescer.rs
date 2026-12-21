@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use crate::settings::RepositoryId;
-use crate::workspace::write_state::WorktreeWriteState;
+use crate::write_state::WorktreeWriteState;
 
 use super::model::{WatchConfig, WatchEvent, WatchMode};
 use super::paths::{ancestor_dir_candidates, GitSignal};

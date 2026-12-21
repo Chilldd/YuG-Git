@@ -26,7 +26,7 @@ pub(crate) fn read_overview_with_context(
     git: &GitCli,
     ctx: &WorktreeContext,
 ) -> Result<WorkspaceOverview, CoreError> {
-    let write_state = super::write_state::write_state_for(&ctx.root);
+    let write_state = crate::write_state::write_state_for(&ctx.root);
     let write_snapshot = write_state
         .is_write_active()
         .then(|| write_state.current_seq());

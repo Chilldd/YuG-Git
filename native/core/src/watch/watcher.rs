@@ -11,7 +11,7 @@ use crate::error::{CoreError, ErrorKind};
 use crate::git::GitCli;
 use crate::paths::{path_is_within, same_path};
 use crate::settings::RepositoryId;
-use crate::workspace::write_state::WorktreeWriteState;
+use crate::write_state::WorktreeWriteState;
 
 use super::coalescer::{EventCoalescer, PollAction};
 use super::ignore_cache::{probe_ignored_ancestor, CacheLookup, IgnoredDirCache};
