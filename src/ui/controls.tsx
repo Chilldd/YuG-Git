@@ -629,7 +629,6 @@ export function Banner(p: {
 }) {
   const isDanger = () => p.tone === "danger";
   const toneColor = () => (isDanger() ? c().delInk : c().warnInk);
-  const isStacked = () => !!p.style && p.style.flexDirection !== "row";
   const boxStyle = (): ViewStyle => ({
     paddingHorizontal: 16,
     paddingVertical: 10,
@@ -638,21 +637,17 @@ export function Banner(p: {
     borderColor: c().warnBorder,
     borderLeftWidth: 3,
     borderLeftColor: isDanger() ? c().delInk : c().accent,
+    ...(p.style ? { gap: 6 } : { ...row, gap: 8 }),
+    ...p.style,
   });
   const content = (
-    <View
-      style={{
-        ...row,
-        alignItems: isStacked() ? "flex-start" : "center",
-        gap: 10,
-      }}
-    >
+    <>
       <View
         style={{
           ...row,
           gap: 5,
           flexShrink: 0,
-          ...(isStacked() ? { paddingTop: 5 } : {}),
+          alignSelf: !p.style || p.style.flexDirection === "row" ? undefined : "flex-start",
         }}
       >
         <Icon name={isDanger() ? "error" : "warn"} size={13} color={toneColor()} />
@@ -666,8 +661,8 @@ export function Banner(p: {
           {isDanger() ? "错误" : "警告"}
         </Text>
       </View>
-      <View style={{ ...fill, ...p.style }}>{p.children}</View>
-    </View>
+      {p.children}
+    </>
   );
   return p.reveal ? (
     <Motion scene="reveal" style={boxStyle()}>
