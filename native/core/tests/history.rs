@@ -687,6 +687,82 @@ fn history_keeps_index_unchanged_for_renames_and_option_like_paths() {
 }
 
 #[test]
+fn commit_file_diff_does_not_leak_directory_named_like_original_path() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("历史重命名目录路径差异仓库");
+    sandbox.init_repo(&repo);
+    let _base = sandbox.commit_file(&repo, "旧[文件].txt", "rename content\n", "初始");
+
+    sandbox.git_ok(&repo, &["mv", "--", "旧[文件].txt", "新[文件].txt"]);
+    fs::create_dir_all(repo.join("旧[文件].txt")).expect("create reused directory");
+    fs::write(
+        repo.join("旧[文件].txt").join("无关.txt"),
+        "ASCII_UNRELATED_SENTINEL\n",
+    )
+    .expect("write unrelated file");
+    sandbox.git_ok(&repo, &["add", "-A"]);
+    sandbox.git_ok(&repo, &["commit", "-qm", "重命名并复用原路径为目录"]);
+    let ascii_commit = head_id(&sandbox, &repo);
+
+    let service = service_and_settings(&sandbox);
+    let worktree = service.open_folder(&repo).expect("open repo");
+    let ascii_diff = service
+        .commit_file_diff(&worktree, &ascii_commit, None, "新[文件].txt", false)
+        .expect("renamed file diff");
+    let ascii_patch = text_patch(&ascii_diff);
+    assert!(ascii_patch.contains("rename from 旧[文件].txt"));
+    assert!(ascii_patch.contains("rename to 新[文件].txt"));
+    assert!(!ascii_patch.contains("ASCII_UNRELATED_SENTINEL"));
+    assert!(!ascii_patch.contains("无关.txt"));
+
+    // 纯非 ASCII 路径没有可用的字符类锚点，验证其退回的字面量加目录排除规则。
+    let _base = sandbox.commit_file(&repo, "纯中文原名", "中文内容\n", "纯中文初始");
+    sandbox.git_ok(&repo, &["mv", "--", "纯中文原名", "纯中文新名"]);
+    fs::create_dir_all(repo.join("纯中文原名")).expect("create non-ascii reused directory");
+    fs::write(
+        repo.join("纯中文原名").join("无关.txt"),
+        "CJK_UNRELATED_SENTINEL\n",
+    )
+    .expect("write non-ascii unrelated file");
+    sandbox.git_ok(&repo, &["add", "-A"]);
+    sandbox.git_ok(&repo, &["commit", "-qm", "纯中文重命名并复用原路径"]);
+    let cjk_commit = head_id(&sandbox, &repo);
+    let cjk_diff = service
+        .commit_file_diff(&worktree, &cjk_commit, None, "纯中文新名", false)
+        .expect("non-ascii renamed file diff");
+    let cjk_patch = text_patch(&cjk_diff);
+    assert!(cjk_patch.contains("rename from 纯中文原名"));
+    assert!(cjk_patch.contains("rename to 纯中文新名"));
+    assert!(!cjk_patch.contains("CJK_UNRELATED_SENTINEL"));
+    assert!(!cjk_patch.contains("无关.txt"));
+
+    // 目录重命名为同名文件时，原目录中的其他文件也不能混入。
+    fs::create_dir_all(repo.join("overlap")).expect("create overlap directory");
+    fs::write(repo.join("overlap").join("child.txt"), "overlap content\n")
+        .expect("write overlap child");
+    fs::write(
+        repo.join("overlap").join("sibling.txt"),
+        "OVERLAP_SIBLING_SENTINEL\n",
+    )
+    .expect("write overlap sibling");
+    sandbox.git_ok(&repo, &["add", "-A"]);
+    sandbox.git_ok(&repo, &["commit", "-qm", "目录重命名前"]);
+    fs::remove_dir_all(repo.join("overlap")).expect("remove overlap directory");
+    fs::write(repo.join("overlap"), "overlap content\n").expect("write overlap file");
+    sandbox.git_ok(&repo, &["add", "-A"]);
+    sandbox.git_ok(&repo, &["commit", "-qm", "目录重命名为同名文件"]);
+    let overlap_commit = head_id(&sandbox, &repo);
+    let overlap_diff = service
+        .commit_file_diff(&worktree, &overlap_commit, None, "overlap", false)
+        .expect("overlap renamed file diff");
+    let overlap_patch = text_patch(&overlap_diff);
+    assert!(overlap_patch.contains("rename from overlap/child.txt"));
+    assert!(overlap_patch.contains("rename to overlap"));
+    assert!(!overlap_patch.contains("OVERLAP_SIBLING_SENTINEL"));
+    assert!(!overlap_patch.contains("sibling.txt"));
+}
+
+#[test]
 fn truncates_large_commit_diffs_and_handles_boundaries_and_split_utf8() {
     let sandbox = TestSandbox::new();
     let repo = sandbox.path("历史大文件截断");

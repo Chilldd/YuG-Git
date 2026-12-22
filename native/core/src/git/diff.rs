@@ -47,6 +47,34 @@ pub(crate) fn diff_tracked(
     })
 }
 
+/// 仅按精确文件路径过滤差异，避免 Git 将与文件同名的目录 pathspec 展开为整棵子树。
+/// 由于关闭了全局 `--literal-pathspecs`，这里为每个路径构造只匹配该文件本身的 pathspec。
+pub(crate) fn diff_tracked_exact(
+    git: &GitCli,
+    root: &Path,
+    mode: &DiffMode,
+    paths: &[String],
+    full_context: bool,
+    max_bytes: usize,
+    operation: &'static str,
+) -> Result<RawDiff, CoreError> {
+    let pathspecs = exact_file_pathspecs(paths);
+    let patch_args = build_args_for_pathspecs(mode, &pathspecs, full_context, false);
+    let patch = run_diff_command_with_limit(git, root, &patch_args, false, max_bytes, operation)?;
+    if !patch.stdout_truncated && is_binary_patch(&patch.stdout) {
+        return Ok(RawDiff {
+            is_binary: true,
+            bytes: Vec::new(),
+            truncated: false,
+        });
+    }
+    Ok(RawDiff {
+        is_binary: false,
+        bytes: patch.stdout,
+        truncated: patch.stdout_truncated,
+    })
+}
+
 pub(crate) fn diff_added_file(
     git: &GitCli,
     root: &Path,
@@ -153,7 +181,16 @@ pub(crate) fn empty_tree_oid_for_oid(oid: &str) -> Option<&'static str> {
 }
 
 fn build_args(mode: &DiffMode, paths: &[String], full_context: bool) -> Vec<String> {
-    let mut args = base_args(full_context);
+    build_args_for_pathspecs(mode, paths, full_context, true)
+}
+
+fn build_args_for_pathspecs(
+    mode: &DiffMode,
+    paths: &[String],
+    full_context: bool,
+    literal_pathspecs: bool,
+) -> Vec<String> {
+    let mut args = base_args(full_context, literal_pathspecs);
     match mode {
         DiffMode::HeadToIndex => args.push("--cached".to_owned()),
         DiffMode::IndexToWorktree => {}
@@ -169,7 +206,7 @@ fn build_args(mode: &DiffMode, paths: &[String], full_context: bool) -> Vec<Stri
 }
 
 fn build_no_index_args(relative_path: &str, full_context: bool) -> Vec<String> {
-    let mut args = base_args(full_context);
+    let mut args = base_args(full_context, true);
     args.push("--no-index".to_owned());
     args.push("--".to_owned());
     args.push("/dev/null".to_owned());
@@ -182,18 +219,89 @@ fn build_no_index_args(relative_path: &str, full_context: bool) -> Vec<String> {
     args
 }
 
-fn base_args(full_context: bool) -> Vec<String> {
+fn exact_file_pathspecs(paths: &[String]) -> Vec<String> {
+    let mut specs = Vec::with_capacity(paths.len());
+    for path in paths {
+        if let Some(pattern) = glob_exact_path(path) {
+            specs.push(pattern);
+        } else {
+            // 路径中没有任何可用作字符类锚点的 ASCII 可见字符时退回字面量路径，
+            // 并排除其作为目录时的子树；若其他目标路径本身位于该子树下则不再排除，避免遮住有效改动。
+            specs.push(format!(":(literal){path}"));
+            let has_nested_target = paths.iter().any(|other| {
+                other.len() > path.len()
+                    && other.starts_with(path.as_str())
+                    && other.as_bytes().get(path.len()) == Some(&b'/')
+            });
+            if !has_nested_target {
+                specs.push(format!(":(literal,exclude){path}/"));
+            }
+        }
+    }
+    specs
+}
+
+fn glob_exact_path(path: &str) -> Option<String> {
+    // 字符类使 pathspec 成为 glob 模式，从而既不展开同名目录子树，也不做前缀匹配。
+    let anchor = path
+        .char_indices()
+        .find(|(_, ch)| ch.is_ascii_alphanumeric())
+        .or_else(|| {
+            path.char_indices()
+                .find(|(_, ch)| ch.is_ascii_graphic() && *ch != '/')
+        })?
+        .0;
+    let mut pattern = String::from(":(glob)");
+    for (index, ch) in path.char_indices() {
+        if index == anchor {
+            push_glob_char_class(&mut pattern, ch);
+            continue;
+        }
+        match ch {
+            '*' => pattern.push_str("[*]"),
+            '?' => pattern.push_str("[?]"),
+            '[' => pattern.push_str("[[]"),
+            '\\' => pattern.push_str("[\\\\]"),
+            _ => pattern.push(ch),
+        }
+    }
+    Some(pattern)
+}
+
+fn push_glob_char_class(pattern: &mut String, ch: char) {
+    match ch {
+        ']' => pattern.push_str("[]]"),
+        '[' => pattern.push_str("[[]"),
+        '-' => pattern.push_str("[-]"),
+        '!' => pattern.push_str("[\\!]"),
+        '^' => pattern.push_str("[\\^]"),
+        '*' => pattern.push_str("[*]"),
+        '?' => pattern.push_str("[?]"),
+        '\\' => pattern.push_str("[\\\\]"),
+        _ => {
+            pattern.push('[');
+            pattern.push(ch);
+            pattern.push(']');
+        }
+    }
+}
+
+fn base_args(full_context: bool, literal_pathspecs: bool) -> Vec<String> {
     let mut args = vec![
         "-c".to_owned(),
         "core.quotePath=false".to_owned(),
         "--no-optional-locks".to_owned(),
-        "--literal-pathspecs".to_owned(),
+    ];
+    if literal_pathspecs {
+        args.push("--literal-pathspecs".to_owned());
+    }
+    args.extend([
         "diff".to_owned(),
         "--no-ext-diff".to_owned(),
         "--no-textconv".to_owned(),
         "--no-color".to_owned(),
         "--find-renames".to_owned(),
-    ];
+    ]);
     if full_context {
         args.push("-U999999".to_owned());
     }

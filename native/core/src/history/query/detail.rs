@@ -122,7 +122,7 @@ pub(crate) fn read_commit_file_diff(
         base: base_oid,
         commit: commit_id.clone(),
     };
-    let raw = diff::diff_tracked(
+    let raw = diff::diff_tracked_exact(
         git,
         &ctx.root,
         &mode,
