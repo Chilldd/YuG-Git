@@ -349,6 +349,7 @@ fn merge_branch_does_not_misread_file_paths_as_merge_status() {
     );
 }
 
+#[test]
 fn update_and_merge_branch_updates_target_without_switching_and_handles_conflict_and_errors() {
     let sandbox = TestSandbox::new();
     let (_bare, local, peer) = setup_bare_and_two_clones(&sandbox);
