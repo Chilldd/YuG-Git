@@ -342,6 +342,12 @@ fn handle_notify_result(
                     | EventKind::Remove(RemoveKind::Folder)
                     | EventKind::Modify(ModifyKind::Name(_))
             );
+            // 目录状态探测属于阻塞文件系统 I/O，必须在持锁前完成，避免拖慢事件回调与引擎线程。
+            let path_is_dir: Vec<bool> = if is_dir_event {
+                event.paths.iter().map(|path| path.is_dir()).collect()
+            } else {
+                Vec::new()
+            };
             let mut any_recorded = false;
             let mut guard = shared
                 .coalescer
@@ -351,7 +357,7 @@ fn handle_notify_result(
                 return;
             }
 
-            for path in &event.paths {
+            for (index, path) in event.paths.iter().enumerate() {
                 match classify_path(path, paths) {
                     PathZone::Outside => {}
                     PathZone::GitDir(rel) | PathZone::GitCommonDir(rel) => {
@@ -387,7 +393,9 @@ fn handle_notify_result(
                                 CacheLookup::Miss => {}
                             }
                         }
-                        let is_dir = is_dir_event && !rel.is_empty() && path.is_dir()
+                        let is_dir = is_dir_event
+                            && !rel.is_empty()
+                            && path_is_dir.get(index).copied().unwrap_or(false)
                             || matches!(
                                 event.kind,
                                 EventKind::Create(CreateKind::Folder)
@@ -426,10 +434,28 @@ fn run_coordinator(
         }
 
         if let Some(candidates) = guard.coalescer.take_probe_candidates() {
+            // 线程创建与旧探测线程回收均在临界区之外执行，避免阻塞事件回调与引擎线程。
+            drop(guard);
             spawn_ignore_probe(&git, &shared, &paths, candidates);
+            guard = shared
+                .coalescer
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            continue;
         }
 
-        let lock_exists = worktree::has_git_lock_files(&paths.git_dir, &paths.git_common_dir);
+        // 磁盘锁文件探测只在事件已就绪且仍允许退避时执行，并放在临界区之外。
+        let lock_exists = if guard.coalescer.lock_check_due(Instant::now(), &write_state) {
+            drop(guard);
+            let exists = worktree::has_git_lock_files(&paths.git_dir, &paths.git_common_dir);
+            guard = shared
+                .coalescer
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            exists
+        } else {
+            false
+        };
         match guard
             .coalescer
             .poll(Instant::now(), &write_state, lock_exists)

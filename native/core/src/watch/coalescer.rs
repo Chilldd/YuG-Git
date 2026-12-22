@@ -18,6 +18,17 @@ pub(crate) enum PollAction {
     Emit(WatchEvent),
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum PollDue {
+    Idle,
+    Degraded,
+    WriteActive,
+    Consumed,
+    Wait(Duration),
+    CheckLock,
+    Emit,
+}
+
 /// 纯内存、O(1) 空间的监听事件防抖与合并状态机（不依赖 OS 线程，可确定性单测）。
 pub(crate) struct EventCoalescer {
     worktree_id: RepositoryId,
@@ -114,42 +125,75 @@ impl EventCoalescer {
         self.pending_probe.take()
     }
 
+    /// 仅在事件已过防抖/冷却且仍允许锁退避时，协调线程才需要执行磁盘锁文件探测。
+    pub(crate) fn lock_check_due(&self, now: Instant, write_state: &WorktreeWriteState) -> bool {
+        matches!(self.assess(now, write_state), PollDue::CheckLock)
+    }
+
     pub(crate) fn poll(
         &mut self,
         now: Instant,
         write_state: &WorktreeWriteState,
         lock_exists: bool,
     ) -> PollAction {
+        match self.assess(now, write_state) {
+            PollDue::Idle => PollAction::Idle,
+            // 不可恢复降级通知立即透出，不因写锁或防抖延迟。
+            PollDue::Degraded => {
+                let emitted = self.dirty.take().unwrap().event;
+                self.last_emit_at = Some(now);
+                self.lock_retries = 0;
+                self.lock_wait_until = None;
+                PollAction::Emit(emitted)
+            }
+            // 进程内写操作进行中：保留脏状态暂缓发射，待写锁释放时由唤醒钩子触发重判。
+            PollDue::WriteActive => PollAction::Wait(ACTIVE_WRITE_RECHECK_INTERVAL),
+            // 写操作已成功完成权威 overview 读取，且其开始前的事件水位已覆盖当前全部脏事件。
+            PollDue::Consumed => {
+                self.dirty = None;
+                self.lock_retries = 0;
+                self.lock_wait_until = None;
+                PollAction::Idle
+            }
+            PollDue::Wait(duration) => PollAction::Wait(duration),
+            PollDue::CheckLock if lock_exists => {
+                let backoff = if self.lock_retries == 0 {
+                    self.config.lock_backoff_initial
+                } else {
+                    self.config.lock_backoff_max
+                };
+                self.lock_retries += 1;
+                self.lock_wait_until = Some(now + backoff);
+                PollAction::Wait(backoff)
+            }
+            PollDue::CheckLock | PollDue::Emit => {
+                let emitted = self.dirty.take().unwrap().event;
+                self.last_emit_at = Some(now);
+                self.lock_retries = 0;
+                self.lock_wait_until = None;
+                self.dir_hits.clear();
+                PollAction::Emit(emitted)
+            }
+        }
+    }
+
+    fn assess(&self, now: Instant, write_state: &WorktreeWriteState) -> PollDue {
         let Some(batch) = self.dirty.as_ref() else {
-            return PollAction::Idle;
+            return PollDue::Idle;
         };
-
-        // 不可恢复降级通知立即透出，不因写锁或防抖延迟。
         if batch.event.degraded_reason.is_some() {
-            let emitted = self.dirty.take().unwrap().event;
-            self.last_emit_at = Some(now);
-            self.lock_retries = 0;
-            self.lock_wait_until = None;
-            return PollAction::Emit(emitted);
+            return PollDue::Degraded;
         }
-
-        // 进程内写操作进行中：保留脏状态暂缓发射，待写锁释放时由唤醒钩子触发重判。
         if write_state.is_write_active() {
-            return PollAction::Wait(ACTIVE_WRITE_RECHECK_INTERVAL);
+            return PollDue::WriteActive;
         }
-
-        // 写操作已成功完成权威 overview 读取，且其开始前的事件水位已覆盖当前全部脏事件。
         if batch.max_seq <= write_state.consumed_seq() {
-            self.dirty = None;
-            self.lock_retries = 0;
-            self.lock_wait_until = None;
-            return PollAction::Idle;
+            return PollDue::Consumed;
         }
 
         let debounce_at = batch.last_at + self.config.debounce_for(self.mode);
         let max_wait_at = batch.first_at + self.config.max_wait_for(self.mode);
         let mut ready_at = debounce_at.min(max_wait_at);
-
         if let Some(last_emit) = self.last_emit_at {
             let cooldown_at = last_emit + self.config.cooldown_for(self.mode);
             if cooldown_at > ready_at {
@@ -161,28 +205,13 @@ impl EventCoalescer {
                 ready_at = lock_until;
             }
         }
-
         if now < ready_at {
-            return PollAction::Wait(ready_at.saturating_duration_since(now));
+            return PollDue::Wait(ready_at.saturating_duration_since(now));
         }
-
-        if lock_exists && self.lock_retries < self.config.lock_max_retries {
-            let backoff = if self.lock_retries == 0 {
-                self.config.lock_backoff_initial
-            } else {
-                self.config.lock_backoff_max
-            };
-            self.lock_retries += 1;
-            self.lock_wait_until = Some(now + backoff);
-            return PollAction::Wait(backoff);
+        if self.lock_retries < self.config.lock_max_retries {
+            return PollDue::CheckLock;
         }
-
-        let emitted = self.dirty.take().unwrap().event;
-        self.last_emit_at = Some(now);
-        self.lock_retries = 0;
-        self.lock_wait_until = None;
-        self.dir_hits.clear();
-        PollAction::Emit(emitted)
+        PollDue::Emit
     }
 
     fn ensure_dirty(&mut self, now: Instant, seq: u64) -> &mut DirtyBatch {
@@ -359,5 +388,53 @@ mod tests {
             coalescer.poll(t3, &state, true),
             PollAction::Emit(_)
         ));
+    }
+
+    #[test]
+    fn lock_check_is_only_due_after_debounce_ready_and_retries_remain() {
+        let id = RepositoryId::new("repo-1".to_owned());
+        let state = WorktreeWriteState::default();
+        let mut coalescer = EventCoalescer::new(id, WatchMode::Active, test_config());
+        let t0 = Instant::now();
+
+        assert!(!coalescer.lock_check_due(t0, &state));
+        coalescer.record_worktree_path(t0, state.next_event_seq(), "src/a.rs".to_owned(), false);
+
+        // 防抖期内不探测磁盘锁文件。
+        let t1 = t0 + Duration::from_millis(50);
+        assert!(!coalescer.lock_check_due(t1, &state));
+        assert!(matches!(
+            coalescer.poll(t1, &state, true),
+            PollAction::Wait(_)
+        ));
+
+        // 就绪且仍有退避次数时才需要探测。
+        let t2 = t0 + Duration::from_millis(100);
+        assert!(coalescer.lock_check_due(t2, &state));
+        assert_eq!(
+            coalescer.poll(t2, &state, true),
+            PollAction::Wait(Duration::from_millis(80))
+        );
+        let t3 = t2 + Duration::from_millis(80);
+        assert!(coalescer.lock_check_due(t3, &state));
+        assert_eq!(
+            coalescer.poll(t3, &state, true),
+            PollAction::Wait(Duration::from_millis(160))
+        );
+        let t4 = t3 + Duration::from_millis(160);
+        // 退避次数耗尽后直接发射，不再探测。
+        assert!(!coalescer.lock_check_due(t4, &state));
+        assert!(matches!(
+            coalescer.poll(t4, &state, true),
+            PollAction::Emit(_)
+        ));
+
+        // 写操作进行中与降级通知同样不需要探测磁盘锁文件。
+        coalescer.record_worktree_path(t4, state.next_event_seq(), "src/b.rs".to_owned(), false);
+        assert!(state.begin_write());
+        assert!(!coalescer.lock_check_due(t4 + Duration::from_millis(200), &state));
+        state.finish_write();
+        coalescer.record_degraded(t4, state.next_event_seq(), "degraded".to_owned());
+        assert!(!coalescer.lock_check_due(t4 + Duration::from_millis(200), &state));
     }
 }
