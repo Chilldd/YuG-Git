@@ -1062,7 +1062,11 @@ test("暂存箱与受阻引导：切分支触发 localChangesBlocked 打开暂�
   await app.press("id:applyStash-0");
   await app.waitFor("未跟踪文件 notes.txt 已存在，已跳过覆盖");
 
-  // 5. 删除 Stash 展示内联二次确认条并确认删除
+  // 5. 删除 Stash 展示内联二次确认条，支持取消后再次确认删除
+  await app.press("id:dropStash-0");
+  await app.waitFor("id:confirmDropStash");
+  await app.press("取消");
+  await app.waitUntil(() => !app.shows("id:confirmDropStash"));
   await app.press("id:dropStash-0");
   await app.waitFor("id:confirmDropStash");
   await app.press("id:confirmDropStash");

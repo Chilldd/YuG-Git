@@ -31,7 +31,7 @@ const willDeleteOnDiscard = (file?: FileStatus) =>
 
 function DiscardConfirmBanner(p: { s: State; path: string; willDelete?: boolean }) {
   return (
-    <Banner tone="danger" reveal style={{ ...row, flexWrap: "wrap", gap: 8 }}>
+    <Banner tone="danger" style={{ ...row, flexWrap: "wrap", gap: 8 }}>
       <Text style={{ ...font(12.5, c().dangerInk), fontWeight: 500, ...fill, minWidth: 180 }}>
         {p.willDelete ? "将永久删除该新增文件，此操作无法恢复。" : "将丢弃该文件的全部未提交改动（含已暂存部分），此操作无法恢复。"}
       </Text>
