@@ -1,8 +1,13 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+#[cfg(unix)]
+use std::time::Duration;
+use std::time::SystemTime;
 
 /// 每次调用 Git 子进程时静态注入的安全 `-c` 参数，阻断仓库级 `.git/config` 中常见的命令执行入口。
 ///
@@ -34,12 +39,96 @@ const MAX_CACHED_WORKTREES: usize = 64;
 
 type LocalOverrideArgs = Arc<Vec<(String, String)>>;
 
+#[cfg(unix)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileMetaStamp {
+    dev: u64,
+    ino: u64,
+    len: u64,
+    mtime_sec: i64,
+    mtime_nsec: i64,
+    ctime_sec: i64,
+    ctime_nsec: i64,
+}
+
+#[cfg(unix)]
+impl FileMetaStamp {
+    fn from_metadata(meta: &fs::Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt;
+        Self {
+            dev: meta.dev(),
+            ino: meta.ino(),
+            len: meta.len(),
+            mtime_sec: meta.mtime(),
+            mtime_nsec: meta.mtime_nsec(),
+            ctime_sec: meta.ctime(),
+            ctime_nsec: meta.ctime_nsec(),
+        }
+    }
+
+    fn matches(&self, meta: &fs::Metadata) -> bool {
+        *self == Self::from_metadata(meta)
+    }
+
+    fn racy_until(&self) -> Option<SystemTime> {
+        // 亚秒级时间戳保留 50ms 窗口以覆盖粗粒度内核时钟延迟；秒级精度保留 2s 窗口。
+        let window = if self.ctime_nsec != 0 {
+            Duration::from_millis(50)
+        } else {
+            Duration::from_secs(2)
+        };
+        if self.ctime_sec < 0 {
+            return None;
+        }
+        let base = SystemTime::UNIX_EPOCH.checked_add(Duration::new(
+            self.ctime_sec as u64,
+            self.ctime_nsec.clamp(0, 999_999_999) as u32,
+        ))?;
+        base.checked_add(window)
+    }
+
+    fn can_trust_metadata() -> bool {
+        true
+    }
+}
+
+#[cfg(not(unix))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileMetaStamp;
+
+#[cfg(not(unix))]
+impl FileMetaStamp {
+    fn from_metadata(_meta: &fs::Metadata) -> Self {
+        Self
+    }
+
+    fn matches(&self, _meta: &fs::Metadata) -> bool {
+        true
+    }
+
+    fn racy_until(&self) -> Option<SystemTime> {
+        None
+    }
+
+    fn can_trust_metadata() -> bool {
+        false
+    }
+}
+
+#[derive(Debug)]
+struct FileContentProbe {
+    hash: (u64, u64),
+    stamp: FileMetaStamp,
+    racy_until: Option<SystemTime>,
+    settled: AtomicBool,
+}
+
+#[derive(Debug)]
 enum PathFingerprint {
     Dir,
     File {
         len: u64,
-        content_hash: Option<(u64, u64)>,
+        content: Option<FileContentProbe>,
     },
     Other,
 }
@@ -51,17 +140,28 @@ impl PathFingerprint {
         } else if meta.is_file() {
             Self::File {
                 len: meta.len(),
-                content_hash: None,
+                content: None,
             }
         } else {
             Self::Other
         }
     }
 
-    fn from_file_bytes(bytes: &[u8]) -> Self {
+    fn from_file_read(meta: &fs::Metadata, bytes: &[u8]) -> Self {
+        let len = bytes.len() as u64;
+        let stamp = FileMetaStamp::from_metadata(meta);
+        let racy_until = stamp.racy_until();
+        let settled = FileMetaStamp::can_trust_metadata()
+            && len == meta.len()
+            && racy_until.is_some_and(|until| SystemTime::now() >= until);
         Self::File {
-            len: bytes.len() as u64,
-            content_hash: Some(hash_bytes(bytes)),
+            len,
+            content: Some(FileContentProbe {
+                hash: hash_bytes(bytes),
+                stamp,
+                racy_until,
+                settled: AtomicBool::new(settled),
+            }),
         }
     }
 }
@@ -88,8 +188,10 @@ type ConfigProbes = HashMap<PathBuf, Option<PathFingerprint>>;
 
 /// 按工作树缓存仓库本地危险配置的扫描结果。
 ///
-/// 每次复用前都会核对扫描期间接触过的路径状态（含缺失路径、`.git` 链接、`commondir` 及实际读取文件的内容哈希），
-/// 即使文件被等长改写并保留 mtime 也会触发重新扫描，避免在安全配置上留下过期缓存。
+/// 每次复用前都会核对扫描期间接触过的路径状态（含缺失路径、`.git` 链接、`commondir` 及实际读取文件）。
+/// Unix 平台在文件越过时间戳竞态窗口后通过 `(dev, ino, len, mtime, ctime)` 走 O(1) 纯元数据快路径；
+/// 处于竞态窗口、时钟异常或非 Unix 平台（如未暴露 `ChangeTime`/`file_index` 的 Windows）保守回退至内容哈希校验，
+/// 确保等长改写并恢复 `mtime` 或原子替换都会触发重新扫描。
 #[derive(Debug, Default)]
 pub(super) struct LocalOverrideConfigCache {
     entries: Mutex<HashMap<PathBuf, Arc<CachedLocalOverrides>>>,
@@ -151,13 +253,12 @@ fn probes_are_fresh(probes: &ConfigProbes) -> bool {
         Some(PathFingerprint::Other) => {
             fs::metadata(path).is_ok_and(|meta| !meta.is_dir() && !meta.is_file())
         }
+        Some(PathFingerprint::File { len, content: None }) => {
+            fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() == *len)
+        }
         Some(PathFingerprint::File {
             len,
-            content_hash: None,
-        }) => fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() == *len),
-        Some(PathFingerprint::File {
-            len,
-            content_hash: Some(expected_hash),
+            content: Some(probe),
         }) => {
             let Ok(meta) = fs::metadata(path) else {
                 return false;
@@ -165,10 +266,42 @@ fn probes_are_fresh(probes: &ConfigProbes) -> bool {
             if !meta.is_file() || meta.len() != *len {
                 return false;
             }
-            let Ok(bytes) = fs::read(path) else {
+            if FileMetaStamp::can_trust_metadata() {
+                if !probe.stamp.matches(&meta) {
+                    return false;
+                }
+                if probe.settled.load(Ordering::Relaxed) {
+                    return true;
+                }
+            }
+            // 竞态窗口、时钟异常或非 Unix 平台保守回退到基于同一句柄的内容哈希校验。
+            let Ok(mut file) = fs::File::open(path) else {
                 return false;
             };
-            bytes.len() as u64 == *len && hash_bytes(&bytes) == *expected_hash
+            let Ok(open_meta) = file.metadata() else {
+                return false;
+            };
+            if !open_meta.is_file() || open_meta.len() != *len {
+                return false;
+            }
+            if FileMetaStamp::can_trust_metadata() && !probe.stamp.matches(&open_meta) {
+                return false;
+            }
+            let mut bytes = Vec::new();
+            if file.read_to_end(&mut bytes).is_err() {
+                return false;
+            }
+            if bytes.len() as u64 != *len || hash_bytes(&bytes) != probe.hash {
+                return false;
+            }
+            if FileMetaStamp::can_trust_metadata()
+                && probe
+                    .racy_until
+                    .is_some_and(|until| SystemTime::now() >= until)
+            {
+                probe.settled.store(true, Ordering::Relaxed);
+            }
+            true
         }
     })
 }
@@ -181,10 +314,16 @@ fn probe_path(path: &Path, probes: &mut ConfigProbes) -> Option<fs::Metadata> {
 }
 
 fn read_probed_file(path: &Path, probes: &mut ConfigProbes) -> Option<Vec<u8>> {
-    let bytes = fs::read(path).ok()?;
+    let mut file = fs::File::open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
     probes.insert(
         path.to_path_buf(),
-        Some(PathFingerprint::from_file_bytes(&bytes)),
+        Some(PathFingerprint::from_file_read(&meta, &bytes)),
     );
     Some(bytes)
 }
@@ -852,5 +991,91 @@ mod tests {
         assert!(after_included
             .iter()
             .any(|(key, _)| key == "filter.bravo.clean"));
+    }
+
+    #[test]
+    fn read_probed_file_records_content_hash_and_platform_settlement() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config");
+        let bytes = b"[filter \"demo\"]\n\tclean = echo ok\n";
+        fs::write(&path, bytes).expect("write config");
+
+        let mut probes = HashMap::new();
+        let read = read_probed_file(&path, &mut probes).expect("read config");
+        assert_eq!(read, bytes);
+        match probes.get(&path) {
+            Some(Some(PathFingerprint::File {
+                len,
+                content: Some(probe),
+            })) => {
+                assert_eq!(*len, bytes.len() as u64);
+                assert_eq!(probe.hash, hash_bytes(bytes));
+                if cfg!(not(unix)) {
+                    assert!(probe.racy_until.is_none());
+                    assert!(!probe.settled.load(Ordering::Relaxed));
+                }
+            }
+            other => panic!("unexpected fingerprint: {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_fast_path_settles_and_invalidates_on_ctime_or_rename() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let repo = dir.path();
+        let git_dir = repo.join(".git");
+        fs::create_dir_all(&git_dir).expect("create .git");
+        let config = git_dir.join("config");
+        let v1 = "[filter \"first\"]\n\tclean = echo pwn\n";
+        let v2 = "[filter \"other\"]\n\tclean = echo pwn\n";
+        let v3 = "[filter \"third\"]\n\tclean = echo pwn\n";
+        assert_eq!(v1.len(), v2.len());
+        assert_eq!(v1.len(), v3.len());
+
+        fs::write(&config, v1).expect("write v1");
+        let orig_mtime = fs::metadata(&config).unwrap().modified().unwrap();
+
+        let cache = LocalOverrideConfigCache::default();
+        let first = cache.collect(repo);
+        // 等待越过亚秒级竞态窗口（50ms），确认缓存进入 O(1) 纯元数据稳态。
+        std::thread::sleep(Duration::from_millis(80));
+        assert!(Arc::ptr_eq(&first, &cache.collect(repo)));
+        let entry = cache.entries.lock().unwrap().get(repo).cloned().unwrap();
+        match entry.probes.get(&config) {
+            Some(Some(PathFingerprint::File {
+                content: Some(probe),
+                ..
+            })) => assert!(probe.settled.load(Ordering::Relaxed)),
+            other => panic!("unexpected fingerprint: {other:?}"),
+        }
+
+        // 等长改写并恢复 mtime，Unix 上应通过 ctime 变化立即失效。
+        fs::write(&config, v2).expect("write v2");
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&config)
+            .unwrap()
+            .set_modified(orig_mtime)
+            .expect("restore mtime");
+        let after_rewrite = cache.collect(repo);
+        assert!(after_rewrite
+            .iter()
+            .any(|(key, _)| key == "filter.other.clean"));
+
+        // 原子 rename 替换同长同 mtime 文件，Unix 上应通过 ino/ctime 变化立即失效。
+        let tmp = git_dir.join("config.tmp");
+        fs::write(&tmp, v3).expect("write tmp");
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&tmp)
+            .unwrap()
+            .set_modified(orig_mtime)
+            .expect("restore tmp mtime");
+        fs::rename(&tmp, &config).expect("rename config");
+        let after_rename = cache.collect(repo);
+        assert!(after_rename
+            .iter()
+            .any(|(key, _)| key == "filter.third.clean"));
     }
 }
