@@ -235,6 +235,9 @@ export function createState(service: GitService) {
   const drafts = new Map<string, string>();
 
   const overviewFiles = computed(() => overview()?.files ?? []);
+  const committableCount = computed(() =>
+    overviewFiles().filter((f) => f.eligibility.allowed).length,
+  );
   const conflictFiles = computed(() => overviewFiles().filter((f) => f.state.kind === "unmerged"));
   const activeOverviewFile = computed(
     () => overviewFiles().find((f) => f.path === selected()) ?? overviewFiles()[0],
@@ -1095,9 +1098,9 @@ export function createState(service: GitService) {
     }
   }
 
-  const commitBusy = () => !!activeOperation()?.blocksCommit || submission.executing();
-  const canAmend = () => canAmendWorkspace(overview());
-  const canSubmit = () => {
+  const commitBusy = computed(() => !!activeOperation()?.blocksCommit || submission.executing());
+  const canAmend = computed(() => canAmendWorkspace(overview()));
+  const canSubmit = computed(() => {
     if (commitBusy()) return false;
     if (
       !capabilities.commit ||
@@ -1120,8 +1123,8 @@ export function createState(service: GitService) {
       chosenCount: chosen().length,
       message: draft(),
     });
-  };
-  const submitBlockReason = () => {
+  });
+  const submitBlockReason = computed(() => {
     if (canSubmit()) return "";
     const active = activeOperation();
     if (submission.executing()) return "正在提交，请稍候…";
@@ -1143,13 +1146,13 @@ export function createState(service: GitService) {
     if (mode === "push" && !capabilities.remoteSync) return "当前仓库暂不支持推送";
     if (chosen().length === 0 && mode !== "amend") {
       const draftMissing = !draft().trim();
-      if (overviewFiles().filter((f) => f.eligibility.allowed).length === 0) return "没有可提交的文件";
+      if (committableCount() === 0) return "没有可提交的文件";
       return draftMissing ? "请先勾选要提交的文件并填写提交说明" : "请先勾选要提交的文件";
     }
     if (!draft().trim()) return "请填写提交说明";
     return "";
-  };
-  const submitLabel = () => {
+  });
+  const submitLabel = computed(() => {
     const active = activeOperation();
     if (active?.kind === "commit" || submission.executing()) return "正在提交…";
     if (active?.kind === "amend") return "正在追加提交…";
@@ -1157,7 +1160,7 @@ export function createState(service: GitService) {
     if (submission.preparing()) return "正在预览 (" + chosen().length + ")";
     const base = { commit: "预览提交", push: "预览提交并推送", amend: "预览追加提交" }[commitMode()];
     return base + " (" + chosen().length + ")";
-  };
+  });
   const commitGate = { canAmend, commitBusy, canSubmit, submitBlockReason, submitLabel };
 
   const writeCoordinator: WriteCoordinator = { activeOperation, runWrite };
@@ -1231,6 +1234,7 @@ export function createState(service: GitService) {
     displayName,
     overview,
     overviewFiles,
+    committableCount,
     conflictFiles,
     activeOverviewFile,
     createPatchReader: () =>

@@ -68,8 +68,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
   const panelWidth = () => s.measured() ?? s.left();
   const showShortcut = () =>
     panelWidth() >= (mode() === "push" ? PUSH_SHORTCUT_MIN_PANEL : SHORTCUT_MIN_PANEL);
-  const committableCount = () =>
-    s.overviewFiles().filter((f) => f.eligibility.allowed).length;
+  const committableCount = s.committableCount;
   const chosenCount = () => s.chosen().length;
   const selectionSummary = () => {
     const chosen = chosenCount();
