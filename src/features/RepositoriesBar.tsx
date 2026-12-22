@@ -38,16 +38,16 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
     const targetX = Math.max(0, Math.round(rect.x + rect.width / 2 - viewW / 2));
     scroller.scrollTo({ x: targetX, animated: !reduceMotion() });
   });
-  const matches = computed(() =>
-    s.repos().filter((r) => {
-      const target = q().trim().toLowerCase();
-      if (!target) return true;
+  const matches = computed(() => {
+    const target = q().trim().toLowerCase();
+    if (!target) return s.repos();
+    return s.repos().filter((r) => {
       const haystack = `${s.displayName(r)} ${r.path}`.toLowerCase();
       let i = 0;
       for (const ch of haystack) if (ch === target[i]) i++;
       return i === target.length;
-    }),
-  );
+    });
+  });
   return (
     <View style={{ ...row, ...fill, gap: 4, justifyContent: collapseTabs() ? "flex-end" : "flex-start" }}>
       {collapseTabs() ? null : (
@@ -237,6 +237,7 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                 ) : null}
                 {group().map((r) => {
                   const active = () => s.repo() === r.id;
+                  const name = s.displayName(r);
                   return (
                     <View
                       style={{
@@ -260,8 +261,8 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                         focusable={!(!active() && !!s.activeOperation()?.blocksRepoSwitch)}
                         selected={active()}
                         disabled={!active() && !!s.activeOperation()?.blocksRepoSwitch}
-                        accessibilityLabel={`${s.displayName(r)}，${r.path}${active() ? "，当前仓库" : ""}`}
-                        tooltip={`${s.displayName(r)}\n${r.path}`}
+                        accessibilityLabel={`${name}，${r.path}${active() ? "，当前仓库" : ""}`}
+                        tooltip={`${name}\n${r.path}`}
                         onPress={() => {
                           if (!active() && s.activeOperation()?.blocksRepoSwitch) return;
                           q.set("");
@@ -282,13 +283,13 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                             numberOfLines: 2,
                           }}
                         >
-                          {s.displayName(r)}
+                          {name}
                         </Text>
                         <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 2 }}>{r.path}</Text>
                       </FocusableRow>
                       <Btn
                         id={(pin ? "unpin-" : "pin-") + r.id}
-                        accessibilityLabel={(pin ? "取消置顶 " : "置顶 ") + s.displayName(r)}
+                        accessibilityLabel={(pin ? "取消置顶 " : "置顶 ") + name}
                         tip={pin ? "取消置顶" : "置顶"}
                         pressed={pin}
                         disabled={!!s.activeOperation()}
@@ -299,7 +300,7 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                       </Btn>
                       <Btn
                         id={"relocate-" + r.id}
-                        tip={"重新定位 " + s.displayName(r)}
+                        tip={"重新定位 " + name}
                         disabled={!!s.activeOperation()}
                         style={{ width: controlSize.sm.height, height: controlSize.sm.height, paddingHorizontal: 0 }}
                         onPress={() => void s.pickAndRelocate(r.id)}
@@ -308,7 +309,7 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                       </Btn>
                       <Btn
                         id={"remove-" + r.id}
-                        tip={"从列表移除 " + s.displayName(r)}
+                        tip={"从列表移除 " + name}
                         disabled={!!s.activeOperation()}
                         style={{ width: controlSize.sm.height, height: controlSize.sm.height, paddingHorizontal: 0 }}
                         onPress={() => s.requestRemoveRepository(r.id)}
