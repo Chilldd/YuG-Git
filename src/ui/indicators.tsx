@@ -6,13 +6,15 @@ import {
   createSlidingIndicator,
   interactionTransition,
 } from "./motion";
-import { Icon } from "./icons";
+import { Icon, type IconName } from "./icons";
 import { Btn } from "./inputs";
 
 type Tone = "neutral" | "accent" | "add" | "del";
 
 export function Badge(p: {
+  testID?: string;
   label: string;
+  icon?: IconName;
   tone?: Tone;
   mono?: boolean;
   bordered?: boolean;
@@ -42,10 +44,13 @@ export function Badge(p: {
     p.mono ? monoFont(p.size ?? 11, fg()) : { ...font(p.size ?? 11, fg()), ...tabular };
   return (
     <View
+      testID={p.testID}
       accessible={p.accessibilityLabel ? true : undefined}
       accessibilityLabel={p.accessibilityLabel}
       tooltip={p.tooltip ?? p.label}
       style={{
+        flexDirection: "row",
+        gap: p.icon ? 3 : 0,
         paddingHorizontal: 6.5,
         paddingVertical: 2,
         borderRadius: dim.radiusSm,
@@ -58,6 +63,7 @@ export function Badge(p: {
         ...p.style,
       }}
     >
+      {p.icon ? <Icon name={p.icon} size={Math.max(10, (p.size ?? 11) - 1)} color={fg()} /> : null}
       <Text
         accessibilityElementsHidden={p.accessibilityLabel ? true : undefined}
         style={{
@@ -65,6 +71,8 @@ export function Badge(p: {
           lineHeight: Math.round((p.size ?? 11) * 1.2),
           fontWeight: p.weight ?? 500,
           numberOfLines: 1,
+          flexShrink: 1,
+          minWidth: 0,
         }}
       >
         {p.label}
