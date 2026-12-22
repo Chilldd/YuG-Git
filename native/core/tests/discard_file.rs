@@ -618,6 +618,47 @@ fn discard_rejects_rename_source_path_when_not_present_in_worktree() {
 }
 
 #[test]
+fn discard_split_staged_rename_source_when_rename_detection_disabled() {
+    for (key, value) in [("diff.renames", "false"), ("status.renames", "false")] {
+        let sandbox = TestSandbox::new();
+        let repo = sandbox.path(&format!("repo-disabled-{key}"));
+        sandbox.init_repo(&repo);
+        sandbox.commit_file(&repo, "old.txt", "original content\nline2\n", "init");
+        sandbox.git_ok(&repo, &["config", key, value]);
+        sandbox.git_ok(&repo, &["mv", "old.txt", "new.txt"]);
+
+        let svc = service(&sandbox);
+        let tree = svc.open_folder(&repo).expect("open repo");
+        let overview = svc.overview(&tree).expect("overview");
+        assert_eq!(
+            overview.files.len(),
+            2,
+            "unexpected overview for {key}={value}"
+        );
+        assert!(overview
+            .files
+            .iter()
+            .all(|item| item.original_path.is_none()));
+
+        let res = svc
+            .discard_file(&tree, "old.txt")
+            .expect("discard split staged deletion source");
+        assert_eq!(res.path, "old.txt");
+        let refreshed = unwrap_overview(res.refresh);
+        assert_eq!(refreshed.files.len(), 1);
+        assert_eq!(refreshed.files[0].path, "new.txt");
+        assert_eq!(
+            fs::read_to_string(repo.join("old.txt")).unwrap(),
+            "original content\nline2\n"
+        );
+        assert!(
+            repo.join("new.txt").exists(),
+            "staged addition should remain"
+        );
+    }
+}
+
+#[test]
 fn discard_untracked_file_at_staged_rename_source_preserves_staged_rename() {
     let sandbox = TestSandbox::new();
     let repo = sandbox.path("repo-untracked-rename-source");

@@ -6,7 +6,8 @@ use super::executor::GitCli;
 use super::history_parse::{parse_name_status_output, ParsedCommitFile};
 use super::status::validate_oid;
 use super::{
-    execute_with_input, execute_with_stdout_limit, invalid_output, run_in_worktree, CommandOutput,
+    execute, execute_with_input, execute_with_stdout_limit, invalid_output, run_in_worktree,
+    CommandOutput,
 };
 
 pub(crate) struct RawDiff {
@@ -71,13 +72,19 @@ pub(crate) fn diff_added_file(
     })
 }
 
-/// 仅对比 HEAD 与暂存区的文件改动（含重命名/复制检测），不扫描工作区文件。
+/// 仅对比 HEAD 与暂存区的文件改动，不扫描工作区文件。重命名检测与 `git status` 使用同一配置，
+/// 避免单路径校正把用户禁用重命名检测时拆分的删除/新增重新识别为重命名。
 pub(crate) fn read_staged_name_status(
     git: &GitCli,
     root: &Path,
     operation: &'static str,
 ) -> Result<Vec<ParsedCommitFile>, CoreError> {
     let target = root.display().to_string();
+    let rename_flag = if status_rename_detection_enabled(git, root, operation)? {
+        "--find-renames"
+    } else {
+        "--no-renames"
+    };
     let output = run_in_worktree(
         git,
         root,
@@ -90,7 +97,7 @@ pub(crate) fn read_staged_name_status(
             "--cached",
             "--name-status",
             "-z",
-            "--find-renames",
+            rename_flag,
             "--no-ext-diff",
             "--no-textconv",
             "--no-color",
@@ -99,6 +106,86 @@ pub(crate) fn read_staged_name_status(
     )?;
     parse_name_status_output(&output.stdout)
         .map_err(|error| invalid_output(operation, &target, error.message))
+}
+
+/// 读取 `git status` 生效的重命名检测开关：`status.renames` 优先于 `diff.renames`，均未设置时默认开启。
+fn status_rename_detection_enabled(
+    git: &GitCli,
+    root: &Path,
+    operation: &'static str,
+) -> Result<bool, CoreError> {
+    for key in ["status.renames", "diff.renames"] {
+        if let Some(enabled) = read_rename_config(git, root, key, operation)? {
+            return Ok(enabled);
+        }
+    }
+    Ok(true)
+}
+
+fn read_rename_config(
+    git: &GitCli,
+    root: &Path,
+    key: &str,
+    operation: &'static str,
+) -> Result<Option<bool>, CoreError> {
+    let target = root.display().to_string();
+    let output = execute(
+        git,
+        root,
+        &["--no-optional-locks", "config", "--get", key],
+        operation,
+        &target,
+    )?;
+    if output.exit_code == Some(1) && output.stdout.is_empty() && output.stderr.is_empty() {
+        return Ok(None);
+    }
+    if !output.success {
+        return Err(config_read_error(output, operation, target, key));
+    }
+    let raw = String::from_utf8_lossy(&output.stdout);
+    if let Some(enabled) = parse_rename_config_value(raw.trim()) {
+        return Ok(Some(enabled));
+    }
+    // 隐式布尔键与显式空值在 --get 中均为空输出，交由 Git 按布尔语义区分。
+    let bool_output = execute(
+        git,
+        root,
+        &["--no-optional-locks", "config", "--type=bool", "--get", key],
+        operation,
+        &target,
+    )?;
+    if bool_output.success {
+        let value = String::from_utf8_lossy(&bool_output.stdout);
+        return Ok(Some(value.trim() == "true"));
+    }
+    Err(config_read_error(bool_output, operation, target, key))
+}
+
+fn parse_rename_config_value(value: &str) -> Option<bool> {
+    if value.eq_ignore_ascii_case("copies") || value.eq_ignore_ascii_case("copy") {
+        return Some(true);
+    }
+    match value.to_ascii_lowercase().as_str() {
+        "true" | "yes" | "on" | "1" => Some(true),
+        "false" | "no" | "off" | "0" => Some(false),
+        _ => None,
+    }
+}
+
+fn config_read_error(
+    output: CommandOutput,
+    operation: &'static str,
+    target: String,
+    key: &str,
+) -> CoreError {
+    CoreError::new(
+        ErrorKind::GitCommandFailed,
+        operation,
+        target,
+        format!("读取仓库 {key} 配置失败（{}）", output.exit_description()),
+        "确认仓库配置正常后重试",
+    )
+    .with_stderr(&output.stderr)
 }
 
 pub(crate) fn empty_tree_oid(
