@@ -5,7 +5,20 @@ import {
   indexDirection,
   interactionTransition,
 } from "../ui/motion";
-import { cleanup, computed, effect, signal, Scroll, Text, untracked, View, type JSX, type ViewRef } from "nsh";
+import {
+  cleanup,
+  computed,
+  effect,
+  reduceMotion,
+  signal,
+  Scroll,
+  Text,
+  untracked,
+  View,
+  type JSX,
+  type ScrollRef,
+  type ViewRef,
+} from "nsh";
 import { Menu } from "nsh/desktop";
 import { pathOf, splitGitPath, type Change, type FileStatus } from "../contracts/git";
 import { fileStatusDisplay } from "../contracts/fileStatus";
@@ -31,6 +44,7 @@ import {
 } from "../ui/controls";
 
 const FILTER_DEBOUNCE_MS = 150;
+const LIST_PADDING_TOP = 6;
 
 type FileListProps<T> = {
   s: State;
@@ -66,6 +80,7 @@ function FileList<T>(p: {
   const viewport = createVirtualViewport();
   const { scrollTop, viewportHeight } = viewport;
   let treeContainer: ViewRef | undefined;
+  let scroller: ScrollRef | undefined;
   let lastSearchSeq = untracked(() => model.s.searchRequestSeq());
   effect(() => {
     const seq = model.s.searchRequestSeq();
@@ -130,6 +145,39 @@ function FileList<T>(p: {
       ? treeRows().findIndex((item) => item.kind === "file" && p.isActive(item.item))
       : filtered().findIndex(p.isActive);
   });
+  // 程序化切换激活文件（如冲突导航）时让虚拟列表跟随滚动；用户手动滚动不触发回弹。
+  let revealedActiveKey = "";
+  let revealedActiveRow = -1;
+  let lastViewportHeight = 0;
+  let activeRevealed = false;
+  effect(() => {
+    const active = model.active;
+    const index = activeRow();
+    const rowHeight = rowSpec().height;
+    const step = rowStep();
+    const viewHeight = viewportHeight();
+    if (!active || index < 0 || step <= 0 || rowHeight <= 0 || viewHeight <= 0 || !scroller) {
+      if (index < 0 || !active) activeRevealed = false;
+      return;
+    }
+    const key = p.path(active);
+    const activeChanged = key !== revealedActiveKey || index !== revealedActiveRow;
+    revealedActiveKey = key;
+    revealedActiveRow = index;
+    const viewportChanged = viewHeight !== lastViewportHeight;
+    lastViewportHeight = viewHeight;
+    if (activeRevealed && !activeChanged && viewportChanged) return;
+    const top = LIST_PADDING_TOP + index * step;
+    const bottom = top + rowHeight;
+    const offset = untracked(scrollTop);
+    let target: number | null = null;
+    if (top < offset) target = top;
+    else if (bottom > offset + viewHeight) target = bottom - viewHeight;
+    if (target !== null) {
+      scroller.scrollTo({ y: Math.max(0, Math.round(target)), animated: !reduceMotion() });
+    }
+    activeRevealed = true;
+  });
   const counterLabel = computed(() =>
     model.loading && model.items.length === 0
       ? " "
@@ -141,9 +189,9 @@ function FileList<T>(p: {
 
   return (
     <View style={fill}>
-      <PanelHeader style={{ paddingHorizontal: 14, gap: 8 }}>
+      <PanelHeader style={{ paddingHorizontal: 14, gap: 8, rowGap: 4, flexWrap: "wrap" }}>
         {p.selectAll}
-        <View style={{ ...row, ...fill, gap: 7 }}>
+        <View style={{ ...row, gap: 7, flexShrink: 0 }}>
           <SectionHeading level={2} style={{ ...font(12.5, c().ink2), lineHeight: 16, fontWeight: 500, numberOfLines: 1 }}>
             改动文件
           </SectionHeading>
@@ -166,7 +214,7 @@ function FileList<T>(p: {
             </Text>
           </DirectionalLabel>
         </View>
-        <View style={{ ...row, gap: 2 }}>
+        <View style={{ ...row, gap: 2, marginLeft: "auto", flexShrink: 0 }}>
           {!model.readOnly ? (model.headerExtra ?? null) : null}
           {p.toolbarExtra ?? null}
           <Btn
@@ -198,8 +246,11 @@ function FileList<T>(p: {
       </Collapse>
       <View style={fill}>
         <Scroll
+          ref={(el) => {
+            scroller = el;
+          }}
           testID="fileListScroll"
-          style={{ ...fill, paddingTop: 6, paddingBottom: 8 }}
+          style={{ ...fill, paddingTop: LIST_PADDING_TOP, paddingBottom: 8 }}
           smoothWheel
           onLayout={viewport.onLayout}
           onScroll={viewport.onScroll}
