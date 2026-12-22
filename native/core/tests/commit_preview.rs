@@ -204,3 +204,33 @@ fn request_from_another_worktree_is_rejected() {
     );
     assert_eq!(fs::read(main_repo.join("file.txt")).unwrap(), b"main v2\n");
 }
+
+#[test]
+fn preview_rejects_deleted_intent_to_add_path_without_head_entry() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "tracked.txt", "base\n", "initial");
+
+    fs::write(repo.join("intent.txt"), "intent content\n").unwrap();
+    sandbox.git_ok(&repo, &["add", "--intent-to-add", "--", "intent.txt"]);
+    fs::remove_file(repo.join("intent.txt")).unwrap();
+
+    let mut service = service(&sandbox);
+    let worktree = service.open_folder(&repo).expect("open repo");
+    let index_path = repo.join(".git").join("index");
+    let index_before = fs::read(&index_path).expect("read index bytes");
+
+    let error = service
+        .preview_commit(&worktree, selection("提交删除", &["intent.txt"]))
+        .expect_err("deleted intent-to-add path must not preview as a tracked deletion");
+    assert_eq!(error.kind(), ErrorKind::InvalidRequest);
+    assert!(
+        error
+            .reason()
+            .contains("该状态项在 HEAD 与工作区中均不存在"),
+        "unexpected reason: {:?}",
+        error.reason()
+    );
+    assert_eq!(fs::read(&index_path).unwrap(), index_before);
+}

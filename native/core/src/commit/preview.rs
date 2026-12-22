@@ -96,7 +96,8 @@ pub(crate) fn build_preview(
         head.iter().cloned().collect()
     };
     let (endpoints, plans) = collect_endpoints(&status, &selected)?;
-    let index_entries = entries::read_index_entries(git, &canonical_root, &endpoints, OPERATION)?;
+    let index_entries =
+        entries::read_index_entries_with_flags(git, &canonical_root, &endpoints, OPERATION)?;
     let mut base_entries = BTreeMap::new();
     if let Some(commit) = head.as_deref() {
         let mut paths_needing_head_tree = Vec::new();
@@ -117,8 +118,10 @@ pub(crate) fn build_preview(
                 );
             for path in &plan.endpoints {
                 if index_matches_head {
-                    if let Some(entry) = index_entries.get(path) {
-                        base_entries.insert(path.clone(), entry.clone());
+                    if let Some(entry) =
+                        index_entries.get(path).filter(|entry| !entry.intent_to_add)
+                    {
+                        base_entries.insert(path.clone(), entry.entry.clone());
                         continue;
                     }
                 }
@@ -157,7 +160,9 @@ pub(crate) fn build_preview(
         });
         let mut inspected_paths = Vec::with_capacity(plan.endpoints.len());
         for (position, path) in plan.endpoints.iter().enumerate() {
-            let staged = index_entries.get(path).map(snapshot_from_git);
+            let staged = index_entries
+                .get(path)
+                .map(|entry| snapshot_from_git(&entry.entry));
             if let Some(staged_snapshot) = &staged {
                 ensure_regular_snapshot(staged_snapshot, path, OPERATION)?;
             }
