@@ -108,9 +108,14 @@ test("延迟骨架屏：快速加载不闪烁、慢加载显示骨架，差异�
     await clock.runFor(300);
     await app.press("id:tabWorktrees");
     await clock.runFor(20);
+    expect(app.shows("id:worktreeListSkeleton")).toBe(false);
+    expect(app.shows("id:worktreeSkeleton")).toBe(false);
+    expect(app.texts()).not.toContain("暂无关联工作树");
+    expect(app.texts()).not.toContain("选择左侧工作树查看详情，或新建关联工作树");
     await clock.runFor(50);
     expect(app.shows("id:worktreeListSkeleton")).toBe(false);
     expect(app.shows("id:worktreeSkeleton")).toBe(false);
+    expect(app.texts()).not.toContain("暂无关联工作树");
     expect(app.texts()).not.toContain("选择左侧工作树查看详情，或新建关联工作树");
     await clock.runFor(100);
     if (scenario === "worktreeSlowLoad") {

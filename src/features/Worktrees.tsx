@@ -102,6 +102,8 @@ export function WorktreeList(props: { s: State }) {
         <View testID="worktreeListSkeleton" style={fill}>
           <Skeleton />
         </View>
+      ) : w.loading() && !w.items().length ? (
+        <View style={fill} />
       ) : w.error() ? (
         <EmptyState
           testID="worktreeListError"
