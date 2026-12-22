@@ -66,6 +66,24 @@ export function createStash(options: StashStateOptions) {
   let listSeq = 0;
   let detailSeq = 0;
   let diffSeq = 0;
+  let listPrefetch:
+    | { repoId: string; epoch: number; promise: Promise<ServiceResult<StashEntry[]>> }
+    | undefined;
+
+  // 仓库加载时与概览并行预取暂存列表，供当前作用域首次刷新直接复用。
+  function prefetchList(id: string, epoch: number) {
+    if (!id || !service.capabilities.stash) return;
+    const promise = service.listStashes(id);
+    listPrefetch = { repoId: id, epoch, promise };
+    void promise.catch(() => undefined);
+  }
+
+  function takeListPrefetch(id: string, epoch: number): Promise<ServiceResult<StashEntry[]>> | undefined {
+    const record = listPrefetch;
+    if (!record || record.repoId !== id || record.epoch !== epoch) return undefined;
+    listPrefetch = undefined;
+    return record.promise;
+  }
 
   function reportRefreshError(id: string, value: { refreshError: GitError | null }): string | undefined {
     if (!value.refreshError) return undefined;
@@ -136,7 +154,7 @@ export function createStash(options: StashStateOptions) {
     const ticket = ++listSeq;
     if (!silent) loading.set(true);
     error.set(undefined);
-    const result = await service.listStashes(id);
+    const result = await (takeListPrefetch(id, epoch) ?? service.listStashes(id));
     if (ticket !== listSeq || repo() !== id || currentEpoch() !== epoch) return;
     if (!result.ok) {
       batch(() => {
@@ -641,6 +659,7 @@ export function createStash(options: StashStateOptions) {
     openDialog,
     closeDialog,
     refreshList,
+    prefetchList,
     selectEntry,
     selectFile,
     create,

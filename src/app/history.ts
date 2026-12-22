@@ -1,6 +1,6 @@
 import { batch, cleanup, computed, effect, signal, untracked } from "nsh";
 import type { GitError, GitService, HistoryScope, ServiceResult, WorkspaceOverview } from "../contracts/git";
-import type { Commit, Summary } from "../contracts/history";
+import type { Commit, HistoryPage, Summary } from "../contracts/history";
 import { createHistoryDetail } from "./historyDetail";
 import { CommitRowStore, SEARCH_DEBOUNCE_MS, commitRows } from "./historyModel";
 
@@ -55,6 +55,28 @@ export function createHistory(
 
   let resetDetailForEpoch = () => {};
   let clearDetailCache = () => {};
+  let headPrefetch:
+    | { repoId: string; epoch: number; promise: Promise<ServiceResult<HistoryPage>> }
+    | undefined;
+
+  function takeHeadPrefetch(id: string, epoch: number): Promise<ServiceResult<HistoryPage>> | undefined {
+    const record = headPrefetch;
+    if (!record || record.repoId !== id || record.epoch !== epoch) return undefined;
+    headPrefetch = undefined;
+    return record.promise;
+  }
+
+  // 仓库加载时与概览并行预取最近提交，避免干净工作区在概览就绪后再发一次只读 IPC。
+  function prefetchHead(id: string, epoch: number) {
+    if (!id || visible() || !service.capabilities.history) return;
+    const promise = service.history(id, null, 0, 1, "currentHead", null, null);
+    headPrefetch = { repoId: id, epoch, promise };
+    void promise.catch(() => undefined);
+  }
+
+  function discardHeadPrefetch(id: string, epoch: number) {
+    if (headPrefetch && headPrefetch.repoId === id && headPrefetch.epoch === epoch) headPrefetch = undefined;
+  }
 
   const listOwned = computed(() => {
     const id = repo();
@@ -514,6 +536,7 @@ export function createHistory(
     const current = currentEpoch();
     const head = ov?.head.commit ?? "";
     const clean = !!ov && ov.isClean && ov.files.length === 0;
+    if (!isVisible && id && !clean) untracked(() => discardHeadPrefetch(id, current));
     if (isVisible || !id || !head || !clean || !service.capabilities.history) return;
     const cached = untracked(() => {
       const fetched = headSummaryFetched();
@@ -525,14 +548,33 @@ export function createHistory(
     cleanup(() => {
       active = false;
     });
-    void service.history(id, null, 0, 1, "currentHead", null, null).then((response) => {
+    const applyResponse = (response: ServiceResult<HistoryPage>) => {
       if (!active || seq !== headSummarySeq) return;
       if (untracked(repo) !== id || untracked(currentEpoch) !== current) return;
       if (!response.ok) return;
       const item = response.value.commits[0];
       if (!item || item.id !== head) return;
       headSummaryFetched.set({ repoId: id, epoch: current, commit: head, summary: item });
-    });
+    };
+    const prefetched = untracked(() => takeHeadPrefetch(id, current));
+    if (prefetched) {
+      void prefetched.then((response) => {
+        if (!active || seq !== headSummarySeq) return;
+        if (untracked(repo) !== id || untracked(currentEpoch) !== current) return;
+        if (response.ok) {
+          const item = response.value.commits[0];
+          if (item && item.id === head) {
+            headSummaryFetched.set({ repoId: id, epoch: current, commit: head, summary: item });
+            return;
+          }
+          if (!item) return;
+        }
+        // 预取期间 HEAD 已变化时补读一次，保持与按概览 HEAD 查询一致的语义。
+        void service.history(id, null, 0, 1, "currentHead", null, null).then(applyResponse);
+      });
+    } else {
+      void service.history(id, null, 0, 1, "currentHead", null, null).then(applyResponse);
+    }
   });
 
   return {
@@ -556,5 +598,6 @@ export function createHistory(
     scanTruncated: activeScanTruncated,
     pageError: activePageError,
     more,
+    prefetchHead,
   };
 }

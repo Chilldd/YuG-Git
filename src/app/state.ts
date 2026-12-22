@@ -429,6 +429,10 @@ export function createState(service: GitService) {
 
   async function fetchWorkspaceState(id: string, ticket: number, epoch: number, isRefresh: boolean) {
     const restoring = !selections.has(id);
+    if (!isRefresh) {
+      stashState.prefetchList(id, epoch);
+      logState.prefetchHead(id, epoch);
+    }
     const [ovResult, saved] = await Promise.all([
       service.overview(id), restoring ? submission.restore(id) : undefined,
     ]);
@@ -1203,6 +1207,15 @@ export function createState(service: GitService) {
     onStatus: (text) => status.set(text),
   });
 
+  const logState = createHistory(
+    service,
+    settledRepo,
+    overview,
+    history,
+    refsRefreshSeq,
+    () => epochOf(settledRepo()),
+  );
+
   async function pickDirectory(): Promise<string | null> {
     const picked = await service.pickFolder();
     if (!picked.ok) {
@@ -1239,14 +1252,7 @@ export function createState(service: GitService) {
     setTab,
     history,
     setHistory,
-    logState: createHistory(
-      service,
-      settledRepo,
-      overview,
-      history,
-      refsRefreshSeq,
-      () => epochOf(settledRepo()),
-    ),
+    logState,
     worktreeState,
     stashState,
     gitVersion,
