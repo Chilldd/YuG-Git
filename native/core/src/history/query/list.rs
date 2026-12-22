@@ -7,7 +7,7 @@ use crate::git::worktree::WorktreeContext;
 use crate::git::GitCli;
 
 use super::super::cache::{
-    CachedSearchOids, HistoryCache, SearchCacheKey, ShallowStamp, TopoCacheKey,
+    CachedSearchOids, CommitMetadataStamp, HistoryCache, SearchCacheKey, TopoCacheKey,
     MAX_TOPO_OIDS_PER_ENTRY,
 };
 use super::super::model::HistoryPage;
@@ -187,15 +187,14 @@ pub(super) fn read_single_start_history(
         return Ok(empty_page(None, false));
     };
 
-    let shallow = ShallowStamp::capture(&ctx.git_common_dir);
+    let metadata_stamp = CommitMetadataStamp::capture(&ctx.git_common_dir);
 
     if let Some(search_query) = query {
         if caller_supplied_start {
             history::ensure_commit(git, &ctx.root, &start_commit, OPERATION_HISTORY)?;
         }
-        let cache_key = shallow.map(|shallow| {
-            SearchCacheKey::single_commit(start_commit.clone(), search_query, shallow)
-        });
+        let cache_key = metadata_stamp
+            .map(|stamp| SearchCacheKey::single_commit(start_commit.clone(), search_query, stamp));
         return search_history_page(
             git,
             cache,
@@ -211,7 +210,7 @@ pub(super) fn read_single_start_history(
     }
 
     let cache_key =
-        shallow.map(|shallow| TopoCacheKey::single_commit(start_commit.clone(), shallow));
+        metadata_stamp.map(|stamp| TopoCacheKey::single_commit(start_commit.clone(), stamp));
     let (topo, from_cache) = load_topo_oids(cache, ctx, cache_key.as_ref(), || {
         if caller_supplied_start {
             history::ensure_commit(git, &ctx.root, &start_commit, OPERATION_HISTORY)?;

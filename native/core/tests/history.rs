@@ -1489,3 +1489,90 @@ fn replace_ref_graft_invalidates_commit_metadata_cache() {
     assert_eq!(after_delete.commit.parent_ids, vec![c1.clone()]);
     assert_eq!(after_delete.base, CommitBase::Parent { commit_id: c1 });
 }
+
+#[test]
+fn replace_ref_graft_invalidates_single_start_history_and_search_caches() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("replace-ref-history-cache");
+    sandbox.init_repo(&repo);
+    let c1 = sandbox.commit_file(&repo, "a.txt", "1\n", "初始 needle 提交");
+    let c2 = sandbox.commit_file(&repo, "a.txt", "2\n", "第二次 needle 提交");
+
+    let service = service_and_settings(&sandbox);
+    let wt = service.open_folder(&repo).expect("open repo");
+
+    let list_from_c2 = || {
+        service
+            .history(
+                &wt,
+                HistoryRequest {
+                    start_commit: Some(c2.clone()),
+                    scope: yug_git_core::HistoryScope::CurrentHead,
+                    query: None,
+                    offset: 0,
+                    limit: 10,
+                },
+            )
+            .expect("list fixed start history")
+    };
+    let search_from_c2 = || {
+        service
+            .history(
+                &wt,
+                HistoryRequest {
+                    start_commit: Some(c2.clone()),
+                    scope: yug_git_core::HistoryScope::CurrentHead,
+                    query: Some("needle".to_owned()),
+                    offset: 0,
+                    limit: 10,
+                },
+            )
+            .expect("search fixed start history")
+    };
+
+    // 预热固定起点 c2 的历史列表与搜索缓存，此时可沿父提交追溯到 c1。
+    let before_list_ids: Vec<String> = list_from_c2()
+        .commits
+        .iter()
+        .map(|commit| commit.id.clone())
+        .collect();
+    assert_eq!(before_list_ids, vec![c2.clone(), c1.clone()]);
+    let before_search_ids: Vec<String> = search_from_c2()
+        .commits
+        .iter()
+        .map(|commit| commit.id.clone())
+        .collect();
+    assert_eq!(before_search_ids, vec![c2.clone(), c1.clone()]);
+
+    // 使用 git replace --graft 移除 c2 的父提交：OID 与 shallow 均不变，仅 refs/replace/* 变化。
+    sandbox.git_ok(&repo, &["replace", "--graft", &c2]);
+    let after_list = list_from_c2();
+    assert_eq!(after_list.commits.len(), 1);
+    assert_eq!(after_list.commits[0].id, c2);
+    assert!(after_list.commits[0].parent_ids.is_empty());
+    let after_search_ids: Vec<String> = search_from_c2()
+        .commits
+        .iter()
+        .map(|commit| commit.id.clone())
+        .collect();
+    assert_eq!(after_search_ids, vec![c2.clone()]);
+    let after_detail = service
+        .commit_detail(&wt, &c2, None)
+        .expect("detail after replace --graft");
+    assert!(after_detail.commit.parent_ids.is_empty());
+
+    // 删除替换引用后，固定起点的历史列表与搜索应立即恢复包含 c1。
+    sandbox.git_ok(&repo, &["replace", "-d", &c2]);
+    let restored_list_ids: Vec<String> = list_from_c2()
+        .commits
+        .iter()
+        .map(|commit| commit.id.clone())
+        .collect();
+    assert_eq!(restored_list_ids, vec![c2.clone(), c1.clone()]);
+    let restored_search_ids: Vec<String> = search_from_c2()
+        .commits
+        .iter()
+        .map(|commit| commit.id.clone())
+        .collect();
+    assert_eq!(restored_search_ids, vec![c2.clone(), c1.clone()]);
+}
