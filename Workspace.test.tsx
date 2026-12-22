@@ -1242,6 +1242,31 @@ test("冲突文件列表窄侧边栏头部控件换行不重叠，切换冲突�
   await expectConflictVisible("src/file-120.ts");
 });
 
+test("手动滚动文件列表离开激活项后，静默刷新同路径数据不回弹滚动位置", async () => {
+  const app = await openScenario("conflictOverflow", {
+    preferences: JSON.stringify({ tree: true }),
+  });
+  await app.waitFor("id:overviewFile-src/file-000.ts");
+  await app.press("id:nextConflict");
+  await app.waitFor("id:overviewFile-src/file-120.ts");
+
+  await app.scroll("id:fileListScroll", 4000);
+  await app.waitFor("id:overviewFile-src/file-120.ts", { state: "gone" });
+  const visibleName = app.texts().find((text) => /^file-\d{3}\.ts$/.test(text));
+  expect(visibleName).toBeDefined();
+  const visibleSelector = "id:overviewFile-src/" + visibleName!;
+  const rowYBeforeRefresh = app.layout(visibleSelector)!.y;
+
+  await app.clock!.fastForward(1600);
+  await app.setLifecycle("inactive");
+  await app.setLifecycle("active");
+  await app.waitFor("121/601");
+  await app.wait(60);
+  expect(app.shows("id:overviewFile-src/file-120.ts")).toBe(false);
+  expect(app.shows(visibleSelector)).toBe(true);
+  expect(app.layout(visibleSelector)!.y).toBe(rowYBeforeRefresh);
+});
+
 test("大列表虚拟化限制提交预览、暂存详情与分支浮层挂载数量并支持滚动定位", async () => {
   const app = await openScenario("largeLists");
   await app.waitFor("id:submit");

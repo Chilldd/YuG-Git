@@ -65,6 +65,7 @@ function createScenarioClient(): NativeGitClient {
   let histDetailFailAttempts = 0;
   const drafts = new Map<string, { message: string; selectedPaths: string[] }>();
   let refreshCount = 0;
+  let conflictOverviewCalls = 0;
   let focusOverviewCalls = 0;
   let focusDiffCalls = 0;
   let watchStage = 0;
@@ -2026,6 +2027,27 @@ function createScenarioClient(): NativeGitClient {
             error: null,
           };
         }
+      }
+      if (scenario === "conflictOverflow" && id === "wt-conflict-list" && snapshot) {
+        conflictOverviewCalls++;
+        if (conflictOverviewCalls === 1) {
+          const next: WorkspaceOverviewDto = {
+            ...snapshot,
+            files: [
+              ...snapshot.files,
+              {
+                path: "src/file-600.ts",
+                originalPath: null,
+                state: { kind: "changed", index: "unchanged", worktree: "modified" },
+                kind: "regular",
+                eligibility: { allowed: true, blockReason: null, reasonMessage: null },
+              },
+            ],
+          };
+          overviews.set(id, next);
+          return { ok: true, overview: next, error: null };
+        }
+        return { ok: true, overview: snapshot, error: null };
       }
       if (!snapshot) {
         return {

@@ -148,7 +148,6 @@ function FileList<T>(p: {
   // 程序化切换激活文件（如冲突导航）时让虚拟列表跟随滚动；用户手动滚动不触发回弹。
   let revealedActiveKey = "";
   let revealedActiveRow = -1;
-  let lastViewportHeight = 0;
   let activeRevealed = false;
   effect(() => {
     const active = model.active;
@@ -164,9 +163,7 @@ function FileList<T>(p: {
     const activeChanged = key !== revealedActiveKey || index !== revealedActiveRow;
     revealedActiveKey = key;
     revealedActiveRow = index;
-    const viewportChanged = viewHeight !== lastViewportHeight;
-    lastViewportHeight = viewHeight;
-    if (activeRevealed && !activeChanged && viewportChanged) return;
+    if (activeRevealed && !activeChanged) return;
     const top = LIST_PADDING_TOP + index * step;
     const bottom = top + rowHeight;
     const offset = untracked(scrollTop);
