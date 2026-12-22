@@ -118,6 +118,7 @@ pub(crate) fn read_commit_file_diff(
             paths.push(original_path.clone());
         }
     }
+    let excluded_paths = collect_nested_sibling_paths(&paths, &files);
     let mode = DiffMode::CommitToCommit {
         base: base_oid,
         commit: commit_id.clone(),
@@ -127,6 +128,7 @@ pub(crate) fn read_commit_file_diff(
         &ctx.root,
         &mode,
         &paths,
+        &excluded_paths,
         full_context,
         changes::DIFF_PREVIEW_LIMIT_BYTES,
         OPERATION_DIFF,
@@ -197,6 +199,40 @@ fn load_changed_files(
         Arc::clone(&files),
     );
     Ok(files)
+}
+
+fn collect_nested_sibling_paths(targets: &[String], files: &[ParsedCommitFile]) -> Vec<String> {
+    let parents: Vec<&str> = targets
+        .iter()
+        .map(String::as_str)
+        .filter(|parent| {
+            targets.iter().any(|other| {
+                other.len() > parent.len()
+                    && other.starts_with(parent)
+                    && other.as_bytes().get(parent.len()) == Some(&b'/')
+            })
+        })
+        .collect();
+    if parents.is_empty() {
+        return Vec::new();
+    }
+    let mut siblings = Vec::new();
+    for entry in files {
+        let candidates = std::iter::once(entry.path.as_str()).chain(entry.original_path.as_deref());
+        for candidate in candidates {
+            if targets.iter().any(|target| target == candidate) {
+                continue;
+            }
+            if parents.iter().any(|parent| {
+                candidate.len() > parent.len()
+                    && candidate.starts_with(parent)
+                    && candidate.as_bytes().get(parent.len()) == Some(&b'/')
+            }) {
+                siblings.push(candidate.to_owned());
+            }
+        }
+    }
+    siblings
 }
 
 fn map_file_change(file: &ParsedCommitFile) -> CommitFileChange {

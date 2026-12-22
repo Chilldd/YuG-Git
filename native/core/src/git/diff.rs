@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::error::{CoreError, ErrorKind};
@@ -48,17 +49,19 @@ pub(crate) fn diff_tracked(
 }
 
 /// 仅按精确文件路径过滤差异，避免 Git 将与文件同名的目录 pathspec 展开为整棵子树。
-/// 由于关闭了全局 `--literal-pathspecs`，这里为每个路径构造只匹配该文件本身的 pathspec。
+/// 由于关闭了全局 `--literal-pathspecs`，这里为每个路径构造只匹配该文件本身的 pathspec；
+/// 当纯非 ASCII 路径退回 `:(literal)` 且存在嵌套目标路径时，通过 `excluded_paths` 排除同目录下的无关兄弟路径。
 pub(crate) fn diff_tracked_exact(
     git: &GitCli,
     root: &Path,
     mode: &DiffMode,
     paths: &[String],
+    excluded_paths: &[String],
     full_context: bool,
     max_bytes: usize,
     operation: &'static str,
 ) -> Result<RawDiff, CoreError> {
-    let pathspecs = exact_file_pathspecs(paths);
+    let pathspecs = exact_file_pathspecs(paths, excluded_paths);
     let patch_args = build_args_for_pathspecs(mode, &pathspecs, full_context, false);
     let patch = run_diff_command_with_limit(git, root, &patch_args, false, max_bytes, operation)?;
     if !patch.stdout_truncated && is_binary_patch(&patch.stdout) {
@@ -219,26 +222,70 @@ fn build_no_index_args(relative_path: &str, full_context: bool) -> Vec<String> {
     args
 }
 
-fn exact_file_pathspecs(paths: &[String]) -> Vec<String> {
+fn exact_file_pathspecs(paths: &[String], excluded_paths: &[String]) -> Vec<String> {
     let mut specs = Vec::with_capacity(paths.len());
     for path in paths {
         if let Some(pattern) = glob_exact_path(path) {
             specs.push(pattern);
         } else {
             // 路径中没有任何可用作字符类锚点的 ASCII 可见字符时退回字面量路径，
-            // 并排除其作为目录时的子树；若其他目标路径本身位于该子树下则不再排除，避免遮住有效改动。
+            // 并排除其作为目录时的子树；若其他目标路径本身位于该子树下，则仅排除同目录下的无关兄弟路径。
             specs.push(format!(":(literal){path}"));
-            let has_nested_target = paths.iter().any(|other| {
-                other.len() > path.len()
-                    && other.starts_with(path.as_str())
-                    && other.as_bytes().get(path.len()) == Some(&b'/')
-            });
+            let has_nested_target = paths.iter().any(|other| is_nested_under(other, path));
             if !has_nested_target {
                 specs.push(format!(":(literal,exclude){path}/"));
+            } else {
+                let mut excludes = BTreeSet::new();
+                for candidate in excluded_paths {
+                    if !is_nested_under(candidate, path) {
+                        continue;
+                    }
+                    if let Some(exclude_spec) =
+                        shallowest_non_target_exclude(path, candidate, paths)
+                    {
+                        excludes.insert(exclude_spec);
+                    }
+                }
+                for exclude_spec in excludes {
+                    specs.push(format!(":(literal,exclude){exclude_spec}"));
+                }
             }
         }
     }
     specs
+}
+
+fn is_nested_under(child: &str, parent: &str) -> bool {
+    child.len() > parent.len()
+        && child.starts_with(parent)
+        && child.as_bytes().get(parent.len()) == Some(&b'/')
+}
+
+/// 在 `parent/` 下为无关路径 `candidate` 找到最浅的、且不会遮蔽任何目标路径的排除前缀。
+/// 若中间子目录不含任何目标路径，则折叠为目录排除（带尾斜杠），减少 pathspec 数量。
+fn shallowest_non_target_exclude(
+    parent: &str,
+    candidate: &str,
+    targets: &[String],
+) -> Option<String> {
+    if targets
+        .iter()
+        .any(|target| target == candidate || is_nested_under(target, candidate))
+    {
+        return None;
+    }
+    let rest_start = parent.len() + 1;
+    let rest = &candidate[rest_start..];
+    for (offset, _) in rest.match_indices('/') {
+        let dir_prefix = &candidate[..rest_start + offset];
+        let overlaps_target = targets
+            .iter()
+            .any(|target| target == dir_prefix || is_nested_under(target, dir_prefix));
+        if !overlaps_target {
+            return Some(format!("{dir_prefix}/"));
+        }
+    }
+    Some(candidate.to_owned())
 }
 
 fn glob_exact_path(path: &str) -> Option<String> {
@@ -370,7 +417,9 @@ fn is_binary_patch(patch: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_no_index_args, empty_tree_oid_for_oid, is_binary_patch};
+    use super::{
+        build_no_index_args, empty_tree_oid_for_oid, exact_file_pathspecs, is_binary_patch,
+    };
 
     #[test]
     fn detects_binary_patch_headers_and_ignores_text_hunk_lines() {
@@ -407,5 +456,30 @@ mod tests {
         assert_eq!(empty_tree_oid_for_oid("abc"), None);
         assert_eq!(empty_tree_oid_for_oid(&"g".repeat(40)), None);
         assert_eq!(empty_tree_oid_for_oid(&"a".repeat(41)), None);
+    }
+
+    #[test]
+    fn exact_file_pathspecs_excludes_non_target_siblings_for_nested_non_ascii_paths() {
+        let targets = vec!["中文".to_owned(), "中文/子目录/子文件".to_owned()];
+        let siblings = vec![
+            "中文/sibling.txt".to_owned(),
+            "中文/子目录/兄弟文件".to_owned(),
+            "中文/其他目录/文件一".to_owned(),
+            "中文/其他目录/文件二".to_owned(),
+            "中文/子目录/子文件".to_owned(),
+            "其他/无关.txt".to_owned(),
+        ];
+        let specs = exact_file_pathspecs(&targets, &siblings);
+        assert_eq!(
+            specs,
+            vec![
+                ":(literal)中文",
+                ":(literal,exclude)中文/sibling.txt",
+                ":(literal,exclude)中文/其他目录/",
+                ":(literal,exclude)中文/子目录/兄弟文件",
+                ":(literal)中文/子目录/子文件",
+                ":(literal,exclude)中文/子目录/子文件/",
+            ]
+        );
     }
 }

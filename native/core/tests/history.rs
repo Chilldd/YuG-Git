@@ -760,6 +760,69 @@ fn commit_file_diff_does_not_leak_directory_named_like_original_path() {
     assert!(overlap_patch.contains("rename to overlap"));
     assert!(!overlap_patch.contains("OVERLAP_SIBLING_SENTINEL"));
     assert!(!overlap_patch.contains("sibling.txt"));
+
+    // 纯非 ASCII 目录重命名为同名文件时，原目录中的其他兄弟文件与子目录文件也不能混入。
+    fs::create_dir_all(repo.join("中文").join("子目录")).expect("create non-ascii overlap dir");
+    fs::write(repo.join("中文").join("child.txt"), "cjk overlap content\n")
+        .expect("write non-ascii overlap child");
+    fs::write(
+        repo.join("中文").join("sibling.txt"),
+        "CJK_OVERLAP_SIBLING_SENTINEL\n",
+    )
+    .expect("write non-ascii overlap sibling");
+    fs::write(
+        repo.join("中文").join("子目录").join("nested.txt"),
+        "CJK_OVERLAP_NESTED_SENTINEL\n",
+    )
+    .expect("write non-ascii overlap nested sibling");
+    fs::write(
+        repo.join("中文").join("外移.txt"),
+        "CJK_OVERLAP_MOVED_SENTINEL\n",
+    )
+    .expect("write non-ascii overlap moved sibling");
+    sandbox.git_ok(&repo, &["add", "-A"]);
+    sandbox.git_ok(&repo, &["commit", "-qm", "纯中文目录重命名前"]);
+    fs::rename(repo.join("中文").join("外移.txt"), repo.join("外移后.txt"))
+        .expect("move sibling out of non-ascii dir");
+    fs::remove_dir_all(repo.join("中文")).expect("remove non-ascii overlap dir");
+    fs::write(repo.join("中文"), "cjk overlap content\n").expect("write non-ascii overlap file");
+    sandbox.git_ok(&repo, &["add", "-A"]);
+    sandbox.git_ok(&repo, &["commit", "-qm", "纯中文目录重命名为同名文件"]);
+    let cjk_overlap_commit = head_id(&sandbox, &repo);
+    let cjk_overlap_diff = service
+        .commit_file_diff(&worktree, &cjk_overlap_commit, None, "中文", false)
+        .expect("non-ascii overlap renamed file diff");
+    let cjk_overlap_patch = text_patch(&cjk_overlap_diff);
+    assert!(cjk_overlap_patch.contains("rename from 中文/child.txt"));
+    assert!(cjk_overlap_patch.contains("rename to 中文"));
+    assert!(!cjk_overlap_patch.contains("CJK_OVERLAP_SIBLING_SENTINEL"));
+    assert!(!cjk_overlap_patch.contains("sibling.txt"));
+    assert!(!cjk_overlap_patch.contains("CJK_OVERLAP_NESTED_SENTINEL"));
+    assert!(!cjk_overlap_patch.contains("nested.txt"));
+    assert!(!cjk_overlap_patch.contains("CJK_OVERLAP_MOVED_SENTINEL"));
+    assert!(!cjk_overlap_patch.contains("外移.txt"));
+
+    // 反向场景：纯非 ASCII 文件重命名进同名新目录时，新目录中的兄弟文件也不能混入。
+    fs::remove_file(repo.join("中文")).expect("remove non-ascii file");
+    fs::create_dir_all(repo.join("中文")).expect("recreate non-ascii dir");
+    fs::write(repo.join("中文").join("子文件"), "cjk overlap content\n")
+        .expect("write non-ascii renamed child");
+    fs::write(
+        repo.join("中文").join("兄弟文件"),
+        "CJK_REVERSE_SIBLING_SENTINEL\n",
+    )
+    .expect("write non-ascii reverse sibling");
+    sandbox.git_ok(&repo, &["add", "-A"]);
+    sandbox.git_ok(&repo, &["commit", "-qm", "纯中文文件重命名进同名目录"]);
+    let cjk_reverse_commit = head_id(&sandbox, &repo);
+    let cjk_reverse_diff = service
+        .commit_file_diff(&worktree, &cjk_reverse_commit, None, "中文/子文件", false)
+        .expect("non-ascii reverse renamed file diff");
+    let cjk_reverse_patch = text_patch(&cjk_reverse_diff);
+    assert!(cjk_reverse_patch.contains("rename from 中文"));
+    assert!(cjk_reverse_patch.contains("rename to 中文/子文件"));
+    assert!(!cjk_reverse_patch.contains("CJK_REVERSE_SIBLING_SENTINEL"));
+    assert!(!cjk_reverse_patch.contains("兄弟文件"));
 }
 
 #[test]
