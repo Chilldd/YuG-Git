@@ -251,10 +251,26 @@ export function createState(service: GitService) {
       .filter((entry): entry is RepositoryEntry => !!entry);
   });
 
+  const repoDisplayNames = computed(() => {
+    const counts = new Map<string, number>();
+    for (const entry of repos()) {
+      const base = repoName(entry.path);
+      counts.set(base, (counts.get(base) ?? 0) + 1);
+    }
+    const names = new Map<string, string>();
+    for (const entry of repos()) {
+      const base = repoName(entry.path);
+      names.set(entry.id, (counts.get(base) ?? 0) > 1 ? parentTail(entry.path) : base);
+    }
+    return { counts, names };
+  });
+
   function displayName(entry: RepositoryEntry): string {
     const base = repoName(entry.path);
-    const duplicated = repos().filter((item) => repoName(item.path) === base).length > 1;
-    return duplicated ? parentTail(entry.path) : base;
+    const { counts, names } = repoDisplayNames();
+    const cached = names.get(entry.id);
+    if (cached !== undefined) return cached;
+    return (counts.get(base) ?? 0) > 1 ? parentTail(entry.path) : base;
   }
 
   let version = 0;
