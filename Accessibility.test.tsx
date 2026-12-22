@@ -233,3 +233,16 @@ test("底部快捷键参考与主题触发器显示当前状态并支持键盘�
   await app.keyboard.press("Escape");
   await app.waitFor("id:shortcutsDialog", { state: "gone" });
 });
+
+test("字符快捷键 ? 不再全局触发快捷键参考，Ctrl+/ 仍可打开", async () => {
+  const app = await start();
+
+  await app.keyboard.press("Shift+/");
+  expect(app.shows("id:shortcutsDialog")).toBe(false);
+
+  await app.keyboard.press("Control+/");
+  await app.waitFor("id:shortcutsDialog");
+  expect(app.texts()).toContain("快捷键参考");
+  await app.keyboard.press("Escape");
+  await app.waitFor("id:shortcutsDialog", { state: "gone" });
+});
