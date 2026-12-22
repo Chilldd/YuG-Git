@@ -3,7 +3,6 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
 
 /// 每次调用 Git 子进程时静态注入的安全 `-c` 参数，阻断仓库级 `.git/config` 中常见的命令执行入口。
 ///
@@ -36,26 +35,61 @@ const MAX_CACHED_WORKTREES: usize = 64;
 type LocalOverrideArgs = Arc<Vec<(String, String)>>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct FileFingerprint {
-    len: u64,
-    modified: Option<SystemTime>,
+enum PathFingerprint {
+    Dir,
+    File {
+        len: u64,
+        content_hash: Option<(u64, u64)>,
+    },
+    Other,
 }
 
-impl FileFingerprint {
-    fn from_metadata(meta: &fs::Metadata) -> Self {
-        Self {
-            len: meta.len(),
-            modified: meta.modified().ok(),
+impl PathFingerprint {
+    fn from_metadata_only(meta: &fs::Metadata) -> Self {
+        if meta.is_dir() {
+            Self::Dir
+        } else if meta.is_file() {
+            Self::File {
+                len: meta.len(),
+                content_hash: None,
+            }
+        } else {
+            Self::Other
+        }
+    }
+
+    fn from_file_bytes(bytes: &[u8]) -> Self {
+        Self::File {
+            len: bytes.len() as u64,
+            content_hash: Some(hash_bytes(bytes)),
         }
     }
 }
 
-type ConfigProbes = HashMap<PathBuf, Option<FileFingerprint>>;
+fn hash_bytes(bytes: &[u8]) -> (u64, u64) {
+    let mut a: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut b: u64 = 0x9e37_79b9_7f4a_7c15;
+    for &byte in bytes {
+        a ^= u64::from(byte);
+        a = a.wrapping_mul(0x0000_0100_0000_01b3);
+        b = b
+            .rotate_left(5)
+            .wrapping_add(u64::from(byte))
+            .wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    let len = bytes.len() as u64;
+    a ^= len;
+    a = a.wrapping_mul(0x0000_0100_0000_01b3);
+    b = b.wrapping_add(len ^ 0x9e37_79b9_7f4a_7c15).rotate_left(13);
+    (a, b)
+}
+
+type ConfigProbes = HashMap<PathBuf, Option<PathFingerprint>>;
 
 /// 按工作树缓存仓库本地危险配置的扫描结果。
 ///
-/// 每次复用前都会核对扫描期间接触过的路径元数据（含缺失路径、`.git` 链接与 `commondir`），
-/// 任一文件增删或变化都会触发重新扫描，避免在安全配置上留下过期缓存。
+/// 每次复用前都会核对扫描期间接触过的路径状态（含缺失路径、`.git` 链接、`commondir` 及实际读取文件的内容哈希），
+/// 即使文件被等长改写并保留 mtime 也会触发重新扫描，避免在安全配置上留下过期缓存。
 #[derive(Debug, Default)]
 pub(super) struct LocalOverrideConfigCache {
     entries: Mutex<HashMap<PathBuf, Arc<CachedLocalOverrides>>>,
@@ -111,19 +145,48 @@ fn current_home() -> Option<OsString> {
 }
 
 fn probes_are_fresh(probes: &ConfigProbes) -> bool {
-    probes.iter().all(|(path, expected)| {
-        let current = fs::metadata(path)
-            .ok()
-            .map(|meta| FileFingerprint::from_metadata(&meta));
-        current == *expected
+    probes.iter().all(|(path, expected)| match expected {
+        None => fs::metadata(path).is_err(),
+        Some(PathFingerprint::Dir) => fs::metadata(path).is_ok_and(|meta| meta.is_dir()),
+        Some(PathFingerprint::Other) => {
+            fs::metadata(path).is_ok_and(|meta| !meta.is_dir() && !meta.is_file())
+        }
+        Some(PathFingerprint::File {
+            len,
+            content_hash: None,
+        }) => fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() == *len),
+        Some(PathFingerprint::File {
+            len,
+            content_hash: Some(expected_hash),
+        }) => {
+            let Ok(meta) = fs::metadata(path) else {
+                return false;
+            };
+            if !meta.is_file() || meta.len() != *len {
+                return false;
+            }
+            let Ok(bytes) = fs::read(path) else {
+                return false;
+            };
+            bytes.len() as u64 == *len && hash_bytes(&bytes) == *expected_hash
+        }
     })
 }
 
 fn probe_path(path: &Path, probes: &mut ConfigProbes) -> Option<fs::Metadata> {
     let meta = fs::metadata(path).ok();
-    let fingerprint = meta.as_ref().map(FileFingerprint::from_metadata);
+    let fingerprint = meta.as_ref().map(PathFingerprint::from_metadata_only);
     probes.insert(path.to_path_buf(), fingerprint);
     meta
+}
+
+fn read_probed_file(path: &Path, probes: &mut ConfigProbes) -> Option<Vec<u8>> {
+    let bytes = fs::read(path).ok()?;
+    probes.insert(
+        path.to_path_buf(),
+        Some(PathFingerprint::from_file_bytes(&bytes)),
+    );
+    Some(bytes)
 }
 
 #[derive(Default)]
@@ -226,7 +289,7 @@ fn discover_local_git_dirs(cwd: &Path, probes: &mut ConfigProbes) -> Option<(Pat
                 break;
             }
             if meta.is_file() {
-                if let Some(target) = parse_gitdir_file(&dot_git, dir) {
+                if let Some(target) = parse_gitdir_file(&dot_git, dir, probes) {
                     resolved_git_dir = Some(target);
                     break;
                 }
@@ -250,8 +313,12 @@ fn discover_local_git_dirs(cwd: &Path, probes: &mut ConfigProbes) -> Option<(Pat
     Some((git_dir, common_dir))
 }
 
-fn parse_gitdir_file(dot_git_file: &Path, base_dir: &Path) -> Option<PathBuf> {
-    let raw = fs::read(dot_git_file).ok()?;
+fn parse_gitdir_file(
+    dot_git_file: &Path,
+    base_dir: &Path,
+    probes: &mut ConfigProbes,
+) -> Option<PathBuf> {
+    let raw = read_probed_file(dot_git_file, probes)?;
     let text = String::from_utf8_lossy(&raw);
     for line in text.lines() {
         let trimmed = line.trim();
@@ -276,7 +343,7 @@ fn resolve_common_dir(git_dir: &Path, probes: &mut ConfigProbes) -> PathBuf {
     if probe_path(&commondir_file, probes).is_none() {
         return git_dir.to_path_buf();
     }
-    let Ok(raw) = fs::read(&commondir_file) else {
+    let Some(raw) = read_probed_file(&commondir_file, probes) else {
         return git_dir.to_path_buf();
     };
     let text = String::from_utf8_lossy(&raw);
@@ -313,7 +380,7 @@ fn scan_config_file(
     if !visited.insert(visit_key) {
         return;
     }
-    let Ok(bytes) = fs::read(path) else {
+    let Some(bytes) = read_probed_file(path, probes) else {
         return;
     };
     let text = String::from_utf8_lossy(&bytes);
@@ -721,5 +788,69 @@ mod tests {
         assert!(after_rewrite
             .iter()
             .any(|(key, value)| key == "core.sshCommand" && value == "ssh"));
+    }
+
+    #[test]
+    fn cache_invalidates_when_config_changes_with_same_length_and_preserved_mtime() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let repo = dir.path();
+        let git_dir = repo.join(".git");
+        fs::create_dir_all(&git_dir).expect("create .git");
+        let config = git_dir.join("config");
+        let included = git_dir.join("included.gitconfig");
+
+        let config_v1 =
+            "[filter \"first\"]\n\tclean = echo pwn\n[include]\n\tpath = included.gitconfig\n";
+        let config_v2 =
+            "[filter \"other\"]\n\tclean = echo pwn\n[include]\n\tpath = included.gitconfig\n";
+        assert_eq!(config_v1.len(), config_v2.len());
+
+        let inc_v1 = "[filter \"alpha\"]\n\tclean = echo inc\n";
+        let inc_v2 = "[filter \"bravo\"]\n\tclean = echo inc\n";
+        assert_eq!(inc_v1.len(), inc_v2.len());
+
+        fs::write(&config, config_v1).expect("write config v1");
+        fs::write(&included, inc_v1).expect("write included v1");
+        let orig_config_mtime = fs::metadata(&config).unwrap().modified().unwrap();
+        let orig_inc_mtime = fs::metadata(&included).unwrap().modified().unwrap();
+
+        let cache = LocalOverrideConfigCache::default();
+        let first = cache.collect(repo);
+        assert!(first.iter().any(|(key, _)| key == "filter.first.clean"));
+        assert!(first.iter().any(|(key, _)| key == "filter.alpha.clean"));
+
+        // 等长改写主配置文件并恢复原始 mtime，必须失效并重新扫描。
+        fs::write(&config, config_v2).expect("write config v2");
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&config)
+            .unwrap()
+            .set_modified(orig_config_mtime)
+            .expect("restore config mtime");
+
+        let after_config = cache.collect(repo);
+        assert!(!after_config
+            .iter()
+            .any(|(key, _)| key == "filter.first.clean"));
+        assert!(after_config
+            .iter()
+            .any(|(key, _)| key == "filter.other.clean"));
+
+        // 等长改写 included 配置文件并恢复原始 mtime，同样必须失效并重新扫描。
+        fs::write(&included, inc_v2).expect("write included v2");
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&included)
+            .unwrap()
+            .set_modified(orig_inc_mtime)
+            .expect("restore included mtime");
+
+        let after_included = cache.collect(repo);
+        assert!(!after_included
+            .iter()
+            .any(|(key, _)| key == "filter.alpha.clean"));
+        assert!(after_included
+            .iter()
+            .any(|(key, _)| key == "filter.bravo.clean"));
     }
 }
