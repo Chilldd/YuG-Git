@@ -6,6 +6,7 @@ import { shortSha, splitCommitMessage, type GitError } from "../contracts/git";
 import { border, dim, fill, font, monoFont, palette as c, row, scaledDim, tabular, textScale } from "../design/theme";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import { createIncrementalGraphLayout, HistoryGraph } from "../ui/historyGraph";
+import type { IconName } from "../ui/icons";
 import { createVirtualViewport, createVirtualWindow } from "../ui/virtualWindow";
 import {
   Badge,
@@ -24,6 +25,55 @@ import {
   SlidingActiveBar,
   type SelectItem,
 } from "../ui/controls";
+
+type HistoryRefItem = {
+  kind: "head" | "branch" | "tag";
+  label: string;
+  tooltip: string;
+  accessibilityLabel: string;
+  tone: "accent" | "neutral";
+  icon?: IconName;
+};
+
+const HISTORY_REF_VISIBLE_MAX = 3;
+
+function historyRefItems(
+  isHead: boolean,
+  branches: readonly string[],
+  tags: readonly string[],
+): HistoryRefItem[] {
+  const items: HistoryRefItem[] = [];
+  if (isHead) {
+    items.push({
+      kind: "head",
+      label: "HEAD",
+      tooltip: "当前 HEAD",
+      accessibilityLabel: "HEAD",
+      tone: "accent",
+    });
+  }
+  for (const name of branches) {
+    items.push({
+      kind: "branch",
+      label: name,
+      tooltip: "分支 " + name,
+      accessibilityLabel: "分支 " + name,
+      tone: "neutral",
+      icon: "branch",
+    });
+  }
+  for (const name of tags) {
+    items.push({
+      kind: "tag",
+      label: name,
+      tooltip: "标签 " + name,
+      accessibilityLabel: "标签 " + name,
+      tone: "neutral",
+      icon: "tag",
+    });
+  }
+  return items;
+}
 
 export function History(props: { s: State; h: State["logState"] }) {
   const s = props.s,
@@ -52,7 +102,6 @@ export function History(props: { s: State; h: State["logState"] }) {
   const showAuthor = () => listWidth() >= 620 * columnScale();
   const showDate = () => listWidth() >= 520 * columnScale();
   const showSha = () => listWidth() >= 700 * columnScale();
-  const refMaxWidth = () => Math.max(88, Math.min(156, listWidth() - 430 * columnScale()));
   const win = createVirtualWindow(
     () => h.commits().length,
     rowHeight,
@@ -64,6 +113,13 @@ export function History(props: { s: State; h: State["logState"] }) {
     return h.commits().slice(start, end);
   });
   const graphWidth = computed(() => Math.max(66, 24 + graphLayout().maxLane * 16));
+  // 引用区在辅助列可见时按实际占用收缩，窄窗优先保留提交说明宽度。
+  const refMaxWidth = () => {
+    const columns =
+      (showAuthor() ? 112 + 10 : 0) + (showDate() ? 72 + 10 : 0) + (showSha() ? 56 + 10 : 0);
+    const reserved = 24 + graphWidth() + 20 + 40 + columns + 96;
+    return Math.max(72, Math.min(260, Math.round(listWidth() - reserved)));
+  };
   const activeIndex = computed(() => {
     const current = h.current();
     return current ? h.commits().indexOf(current) : -1;
@@ -108,8 +164,8 @@ export function History(props: { s: State; h: State["logState"] }) {
           <Search value={h.query} focus={focusSearch()} id="historySearch" hint="搜索提交说明、作者或 SHA" accessibilityLabel="搜索提交历史" />
         </View>
       </PanelHeader>
-      {h.pending() && !h.commits().length && !h.query() ? (
-        <View testID="historyListSkeleton" style={fill}>
+      {h.pending() && !h.commits().length ? (
+        <View testID="historyListSkeleton" role="status" accessibilityLabel="正在读取历史" style={fill}>
           <Skeleton log />
         </View>
       ) : (
@@ -142,10 +198,14 @@ export function History(props: { s: State; h: State["logState"] }) {
                 const lane = () => graphLayout().lanes[index] ?? item.lane;
                 const isHead = () =>
                   !!s.overview()?.head.commit && item.fullSha === s.overview()!.head.commit;
-                const refLabel = () =>
-                  isHead()
-                    ? ["HEAD", ...item.refs].join(" · ")
-                    : item.refs.join(" · ");
+                const summary = () => h.commitSummary(item.fullSha);
+                const branchRefs = () => summary()?.branches ?? item.refs;
+                const tagRefs = () => summary()?.tags ?? [];
+                const refs = () => historyRefItems(isHead(), branchRefs(), tagRefs());
+                const visibleRefLimit = () => (listWidth() >= 760 ? 4 : HISTORY_REF_VISIBLE_MAX);
+                const visibleRefs = () => refs().slice(0, visibleRefLimit());
+                const hiddenRefs = () => refs().slice(visibleRefLimit());
+                const refLabels = () => refs().map((ref) => ref.accessibilityLabel);
                 const topologyLabel = () => {
                   if (item.parents.length === 0) return "根提交";
                   if (item.parents.length > 1) {
@@ -156,7 +216,7 @@ export function History(props: { s: State; h: State["logState"] }) {
                 const rowLabel = () =>
                   [
                     item.subject,
-                    refLabel() ? `分支 ${refLabel()}` : null,
+                    refLabels().length ? refLabels().join("、") : null,
                     `轨道 ${lane() + 1}`,
                     topologyLabel(),
                     item.author,
@@ -169,7 +229,7 @@ export function History(props: { s: State; h: State["logState"] }) {
                   [
                     item.subject,
                     `${item.author} · ${item.date} · ${item.fullSha}`,
-                    refLabel() || null,
+                    refLabels().join(" · ") || null,
                     topologyLabel(),
                   ]
                     .filter(Boolean)
@@ -210,20 +270,65 @@ export function History(props: { s: State; h: State["logState"] }) {
                     >
                       {item.subject}
                     </Text>
-                    {isHead() || item.refs.length ? (
-                      <Badge
-                        label={isHead() ? ["HEAD", ...item.refs].join(" · ") : item.refs.join("  ")}
-                        tone={isHead() ? "accent" : "neutral"}
-                        mono
-                        bordered
-                        size={10.5}
+                    {refs().length ? (
+                      <View
+                        testID={"historyRefs-" + item.fullSha}
                         style={{
+                          ...row,
+                          gap: 4,
+                          minWidth: 0,
+                          flexShrink: 0,
                           maxWidth: refMaxWidth(),
-                          paddingHorizontal: 7,
-                          paddingVertical: 2,
-                          ...(isHead() ? {} : { backgroundColor: "transparent", borderColor: c().line }),
                         }}
-                      />
+                      >
+                        {visibleRefs().map((ref) => (
+                          <Badge
+                            testID={
+                              ref.kind === "head" ? "historyRef-head" : "historyRef-" + ref.kind + "-" + ref.label
+                            }
+                            label={ref.label}
+                            icon={ref.icon}
+                            tone={ref.tone}
+                            mono
+                            bordered
+                            size={10.5}
+                            tooltip={ref.tooltip}
+                            accessibilityLabel={ref.accessibilityLabel}
+                            style={{
+                              minWidth: 0,
+                              flexShrink: ref.kind === "head" ? 0 : 1,
+                              paddingHorizontal: 7,
+                              paddingVertical: 2,
+                              ...(ref.kind === "head"
+                                ? {}
+                                : { backgroundColor: "transparent", borderColor: c().line }),
+                            }}
+                          />
+                        ))}
+                        {hiddenRefs().length ? (
+                          <Badge
+                            testID={"historyRef-overflow-" + item.sha}
+                            label={"+" + hiddenRefs().length}
+                            tone="neutral"
+                            mono
+                            bordered
+                            size={10.5}
+                            tooltip={hiddenRefs()
+                              .map((ref) => ref.tooltip)
+                              .join(" · ")}
+                            accessibilityLabel={`另有 ${hiddenRefs().length} 个引用：${hiddenRefs()
+                              .map((ref) => ref.accessibilityLabel)
+                              .join("、")}`}
+                            style={{
+                              flexShrink: 0,
+                              paddingHorizontal: 7,
+                              paddingVertical: 2,
+                              backgroundColor: "transparent",
+                              borderColor: c().line,
+                            }}
+                          />
+                        ) : null}
+                      </View>
                     ) : null}
                     {showAuthor() ? (
                       <Text
@@ -267,10 +372,13 @@ export function History(props: { s: State; h: State["logState"] }) {
               <SlidingActiveBar index={activeIndex()} row={{ height: rowHeight() }} inset={8} left={0} />
             </View>
           </View>
-          {h.pending() ? (
-            <Text role="status" accessibilityLiveRegion="polite" style={{ ...font(12, c().ink3), padding: 12 }}>
-              正在读取历史…
-            </Text>
+          {h.pending() && h.commits().length ? (
+            <View style={{ ...row, gap: 6, paddingHorizontal: 14, paddingVertical: 10 }}>
+              <Icon name="refresh" size={12} color={c().ink3} busy />
+              <Text role="status" accessibilityLiveRegion="polite" style={{ ...font(12, c().ink3) }}>
+                正在读取历史…
+              </Text>
+            </View>
           ) : null}
           {h.pageError() ? (
             <Banner tone="danger" style={{ gap: 6 }}>
@@ -318,7 +426,17 @@ export function History(props: { s: State; h: State["logState"] }) {
             </Text>
           ) : null}
           {!h.pending() && !h.pageError() && h.next() != null ? (
-            <Btn label="加载更多提交" onPress={h.more} />
+            <View style={{ paddingHorizontal: 12, paddingVertical: 10 }}>
+              <Btn
+                id="loadMoreHistory"
+                label="加载更多提交"
+                size={12}
+                framed
+                density="sm"
+                style={{ backgroundColor: c().surface }}
+                onPress={h.more}
+              />
+            </View>
           ) : null}
         </Scroll>
       )}

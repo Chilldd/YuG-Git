@@ -599,6 +599,7 @@ export function createHistory(
     commits,
     current,
     currentSummary,
+    commitSummary: (id: string) => rowStore.getSummary(id),
     headCommitRow,
     ...detailState,
     pending,

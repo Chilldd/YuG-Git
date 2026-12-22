@@ -1506,7 +1506,7 @@ function createScenarioClient(): NativeGitClient {
       }
       if (scenario === "historySkeletonsAndErrors") {
         if (repoId === "wt-hist-a") {
-          await delay(120);
+          await delay(query?.trim() ? 900 : 120);
           return {
             ok: true,
             page: { startCommit: commits[0].id, nextOffset: null, commits, scanTruncated: false },

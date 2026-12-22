@@ -901,6 +901,18 @@ test("历史视图加载骨架屏、视图感知切仓骨架屏、提交卡片�
   await app.waitFor("id:historyListSkeleton");
   await app.waitFor("合并主题");
   await app.waitFor("id:historyCommitCard");
+  expect(app.shows("id:historyRef-head")).toBe(true);
+  expect(app.shows("id:historyRef-branch-main")).toBe(true);
+  expect(app.shows("id:historyRef-tag-v1")).toBe(true);
+  expect(app.accessibility("id:historyRow-" + "1".repeat(40))?.name).toContain("分支 main");
+  expect(app.accessibility("id:historyRow-" + "3".repeat(40))?.name).toContain("标签 v1");
+
+  // 搜索清空旧列表期间继续显示列表骨架屏，结果返回后恢复列表
+  await app.type("id:historySearch", "合并");
+  await app.waitFor("id:historyListSkeleton");
+  await app.waitFor("合并主题");
+  await app.type("id:historySearch", "");
+  await app.waitFor("首次提交");
 
   // 2. 切换提交详情耗时 > 120ms 时，侧边栏提交卡片基于 summary 保持挂载不闪塌
   await app.press("修改说明");
@@ -1034,6 +1046,23 @@ test("历史与差异阅读增强：范围 Select、防抖搜索与扫描上限�
   await app.waitFor("id:file-from-parent-1.ts");
   await app.press("id:mergeParent-1");
   await app.waitFor("id:file-from-parent-2.ts");
+
+  // 窄窗下合并提交父节点按钮自动折行并保持在对比栏内
+  await app.setViewport(900, 540);
+  await app.waitUntil(() => {
+    const bar = app.layout("id:mergeParentBar");
+    const second = app.layout("id:mergeParent-1");
+    return !!bar && !!second && second.x + second.width <= bar.x + bar.width + 0.5;
+  });
+  const mergeBar = app.layout("id:mergeParentBar")!;
+  for (const parentId of ["mergeParent-0", "mergeParent-1"]) {
+    const rect = app.layout("id:" + parentId)!;
+    expect(rect.x).toBeGreaterThanOrEqual(mergeBar.x - 0.5);
+    expect(rect.x + rect.width).toBeLessThanOrEqual(mergeBar.x + mergeBar.width + 0.5);
+    expect(rect.y).toBeGreaterThanOrEqual(mergeBar.y - 0.5);
+    expect(rect.y + rect.height).toBeLessThanOrEqual(mergeBar.y + mergeBar.height + 0.5);
+  }
+  await app.setViewport(1280, 800);
 
   // 3. 历史范围 Select 切换为「全部分支」和指定分支「feature-x」
   await app.press("id:historyScopeSelect");

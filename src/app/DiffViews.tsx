@@ -159,18 +159,20 @@ export function HistoryDetail(p: { s: State }) {
               testID="mergeParentBar"
               style={{
                 ...row,
-                height: 34,
+                flexWrap: "wrap",
+                minHeight: 34,
                 paddingHorizontal: dim.pad,
-                gap: 8,
+                paddingVertical: 5,
+                gap: 6,
                 backgroundColor: c().chrome,
                 borderBottomWidth: 1,
                 borderColor: c().line,
               }}
             >
-              <Text style={{ ...font(11.5, c().ink3), fontWeight: 500, numberOfLines: 1 }}>
+              <Text style={{ ...font(11.5, c().ink3), fontWeight: 500, numberOfLines: 1, flexShrink: 0 }}>
                 合并提交对比基准
               </Text>
-              <View style={{ ...row, gap: 4 }}>
+              <View style={{ ...row, flexWrap: "wrap", gap: 4, minWidth: 0, flexShrink: 1 }}>
                 {h.info()!.commit.parentIds.map((parentId, idx) => {
                   const active = () => h.info()?.parentId === parentId;
                   return (
@@ -181,7 +183,7 @@ export function HistoryDetail(p: { s: State }) {
                       density="xs"
                       framed={!active()}
                       selected={active()}
-                      style={{ backgroundColor: active() ? c().selected : c().canvas }}
+                      style={{ flexShrink: 0, backgroundColor: active() ? c().selected : c().canvas }}
                       onPress={() => h.selectParent(parentId)}
                     />
                   );
