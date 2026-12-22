@@ -277,8 +277,6 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
               borderColor: c().ctaBorder,
               boxShadow: c().ctaShadow,
               overflow: "hidden",
-              opacity: s.commitGate.canSubmit() ? 1 : 0.48,
-              ...interactionTransition("selection", "opacity, background-color, border-color"),
             }}
           >
             <Btn
@@ -292,7 +290,6 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                 borderRadius: 0,
                 boxShadow: undefined,
                 height: controlSize.sm.height,
-                opacity: 1,
               }}
               label={s.commitGate.submitLabel()}
               disabled={s.commitGate.commitBusy() || !s.commitGate.canSubmit()}
@@ -317,7 +314,6 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                     boxShadow: undefined,
                     borderLeftWidth: 1,
                     borderColor: c().ctaHi,
-                    opacity: 1,
                   }}
                 />
               }
