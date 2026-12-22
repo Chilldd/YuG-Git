@@ -120,23 +120,19 @@ pub(crate) fn update_and_merge_branch(
     }
 
     let fetched_commit = branches::resolve_fetch_head_commit(git, &ctx.root, OP_UPDATE_AND_MERGE)?;
-    let updated_target = if fetched_commit == before_target_commit
-        || branches::is_ancestor(
-            git,
-            &ctx.root,
-            &fetched_commit,
-            &before_target_commit,
-            OP_UPDATE_AND_MERGE,
-        )? {
-        // 本地目标分支与远端一致或严格超前时，直接保留本地提交并执行合并。
-        false
-    } else if branches::is_ancestor(
+    let merge_base = branches::resolve_merge_base_commit(
         git,
         &ctx.root,
         &before_target_commit,
         &fetched_commit,
         OP_UPDATE_AND_MERGE,
-    )? {
+    )?;
+    let updated_target = if fetched_commit == before_target_commit
+        || merge_base.as_deref() == Some(fetched_commit.as_str())
+    {
+        // 本地目标分支与远端一致或严格超前时，直接保留本地提交并执行合并。
+        false
+    } else if merge_base.as_deref() == Some(before_target_commit.as_str()) {
         let worktrees = worktree_manage::list_worktrees(git, &ctx.root, OP_UPDATE_AND_MERGE)?;
         if worktrees
             .iter()
@@ -198,10 +194,8 @@ fn resolve_target_upstream(
     branch: &str,
     operation: &'static str,
 ) -> Result<(String, String), CoreError> {
-    let remote_key = format!("branch.{branch}.remote");
-    let merge_key = format!("branch.{branch}.merge");
-    let configured_remote = branches::read_branch_config(git, root, &remote_key, operation)?;
-    let configured_merge = branches::read_branch_config(git, root, &merge_key, operation)?;
+    let (configured_remote, configured_merge) =
+        branches::read_branch_tracking_config(git, root, branch, operation)?;
 
     if let (Some(remote), Some(merge)) = (configured_remote, configured_merge) {
         git_remote::validate_remote_name(&remote, operation, branch)?;

@@ -20,7 +20,7 @@ pub(crate) fn pull(
     write_guard: &ActiveWriteGuard,
 ) -> Result<PullResult, CoreError> {
     preflight(ctx, OP_PULL)?;
-    let status = status::read_status_with_operation(git, &ctx.root, OP_PULL)?;
+    let status = status::read_status_for_preflight(git, &ctx.root, OP_PULL)?;
     failure::ensure_no_conflicts(
         &status.files,
         ctx,
@@ -94,7 +94,7 @@ pub(crate) fn push(
     write_guard: &ActiveWriteGuard,
 ) -> Result<PushResult, CoreError> {
     preflight(ctx, OP_PUSH)?;
-    let status = status::read_status_with_operation(git, &ctx.root, OP_PUSH)?;
+    let status = status::read_status_for_preflight(git, &ctx.root, OP_PUSH)?;
     failure::ensure_no_conflicts(
         &status.files,
         ctx,

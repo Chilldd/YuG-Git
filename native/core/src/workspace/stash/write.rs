@@ -23,7 +23,7 @@ pub(crate) fn create_stash(
     write_guard: &ActiveWriteGuard,
 ) -> Result<StashActionResult, CoreError> {
     preflight_stash_write(ctx, OP_CREATE, true)?;
-    let status = status::read_status_with_operation(git, &ctx.root, OP_CREATE)?;
+    let status = status::read_status_for_preflight(git, &ctx.root, OP_CREATE)?;
     if let ParsedHead::Unborn { branch } = &status.head {
         return Err(invalid_request(
             OP_CREATE,
@@ -157,7 +157,7 @@ fn apply_or_pop_stash(
     validate_stash_reference(reference, operation)?;
     let expected_commit = validated_commit_id(commit_id, operation)?;
     preflight_stash_write(ctx, operation, true)?;
-    let status = status::read_status_with_operation(git, &ctx.root, operation)?;
+    let status = status::read_status_for_preflight(git, &ctx.root, operation)?;
     failure::ensure_no_conflicts(
         &status.files,
         ctx,
