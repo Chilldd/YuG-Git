@@ -1,5 +1,5 @@
 import { DirectionalLabel, interactionTransition, numericDirection } from "../ui/motion";
-import { computed, platform, signal, View, Text, windowSize, type JSX, type Signal } from "nsh";
+import { computed, platform, signal, View, Text, windowSize, type JSX, type Signal, type ViewRef } from "nsh";
 import { titleBar } from "nsh/desktop";
 import { BrandLogo, Btn, Icon, SlidingUnderline, TitleBarSurface, indicatorSelection } from "../ui/controls";
 import { palette as c, row, fill, focusRingStyle, font, dim, scaledDim, tabular, textScale } from "../design/theme";
@@ -22,6 +22,7 @@ function titleBarInsets() {
 export function TopBar(props: {
   s: State;
   stripWidth?: Signal<number>;
+  changesTabRef?: (node: ViewRef | null) => void;
   branches: JSX.Element;
   repositories: JSX.Element;
   remoteSync: JSX.Element;
@@ -116,6 +117,9 @@ export function TopBar(props: {
               >
                 <Btn
                   id={item.id}
+                  {...(item.key === "changes" && props.changesTabRef
+                    ? { controlRef: props.changesTabRef }
+                    : {})}
                   role="tab"
                   label={item.label}
                   accessibilityLabel={item.key === "changes" ? `${item.label} ${changesCount()}` : item.label}
