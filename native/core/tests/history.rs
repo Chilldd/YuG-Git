@@ -1177,3 +1177,112 @@ fn commit_file_diff_reuses_cached_changed_files_from_commit_detail_without_resca
         "commit_file_diff must reuse cached changed files without re-running --name-status:\n{log_text}"
     );
 }
+
+#[test]
+fn history_search_reuses_cached_pages_and_invalidates_all_branches_on_ref_changes() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("history-search-cache");
+    sandbox.init_repo(&repo);
+    let _c1 = sandbox.commit_file(&repo, "base.txt", "0\n", "初始 alpha");
+    let c2 = sandbox.commit_file(&repo, "base.txt", "1\n", "needle 第一条");
+    let c3 = sandbox.commit_file(&repo, "base.txt", "2\n", "needle 第二条");
+    let c4 = sandbox.commit_file(&repo, "base.txt", "3\n", "needle 第三条");
+    let _c5 = sandbox.commit_file(&repo, "base.txt", "4\n", "main update");
+
+    let log_file = sandbox.path("history-search-spawns.log");
+    let wrapper = if cfg!(windows) {
+        let path = sandbox.path("history-search-wrapper.cmd");
+        let script = format!(
+            "@echo off\r\n:retry\r\n(echo %*)>>\"{}\" 2>nul || goto retry\r\ngit %*\r\n",
+            log_file.display()
+        );
+        fs::write(&path, script).unwrap();
+        path
+    } else {
+        let path = sandbox.path("history-search-wrapper.sh");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"{}\"\nexec git \"$@\"\n",
+            log_file.display()
+        );
+        fs::write(&path, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = fs::metadata(&path).unwrap().permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(&path, perms).unwrap();
+        }
+        path
+    };
+
+    let service = WorkspaceService::with_git(
+        sandbox.path("settings.json"),
+        sandbox.git_cli_with_program(&wrapper),
+    )
+    .expect("load service");
+    let wt = service.open_folder(&repo).expect("open");
+
+    let search = |offset: usize, limit: usize| {
+        service
+            .history(
+                &wt,
+                HistoryRequest {
+                    start_commit: None,
+                    scope: yug_git_core::HistoryScope::AllBranches,
+                    query: Some("NEEDLE".to_owned()),
+                    offset,
+                    limit,
+                },
+            )
+            .expect("search history")
+    };
+
+    fs::write(&log_file, b"").unwrap();
+    let page1 = search(0, 2);
+    let page1_ids: Vec<&str> = page1.commits.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(page1_ids, vec![c4.as_str(), c3.as_str()]);
+    assert_eq!(page1.next_offset, Some(2));
+    assert!(!page1.scan_truncated);
+
+    fs::write(&log_file, b"").unwrap();
+    let page2 = search(2, 2);
+    let page2_ids: Vec<&str> = page2.commits.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(page2_ids, vec![c2.as_str()]);
+    assert_eq!(page2.next_offset, None);
+    assert!(!page2.scan_truncated);
+    let page_log = fs::read_to_string(&log_file).unwrap();
+    assert!(
+        !page_log.contains("--max-count=50001"),
+        "cached search page must not rescan full history:\n{page_log}"
+    );
+    assert!(
+        page_log.contains("--no-walk=unsorted"),
+        "cached search page should only load page commit metadata:\n{page_log}"
+    );
+
+    // 新增分支引用（HEAD 不变）应使全分支搜索缓存失效并包含分支独占提交。
+    sandbox.git_ok(&repo, &["switch", "-q", "-c", "feature-search"]);
+    let feature_commit = sandbox.commit_file(&repo, "feature.txt", "f\n", "needle 分支提交");
+    sandbox.git_ok(&repo, &["switch", "-q", "main"]);
+    let with_branch = search(0, 10);
+    assert!(with_branch
+        .commits
+        .iter()
+        .any(|commit| commit.id == feature_commit));
+
+    // 删除分支（HEAD 仍不变）后必须重新扫描且不再返回已不可达的分支提交。
+    sandbox.git_ok(&repo, &["branch", "-D", "feature-search"]);
+    let after_delete = search(0, 10);
+    assert!(!after_delete
+        .commits
+        .iter()
+        .any(|commit| commit.id == feature_commit));
+    let after_ids: Vec<&str> = after_delete.commits.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(after_ids, vec![c4.as_str(), c3.as_str(), c2.as_str()]);
+
+    // 主分支新提交使 HEAD 前移，搜索缓存同样失效并立即返回新命中。
+    let new_head = sandbox.commit_file(&repo, "base.txt", "5\n", "needle 新 HEAD");
+    let after_commit = search(0, 2);
+    assert_eq!(after_commit.commits[0].id, new_head);
+    assert_eq!(after_commit.commits[1].id, c4);
+}
