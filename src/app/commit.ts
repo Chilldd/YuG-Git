@@ -249,6 +249,7 @@ export function createCommit(
     error: GitError,
     refreshError?: GitError | null,
     needsRefresh = false,
+    refreshDetails?: string,
   ) {
     const shortSha = commitId.slice(0, 7);
     show(id, {
@@ -257,7 +258,7 @@ export function createCommit(
       details: [commitId, `推送失败：${error.reason}`, error.nextStep, error.diagnostics].filter(Boolean).join("\n"),
       review: false,
       refresh: needsRefresh || !!refreshError,
-      refreshDetails: refreshError ? describe(refreshError) : undefined,
+      refreshDetails: refreshError ? describe(refreshError) : refreshDetails,
       retryPush: true,
       commitId,
     });
