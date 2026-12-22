@@ -1,4 +1,4 @@
-import { batch, cleanup, computed, effect, signal, type Signal } from "nsh";
+import { batch, cleanup, computed, effect, signal, untracked, type Signal } from "nsh";
 import type { DiffContent } from "../contracts/diff";
 import {
   stashFileKey,
@@ -11,6 +11,7 @@ import {
   type WorkspaceOverview,
 } from "../contracts/git";
 import { errorMessage } from "../contracts/result";
+import { BoundedLru } from "./historyModel";
 import type { WriteCoordinator } from "./operations";
 
 export interface StashStateOptions {
@@ -42,12 +43,21 @@ export function createStash(options: StashStateOptions) {
   const error = signal<GitError | undefined>(undefined);
   const selectedCommitId = signal("");
   const detail = signal<ServiceResult<StashDetail> | undefined>(undefined);
+  const detailRepo = signal("");
+  const detailEpoch = signal(-1);
+  const detailCommit = signal("");
   const detailLoading = signal(false);
   const selectedFileKey = signal("");
   const fileDiff = signal<ServiceResult<DiffContent> | undefined>(undefined);
+  const fileDiffRepo = signal("");
+  const fileDiffEpoch = signal(-1);
+  const fileDiffCommit = signal("");
+  const fileDiffTarget = signal("");
   const fileDiffLoading = signal(false);
   const feedback = signal<StashFeedback | undefined>(undefined);
   const dropTarget = signal<StashEntry | undefined>(undefined);
+  const detailCache = new BoundedLru<StashDetail>(64);
+  const diffCache = new BoundedLru<DiffContent>(64);
 
   const operation = computed(() => options.coordinator.activeOperation());
   const busy = computed(() => operation()?.kind === "stash");
@@ -74,8 +84,18 @@ export function createStash(options: StashStateOptions) {
     return list.find((item) => item.commitId === id) ?? list[0];
   });
 
+  const activeDetail = computed<ServiceResult<StashDetail> | undefined>(() => {
+    const id = repo();
+    const epoch = currentEpoch();
+    const commitId = selectedCommitId();
+    if (!id || !commitId) return undefined;
+    return detailRepo() === id && detailEpoch() === epoch && detailCommit() === commitId
+      ? detail()
+      : undefined;
+  });
+
   const detailFiles = computed(() => {
-    const res = detail();
+    const res = activeDetail();
     return res?.ok ? res.value.files : [];
   });
 
@@ -84,6 +104,22 @@ export function createStash(options: StashStateOptions) {
     if (!files.length) return undefined;
     const key = selectedFileKey();
     return files.find((item) => stashFileKey(item) === key) ?? files[0];
+  });
+
+  const matchedDetailCommit = computed(() => {
+    const id = repo();
+    const epoch = currentEpoch();
+    const commitId = selectedCommitId();
+    if (!id || !commitId) return "";
+    if (detailRepo() !== id || detailEpoch() !== epoch || detailCommit() !== commitId) return "";
+    const res = detail();
+    if (!res) return "";
+    return res.ok ? commitId : `!${commitId}`;
+  });
+
+  const resolvedFileKey = computed(() => {
+    const file = selectedFile();
+    return file ? `${file.source}\0${file.path}\0${file.originalPath ?? ""}` : "";
   });
 
   async function refreshList(silent = false) {
@@ -139,15 +175,24 @@ export function createStash(options: StashStateOptions) {
       listSeq++;
     });
     const clearCache = () => {
+      detailCache.clear();
+      diffCache.clear();
       batch(() => {
         entries.set([]);
         loading.set(false);
         error.set(undefined);
         selectedCommitId.set("");
         detail.set(undefined);
+        detailRepo.set("");
+        detailEpoch.set(-1);
+        detailCommit.set("");
         detailLoading.set(false);
         selectedFileKey.set("");
         fileDiff.set(undefined);
+        fileDiffRepo.set("");
+        fileDiffEpoch.set(-1);
+        fileDiffCommit.set("");
+        fileDiffTarget.set("");
         fileDiffLoading.set(false);
         dropTarget.set(undefined);
         feedback.set(undefined);
@@ -176,76 +221,227 @@ export function createStash(options: StashStateOptions) {
     if (!open()) return;
     const id = repo();
     const epoch = currentEpoch();
-    const entry = selectedEntry();
+    const commitId = selectedCommitId();
     let active = true;
     cleanup(() => {
       active = false;
       detailSeq++;
     });
-    if (!id || !entry || !service.capabilities.stash) {
+    if (!id || !commitId || !service.capabilities.stash) {
       queueMicrotask(() => {
         if (!active) return;
         batch(() => {
           detail.set(undefined);
+          detailRepo.set("");
+          detailEpoch.set(-1);
+          detailCommit.set("");
           detailLoading.set(false);
           selectedFileKey.set("");
           fileDiff.set(undefined);
+          fileDiffRepo.set("");
+          fileDiffEpoch.set(-1);
+          fileDiffCommit.set("");
+          fileDiffTarget.set("");
         });
       });
       return;
     }
+    const alreadyLoaded = untracked(
+      () =>
+        detailRepo() === id &&
+        detailEpoch() === epoch &&
+        detailCommit() === commitId &&
+        detail()?.ok === true,
+    );
+    if (alreadyLoaded) return;
+
+    const cacheKey = `${id}\0${epoch}\0${commitId}`;
+    const cached = detailCache.get(cacheKey);
+    if (cached) {
+      queueMicrotask(() => {
+        if (
+          !active ||
+          untracked(repo) !== id ||
+          untracked(currentEpoch) !== epoch ||
+          untracked(selectedCommitId) !== commitId ||
+          !untracked(open)
+        ) {
+          return;
+        }
+        batch(() => {
+          applyDetailResult(id, epoch, commitId, { ok: true, value: cached });
+        });
+      });
+      return;
+    }
+
     const ticket = ++detailSeq;
     queueMicrotask(() => {
       if (!active || ticket !== detailSeq) return;
       detailLoading.set(true);
       fileDiff.set(undefined);
-      void service.stashDetail(id, entry.commitId).then((res) => {
-        if (!active || ticket !== detailSeq || repo() !== id || currentEpoch() !== epoch || !open()) return;
+      fileDiffRepo.set("");
+      fileDiffEpoch.set(-1);
+      fileDiffCommit.set("");
+      fileDiffTarget.set("");
+      void service.stashDetail(id, commitId).then((res) => {
+        if (
+          !active ||
+          ticket !== detailSeq ||
+          untracked(repo) !== id ||
+          untracked(currentEpoch) !== epoch ||
+          untracked(selectedCommitId) !== commitId ||
+          !untracked(open)
+        ) {
+          return;
+        }
         batch(() => {
-          detailLoading.set(false);
-          detail.set(res);
-          if (res.ok) {
-            const first = res.value.files[0];
-            selectedFileKey.set(first ? stashFileKey(first) : "");
-          } else {
-            selectedFileKey.set("");
-          }
+          if (res.ok) detailCache.set(cacheKey, res.value);
+          applyDetailResult(id, epoch, commitId, res);
         });
       });
     });
   });
+
+  function applyDetailResult(
+    id: string,
+    epoch: number,
+    commitId: string,
+    res: ServiceResult<StashDetail>,
+  ) {
+    const files = res.ok ? res.value.files : [];
+    const picked = untracked(selectedFileKey);
+    const resolved = files.find((file) => stashFileKey(file) === picked) ?? files[0];
+    const nextKey = resolved ? stashFileKey(resolved) : "";
+    detailLoading.set(false);
+    detailRepo.set(id);
+    detailEpoch.set(epoch);
+    detailCommit.set(commitId);
+    detail.set(res);
+    selectedFileKey.set(nextKey);
+    if (!res.ok || !resolved) {
+      fileDiff.set(undefined);
+      fileDiffRepo.set("");
+      fileDiffEpoch.set(-1);
+      fileDiffCommit.set("");
+      fileDiffTarget.set("");
+      return;
+    }
+    const scalar = `${resolved.source}\0${resolved.path}\0${resolved.originalPath ?? ""}`;
+    const cacheKey = `${id}\0${epoch}\0${commitId}\0${resolved.source}\0${resolved.path}\0${resolved.originalPath ?? ""}`;
+    const cachedDiff = diffCache.get(cacheKey);
+    if (cachedDiff) {
+      fileDiffRepo.set(id);
+      fileDiffEpoch.set(epoch);
+      fileDiffCommit.set(commitId);
+      fileDiffTarget.set(scalar);
+      fileDiffLoading.set(false);
+      fileDiff.set({ ok: true, value: cachedDiff });
+      return;
+    }
+    fileDiff.set(undefined);
+    fileDiffRepo.set("");
+    fileDiffEpoch.set(-1);
+    fileDiffCommit.set("");
+    fileDiffTarget.set("");
+  }
 
   // 仅在对话框打开期间按需加载选中文件的统一 Diff。
   effect(() => {
     if (!open()) return;
     const id = repo();
     const epoch = currentEpoch();
-    const entry = selectedEntry();
-    const file = selectedFile();
+    const commitId = selectedCommitId();
+    const matched = matchedDetailCommit();
+    const fileKey = resolvedFileKey();
     let active = true;
     cleanup(() => {
       active = false;
       diffSeq++;
     });
-    if (!id || !entry || !file || !service.capabilities.stash) {
+    if (
+      !id ||
+      !commitId ||
+      !matched ||
+      matched.startsWith("!") ||
+      !fileKey ||
+      !service.capabilities.stash
+    ) {
       queueMicrotask(() => {
         if (!active) return;
         batch(() => {
           fileDiff.set(undefined);
+          fileDiffRepo.set("");
+          fileDiffEpoch.set(-1);
+          fileDiffCommit.set("");
+          fileDiffTarget.set("");
           fileDiffLoading.set(false);
         });
       });
       return;
     }
+    const file = untracked(() => selectedFile());
+    if (!file) return;
+    const alreadyLoaded = untracked(
+      () =>
+        fileDiffRepo() === id &&
+        fileDiffEpoch() === epoch &&
+        fileDiffCommit() === commitId &&
+        fileDiffTarget() === fileKey &&
+        fileDiff()?.ok === true,
+    );
+    if (alreadyLoaded) return;
+
+    const cacheKey = `${id}\0${epoch}\0${commitId}\0${file.source}\0${file.path}\0${file.originalPath ?? ""}`;
+    const cached = diffCache.get(cacheKey);
+    if (cached) {
+      queueMicrotask(() => {
+        if (
+          !active ||
+          untracked(repo) !== id ||
+          untracked(currentEpoch) !== epoch ||
+          untracked(selectedCommitId) !== commitId ||
+          untracked(resolvedFileKey) !== fileKey ||
+          !untracked(open)
+        ) {
+          return;
+        }
+        batch(() => {
+          fileDiffRepo.set(id);
+          fileDiffEpoch.set(epoch);
+          fileDiffCommit.set(commitId);
+          fileDiffTarget.set(fileKey);
+          fileDiffLoading.set(false);
+          fileDiff.set({ ok: true, value: cached });
+        });
+      });
+      return;
+    }
+
     const ticket = ++diffSeq;
     queueMicrotask(() => {
       if (!active || ticket !== diffSeq) return;
       fileDiffLoading.set(true);
       void service
-        .stashFileDiff(id, entry.commitId, file.path, file.originalPath, file.source, false)
+        .stashFileDiff(id, commitId, file.path, file.originalPath, file.source, false)
         .then((res) => {
-          if (!active || ticket !== diffSeq || repo() !== id || currentEpoch() !== epoch || !open()) return;
+          if (
+            !active ||
+            ticket !== diffSeq ||
+            untracked(repo) !== id ||
+            untracked(currentEpoch) !== epoch ||
+            untracked(selectedCommitId) !== commitId ||
+            untracked(resolvedFileKey) !== fileKey ||
+            !untracked(open)
+          ) {
+            return;
+          }
           batch(() => {
+            if (res.ok) diffCache.set(cacheKey, res.value);
+            fileDiffRepo.set(id);
+            fileDiffEpoch.set(epoch);
+            fileDiffCommit.set(commitId);
+            fileDiffTarget.set(fileKey);
             fileDiffLoading.set(false);
             fileDiff.set(res);
           });
@@ -267,6 +463,8 @@ export function createStash(options: StashStateOptions) {
     batch(() => {
       open.set(false);
       dropTarget.set(undefined);
+      detailLoading.set(false);
+      fileDiffLoading.set(false);
     });
   }
 
@@ -429,7 +627,7 @@ export function createStash(options: StashStateOptions) {
     error,
     selectedEntry,
     selectedCommitId,
-    detail,
+    detail: activeDetail,
     detailLoading,
     detailFiles,
     selectedFile,

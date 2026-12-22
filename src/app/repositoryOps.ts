@@ -136,6 +136,7 @@ export function createRepositoryOps(deps: RepositoryOpsDeps) {
     popup.set("");
     deps.dismissNotice();
     let openedId: string | undefined;
+    let ended = false;
     try {
       const opened = await service.openFolder(folder);
       if (disposed()) return;
@@ -145,15 +146,25 @@ export function createRepositoryOps(deps: RepositoryOpsDeps) {
         status.set(errorMessage(opened.error));
         return;
       }
-      const list = await deps.refreshRepositories();
-      if (disposed() || ticket !== deps.counters.currentNavigation() || !list?.some((r) => r.id === opened.value.id)) return;
+      if (ticket !== deps.counters.currentNavigation()) {
+        // 迟到的打开结果只同步仓库列表，不切换当前工作区。
+        await deps.refreshRepositories();
+        return;
+      }
       openedId = opened.value.id;
+      if (!disposed()) {
+        deps.endOperation(op);
+        ended = true;
+      }
+      const [reposOutcome, loadOutcome] = await Promise.allSettled([
+        deps.refreshRepositories(),
+        deps.load(openedId, { skipActivate: true }),
+      ]);
+      if (disposed()) return;
+      if (reposOutcome.status === "rejected") throw reposOutcome.reason;
+      if (loadOutcome.status === "rejected") throw loadOutcome.reason;
     } finally {
-      if (ownsOp && !disposed()) deps.endOperation(op);
-    }
-    if (openedId) {
-      if (!disposed()) deps.endOperation(op);
-      await deps.load(openedId, { skipActivate: true });
+      if (!ended && ownsOp && !disposed()) deps.endOperation(op);
     }
   }
 

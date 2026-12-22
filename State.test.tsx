@@ -1,4 +1,4 @@
-import { mount, Storage, View } from "nsh";
+import { mount, signal, Storage, View, type Signal } from "nsh";
 import { expect, test } from "nsh/test";
 import type { Draft, Preview } from "./src/contracts/commit";
 import type { DiffContent } from "./src/contracts/diff";
@@ -12,6 +12,7 @@ import type {
   ServiceResult,
   StashActionResult,
   StashEntry,
+  StashFileChange,
   WorkspaceOverview,
 } from "./src/contracts/git";
 import type { Detail, HistoryPage, Summary } from "./src/contracts/history";
@@ -19,6 +20,8 @@ import { failed, succeeded } from "./src/contracts/result";
 import { createState, type State } from "./src/app/state";
 import { commitRows, CommitRowStore } from "./src/app/historyModel";
 import { branchesEqual, filesEqual, overviewEquals } from "./src/app/refresh";
+import { createWorktrees, type WorktreeState } from "./src/app/worktrees";
+import type { WriteCoordinator } from "./src/app/operations";
 
 interface Deferred<T> {
   promise: Promise<T>;
@@ -1180,6 +1183,393 @@ test("同 ID 重定位推进代际后工作树与暂存箱清空缓存并丢弃�
     freshWorktrees.resolve(succeeded([freshWorktree]));
     await flushMicrotasks();
     expect(state.worktreeState.items().map((item) => item.path)).toEqual([freshWorktree.path]);
+  } finally {
+    dispose();
+  }
+});
+
+function makeLinkedWorktree(path: string, branch: string, isCurrent = false): LinkedWorktree {
+  return {
+    path,
+    isMain: isCurrent,
+    isCurrent,
+    headCommit: "1".repeat(40),
+    branch,
+    detached: false,
+    locked: false,
+    lockReason: null,
+    prunable: false,
+    prunableReason: null,
+    dirty: false,
+    mergedIntoBase: false,
+  };
+}
+
+function createWorktreeModule(
+  serviceOverrides: Partial<GitService>,
+  callbacks: {
+    onOpenPath?: (path: string) => Promise<void>;
+    onRemoved?: (result: {
+      path: string;
+      removedBranch: string | null;
+      branchDeleteSkippedReason: string | null;
+      pruned: boolean;
+      removedRepositoryIds: string[];
+    }) => Promise<void>;
+  } = {},
+) {
+  const service = {
+    capabilities: fullCapabilities,
+    listWorktrees: async () => succeeded<LinkedWorktree[]>([]),
+    createWorktree: async (_id: string, branchName: string, _baseRef: string, targetPath: string) =>
+      succeeded<LinkedWorktree>(makeLinkedWorktree(targetPath, branchName)),
+    removeWorktree: async (_id: string, path: string) =>
+      succeeded({
+        path,
+        removedBranch: null,
+        branchDeleteSkippedReason: null,
+        pruned: false,
+        removedRepositoryIds: [],
+      }),
+    ...serviceOverrides,
+  } as unknown as GitService;
+  let repo!: Signal<string>;
+  let visible!: Signal<boolean>;
+  let epoch = 0;
+  let worktrees!: WorktreeState;
+  const dispose = mount(() => {
+    repo = signal("repo-a");
+    visible = signal(true);
+    const coordinator: WriteCoordinator = {
+      activeOperation: () => undefined,
+      runWrite: async (_kind, _label, execute) => execute(repo()),
+    };
+    worktrees = createWorktrees({
+      service,
+      repo: () => repo(),
+      epoch: () => epoch,
+      visible: () => visible(),
+      coordinator,
+      onOpenPath: callbacks.onOpenPath ?? (async () => {}),
+      onRemoved: callbacks.onRemoved ?? (async () => {}),
+      onStatus: () => {},
+    });
+    return <View />;
+  });
+  return {
+    worktrees,
+    dispose,
+    setRepo(value: string) {
+      repo.set(value);
+    },
+    setVisible(value: boolean) {
+      visible.set(value);
+    },
+    bumpEpoch() {
+      epoch += 1;
+    },
+  };
+}
+
+function makeStashEntry(commitId: string, index = 0): StashEntry {
+  return {
+    index,
+    reference: `stash@{${index}}`,
+    commitId,
+    branch: "main",
+    message: `暂存 ${index}`,
+    createdAt: 1700000000 + index,
+  };
+}
+
+function makeStashFile(path: string, source: StashFileChange["source"] = "tracked"): StashFileChange {
+  return { path, originalPath: null, status: "M", source };
+}
+
+test("工作树创建成功切换后不再重复刷新旧列表，未切换或异常时回退刷新一次", async () => {
+  const created = makeLinkedWorktree("/repos/new-wt", "feat/new");
+  let listCalls = 0;
+  const opened: string[] = [];
+  const switched = createWorktreeModule(
+    {
+      listWorktrees: async () => {
+        listCalls++;
+        return succeeded<LinkedWorktree[]>([created]);
+      },
+      createWorktree: async () => succeeded(created),
+    },
+    {
+      onOpenPath: async (path) => {
+        opened.push(path);
+        switched.setRepo("repo-new");
+        switched.setVisible(false);
+      },
+    },
+  );
+  try {
+    await flushMicrotasks();
+    listCalls = 0;
+    expect(await switched.worktrees.create("feat/new", "main", "/repos/new-wt")).toBe(true);
+    expect(opened).toEqual(["/repos/new-wt"]);
+    expect(listCalls).toBe(0);
+  } finally {
+    switched.dispose();
+  }
+
+  const fallbackList = deferred<ServiceResult<LinkedWorktree[]>>();
+  let fallbackCalls = 0;
+  const fallback = createWorktreeModule(
+    {
+      listWorktrees: async () => {
+        fallbackCalls++;
+        return fallbackCalls === 1 ? succeeded<LinkedWorktree[]>([]) : fallbackList.promise;
+      },
+      createWorktree: async () => succeeded(created),
+    },
+    { onOpenPath: async () => {} },
+  );
+  try {
+    await flushMicrotasks();
+    const initialCalls = fallbackCalls;
+    const pending = fallback.worktrees.create("feat/new", "main", "/repos/new-wt");
+    await flushMicrotasks();
+    expect(fallbackCalls).toBe(initialCalls + 1);
+    expect(fallback.worktrees.items().some((item) => item.path === "/repos/new-wt")).toBe(true);
+    expect(fallback.worktrees.selectedPath()).toBe("/repos/new-wt");
+    fallbackList.resolve(succeeded([created]));
+    expect(await pending).toBe(true);
+    expect(fallback.worktrees.items().some((item) => item.path === "/repos/new-wt")).toBe(true);
+  } finally {
+    fallback.dispose();
+  }
+
+  let errorListCalls = 0;
+  const failing = createWorktreeModule(
+    {
+      listWorktrees: async () => {
+        errorListCalls++;
+        return succeeded<LinkedWorktree[]>([created]);
+      },
+      createWorktree: async () => succeeded(created),
+    },
+    { onOpenPath: async () => { throw new Error("打开新工作树失败"); } },
+  );
+  try {
+    await flushMicrotasks();
+    errorListCalls = 0;
+    let failed = false;
+    try {
+      await failing.worktrees.create("feat/new", "main", "/repos/new-wt");
+    } catch {
+      failed = true;
+    }
+    expect(failed).toBe(true);
+    expect(errorListCalls).toBe(1);
+  } finally {
+    failing.dispose();
+  }
+});
+
+test("移除工作树先同步清理再并行刷新列表，任一异常不阻断另一方收敛", async () => {
+  const events: string[] = [];
+  let currentEpoch = 0;
+  let releaseRemoved!: () => void;
+  const removedGate = new Promise<void>((resolve) => { releaseRemoved = resolve; });
+  let refreshEpoch = -1;
+  let listCalls = 0;
+  const harness = createWorktreeModule(
+    {
+      listWorktrees: async () => {
+        listCalls++;
+        events.push("refresh");
+        refreshEpoch = currentEpoch;
+        return succeeded<LinkedWorktree[]>([]);
+      },
+      removeWorktree: async (_id, path) =>
+        succeeded({
+          path,
+          removedBranch: null,
+          branchDeleteSkippedReason: null,
+          pruned: false,
+          removedRepositoryIds: [],
+        }),
+    },
+    {
+      onRemoved: async () => {
+        harness.bumpEpoch();
+        currentEpoch += 1;
+        events.push("removed-sync");
+        await removedGate;
+        events.push("removed-done");
+      },
+    },
+  );
+  try {
+    await flushMicrotasks();
+    listCalls = 0;
+    events.length = 0;
+    const pending = harness.worktrees.remove("/repos/old", false, false);
+    await flushMicrotasks();
+    expect(events).toEqual(["removed-sync", "refresh"]);
+    expect(listCalls).toBe(1);
+    expect(refreshEpoch).toBe(1);
+    releaseRemoved();
+    expect(await pending).toBe(true);
+    expect(events).toEqual(["removed-sync", "refresh", "removed-done"]);
+  } finally {
+    harness.dispose();
+  }
+});
+
+test("暂存箱按标量键与 BoundedLru 缓存复用详情和差异并隔离错配请求", async () => {
+  const repos: RepositoryEntry[] = [{ id: "repo-a", path: "/repos/a", pinned: true }];
+  const entryA = makeStashEntry("a".repeat(40), 0);
+  const entryB = makeStashEntry("b".repeat(40), 1);
+  const filesA = [makeStashFile("a1.txt"), makeStashFile("a2.txt")];
+  const filesB = [makeStashFile("b1.txt", "untracked")];
+  const filesByCommit: Record<string, StashFileChange[]> = {
+    [entryA.commitId]: filesA,
+    [entryB.commitId]: filesB,
+  };
+  let detailCalls = 0;
+  let diffCalls = 0;
+  const diffRequests: { commitId: string; path: string }[] = [];
+  const { state, dispose } = createTestHarness(repos, {
+    listStashes: async () => succeeded([{ ...entryA }, { ...entryB }]),
+    stashDetail: async (_id, commitId) => {
+      detailCalls++;
+      return succeeded({ entry: commitId === entryB.commitId ? entryB : entryA, files: filesByCommit[commitId] ?? [] });
+    },
+    stashFileDiff: async (_id, commitId, path) => {
+      diffCalls++;
+      diffRequests.push({ commitId, path });
+      return succeeded<DiffContent>({ kind: "text", text: path, truncated: false });
+    },
+  });
+  try {
+    await flushMicrotasks();
+    state.stashState.openDialog();
+    await flushMicrotasks();
+    expect(detailCalls).toBe(1);
+    expect(diffCalls).toBe(1);
+    expect(diffRequests).toEqual([{ commitId: entryA.commitId, path: "a1.txt" }]);
+
+    // 列表刷新返回新数组但选中 commitId 未变，不触发重复详情与差异读取。
+    await state.stashState.refreshList(false);
+    await flushMicrotasks();
+    expect(detailCalls).toBe(1);
+    expect(diffCalls).toBe(1);
+
+    // 两条暂存来回切换 4 次：仅首次进入 B 新增 1 次详情与 1 次差异。
+    for (const commitId of [entryB.commitId, entryA.commitId, entryB.commitId, entryA.commitId]) {
+      state.stashState.selectEntry(commitId);
+      await flushMicrotasks();
+    }
+    expect(detailCalls).toBe(2);
+    expect(diffCalls).toBe(2);
+    for (const request of diffRequests) {
+      expect(filesByCommit[request.commitId]!.some((file) => file.path === request.path)).toBe(true);
+    }
+
+    // 同暂存两个文件往返切换 4 次：仅新增 1 次文件差异读取。
+    for (const file of [filesA[1]!, filesA[0]!, filesA[1]!, filesA[0]!]) {
+      state.stashState.selectFile(file);
+      await flushMicrotasks();
+    }
+    expect(diffCalls).toBe(3);
+
+    // 关闭后重开且列表未变：详情与差异全部命中缓存。
+    state.stashState.closeDialog();
+    await flushMicrotasks();
+    state.stashState.openDialog();
+    await flushMicrotasks();
+    expect(detailCalls).toBe(2);
+    expect(diffCalls).toBe(3);
+  } finally {
+    dispose();
+  }
+});
+
+test("暂存详情读取失败不写入缓存且重新选择可重试成功", async () => {
+  const repos: RepositoryEntry[] = [{ id: "repo-a", path: "/repos/a", pinned: true }];
+  const entryA = makeStashEntry("a".repeat(40), 0);
+  const entryB = makeStashEntry("b".repeat(40), 1);
+  let detailAttempts = 0;
+  const { state, dispose } = createTestHarness(repos, {
+    listStashes: async () => succeeded([{ ...entryA }, { ...entryB }]),
+    stashDetail: async (_id, commitId) => {
+      detailAttempts++;
+      if (commitId === entryA.commitId && detailAttempts === 1) {
+        return failed(makeError("读取暂存详情", commitId, "临时读取失败"));
+      }
+      return succeeded({
+        entry: commitId === entryB.commitId ? entryB : entryA,
+        files: [makeStashFile("retry.txt")],
+      });
+    },
+    stashFileDiff: async () => succeeded<DiffContent>({ kind: "text", text: "ok", truncated: false }),
+  });
+  try {
+    await flushMicrotasks();
+    state.stashState.openDialog();
+    await flushMicrotasks();
+    expect(detailAttempts).toBe(1);
+    expect(state.stashState.detail()?.ok).toBe(false);
+    state.stashState.selectEntry(entryB.commitId);
+    await flushMicrotasks();
+    state.stashState.selectEntry(entryA.commitId);
+    await flushMicrotasks();
+    expect(detailAttempts).toBe(3);
+    expect(state.stashState.detail()?.ok).toBe(true);
+    expect(state.stashState.detailFiles().length).toBe(1);
+  } finally {
+    dispose();
+  }
+});
+
+test("打开仓库后并行刷新仓库列表与加载目标工作区并先释放操作锁", async () => {
+  const repos: RepositoryEntry[] = [{ id: "repo-a", path: "/repos/a", pinned: true }];
+  const newRepo: RepositoryEntry = { id: "repo-new", path: "/repos/new", pinned: false };
+  const events: string[] = [];
+  const reposGate = deferred<ServiceResult<RepositoryEntry[]>>();
+  let repoListCalls = 0;
+  let activeDuringLoad: unknown = "unset";
+  const { state, dispose } = createTestHarness(repos, {
+    openFolder: async (folder) => {
+      events.push("openFolder");
+      return succeeded({ id: "repo-new", root: folder });
+    },
+    repositories: async () => {
+      repoListCalls++;
+      if (repoListCalls === 1) return succeeded(repos);
+      events.push("repositories:start");
+      return reposGate.promise;
+    },
+    activateRepository: async (id) => {
+      events.push("activate:" + id);
+      return succeeded({ id, root: id === "repo-new" ? "/repos/new" : "/repos/a" });
+    },
+    overview: async (id) => {
+      if (id === "repo-new") {
+        events.push("overview:repo-new");
+        activeDuringLoad = state.activeOperation();
+      }
+      return succeeded(makeOverview("main", "1".repeat(40), [makeFile("a.txt")]));
+    },
+  });
+  try {
+    await flushMicrotasks();
+    events.length = 0;
+    const opening = state.openFolder("/repos/new");
+    await flushMicrotasks();
+    expect(events).toContain("openFolder");
+    expect(events).toContain("repositories:start");
+    expect(events).toContain("overview:repo-new");
+    expect(activeDuringLoad).toBeUndefined();
+    reposGate.resolve(succeeded([...repos, newRepo]));
+    await opening;
+    await flushMicrotasks();
+    expect(state.settledRepo()).toBe("repo-new");
   } finally {
     dispose();
   }

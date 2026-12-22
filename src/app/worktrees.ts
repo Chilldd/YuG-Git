@@ -167,11 +167,28 @@ export function createWorktrees(options: WorktreeStateOptions) {
       options.onStatus(errorMessage(result.error));
       return false;
     }
-    creating.set(false);
-    selectedPath.set(result.value.path);
+    batch(() => {
+      creating.set(false);
+      selectedPath.set(result.value.path);
+      items.update((prev) => {
+        if (prev.some((item) => item.path === result.value.path)) {
+          return prev.map((item) => (item.path === result.value.path ? result.value : item));
+        }
+        return [...prev, result.value];
+      });
+    });
     options.onStatus(`已创建工作树 · ${branchName.trim()}`);
-    await refresh();
-    await options.onOpenPath(result.value.path);
+    if (options.onOpenPath) {
+      try {
+        await options.onOpenPath(result.value.path);
+      } catch (error) {
+        if (repo() === id && currentEpoch() === epoch) await refresh();
+        throw error;
+      }
+      if (repo() === id && currentEpoch() === epoch) await refresh();
+    } else {
+      await refresh();
+    }
     return true;
   }
 
@@ -207,8 +224,14 @@ export function createWorktrees(options: WorktreeStateOptions) {
     const summary = summaryParts.join("；");
     actionNotice.set(summary);
     options.onStatus(summary);
-    await options.onRemoved(result.value);
-    await refresh();
+    const removedPromise = options.onRemoved(result.value);
+    const refreshPromise = refresh();
+    const [removedOutcome, refreshOutcome] = await Promise.allSettled([
+      removedPromise,
+      refreshPromise,
+    ]);
+    if (removedOutcome.status === "rejected") throw removedOutcome.reason;
+    if (refreshOutcome.status === "rejected") throw refreshOutcome.reason;
     return true;
   }
 
