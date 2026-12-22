@@ -283,7 +283,21 @@ fn handle_notify_result(
     let now = Instant::now();
     match result {
         Err(error) => {
-            let seq = write_state.next_event_seq();
+            let is_degraded = matches!(
+                error.kind,
+                notify::ErrorKind::MaxFilesWatch | notify::ErrorKind::PathNotFound
+            );
+            // 外部监听状态通知与忽略缓存失效均在持有 coalescer 锁之前完成，避免嵌套锁与阻塞。
+            if is_degraded {
+                if let Some(reg) = shared.refs_watch.get() {
+                    reg.mark_degraded();
+                }
+            } else {
+                if let Some(reg) = shared.refs_watch.get() {
+                    reg.notify_refs_changed();
+                }
+                shared.ignore_cache.invalidate();
+            }
             let mut guard = shared
                 .coalescer
                 .lock()
@@ -291,21 +305,12 @@ fn handle_notify_result(
             if guard.stopped {
                 return;
             }
-            if matches!(
-                error.kind,
-                notify::ErrorKind::MaxFilesWatch | notify::ErrorKind::PathNotFound
-            ) {
-                if let Some(reg) = shared.refs_watch.get() {
-                    reg.mark_degraded();
-                }
+            let seq = write_state.next_event_seq();
+            if is_degraded {
                 guard
                     .coalescer
                     .record_degraded(now, seq, format!("文件系统监听已降级：{error}"));
             } else {
-                if let Some(reg) = shared.refs_watch.get() {
-                    reg.notify_refs_changed();
-                }
-                shared.ignore_cache.invalidate();
                 guard.coalescer.clear_dir_hits();
                 guard.coalescer.record_rescan(now, seq);
             }
@@ -336,28 +341,23 @@ fn handle_notify_result(
                 return;
             }
 
-            let is_dir_event = matches!(
-                event.kind,
-                EventKind::Create(CreateKind::Folder)
-                    | EventKind::Remove(RemoveKind::Folder)
-                    | EventKind::Modify(ModifyKind::Name(_))
-            );
-            // 目录状态探测属于阻塞文件系统 I/O，必须在持锁前完成，避免拖慢事件回调与引擎线程。
-            let path_is_dir: Vec<bool> = if is_dir_event {
-                event.paths.iter().map(|path| path.is_dir()).collect()
-            } else {
-                Vec::new()
-            };
-            let mut any_recorded = false;
-            let mut guard = shared
-                .coalescer
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if guard.stopped {
-                return;
+            enum PreparedEvent {
+                Git(GitSignal),
+                Worktree { rel: String, is_dir: bool },
             }
 
-            for (index, path) in event.paths.iter().enumerate() {
+            let is_folder_event = matches!(
+                event.kind,
+                EventKind::Create(CreateKind::Folder) | EventKind::Remove(RemoveKind::Folder)
+            );
+            let is_rename_event = matches!(event.kind, EventKind::Modify(ModifyKind::Name(_)));
+            // 路径分类、忽略缓存查询/失效、refs 通知与必要的目录 stat 探测均在加锁前完成；
+            // 忽略目录内或外部路径直接丢弃，不再触发冗余 stat() 或争用 coalescer 互斥锁。
+            let mut prepared = Vec::with_capacity(event.paths.len());
+            let mut refs_changed = false;
+            let mut clear_dir_hits = false;
+
+            for path in &event.paths {
                 match classify_path(path, paths) {
                     PathZone::Outside => {}
                     PathZone::GitDir(rel) | PathZone::GitCommonDir(rel) => {
@@ -366,44 +366,64 @@ fn handle_notify_result(
                             continue;
                         }
                         if signal == GitSignal::Refs {
-                            if let Some(reg) = shared.refs_watch.get() {
-                                reg.notify_refs_changed();
-                            }
+                            refs_changed = true;
                         }
                         if matches!(signal, GitSignal::Index | GitSignal::IgnoreRules) {
                             shared.ignore_cache.invalidate();
-                            guard.coalescer.clear_dir_hits();
+                            clear_dir_hits = true;
                         }
-                        let seq = write_state.next_event_seq();
-                        guard.coalescer.record_git_signal(now, seq, signal);
-                        any_recorded = true;
+                        prepared.push(PreparedEvent::Git(signal));
                     }
                     PathZone::Worktree(rel) => {
                         if is_gitignore_file(&rel) {
                             shared.ignore_cache.invalidate();
-                            guard.coalescer.clear_dir_hits();
+                            clear_dir_hits = true;
                         } else {
                             match shared.ignore_cache.lookup(&rel) {
                                 CacheLookup::InsideIgnoredDir => continue,
                                 CacheLookup::ExactIgnoredDir => {
                                     // 缓存目录自身被删除或重命名时必须失效缓存并放行。
                                     shared.ignore_cache.invalidate();
-                                    guard.coalescer.clear_dir_hits();
+                                    clear_dir_hits = true;
                                 }
                                 CacheLookup::Miss => {}
                             }
                         }
-                        let is_dir = is_dir_event
-                            && !rel.is_empty()
-                            && path_is_dir.get(index).copied().unwrap_or(false)
-                            || matches!(
-                                event.kind,
-                                EventKind::Create(CreateKind::Folder)
-                                    | EventKind::Remove(RemoveKind::Folder)
-                            );
-                        let seq = write_state.next_event_seq();
+                        let is_dir = is_folder_event
+                            || (is_rename_event && !rel.is_empty() && path.is_dir());
+                        prepared.push(PreparedEvent::Worktree { rel, is_dir });
+                    }
+                }
+            }
+
+            if refs_changed {
+                if let Some(reg) = shared.refs_watch.get() {
+                    reg.notify_refs_changed();
+                }
+            }
+            if prepared.is_empty() && !clear_dir_hits {
+                return;
+            }
+
+            let mut guard = shared
+                .coalescer
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if guard.stopped {
+                return;
+            }
+            if clear_dir_hits {
+                guard.coalescer.clear_dir_hits();
+            }
+            let any_recorded = !prepared.is_empty();
+            for item in prepared {
+                let seq = write_state.next_event_seq();
+                match item {
+                    PreparedEvent::Git(signal) => {
+                        guard.coalescer.record_git_signal(now, seq, signal);
+                    }
+                    PreparedEvent::Worktree { rel, is_dir } => {
                         guard.coalescer.record_worktree_path(now, seq, rel, is_dir);
-                        any_recorded = true;
                     }
                 }
             }
@@ -549,6 +569,144 @@ fn spawn_ignore_probe(
         }
         Err(_) => {
             shared.probe_in_flight.store(false, Ordering::Release);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use notify::event::RenameMode;
+
+    use super::*;
+
+    fn test_shared_and_paths() -> (Arc<SharedState>, WatchPaths, Arc<WorktreeWriteState>) {
+        let root = std::env::temp_dir().join("yug-git-watcher-unit-test");
+        let git_dir = root.join(".git");
+        let paths = WatchPaths {
+            root: root.clone(),
+            git_dir: git_dir.clone(),
+            git_common_dir: git_dir,
+        };
+        let shared = Arc::new(SharedState {
+            coalescer: Mutex::new(CoordinatorState {
+                coalescer: EventCoalescer::new(
+                    RepositoryId::new("repo-watch-test".to_owned()),
+                    WatchMode::Active,
+                    WatchConfig::default(),
+                ),
+                stopped: false,
+            }),
+            condvar: Condvar::new(),
+            stopped: AtomicBool::new(false),
+            probe_in_flight: AtomicBool::new(false),
+            probe_handle: Mutex::new(None),
+            ignore_cache: IgnoredDirCache::default(),
+            refs_watch: OnceLock::new(),
+        });
+        let write_state = Arc::new(WorktreeWriteState::default());
+        (shared, paths, write_state)
+    }
+
+    #[test]
+    fn ignored_and_outside_events_skip_coalescer_lock() {
+        let (shared, paths, write_state) = test_shared_and_paths();
+        let gen = shared.ignore_cache.generation();
+        shared
+            .ignore_cache
+            .apply_probe_result(gen, Some("target".to_owned()), &[]);
+
+        let guard = shared.coalescer.lock().unwrap();
+        let cb_shared = Arc::clone(&shared);
+        let cb_paths = paths.clone();
+        let cb_write_state = Arc::clone(&write_state);
+        let (tx, rx) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            let event = Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Any)))
+                .add_path(cb_paths.root.join("target/debug/app"))
+                .add_path(PathBuf::from("elsewhere/outside.txt"));
+            handle_notify_result(&cb_shared, &cb_paths, &cb_write_state, Ok(event));
+            tx.send(()).unwrap();
+        });
+
+        rx.recv_timeout(Duration::from_secs(2))
+            .expect("ignored and outside paths must not block on coalescer mutex");
+        drop(guard);
+        worker.join().unwrap();
+
+        let mut guard = shared.coalescer.lock().unwrap();
+        assert_eq!(
+            guard.coalescer.poll(
+                Instant::now() + Duration::from_secs(5),
+                &write_state,
+                Some(false)
+            ),
+            PollAction::Idle
+        );
+    }
+
+    #[test]
+    fn gitignore_event_invalidates_before_subsequent_path_lookup() {
+        let (shared, paths, write_state) = test_shared_and_paths();
+        let gen = shared.ignore_cache.generation();
+        shared
+            .ignore_cache
+            .apply_probe_result(gen, Some("target".to_owned()), &[]);
+
+        let event = Event::new(EventKind::Modify(ModifyKind::Any))
+            .add_path(paths.root.join(".gitignore"))
+            .add_path(paths.root.join("target/generated.rs"));
+        handle_notify_result(&shared, &paths, &write_state, Ok(event));
+
+        assert_eq!(
+            shared.ignore_cache.lookup("target/generated.rs"),
+            CacheLookup::Miss
+        );
+        let mut guard = shared.coalescer.lock().unwrap();
+        match guard.coalescer.poll(
+            Instant::now() + Duration::from_secs(5),
+            &write_state,
+            Some(false),
+        ) {
+            PollAction::Emit(emitted) => {
+                assert!(emitted.touched_paths.iter().any(|p| p == ".gitignore"));
+                assert!(emitted
+                    .touched_paths
+                    .iter()
+                    .any(|p| p == "target/generated.rs"));
+            }
+            other => panic!("expected Emit, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn exact_ignored_dir_event_invalidates_cache_and_records_dir() {
+        let (shared, paths, write_state) = test_shared_and_paths();
+        let gen = shared.ignore_cache.generation();
+        shared
+            .ignore_cache
+            .apply_probe_result(gen, Some("target".to_owned()), &[]);
+
+        let event =
+            Event::new(EventKind::Remove(RemoveKind::Folder)).add_path(paths.root.join("target"));
+        handle_notify_result(&shared, &paths, &write_state, Ok(event));
+
+        assert_eq!(shared.ignore_cache.lookup("target/a.o"), CacheLookup::Miss);
+        let mut guard = shared.coalescer.lock().unwrap();
+        match guard.coalescer.poll(
+            Instant::now() + Duration::from_secs(5),
+            &write_state,
+            Some(false),
+        ) {
+            PollAction::Emit(emitted) => {
+                assert!(emitted.worktree_changed);
+                assert!(emitted.has_dir_event);
+                assert!(emitted.paths_overflow);
+            }
+            other => panic!("expected Emit, got {other:?}"),
         }
     }
 }
