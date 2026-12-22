@@ -5,12 +5,24 @@ use crate::error::{CoreError, ErrorKind};
 use crate::git::diff;
 use crate::git::history::{self, ParsedCommit, ParsedRefs};
 use crate::git::status::validate_oid;
-use crate::git::worktree::WorktreeContext;
+use crate::git::worktree::{self, WorktreeContext};
 use crate::git::GitCli;
 
 use super::super::cache::HistoryCache;
 use super::super::model::{CommitBase, CommitSummary};
 use super::OPERATION_HISTORY;
+
+pub(super) fn resolve_worktree_context(
+    git: &GitCli,
+    cache: &HistoryCache,
+    root: &Path,
+    operation: &'static str,
+) -> Result<WorktreeContext, CoreError> {
+    let cached = cache.get_worktree_context(root);
+    let ctx = worktree::reuse_or_validate_paths(git, cached.as_ref(), root, operation)?;
+    cache.put_worktree_context(&ctx);
+    Ok(ctx)
+}
 
 fn read_with_refs(
     git: &GitCli,

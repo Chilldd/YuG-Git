@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::git::history::{ParsedCommitFile, ParsedRefs};
+use crate::git::history::{ParsedCommit, ParsedCommitFile, ParsedRefs};
+use crate::git::worktree::GitWorktreePaths;
 use crate::paths::path_key;
 
 const MAX_TOPO_CACHE_ENTRIES: usize = 16;
@@ -17,6 +18,8 @@ const MAX_TOTAL_CACHED_SEARCH_OIDS: usize = 500_000;
 const MAX_REFS_CACHE_ENTRIES: usize = 16;
 const MAX_COMMIT_FILES_CACHE_ENTRIES: usize = 32;
 const MAX_TOTAL_CACHED_COMMIT_FILES: usize = 50_000;
+const MAX_WORKTREE_CONTEXT_CACHE_ENTRIES: usize = 16;
+const MAX_COMMIT_METADATA_CACHE_ENTRIES: usize = 64;
 const LOOSE_REF_CONTENT_THRESHOLD: usize = 64;
 const PACKED_REFS_HASH_LIMIT_BYTES: u64 = 256 * 1024;
 const RECENT_MTIME_WINDOW: Duration = Duration::from_secs(2);
@@ -37,6 +40,8 @@ struct HistoryCacheInner {
     refs_entries: VecDeque<RefsCacheEntry>,
     commit_files_entries: VecDeque<CommitFilesCacheEntry>,
     total_cached_commit_files: usize,
+    worktree_entries: VecDeque<WorktreeContextCacheEntry>,
+    commit_metadata_entries: VecDeque<CommitMetadataCacheEntry>,
     watch_states: HashMap<String, RepoWatchState>,
     next_refs_epoch: u64,
 }
@@ -186,6 +191,20 @@ struct CommitFilesCacheEntry {
     files: Arc<Vec<ParsedCommitFile>>,
 }
 
+#[derive(Debug)]
+struct WorktreeContextCacheEntry {
+    root_key: String,
+    paths: GitWorktreePaths,
+}
+
+#[derive(Debug)]
+struct CommitMetadataCacheEntry {
+    git_common_dir_key: String,
+    commit_oid: String,
+    stamp: CommitMetadataStamp,
+    commit: Arc<ParsedCommit>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FileMetaStamp {
     exists: bool,
@@ -268,6 +287,90 @@ impl ShallowStamp {
                 }
             }
         }
+    }
+}
+
+/// 提交元数据缓存指纹：同时覆盖浅克隆边界（`.git/shallow`）与替换引用（`refs/replace/*`）。
+///
+/// `git log --no-walk=unsorted` 默认应用 `refs/replace/*`（如 `git replace --graft` 修改父提交），
+/// 因此替换引用变更时必须使提交元数据缓存失效。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CommitMetadataStamp {
+    shallow: ShallowStamp,
+    replace_hash_a: u64,
+    replace_hash_b: u64,
+}
+
+impl CommitMetadataStamp {
+    pub(crate) fn capture(git_common_dir: &Path) -> Option<Self> {
+        let shallow = ShallowStamp::capture(git_common_dir)?;
+        let mut hasher = DualHasher::new();
+
+        let reftable_list = git_common_dir.join("reftable").join("tables.list");
+        let has_reftable = match fs::read(&reftable_list) {
+            Ok(bytes) => {
+                hasher.write_bytes(b"reftable\0");
+                hasher.write_bytes(&bytes);
+                true
+            }
+            Err(err) if err.kind() == IoErrorKind::NotFound => false,
+            Err(_) => return None,
+        };
+
+        if !has_reftable {
+            let packed_path = git_common_dir.join("packed-refs");
+            let now = SystemTime::now();
+            match fs::metadata(&packed_path) {
+                Ok(meta) => {
+                    hasher.write_bytes(b"packed\0");
+                    hasher.write_u64(meta.len());
+                    let modified = meta.modified().ok();
+                    hasher.write_u64(modified_nanos(modified));
+                    let is_recent = modified
+                        .and_then(|mtime| now.duration_since(mtime).ok())
+                        .map(|age| age <= RECENT_MTIME_WINDOW)
+                        .unwrap_or(true);
+                    if meta.len() <= PACKED_REFS_HASH_LIMIT_BYTES && is_recent {
+                        let bytes = fs::read(&packed_path).ok()?;
+                        hasher.write_bytes(&bytes);
+                    }
+                }
+                Err(err) if err.kind() == IoErrorKind::NotFound => {
+                    hasher.write_bytes(b"no-packed\0");
+                }
+                Err(_) => return None,
+            }
+
+            let mut loose_replace = Vec::new();
+            collect_loose_refs(
+                &git_common_dir.join("refs").join("replace"),
+                "replace",
+                &mut loose_replace,
+            )?;
+            loose_replace.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
+            let read_all_contents = loose_replace.len() <= LOOSE_REF_CONTENT_THRESHOLD;
+            for item in &loose_replace {
+                hasher.write_bytes(item.rel_path.as_bytes());
+                hasher.write_u64(item.len);
+                hasher.write_u64(modified_nanos(item.modified));
+                let is_recent = item
+                    .modified
+                    .and_then(|mtime| now.duration_since(mtime).ok())
+                    .map(|age| age <= RECENT_MTIME_WINDOW)
+                    .unwrap_or(true);
+                if read_all_contents || is_recent {
+                    let bytes = fs::read(&item.full_path).ok()?;
+                    hasher.write_bytes(&bytes);
+                }
+            }
+        }
+
+        let (replace_hash_a, replace_hash_b) = hasher.finish();
+        Some(Self {
+            shallow,
+            replace_hash_a,
+            replace_hash_b,
+        })
     }
 }
 
@@ -573,6 +676,86 @@ impl HistoryCache {
             base_oid,
             files,
         });
+    }
+
+    pub(crate) fn get_worktree_context(&self, root: &Path) -> Option<GitWorktreePaths> {
+        let root_key = path_key(root);
+        let mut inner = self.lock();
+        let pos = inner
+            .worktree_entries
+            .iter()
+            .position(|entry| entry.root_key == root_key)?;
+        let entry = inner.worktree_entries.remove(pos)?;
+        let paths = entry.paths.clone();
+        inner.worktree_entries.push_back(entry);
+        Some(paths)
+    }
+
+    pub(crate) fn put_worktree_context(&self, paths: &GitWorktreePaths) {
+        let root_key = path_key(&paths.root);
+        let mut inner = self.lock();
+        if let Some(pos) = inner
+            .worktree_entries
+            .iter()
+            .position(|entry| entry.root_key == root_key)
+        {
+            inner.worktree_entries.remove(pos);
+        }
+        while inner.worktree_entries.len() >= MAX_WORKTREE_CONTEXT_CACHE_ENTRIES {
+            inner.worktree_entries.pop_front();
+        }
+        inner.worktree_entries.push_back(WorktreeContextCacheEntry {
+            root_key,
+            paths: paths.clone(),
+        });
+    }
+
+    pub(crate) fn get_commit_metadata(
+        &self,
+        git_common_dir: &Path,
+        commit_oid: &str,
+        stamp: CommitMetadataStamp,
+    ) -> Option<Arc<ParsedCommit>> {
+        let common_key = path_key(git_common_dir);
+        let mut inner = self.lock();
+        let pos = inner.commit_metadata_entries.iter().position(|entry| {
+            entry.git_common_dir_key == common_key
+                && entry.commit_oid == commit_oid
+                && entry.stamp == stamp
+        })?;
+        let entry = inner.commit_metadata_entries.remove(pos)?;
+        let commit = Arc::clone(&entry.commit);
+        inner.commit_metadata_entries.push_back(entry);
+        Some(commit)
+    }
+
+    pub(crate) fn put_commit_metadata(
+        &self,
+        git_common_dir: &Path,
+        commit_oid: String,
+        stamp: CommitMetadataStamp,
+        commit: Arc<ParsedCommit>,
+    ) {
+        let common_key = path_key(git_common_dir);
+        let mut inner = self.lock();
+        if let Some(pos) = inner.commit_metadata_entries.iter().position(|entry| {
+            entry.git_common_dir_key == common_key
+                && entry.commit_oid == commit_oid
+                && entry.stamp == stamp
+        }) {
+            inner.commit_metadata_entries.remove(pos);
+        }
+        while inner.commit_metadata_entries.len() >= MAX_COMMIT_METADATA_CACHE_ENTRIES {
+            inner.commit_metadata_entries.pop_front();
+        }
+        inner
+            .commit_metadata_entries
+            .push_back(CommitMetadataCacheEntry {
+                git_common_dir_key: common_key,
+                commit_oid,
+                stamp,
+                commit,
+            });
     }
 
     /// 注册一个已成功建立引用监听的健康监听器，并推进该仓库引用纪元。

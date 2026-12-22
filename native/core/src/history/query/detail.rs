@@ -4,14 +4,15 @@ use std::sync::Arc;
 use crate::changes;
 use crate::error::CoreError;
 use crate::git::diff::{self, DiffMode};
-use crate::git::history::{self, ParsedCommitFile};
-use crate::git::worktree::{self, WorktreeContext};
+use crate::git::history::{self, ParsedCommit, ParsedCommitFile};
+use crate::git::worktree::WorktreeContext;
 use crate::git::GitCli;
 
-use super::super::cache::HistoryCache;
+use super::super::cache::{CommitMetadataStamp, HistoryCache};
 use super::super::model::{CommitDetail, CommitFileChange, CommitFileDiff};
 use super::shared::{
-    base_object_id, invalid_request, map_summary, select_base, validated_commit_id,
+    base_object_id, invalid_request, map_summary, resolve_worktree_context, select_base,
+    validated_commit_id,
 };
 use super::{OPERATION_DETAIL, OPERATION_DIFF};
 
@@ -22,35 +23,30 @@ pub(crate) fn read_commit_detail(
     commit_id: &str,
     parent_id: Option<&str>,
 ) -> Result<CommitDetail, CoreError> {
-    let ctx = worktree::validate_and_resolve_paths(git, root, OPERATION_DETAIL)?;
+    let ctx = resolve_worktree_context(git, cache, root, OPERATION_DETAIL)?;
     let commit_id = validated_commit_id(commit_id, OPERATION_DETAIL)?;
 
     let fingerprint = cache.capture_refs_fingerprint(&ctx.git_common_dir);
     let cached_refs = fingerprint
         .as_ref()
         .and_then(|fp| cache.get_refs(&ctx.git_common_dir, fp));
+    let metadata_stamp = CommitMetadataStamp::capture(&ctx.git_common_dir);
 
-    let (ensure_res, parsed_res, fresh_refs_res) = std::thread::scope(|scope| {
-        let single_handle = scope
-            .spawn(|| history::read_single_commit(git, &ctx.root, &commit_id, OPERATION_DETAIL));
+    let (parsed_res, fresh_refs_res) = std::thread::scope(|scope| {
         let refs_handle = if cached_refs.is_none() {
             Some(scope.spawn(|| history::read_refs(git, &ctx.root, OPERATION_DETAIL)))
         } else {
             None
         };
-        let ensure_res = history::ensure_commit(git, &ctx.root, &commit_id, OPERATION_DETAIL);
-        let parsed_res = match single_handle.join() {
-            Ok(res) => res,
-            Err(payload) => std::panic::resume_unwind(payload),
-        };
+        let parsed_res =
+            load_commit_metadata(git, cache, &ctx, &commit_id, metadata_stamp, OPERATION_DETAIL);
         let fresh_refs_res = refs_handle.map(|handle| match handle.join() {
             Ok(res) => res,
             Err(payload) => std::panic::resume_unwind(payload),
         });
-        (ensure_res, parsed_res, fresh_refs_res)
+        (parsed_res, fresh_refs_res)
     });
 
-    ensure_res?;
     let parsed = parsed_res?;
     let refs = match cached_refs {
         Some(refs) => refs,
@@ -68,7 +64,7 @@ pub(crate) fn read_commit_detail(
     let parsed_files = load_changed_files(git, cache, &ctx, &base_oid, &commit_id, OPERATION_DETAIL)?;
     let files = parsed_files.iter().map(map_file_change).collect();
     Ok(CommitDetail {
-        commit: map_summary(parsed, &refs),
+        commit: map_summary((*parsed).clone(), &refs),
         base,
         files,
     })
@@ -83,7 +79,7 @@ pub(crate) fn read_commit_file_diff(
     path: &str,
     full_context: bool,
 ) -> Result<CommitFileDiff, CoreError> {
-    let ctx = worktree::validate_and_resolve_paths(git, root, OPERATION_DIFF)?;
+    let ctx = resolve_worktree_context(git, cache, root, OPERATION_DIFF)?;
     if path.is_empty() {
         return Err(invalid_request(
             OPERATION_DIFF,
@@ -93,18 +89,15 @@ pub(crate) fn read_commit_file_diff(
         ));
     }
     let commit_id = validated_commit_id(commit_id, OPERATION_DIFF)?;
-    let (ensure_res, parsed_res) = std::thread::scope(|scope| {
-        let single_handle =
-            scope.spawn(|| history::read_single_commit(git, &ctx.root, &commit_id, OPERATION_DIFF));
-        let ensure_res = history::ensure_commit(git, &ctx.root, &commit_id, OPERATION_DIFF);
-        let parsed_res = match single_handle.join() {
-            Ok(res) => res,
-            Err(payload) => std::panic::resume_unwind(payload),
-        };
-        (ensure_res, parsed_res)
-    });
-    ensure_res?;
-    let parsed = parsed_res?;
+    let metadata_stamp = CommitMetadataStamp::capture(&ctx.git_common_dir);
+    let parsed = load_commit_metadata(
+        git,
+        cache,
+        &ctx,
+        &commit_id,
+        metadata_stamp,
+        OPERATION_DIFF,
+    )?;
     let base = select_base(parent_id, &parsed.parent_ids, OPERATION_DIFF)?;
     let base_oid = base_object_id(git, &ctx.root, &base, OPERATION_DIFF)?;
     let files = load_changed_files(git, cache, &ctx, &base_oid, &commit_id, OPERATION_DIFF)?;
@@ -146,6 +139,39 @@ pub(crate) fn read_commit_file_diff(
         original_path: file.original_path.clone(),
         content,
     })
+}
+
+fn load_commit_metadata(
+    git: &GitCli,
+    cache: &HistoryCache,
+    ctx: &WorktreeContext,
+    commit_id: &str,
+    metadata_stamp: Option<CommitMetadataStamp>,
+    operation: &'static str,
+) -> Result<Arc<ParsedCommit>, CoreError> {
+    if let Some(stamp) = metadata_stamp {
+        if let Some(parsed) = cache.get_commit_metadata(&ctx.git_common_dir, commit_id, stamp) {
+            return Ok(parsed);
+        }
+    }
+    match history::read_single_commit(git, &ctx.root, commit_id, operation) {
+        Ok(parsed) => {
+            let parsed = Arc::new(parsed);
+            if let Some(stamp) = metadata_stamp {
+                cache.put_commit_metadata(
+                    &ctx.git_common_dir,
+                    commit_id.to_owned(),
+                    stamp,
+                    Arc::clone(&parsed),
+                );
+            }
+            Ok(parsed)
+        }
+        Err(read_error) => match history::ensure_commit(git, &ctx.root, commit_id, operation) {
+            Ok(()) => Err(read_error),
+            Err(ensure_error) => Err(ensure_error),
+        },
+    }
 }
 
 fn load_changed_files(

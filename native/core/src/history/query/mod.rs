@@ -3,7 +3,6 @@ use std::path::Path;
 use crate::error::CoreError;
 use crate::git::branches;
 use crate::git::history;
-use crate::git::worktree;
 use crate::git::GitCli;
 
 use super::cache::HistoryCache;
@@ -16,7 +15,7 @@ mod topo;
 
 pub(crate) use detail::{read_commit_detail, read_commit_file_diff};
 use list::{read_all_branches_history, read_single_start_history};
-use shared::{invalid_request, validated_commit_id};
+use shared::{invalid_request, resolve_worktree_context, validated_commit_id};
 
 pub(crate) const OPERATION_HISTORY: &str = "读取本地历史";
 pub(super) const OPERATION_DETAIL: &str = "读取提交详情";
@@ -29,7 +28,7 @@ pub(crate) fn read_history(
     root: &Path,
     request: HistoryRequest,
 ) -> Result<HistoryPage, CoreError> {
-    let ctx = worktree::validate_and_resolve_paths(git, root, OPERATION_HISTORY)?;
+    let ctx = resolve_worktree_context(git, cache, root, OPERATION_HISTORY)?;
     let HistoryRequest {
         start_commit,
         scope,
