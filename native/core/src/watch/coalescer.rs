@@ -15,6 +15,7 @@ const ACTIVE_WRITE_RECHECK_INTERVAL: Duration = Duration::from_millis(500);
 pub(crate) enum PollAction {
     Idle,
     Wait(Duration),
+    CheckLock,
     Emit(WatchEvent),
 }
 
@@ -125,16 +126,15 @@ impl EventCoalescer {
         self.pending_probe.take()
     }
 
-    /// 仅在事件已过防抖/冷却且仍允许锁退避时，协调线程才需要执行磁盘锁文件探测。
-    pub(crate) fn lock_check_due(&self, now: Instant, write_state: &WorktreeWriteState) -> bool {
-        matches!(self.assess(now, write_state), PollDue::CheckLock)
-    }
-
+    /// 轮询下一步动作。
+    ///
+    /// `lock_exists` 为 `None` 表示尚未执行磁盘锁文件探测；当事件就绪且仍允许锁退避时，
+    /// 返回 `PollAction::CheckLock`，由协调线程在锁外完成探测后携带 `Some(exists)` 再次轮询。
     pub(crate) fn poll(
         &mut self,
         now: Instant,
         write_state: &WorktreeWriteState,
-        lock_exists: bool,
+        lock_exists: Option<bool>,
     ) -> PollAction {
         match self.assess(now, write_state) {
             PollDue::Idle => PollAction::Idle,
@@ -156,17 +156,28 @@ impl EventCoalescer {
                 PollAction::Idle
             }
             PollDue::Wait(duration) => PollAction::Wait(duration),
-            PollDue::CheckLock if lock_exists => {
-                let backoff = if self.lock_retries == 0 {
-                    self.config.lock_backoff_initial
-                } else {
-                    self.config.lock_backoff_max
-                };
-                self.lock_retries += 1;
-                self.lock_wait_until = Some(now + backoff);
-                PollAction::Wait(backoff)
-            }
-            PollDue::CheckLock | PollDue::Emit => {
+            PollDue::CheckLock => match lock_exists {
+                None => PollAction::CheckLock,
+                Some(true) => {
+                    let backoff = if self.lock_retries == 0 {
+                        self.config.lock_backoff_initial
+                    } else {
+                        self.config.lock_backoff_max
+                    };
+                    self.lock_retries += 1;
+                    self.lock_wait_until = Some(now + backoff);
+                    PollAction::Wait(backoff)
+                }
+                Some(false) => {
+                    let emitted = self.dirty.take().unwrap().event;
+                    self.last_emit_at = Some(now);
+                    self.lock_retries = 0;
+                    self.lock_wait_until = None;
+                    self.dir_hits.clear();
+                    PollAction::Emit(emitted)
+                }
+            },
+            PollDue::Emit => {
                 let emitted = self.dirty.take().unwrap().event;
                 self.last_emit_at = Some(now);
                 self.lock_retries = 0;
@@ -275,7 +286,7 @@ mod tests {
 
         coalescer.record_worktree_path(t0, state.next_event_seq(), "src/a.rs".to_owned(), false);
         assert!(matches!(
-            coalescer.poll(t0 + Duration::from_millis(50), &state, false),
+            coalescer.poll(t0 + Duration::from_millis(50), &state, Some(false)),
             PollAction::Wait(_)
         ));
 
@@ -299,7 +310,7 @@ mod tests {
             false,
         );
 
-        match coalescer.poll(t0 + Duration::from_millis(300), &state, false) {
+        match coalescer.poll(t0 + Duration::from_millis(300), &state, Some(false)) {
             PollAction::Emit(event) => {
                 assert!(event.worktree_changed);
                 assert_eq!(event.touched_paths.len(), 4);
@@ -319,7 +330,7 @@ mod tests {
         let seq1 = state.next_event_seq();
         coalescer.record_git_signal(t0, seq1, GitSignal::Index);
         assert!(matches!(
-            coalescer.poll(t0 + Duration::from_millis(200), &state, false),
+            coalescer.poll(t0 + Duration::from_millis(200), &state, Some(false)),
             PollAction::Wait(_)
         ));
 
@@ -336,7 +347,7 @@ mod tests {
         state.finish_write();
 
         // seq2 > snapshot，外部修改必须保留并发射。
-        match coalescer.poll(t0 + Duration::from_millis(350), &state, false) {
+        match coalescer.poll(t0 + Duration::from_millis(350), &state, Some(false)) {
             PollAction::Emit(event) => {
                 assert!(event.worktree_changed);
                 assert!(event.touched_paths.contains(&"external.txt".to_owned()));
@@ -360,7 +371,7 @@ mod tests {
         state.finish_write();
 
         assert_eq!(
-            coalescer.poll(t0 + Duration::from_millis(200), &state, false),
+            coalescer.poll(t0 + Duration::from_millis(200), &state, Some(false)),
             PollAction::Idle
         );
     }
@@ -375,17 +386,17 @@ mod tests {
         coalescer.record_git_signal(t0, state.next_event_seq(), GitSignal::Index);
         let t1 = t0 + Duration::from_millis(120);
         assert_eq!(
-            coalescer.poll(t1, &state, true),
+            coalescer.poll(t1, &state, Some(true)),
             PollAction::Wait(Duration::from_millis(80))
         );
         let t2 = t1 + Duration::from_millis(80);
         assert_eq!(
-            coalescer.poll(t2, &state, true),
+            coalescer.poll(t2, &state, Some(true)),
             PollAction::Wait(Duration::from_millis(160))
         );
         let t3 = t2 + Duration::from_millis(160);
         assert!(matches!(
-            coalescer.poll(t3, &state, true),
+            coalescer.poll(t3, &state, Some(true)),
             PollAction::Emit(_)
         ));
     }
@@ -397,44 +408,48 @@ mod tests {
         let mut coalescer = EventCoalescer::new(id, WatchMode::Active, test_config());
         let t0 = Instant::now();
 
-        assert!(!coalescer.lock_check_due(t0, &state));
+        assert_eq!(coalescer.poll(t0, &state, None), PollAction::Idle);
         coalescer.record_worktree_path(t0, state.next_event_seq(), "src/a.rs".to_owned(), false);
 
         // 防抖期内不探测磁盘锁文件。
         let t1 = t0 + Duration::from_millis(50);
-        assert!(!coalescer.lock_check_due(t1, &state));
         assert!(matches!(
-            coalescer.poll(t1, &state, true),
+            coalescer.poll(t1, &state, None),
             PollAction::Wait(_)
         ));
 
-        // 就绪且仍有退避次数时才需要探测。
+        // 就绪且仍有退避次数时，未探测必须返回 CheckLock，不能误当作无锁发射。
         let t2 = t0 + Duration::from_millis(100);
-        assert!(coalescer.lock_check_due(t2, &state));
+        assert_eq!(coalescer.poll(t2, &state, None), PollAction::CheckLock);
         assert_eq!(
-            coalescer.poll(t2, &state, true),
+            coalescer.poll(t2, &state, Some(true)),
             PollAction::Wait(Duration::from_millis(80))
         );
         let t3 = t2 + Duration::from_millis(80);
-        assert!(coalescer.lock_check_due(t3, &state));
+        assert_eq!(coalescer.poll(t3, &state, None), PollAction::CheckLock);
         assert_eq!(
-            coalescer.poll(t3, &state, true),
+            coalescer.poll(t3, &state, Some(true)),
             PollAction::Wait(Duration::from_millis(160))
         );
         let t4 = t3 + Duration::from_millis(160);
-        // 退避次数耗尽后直接发射，不再探测。
-        assert!(!coalescer.lock_check_due(t4, &state));
+        // 退避次数耗尽后直接发射，不再要求探测。
         assert!(matches!(
-            coalescer.poll(t4, &state, true),
+            coalescer.poll(t4, &state, None),
             PollAction::Emit(_)
         ));
 
         // 写操作进行中与降级通知同样不需要探测磁盘锁文件。
         coalescer.record_worktree_path(t4, state.next_event_seq(), "src/b.rs".to_owned(), false);
         assert!(state.begin_write());
-        assert!(!coalescer.lock_check_due(t4 + Duration::from_millis(200), &state));
+        assert!(matches!(
+            coalescer.poll(t4 + Duration::from_millis(200), &state, None),
+            PollAction::Wait(_)
+        ));
         state.finish_write();
         coalescer.record_degraded(t4, state.next_event_seq(), "degraded".to_owned());
-        assert!(!coalescer.lock_check_due(t4 + Duration::from_millis(200), &state));
+        assert!(matches!(
+            coalescer.poll(t4 + Duration::from_millis(200), &state, None),
+            PollAction::Emit(_)
+        ));
     }
 }

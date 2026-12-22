@@ -445,21 +445,22 @@ fn run_coordinator(
         }
 
         // 磁盘锁文件探测只在事件已就绪且仍允许退避时执行，并放在临界区之外。
-        let lock_exists = if guard.coalescer.lock_check_due(Instant::now(), &write_state) {
+        let mut action = guard.coalescer.poll(Instant::now(), &write_state, None);
+        if matches!(action, PollAction::CheckLock) {
             drop(guard);
-            let exists = worktree::has_git_lock_files(&paths.git_dir, &paths.git_common_dir);
+            let lock_exists = worktree::has_git_lock_files(&paths.git_dir, &paths.git_common_dir);
             guard = shared
                 .coalescer
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            exists
-        } else {
-            false
-        };
-        match guard
-            .coalescer
-            .poll(Instant::now(), &write_state, lock_exists)
-        {
+            if guard.stopped {
+                break;
+            }
+            action = guard
+                .coalescer
+                .poll(Instant::now(), &write_state, Some(lock_exists));
+        }
+        match action {
             PollAction::Idle => {
                 guard = shared
                     .condvar
@@ -483,6 +484,7 @@ fn run_coordinator(
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
             }
+            PollAction::CheckLock => unreachable!("CheckLock 已在临界区外探测后处理"),
         }
     }
 }
