@@ -87,16 +87,28 @@ pub(crate) fn discard_file(
 
     // 在任何 Git 写操作前先校验磁盘元数据，避免 restore/删除覆盖或删除未选中的目录内容。
     let canonical_root = &ctx.root;
+    // 撤销非 HEAD 跟踪的目标文件时会先删除工作区目标路径，再恢复重命名的原路径。
+    let removes_target_path = !head_entries.contains_key(&file.path);
     if is_untracked {
-        preflight_worktree_path(canonical_root, &file.path, ExpectedDiskKind::File)?;
+        preflight_worktree_path(canonical_root, &file.path, ExpectedDiskKind::File, None)?;
     } else if let Some(entry) = head_entries.get(&file.path) {
-        preflight_worktree_path(canonical_root, &file.path, expected_restore_kind(entry))?;
+        preflight_worktree_path(
+            canonical_root,
+            &file.path,
+            expected_restore_kind(entry),
+            None,
+        )?;
     } else {
-        preflight_worktree_path(canonical_root, &file.path, ExpectedDiskKind::File)?;
+        preflight_worktree_path(canonical_root, &file.path, ExpectedDiskKind::File, None)?;
     }
     if let Some(orig) = renamed_original {
         if let Some(entry) = head_entries.get(orig) {
-            preflight_worktree_path(canonical_root, orig, expected_restore_kind(entry))?;
+            preflight_worktree_path(
+                canonical_root,
+                orig,
+                expected_restore_kind(entry),
+                removes_target_path.then_some(file.path.as_str()),
+            )?;
         }
     }
 
@@ -160,6 +172,19 @@ fn git_paths_overlap(left: &str, right: &str) -> bool {
     left.split('/')
         .zip(right.split('/'))
         .all(|(left_segment, right_segment)| path_component_eq(left_segment, right_segment))
+}
+
+fn git_paths_equal(left: &str, right: &str) -> bool {
+    let mut left_segments = left.split('/');
+    let mut right_segments = right.split('/');
+    loop {
+        match (left_segments.next(), right_segments.next()) {
+            (Some(left_segment), Some(right_segment))
+                if path_component_eq(left_segment, right_segment) => {}
+            (None, None) => return true,
+            _ => return false,
+        }
+    }
 }
 
 fn path_component_eq(left: &str, right: &str) -> bool {
@@ -324,6 +349,7 @@ fn preflight_worktree_path(
     canonical_root: &Path,
     relative_path: &str,
     expected: ExpectedDiskKind,
+    planned_removed_file: Option<&str>,
 ) -> Result<(), CoreError> {
     validate_safe_file_path(relative_path)?;
     let segments: Vec<&str> = relative_path.split('/').collect();
@@ -334,6 +360,13 @@ fn preflight_worktree_path(
     let mut current = PathBuf::from(canonical_root);
     for (index, segment) in ancestors.iter().enumerate() {
         current.push(segment);
+        let ancestor_path = ancestors[..=index].join("/");
+        if let Some(removed_file) = planned_removed_file {
+            if git_paths_equal(&ancestor_path, removed_file) {
+                // 该上级路径是本次撤销即将删除的目标文件，恢复原路径时 Git 会重新创建目录。
+                return Ok(());
+            }
+        }
         match fs::symlink_metadata(&current) {
             Ok(metadata) => {
                 let file_type = metadata.file_type();
@@ -342,7 +375,7 @@ fn preflight_worktree_path(
                         relative_path,
                         format!(
                             "上级路径 {} 不是目录，与目标路径存在文件/目录类型冲突",
-                            ancestors[..=index].join("/")
+                            ancestor_path
                         ),
                     ));
                 }
