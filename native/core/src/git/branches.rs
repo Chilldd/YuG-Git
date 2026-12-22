@@ -415,7 +415,7 @@ pub(crate) fn parse_branch_output(stdout: &[u8]) -> Result<Vec<ParsedBranch>, Pa
         let upstream = if upstream_ref.is_empty() {
             None
         } else {
-            let upstream_name = short_ref_name(&upstream_ref)
+            let upstream_name = short_upstream_name(&upstream_ref)
                 .ok_or_else(|| ParseError::new("上游引用缺少可识别的命名空间前缀"))?;
             Some(ParsedUpstream {
                 name: upstream_name.to_owned(),
@@ -429,6 +429,16 @@ pub(crate) fn parse_branch_output(stdout: &[u8]) -> Result<Vec<ParsedBranch>, Pa
         });
     }
     Ok(branches)
+}
+
+/// 解析上游引用短名：标准命名空间去掉固定前缀，其他自定义命名空间去掉 `refs/` 前缀，
+/// 与 Git 概览中的上游名称保持一致（如 `refs/pr/42` 显示为 `pr/42`）。
+fn short_upstream_name(full_ref: &str) -> Option<&str> {
+    short_ref_name(full_ref).or_else(|| {
+        full_ref
+            .strip_prefix("refs/")
+            .filter(|name| !name.is_empty() && !name.starts_with('/') && !name.ends_with('/'))
+    })
 }
 
 fn decode_field(bytes: &[u8], field_name: &str) -> Result<String, ParseError> {
@@ -448,17 +458,33 @@ mod tests {
     #[test]
     fn parses_upstream_refs_and_no_upstream() {
         let output = format!(
-            "refs/heads/feature\0{}\0refs/heads/main\nrefs/heads/main\0{}\0\nrefs/heads/old\0{}\0refs/remotes/origin/old\n",
+            "refs/heads/feature\0{}\0refs/heads/main\nrefs/heads/main\0{}\0\nrefs/heads/old\0{}\0refs/remotes/origin/old\nrefs/heads/pr\0{}\0refs/pr/42\nrefs/heads/pull\0{}\0refs/pull/1/head\n",
             oid('a'),
             oid('b'),
-            oid('c')
+            oid('c'),
+            oid('d'),
+            oid('e')
         );
         let branches = parse_branch_output(output.as_bytes()).expect("valid branch output");
-        assert_eq!(branches.len(), 3);
+        assert_eq!(branches.len(), 5);
         assert_eq!(
             branches[0].upstream,
             Some(ParsedUpstream {
                 name: "main".to_owned(),
+                ahead_behind: None
+            })
+        );
+        assert_eq!(
+            branches[3].upstream,
+            Some(ParsedUpstream {
+                name: "pr/42".to_owned(),
+                ahead_behind: None
+            })
+        );
+        assert_eq!(
+            branches[4].upstream,
+            Some(ParsedUpstream {
+                name: "pull/1/head".to_owned(),
                 ahead_behind: None
             })
         );
@@ -508,7 +534,7 @@ mod tests {
             parse_branch_output(format!("refs/heads/\0{}\0\0\n", oid('a')).as_bytes()).is_err()
         );
         assert!(parse_branch_output(
-            format!("refs/heads/foo\0{}\0refs/unknown/foo\0\n", oid('a')).as_bytes()
+            format!("refs/heads/foo\0{}\0refs/\0\n", oid('a')).as_bytes()
         )
         .is_err());
     }
