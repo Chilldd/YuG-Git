@@ -1,4 +1,4 @@
-import { feedback } from "../ui/motion";
+import { interactionTransition } from "../ui/motion";
 import { View, Text } from "nsh";
 import { Btn, Icon } from "../ui/controls";
 import { palette as c, row, font, border, dim, tabular, textScale } from "../design/theme";
@@ -107,7 +107,7 @@ export function RemoteSyncControls(props: { s: State; stripWidth?: () => number 
                       backgroundColor: c().dotAccent,
                       opacity: highlight() ? 1 : 0,
                       transform: highlight() ? "scale(1)" : "scale(0.25)",
-                      ...feedback("status", "opacity, transform"),
+                      ...interactionTransition("status", "opacity, transform"),
                     }}
                   />
                 ) : null}

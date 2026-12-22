@@ -1,4 +1,4 @@
-import { feedback } from "../ui/motion";
+import { interactionTransition } from "../ui/motion";
 import { computed, effect, reduceMotion, signal, Scroll, View, Text, windowSize, type ScrollRef } from "nsh";
 import { ActiveBar, Btn, EmptyState, Flyout, FocusableRow, Icon, Search, SectionHeading, SlidingUnderline, indicatorSelection } from "../ui/controls";
 import { palette as c, row, fill, font, monoFont, controlSize, dim, scaledDim, textScale } from "../design/theme";
@@ -152,7 +152,7 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                     </View>
                   );
                 })}
-                <SlidingUnderline rect={activeRect()} inset={9} bottom={5} />
+                <SlidingUnderline activeKey={s.repo()} rect={activeRect()} inset={9} bottom={5} animate={selection.animate()} />
               </View>
             </Scroll>
             {canScrollRight() ? (
@@ -250,7 +250,7 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                         marginBottom: 2,
                         gap: 4,
                         backgroundColor: active() ? c().selectedSoft : "transparent",
-                        ...feedback("row", "background-color"),
+                        ...interactionTransition("selection", "background-color"),
                       }}
                       hoverStyle={{ backgroundColor: active() ? c().selectedSoft : c().hover }}
                     >

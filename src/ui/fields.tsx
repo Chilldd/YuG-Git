@@ -1,7 +1,7 @@
 import { Text, View, computed, signal, windowSize, type JSX, type Signal, type ViewRef, type ViewStyle } from "nsh";
 import { Input, Select as BaseSelect, type SelectItem } from "nsh/base";
 import { border, controlSize, dim, fill, focusRingStyle, font, monoFont, palette as c, row, scalePx, scaledControlHeight } from "../design/theme";
-import { feedback, popupTransition } from "./motion";
+import { interactionTransition, popupTransition } from "./motion";
 import { Icon } from "./icons";
 
 export function FormField(p: {
@@ -86,7 +86,7 @@ export function TextField(p: {
         paddingHorizontal: 10,
         backgroundColor: p.disabled ? c().surface : c().canvas,
         opacity: p.disabled ? 0.6 : 1,
-        ...feedback("field", "border-color, background-color"),
+        ...interactionTransition("field", "border-color, background-color"),
         ...p.style,
       }}
       focusWithinStyle={
@@ -249,7 +249,7 @@ export function Select(p: {
             opacity: p.disabled ? 0.55 : 1,
             cursor: p.disabled ? "not-allowed" : "pointer",
             ...(p.width !== undefined ? { width: p.width } : {}),
-            ...feedback("field", "border-color, background-color"),
+            ...interactionTransition("field", "border-color, background-color"),
             ...p.style,
           }}
           hoverStyle={p.disabled ? undefined : { borderColor: c().ink2, backgroundColor: c().hover }}

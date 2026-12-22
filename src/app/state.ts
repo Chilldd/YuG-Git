@@ -40,7 +40,6 @@ import {
 import { errorMessage } from "../contracts/result";
 
 export type WorkspaceTab = "changes" | "history" | "worktrees";
-const TAB_ORDER: readonly WorkspaceTab[] = ["changes", "history", "worktrees"];
 export type { UiPreferences } from "./preferences";
 
 export type ConfirmDialog =
@@ -91,7 +90,6 @@ export function createState(service: GitService) {
   const repo = signal("");
   const settledRepo = signal("");
   const repoDirection = signal(1);
-  const transitionDirection = signal(1);
   const overview = signal<WorkspaceOverview | undefined>(undefined);
   let prefetchedDiff: { repoId: string; path: string; comparison: Comparison; entry: PrefetchedDiff } | undefined;
   const tab = signal<WorkspaceTab>("changes");
@@ -339,10 +337,6 @@ export function createState(service: GitService) {
     if (next === "worktrees" && !capabilities.worktreeManage) return;
     submission.cancel();
     discardTarget.set("");
-    const prev = tab();
-    if (next !== prev) {
-      transitionDirection.set(TAB_ORDER.indexOf(next) > TAB_ORDER.indexOf(prev) ? 1 : -1);
-    }
     tab.set(next);
   }
 
@@ -591,9 +585,7 @@ export function createState(service: GitService) {
     const prevIdx = order.indexOf(repo());
     const nextIdx = order.indexOf(id);
     if (prevIdx >= 0 && nextIdx >= 0 && prevIdx !== nextIdx) {
-      const dir = nextIdx > prevIdx ? 1 : -1;
-      repoDirection.set(dir);
-      transitionDirection.set(dir);
+      repoDirection.set(nextIdx > prevIdx ? 1 : -1);
     }
     repo.set(id);
     commitMode.set("commit");
@@ -1297,7 +1289,6 @@ export function createState(service: GitService) {
     repo,
     settledRepo,
     repoDirection,
-    transitionDirection,
     repos,
     currentRepo,
     settledRepoEntry,

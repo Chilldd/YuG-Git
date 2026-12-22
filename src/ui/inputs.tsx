@@ -3,7 +3,6 @@ import {
   signal,
   Text,
   View,
-  reduceMotion,
   type AccessibilityRole,
   type AccessibilityState,
   type JSX,
@@ -28,7 +27,7 @@ import {
   scaledDim,
   tabular,
 } from "../design/theme";
-import { feedback, springMotion } from "./motion";
+import { interactionTransition, pressStyle, springTransition } from "./motion";
 import { Icon, type IconName } from "./icons";
 
 export function createCopyFeedback(durationMs = 1500) {
@@ -138,7 +137,7 @@ export function Btn(p: {
         boxShadow: p.main && !p.danger ? c().ctaShadow : undefined,
         cursor: p.disabled ? "not-allowed" : "pointer",
         opacity: p.disabled ? 0.52 : 1,
-        ...feedback("button"),
+        ...interactionTransition("release"),
         ...p.style,
       }}
       hoverStyle={
@@ -159,6 +158,7 @@ export function Btn(p: {
                   : p.framed
                     ? c().ink2
                     : "transparent",
+              ...interactionTransition("hover"),
             }
       }
       activeStyle={
@@ -176,7 +176,7 @@ export function Btn(p: {
                   ? c().controlActiveShadow
                   : undefined,
               opacity: 0.94,
-              transform: reduceMotion() ? undefined : p.label ? "scale(0.975)" : "scale(0.94)",
+              ...pressStyle(p.label ? "subtle" : "icon"),
             }
       }
       focusVisibleStyle={focusRingStyle()}
@@ -259,7 +259,7 @@ export function Search(p: {
         paddingHorizontal: 10,
         gap: 8,
         backgroundColor: c().canvas,
-        ...feedback("field", "border-color, background-color"),
+        ...interactionTransition("field", "border-color, background-color"),
       }}
       focusWithinStyle={{
         borderColor: p.invalid ? c().delInk : c().focusRing,
@@ -355,14 +355,10 @@ export function Check(p: {
         opacity: p.disabled ? 0.42 : 1,
         cursor: p.disabled ? "not-allowed" : "pointer",
         flexShrink: hasCaption() ? 1 : 0,
-        ...feedback("field", "background-color, transform"),
+        ...interactionTransition("hover", "background-color, transform"),
       }}
       hoverStyle={p.disabled ? undefined : { backgroundColor: c().hover }}
-      activeStyle={
-        p.disabled || reduceMotion()
-          ? undefined
-          : { transform: hasCaption() ? "scale(0.985)" : "scale(0.9)" }
-      }
+      activeStyle={p.disabled ? undefined : pressStyle(hasCaption() ? "subtle" : "icon")}
       focusVisibleStyle={focusRingStyle()}
       indicatorStyle={{
         width: 14,
@@ -375,7 +371,7 @@ export function Check(p: {
         borderColor: checked() ? c().cbBg : c().cbBorder,
         backgroundColor: checked() ? c().cbBg : "transparent",
         flexShrink: 0,
-        ...feedback("field", "background-color, border-color"),
+        ...interactionTransition("selection", "background-color, border-color"),
       }}
       indicator={
         <View
@@ -385,7 +381,7 @@ export function Check(p: {
             pointerEvents: "none",
             opacity: checked() ? 1 : 0,
             transform: checked() ? "scale(1)" : "scale(0.45)",
-            ...springMotion("check"),
+            ...springTransition("snappy", "transform, opacity"),
           }}
         >
           {p.partial ? (

@@ -1,6 +1,11 @@
-import { Text, View, cleanup, computed, effect, signal, type ViewStyle } from "nsh";
+import { Text, View, computed, signal, type ViewStyle } from "nsh";
 import { dim, font, monoFont, palette as c, row, tabular } from "../design/theme";
-import { feedback, springMotion } from "./motion";
+import {
+  createSelectionGate,
+  createSlidingBar,
+  createSlidingIndicator,
+  interactionTransition,
+} from "./motion";
 import { Icon } from "./icons";
 import { Btn } from "./inputs";
 
@@ -48,7 +53,7 @@ export function Badge(p: {
         alignItems: "center",
         justifyContent: "center",
         backgroundColor: bg(),
-        ...feedback("field", "background-color, border-color"),
+        ...interactionTransition("field", "background-color, border-color"),
         ...(p.bordered ? { borderWidth: 1, borderColor: bc() } : {}),
         ...p.style,
       }}
@@ -169,41 +174,25 @@ export function StatusCodeMark(p: {
   );
 }
 
-// 首帧测量落位时不播放飞入动画，落稳后持久开启弹簧，避免首切跳帧或无关重算打断滑行。
-function useArmedIndicator(ready: () => boolean) {
-  const armed = signal(false);
-  effect(() => {
-    if (armed() || !ready()) return;
-    const timer = setTimeout(() => armed.set(true), 0);
-    cleanup(() => clearTimeout(timer));
-  });
-  return armed;
-}
-
 // 首次测量或恢复初始选择时直接定位，用户选择后再启用弹簧过渡。
-export function indicatorSelection<T extends number | string | boolean>(active: () => T, select: (key: T) => void) {
-  const initial = active();
-  const moved = signal(false);
-  return {
-    animate: () => moved() || (initial !== "" && active() !== initial),
-    select(key: T) {
-      moved.set(true);
-      select(key);
-    },
-  };
-}
+export const indicatorSelection = createSelectionGate;
 
 export function SlidingUnderline(p: {
+  activeKey?: string | number;
   rect?: { x: number; width: number };
   inset?: number;
   left?: number;
   bottom?: number;
   animate?: boolean;
 }) {
-  const inset = () => p.inset ?? 0;
-  const x = () => (p.rect?.x ?? 0) + inset();
-  const width = () => Math.max(0, (p.rect?.width ?? 0) - 2 * inset());
-  const armed = useArmedIndicator(() => p.rect !== undefined);
+  const indicator = createSlidingIndicator({
+    key: () => (p.activeKey !== undefined ? p.activeKey : p.rect ? `${p.rect.x}:${p.rect.width}` : ""),
+    rect: () => p.rect,
+    inset: () => p.inset ?? 0,
+    baseWidth: () => 100,
+    animate: () => p.animate !== false,
+    spring: "responsive",
+  });
   return (
     <View
       style={{
@@ -214,11 +203,7 @@ export function SlidingUnderline(p: {
         height: 2,
         borderRadius: 1,
         backgroundColor: c().accent,
-        transformOrigin: "left center",
-        transform: `translateX(${x()}px) scaleX(${width() / 100})`,
-        opacity: p.rect ? 1 : 0,
-        pointerEvents: "none",
-        ...(armed() && p.animate !== false ? springMotion("indicator") : {}),
+        ...indicator.style,
       }}
     />
   );
@@ -231,10 +216,16 @@ export function Segmented(p: {
   accessibilityLabel?: string;
 }) {
   const rects = signal<Record<number, { x: number; width: number }>>({});
-  const selection = indicatorSelection(() => p.active, (i) => p.onSelect(i));
+  const selection = createSelectionGate(() => p.active, (i) => p.onSelect(i));
   const activeRect = computed(() => rects()[p.active]);
-  const armed = useArmedIndicator(() => activeRect() !== undefined);
   const baseWidth = () => rects()[0]?.width || activeRect()?.width || 1;
+  const indicator = createSlidingIndicator({
+    key: () => p.active,
+    rect: activeRect,
+    baseWidth,
+    animate: selection.animate,
+    spring: "responsive",
+  });
   return (
     <View
       role="radiogroup"
@@ -269,11 +260,7 @@ export function Segmented(p: {
             backgroundColor: c().surfaceElevated,
             boxShadow: c().segmentShadow,
             width: baseWidth(),
-            transformOrigin: "left center",
-            transform: `translateX(${activeRect()?.x ?? 0}px) scaleX(${(activeRect()?.width ?? 0) / baseWidth()})`,
-            opacity: activeRect() ? 1 : 0,
-            pointerEvents: "none",
-            ...(armed() ? springMotion("indicator") : {}),
+            ...indicator.style,
           }}
         />
         {p.options.map((label, i) => (
@@ -326,22 +313,20 @@ export function ActiveBar(p: { inset?: number }) {
   );
 }
 
-// 列表共享单根滑动指示条，仅驱动 GPU transform / opacity，避免逐行销毁重建与重排。
+// 列表共享单根滑动指示条，仅驱动原生 UI 线程 AnimatedValue transform / opacity，支持随时中断反向且缩放零漂移。
 export function SlidingActiveBar(p: {
   index: number;
   row: { height: number; marginBottom?: number };
   inset: number;
   left?: number;
 }) {
-  let lastY = 0;
-  const visible = () => p.index >= 0;
-  const armed = useArmedIndicator(visible);
-  const resolvedY = () => {
-    if (visible()) {
-      lastY = p.index * (p.row.height + (p.row.marginBottom ?? 0)) + p.inset;
-    }
-    return lastY;
-  };
+  const bar = createSlidingBar({
+    index: () => p.index,
+    rowHeight: () => p.row.height,
+    rowGap: () => p.row.marginBottom ?? 0,
+    inset: () => p.inset,
+    spring: "responsive",
+  });
   return (
     <View
       style={{
@@ -352,10 +337,7 @@ export function SlidingActiveBar(p: {
         height: p.row.height - 2 * p.inset,
         borderRadius: 2,
         backgroundColor: c().accent,
-        opacity: visible() ? 1 : 0,
-        transform: `translateY(${resolvedY()}px) scaleY(${visible() ? 1 : 0.25})`,
-        pointerEvents: "none",
-        ...(armed() ? springMotion("indicator") : {}),
+        ...bar.style,
       }}
     />
   );

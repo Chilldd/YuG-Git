@@ -1,4 +1,4 @@
-import { Motion, feedback } from "../ui/motion";
+import { interactionTransition } from "../ui/motion";
 import { computed, linkedSignal, signal, untracked, Scroll, Text, View } from "nsh";
 import { repoName, type LinkedWorktree } from "../contracts/git";
 import type { State } from "../app/state";
@@ -161,7 +161,7 @@ export function WorktreeList(props: { s: State }) {
                     gap: 4,
                     backgroundColor: active() ? c().selected : "transparent",
                     cursor: "pointer",
-                    ...feedback("row", "background-color"),
+                    ...interactionTransition("selection", "background-color"),
                   }}
                   hoverStyle={{ backgroundColor: active() ? c().selected : c().hover }}
                 >

@@ -1,6 +1,6 @@
 import { cleanup, computed, effect, Scroll, Text, untracked, View, type Signal } from "nsh";
 import { dim, fill, font, monoFont, palette as c, row, scalePx, tabular } from "../design/theme";
-import { Collapse, Motion, delayedLoading, feedback } from "./motion";
+import { Collapse, delayedLoading, interactionTransition } from "./motion";
 import { createDiagnosticsToggle, DiagnosticsBox } from "./diagnostics";
 import {
   Badge,
@@ -252,7 +252,7 @@ export function StashEntryList(p: {
                   borderColor: active(entry) ? c().accentBorder : "transparent",
                   backgroundColor: active(entry) ? c().selected : "transparent",
                   gap: 6,
-                  ...feedback("row", "background-color, border-color"),
+                  ...interactionTransition("selection", "background-color, border-color"),
                 }}
                 hoverStyle={{ backgroundColor: active(entry) ? c().selected : c().hover }}
               >
@@ -504,70 +504,63 @@ export function StashDetailPanel(p: {
               backgroundColor: c().chrome,
             }}
           >
-            <Motion
-              scene="list"
-              scope={p.scope ?? "stash"}
-              value={p.selectedCommitId?.() ?? ""}
-              direction={0}
+            <Scroll
+              style={{ maxHeight: p.fileListMaxHeight ?? 148, padding: 6 }}
+              smoothWheel
+              onLayout={viewport.onLayout}
+              onScroll={viewport.onScroll}
             >
-              <Scroll
-                style={{ maxHeight: p.fileListMaxHeight ?? 148, padding: 6 }}
-                smoothWheel
-                onLayout={viewport.onLayout}
-                onScroll={viewport.onScroll}
-              >
-                {!p.files().length ? (
-                  <Text style={{ ...font(12, c().ink3), padding: 10 }}>该暂存无文件改动</Text>
-                ) : (
-                  <>
-                    {win().topSpacer > 0 ? <View style={{ height: win().topSpacer }} /> : null}
-                    {visibleFiles().map((file) => (
-                      <FocusableRow
-                        id={"stashFile-" + file.name}
-                        role="button"
-                        focusable
-                        selected={active(file)}
-                        accessibilityLabel={file.originalPath ? `${file.originalPath} 重命名为 ${file.path}` : file.path}
-                        onPress={() => p.onSelectFile(file.key)}
+              {!p.files().length ? (
+                <Text style={{ ...font(12, c().ink3), padding: 10 }}>该暂存无文件改动</Text>
+              ) : (
+                <>
+                  {win().topSpacer > 0 ? <View style={{ height: win().topSpacer }} /> : null}
+                  {visibleFiles().map((file) => (
+                    <FocusableRow
+                      id={"stashFile-" + file.name}
+                      role="button"
+                      focusable
+                      selected={active(file)}
+                      accessibilityLabel={file.originalPath ? `${file.originalPath} 重命名为 ${file.path}` : file.path}
+                      onPress={() => p.onSelectFile(file.key)}
+                      style={{
+                        ...row,
+                        height: fileRowHeight(),
+                        paddingHorizontal: 8,
+                        borderRadius: dim.radiusSm,
+                        gap: 8,
+                        backgroundColor: active(file) ? c().selected : "transparent",
+                        cursor: "pointer",
+                        ...interactionTransition("selection", "background-color"),
+                      }}
+                      hoverStyle={{ backgroundColor: active(file) ? c().selected : c().hover }}
+                    >
+                      <Text
                         style={{
-                          ...row,
-                          height: fileRowHeight(),
-                          paddingHorizontal: 8,
-                          borderRadius: dim.radiusSm,
-                          gap: 8,
-                          backgroundColor: active(file) ? c().selected : "transparent",
-                          cursor: "pointer",
-                          ...feedback("row", "background-color"),
+                          ...fill,
+                          ...monoFont(12, active(file) ? c().ink : c().ink2),
+                          fontWeight: active(file) ? 600 : 400,
+                          numberOfLines: 1,
+                          textOverflow: "ellipsis-middle",
                         }}
-                        hoverStyle={{ backgroundColor: active(file) ? c().selected : c().hover }}
                       >
-                        <Text
-                          style={{
-                            ...fill,
-                            ...monoFont(12, active(file) ? c().ink : c().ink2),
-                            fontWeight: active(file) ? 600 : 400,
-                            numberOfLines: 1,
-                            textOverflow: "ellipsis-middle",
-                          }}
-                        >
-                          {file.originalPath ? `${file.originalPath} → ${file.path}` : file.path}
-                        </Text>
-                        {file.source === "untracked" ? (
-                          <Badge label="未跟踪" tone="add" size={10} />
-                        ) : file.source === "index" ? (
-                          <Badge label="暂存区" tone="accent" size={10} />
-                        ) : null}
-                        <StatusCodeMark
-                          label={file.status}
-                          tone={file.status === "A" ? "add" : file.status === "D" ? "del" : "accent"}
-                        />
-                      </FocusableRow>
-                    ))}
-                    {win().bottomSpacer > 0 ? <View style={{ height: win().bottomSpacer }} /> : null}
-                  </>
-                )}
-              </Scroll>
-            </Motion>
+                        {file.originalPath ? `${file.originalPath} → ${file.path}` : file.path}
+                      </Text>
+                      {file.source === "untracked" ? (
+                        <Badge label="未跟踪" tone="add" size={10} />
+                      ) : file.source === "index" ? (
+                        <Badge label="暂存区" tone="accent" size={10} />
+                      ) : null}
+                      <StatusCodeMark
+                        label={file.status}
+                        tone={file.status === "A" ? "add" : file.status === "D" ? "del" : "accent"}
+                      />
+                    </FocusableRow>
+                  ))}
+                  {win().bottomSpacer > 0 ? <View style={{ height: win().bottomSpacer }} /> : null}
+                </>
+              )}
+            </Scroll>
           </View>
           {p.selectedFilePath?.() && isPatch() ? (
             <View
@@ -606,19 +599,14 @@ export function StashDetailPanel(p: {
               ) : null}
             </View>
           ) : null}
-          <Motion
-            scene="diff"
-            value={`${p.selectedCommitId?.() ?? ""}:${p.selectedFileKey() ?? ""}:${effectiveLayout()}`}
+          <DiffPreview
+            state={p.preview}
+            language={p.selectedFilePath}
+            layout={effectiveLayout}
+            softWrap={p.softWrap}
+            onStatsChange={p.onStatsChange}
             style={fill}
-          >
-            <DiffPreview
-              state={p.preview}
-              language={p.selectedFilePath}
-              layout={effectiveLayout}
-              softWrap={p.softWrap}
-              onStatsChange={p.onStatsChange}
-            />
-          </Motion>
+          />
         </View>
       )}
     </View>

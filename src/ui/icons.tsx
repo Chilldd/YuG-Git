@@ -1,6 +1,6 @@
 import { Canvas, Path2D, View, type JSX } from "nsh";
 import { palette as c } from "../design/theme";
-import { pulse, spin, springMotion } from "./motion";
+import { pulse, rotateStyle, spin } from "./motion";
 
 const paths = {
   down: "m6 9 6 6 6-6",
@@ -81,13 +81,8 @@ export function Icon(p: {
         width: dimSize(),
         height: dimSize(),
         pointerEvents: "none",
-        ...(p.rotate !== undefined
-          ? {
-              ...springMotion("chevron"),
-              transform: p.rotate ? "rotate(-90deg)" : "rotate(0deg)",
-            }
-          : {}),
-        ...(p.busy ? (p.name === "refresh" ? spin("refresh") : pulse("busy")) : {}),
+        ...(p.rotate !== undefined ? rotateStyle(p.rotate) : {}),
+        ...(p.busy ? (p.name === "refresh" ? spin() : pulse("busy")) : {}),
       }}
       draw={(ctx) => {
         const scale = dimSize() / 24;

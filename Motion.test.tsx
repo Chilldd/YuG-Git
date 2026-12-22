@@ -1,4 +1,21 @@
+import { mount, signal, View } from "nsh";
 import { open, test, expect } from "nsh/test";
+import {
+  delayedLoading,
+  formatSpringTiming,
+  indexDirection,
+  interactionTransition,
+  motionCurve,
+  motionDistance,
+  motionDuration,
+  motionEasing,
+  motionLoading,
+  motionOpacity,
+  motionScale,
+  numericDirection,
+  popupTransition,
+  tooltipTransition,
+} from "./src/ui/motion";
 
 test("慢速切换文件时保留上一份代码和表头，迟到的差异不会覆盖当前选择", async () => {
   const app = await open("./WorkspaceHarness.tsx", {
@@ -273,4 +290,409 @@ test("折叠区域、弹层与确认对话框在开关动画期间快速往返�
     await clock.runFor(250);
     expect(app.texts()).toContain("全部分支");
   }
+});
+
+test("三页签中途改变目标与反向切换，对话框与多浮层快速开关均保持可中断且状态一致", async () => {
+  for (const reducedMotion of [false, true]) {
+    const app = await open("./MockApp.tsx", {
+      clock: {},
+      platform: "windows",
+      width: 1280,
+      height: 800,
+      reducedMotion,
+    });
+    const clock = app.clock!;
+    clock.pause();
+    await clock.runFor(400);
+
+    // 页签动画中途连续改变目标并反向：改动 -> 历史 -> 工作树 -> 历史 -> 改动 -> 工作树
+    await app.press("id:tabHistory");
+    await clock.runFor(35);
+    await app.press("id:tabWorktrees");
+    await clock.runFor(35);
+    await app.press("id:tabHistory");
+    await clock.runFor(35);
+    await app.press("id:tabChanges");
+    await clock.runFor(35);
+    await app.press("id:tabWorktrees");
+    await clock.runFor(300);
+    expect(app.shows("id:worktreeList")).toBe(true);
+    expect(app.shows("id:log")).toBe(false);
+
+    await app.press("id:tabChanges");
+    await clock.runFor(250);
+    expect(app.shows("id:submit")).toBe(true);
+
+    // 对话框快速打开 -> 关闭 -> 再次打开（验证 DialogSurface Entering <-> Exiting 可中断）
+    await app.press("id:shortcutsTrigger");
+    await clock.runFor(45);
+    await app.keyboard.press("Escape");
+    await clock.runFor(40);
+    await app.press("id:shortcutsTrigger");
+    await clock.runFor(260);
+    expect(app.texts()).toContain("快捷键参考");
+    await app.keyboard.press("Escape");
+    await clock.runFor(200);
+    expect(app.texts()).not.toContain("快捷键参考");
+
+    // 多个 Popover 快速切换：分支 -> 仓库 -> 布局 -> 主题 -> 关闭
+    await app.press("id:branch");
+    await clock.runFor(50);
+    await app.press("id:repos");
+    await clock.runFor(50);
+    await app.press("id:layoutTrigger");
+    await clock.runFor(50);
+    await app.press("id:themeTrigger");
+    await clock.runFor(220);
+    expect(app.shows("id:branchSearch")).toBe(false);
+    expect(app.shows("id:repoSearch")).toBe(false);
+    expect(app.shows("id:narrowSidebar")).toBe(false);
+    expect(app.texts()).toContain("深色");
+    await app.press("深色");
+    await clock.runFor(220);
+    expect(JSON.parse(app.storage().preferences ?? "{}").theme).toBe("dark");
+  }
+});
+
+test("文件树连续展开折叠与虚拟大列表快速滚动保持状态稳定", async () => {
+  // 1. 嵌套文件树连续快速折叠/展开目录
+  const treeApp = await open("./WorkspaceHarness.tsx", {
+    clock: {},
+    platform: "windows",
+    width: 1280,
+    height: 800,
+    reducedMotion: false,
+    storage: { __workspace_scenario: "nestedTree" },
+  });
+  const treeClock = treeApp.clock!;
+  treeClock.pause();
+  await treeClock.runFor(450);
+
+  // 切换到目录树视图
+  await treeApp.press("切换目录树 / 扁平列表");
+  await treeClock.runFor(100);
+  expect(treeApp.shows("id:treeDir-src")).toBe(true);
+  expect(treeApp.shows("id:overviewFile-src/app/Shell.tsx")).toBe(true);
+
+  // 连续快速折叠/展开/再折叠/再展开同一目录
+  for (let i = 0; i < 4; i++) {
+    await treeApp.press("id:treeDir-src");
+    await treeClock.runFor(40);
+  }
+  await treeClock.runFor(250);
+  expect(treeApp.shows("id:overviewFile-src/app/Shell.tsx")).toBe(true);
+
+  // 折叠后文件隐藏且计数反映可见列表（目录排在前，package.json 位于第 3 位）
+  await treeApp.press("id:treeDir-src");
+  await treeClock.runFor(220);
+  expect(treeApp.shows("id:overviewFile-src/app/Shell.tsx")).toBe(false);
+  expect(treeApp.texts()).toContain("3/3 · 共 5");
+
+  // 2. 600 文件大列表真实虚拟滚动 + 选中滚入视口的文件加载 Diff
+  const largeApp = await open("./WorkspaceHarness.tsx", {
+    clock: {},
+    platform: "windows",
+    width: 1280,
+    height: 800,
+    reducedMotion: false,
+    storage: { __workspace_scenario: "largeLists" },
+  });
+  const largeClock = largeApp.clock!;
+  largeClock.pause();
+  await largeClock.runFor(500);
+  expect(largeApp.texts()).toContain("1/600");
+  await largeApp.press("id:overviewFile-src/dir01/file-001.ts");
+  await largeClock.runFor(250);
+  expect(largeApp.texts()).toContain("2/600");
+  expect(largeApp.texts()).toContain("src/dir01/file-001.ts");
+
+  // 大幅向下滚动虚拟列表，验证旧顶部项滚出、深处文件滚入且可直接点击预览
+  await largeApp.scroll("id:fileListScroll", 1800);
+  await largeClock.runFor(80);
+  expect(largeApp.shows("id:overviewFile-src/dir00/file-000.ts")).toBe(false);
+  const deepTarget = Array.from({ length: 600 }, (_, i) =>
+    `src/dir${String(i % 20).padStart(2, "0")}/file-${String(i).padStart(3, "0")}.ts`,
+  ).find((path, idx) => idx >= 25 && largeApp.shows("id:overviewFile-" + path));
+  expect(deepTarget).toBeDefined();
+  const deepIndex = Number(deepTarget!.match(/file-(\d+)\.ts$/)![1]);
+  await largeApp.press("id:overviewFile-" + deepTarget!);
+  await largeClock.runFor(250);
+  expect(largeApp.texts()).toContain(`${deepIndex + 1}/600`);
+  expect(largeApp.texts()).toContain(deepTarget!);
+
+  // 连续再次大幅滚动并回滚顶部，确认虚拟窗口无残留、首项恢复可点
+  await largeApp.scroll("id:fileListScroll", 2400);
+  await largeClock.runFor(60);
+  await largeApp.scroll("id:fileListScroll", -5000);
+  await largeClock.runFor(100);
+  expect(largeApp.shows("id:overviewFile-src/dir00/file-000.ts")).toBe(true);
+  await largeApp.press("id:overviewFile-src/dir00/file-000.ts");
+  await largeClock.runFor(200);
+  expect(largeApp.texts()).toContain("1/600");
+});
+
+test("窗口调整大小、连续调整侧栏宽度与主题切换后布局对齐稳定", async () => {
+  const app = await open("./MockApp.tsx", {
+    clock: {},
+    platform: "windows",
+    width: 1280,
+    height: 800,
+    reducedMotion: false,
+  });
+  const clock = app.clock!;
+  clock.pause();
+  await clock.runFor(400);
+
+  // 连续通过快捷键调整侧栏宽度（直接操控无滞后）
+  const initialWidth = app.layout("id:sidebar")!.width;
+  for (let i = 0; i < 3; i++) {
+    await app.keyboard.press("Alt+Shift+]");
+    await clock.runFor(20);
+  }
+  const widened = app.layout("id:sidebar")!.width;
+  expect(widened).toBeGreaterThan(initialWidth);
+  expect(app.layout("id:tabs")!.width).toBe(widened);
+
+  // 窗口缩放时顶栏与侧栏保持同步且指示器所在容器不裁切
+  await app.setViewport(1024, 720);
+  await clock.runFor(100);
+  expect(app.layout("id:tabs")!.width).toBe(app.layout("id:sidebar")!.width);
+  await app.setViewport(1440, 900);
+  await clock.runFor(100);
+  expect(app.layout("id:tabs")!.width).toBe(app.layout("id:sidebar")!.width);
+
+  // 连续切换主题后状态正确
+  await app.press("id:themeTrigger");
+  await clock.runFor(200);
+  await app.press("深色");
+  await clock.runFor(150);
+  await app.press("id:themeTrigger");
+  await clock.runFor(200);
+  await app.press("浅色");
+  await clock.runFor(250);
+  expect(JSON.parse(app.storage().preferences ?? "{}").theme).toBe("light");
+});
+
+test("Motion V2 原语：参数规范、方向推导、浮层过渡与延迟加载卸载清理", async () => {
+  // 参数来源统一与格式检查
+  expect(motionDuration.press).toBeLessThan(motionDuration.hover);
+  expect(motionDuration.popupExit).toBeLessThan(motionDuration.popupEnter);
+  expect(motionDuration.dialogExit).toBeLessThan(motionDuration.dialogEnter);
+  expect(motionScale.pressIcon).toBeLessThan(motionScale.pressSubtle);
+  expect(motionEasing.standard).toBe(`cubic-bezier(${motionCurve.standard.join(", ")})`);
+  expect(motionEasing.enter).toBe(`cubic-bezier(${motionCurve.enter.join(", ")})`);
+  expect(motionEasing.exit).toBe(`cubic-bezier(${motionCurve.exit.join(", ")})`);
+  expect(formatSpringTiming("responsive")).toBe("spring(760, 50)");
+  expect(formatSpringTiming("snappy")).toBe("spring(580, 38)");
+
+  // 浮层与 Tooltip 方向语义
+  const topPop = popupTransition("top left");
+  expect(topPop.startingStyle().transform).toContain("translateY(-");
+  expect(topPop.baseStyle().transitionProperty).toBe("opacity, transform");
+  const bottomPop = popupTransition("bottom right");
+  expect(bottomPop.startingStyle().transform).toContain("translateY(4px)");
+  const tip = tooltipTransition("top");
+  expect(tip.baseStyle().transitionDuration).toBe(motionDuration.tooltip);
+  expect(interactionTransition("press").transitionDuration).toBe(motionDuration.press);
+
+  // 方向推导与组件卸载资源清理
+  let shown!: () => boolean;
+  const dispose = mount(() => {
+    const count = signal(2);
+    const dir = numericDirection(count);
+    expect(dir()).toBe(0);
+    count.set(5);
+    expect(dir()).toBe(1);
+    count.set(3);
+    expect(dir()).toBe(-1);
+
+    const list = signal(["a", "b", "c"]);
+    const idx = signal(0);
+    const idxDir = indexDirection(list, idx);
+    expect(idxDir()).toBe(0);
+    idx.set(2);
+    expect(idxDir()).toBe(1);
+    idx.set(1);
+    expect(idxDir()).toBe(-1);
+    list.set(["a", "b"]);
+    expect(idxDir()).toBe(0);
+
+    const pending = signal(true);
+    shown = delayedLoading(pending, 30);
+    expect(shown()).toBe(false);
+    return <View />;
+  });
+  // 在延迟到达前卸载，确认不会抛出异常或触发过期更新
+  dispose();
+  await new Promise<void>((resolve) => setTimeout(resolve, Math.min(motionLoading.delay, 50)));
+  expect(shown()).toBe(false);
+});
+
+type MotionSnapshot = {
+  indX: number;
+  indScaleX: number;
+  barY: number;
+  labelOpacity: number;
+  labelY: number;
+  fadeOpacity: number;
+  dialogOpacity: number;
+  dialogY: number;
+  dialogScale: number;
+};
+
+function expectNear(actual: number, expected: number, tolerance = 0.05) {
+  expect(Math.abs(actual - expected)).toBeLessThanOrEqual(tolerance);
+}
+
+async function readSnapshot(app: Awaited<ReturnType<typeof open>>): Promise<MotionSnapshot> {
+  await app.press("id:sample");
+  await app.clock!.runFor(16);
+  const raw = app.texts().find((item) => item.startsWith("{") && item.includes('"indX"'));
+  expect(raw).toBeDefined();
+  return JSON.parse(raw!) as MotionSnapshot;
+}
+
+test("动画中途重新设置目标与重复布局测量：保持显示值连续性且真实缩放即时定位", async () => {
+  const app = await open("./MotionHarness.tsx", {
+    clock: {},
+    platform: "windows",
+    width: 800,
+    height: 480,
+    reducedMotion: false,
+  });
+  const clock = app.clock!;
+  clock.pause();
+  await clock.runFor(32);
+
+  // 首次落位直接定位到 0，不播放飞入动画
+  expectNear((await readSnapshot(app)).indX, 0, 0.1);
+
+  // 1. 启动向 120 的弹簧，中途进行重复布局测量（相同 key、相同/微抖动 rect），不得终止弹簧跳变到 120
+  await app.press("id:tabToB");
+  await clock.runFor(48);
+  const midBeforeDup = (await readSnapshot(app)).indX;
+  expect(midBeforeDup).toBeGreaterThan(2);
+  expect(midBeforeDup).toBeLessThan(118);
+
+  await app.press("id:tabDupRect");
+  const midAfterDup = (await readSnapshot(app)).indX;
+  expect(midAfterDup).toBeGreaterThanOrEqual(midBeforeDup - 0.5);
+  expect(midAfterDup).toBeLessThan(119);
+
+  // 2. 动画途中改道至新目标 240，显示值从当前位置连续出发，不跳回 0 也不瞬移到 240
+  await app.press("id:tabToC");
+  const afterRetarget = (await readSnapshot(app)).indX;
+  expect(afterRetarget).toBeGreaterThanOrEqual(midAfterDup - 1);
+  expect(afterRetarget).toBeLessThan(235);
+
+  // 3. 同一 key 发生真实布局变化（模拟窗口缩放/侧栏拖拽）：立即落位不漂移
+  await app.press("id:tabResizeSameKey");
+  const resized = await readSnapshot(app);
+  expectNear(resized.indX, 180, 0.1);
+  expectNear(resized.indScaleX, 0.9, 0.01);
+});
+
+test("连续数字与内容更新：首次入场后连续更新不重置透明度与位移，避免视觉跳变", async () => {
+  const app = await open("./MotionHarness.tsx", {
+    clock: {},
+    platform: "windows",
+    width: 800,
+    height: 480,
+    reducedMotion: false,
+  });
+  const clock = app.clock!;
+  clock.pause();
+  await clock.runFor(32);
+
+  // 1. DirectionalLabel 首次更新进入方向入场
+  await app.press("id:labelNext");
+  await clock.runFor(45);
+  const first = await readSnapshot(app);
+  expect(first.labelOpacity).toBeGreaterThan(motionOpacity.labelStart + 0.1);
+  expect(first.labelY).toBeLessThan(motionDistance.small - 0.3);
+
+  // 动画进行中高频连续更新：不得回落至 labelStart (0.25) 或跳回 shift (4)
+  await app.press("id:labelNext");
+  const second = await readSnapshot(app);
+  expect(second.labelOpacity).toBeGreaterThanOrEqual(first.labelOpacity - 0.05);
+  expect(second.labelY).toBeLessThanOrEqual(first.labelY + 0.3);
+
+  await app.press("id:labelNext");
+  const third = await readSnapshot(app);
+  expect(third.labelOpacity).toBeGreaterThanOrEqual(second.labelOpacity - 0.05);
+  expect(third.labelY).toBeLessThanOrEqual(second.labelY + 0.3);
+
+  await clock.runFor(160);
+  const settledLabel = await readSnapshot(app);
+  expectNear(settledLabel.labelOpacity, 1, 0.02);
+  expectNear(settledLabel.labelY, 0, 0.1);
+
+  // 2. ContentFade 首次淡入后连续切换不压暗回 contentStart (0.5)
+  await app.press("id:fadeNext");
+  await clock.runFor(40);
+  const fadeFirst = (await readSnapshot(app)).fadeOpacity;
+  expect(fadeFirst).toBeGreaterThan(motionOpacity.contentStart + 0.08);
+  await app.press("id:fadeNext");
+  const fadeSecond = (await readSnapshot(app)).fadeOpacity;
+  expect(fadeSecond).toBeGreaterThanOrEqual(fadeFirst - 0.05);
+  await clock.runFor(140);
+  expectNear((await readSnapshot(app)).fadeOpacity, 1, 0.02);
+});
+
+test("动画运行期间动态开启 reducedMotion：所有动画立即停止并归位终态", async () => {
+  const app = await open("./MotionHarness.tsx", {
+    clock: {},
+    platform: "windows",
+    width: 800,
+    height: 480,
+    reducedMotion: false,
+  });
+  const clock = app.clock!;
+  clock.pause();
+  await clock.runFor(32);
+
+  // 同时触发全部 5 类运行中动画
+  await app.press("id:dialogOpen");
+  await app.press("id:labelNext");
+  await app.press("id:fadeNext");
+  await app.press("id:tabToB");
+  await app.press("id:barTo5");
+  await clock.runFor(48);
+
+  const mid = await readSnapshot(app);
+  expect(mid.dialogOpacity).toBeLessThan(0.99);
+  expect(mid.indX).toBeGreaterThan(2);
+  expect(mid.indX).toBeLessThan(118);
+  expect(mid.barY).toBeGreaterThan(8);
+  expect(mid.barY).toBeLessThan(5 * 38 + 8 - 2);
+
+  // 动画运行期间（不改变 open/value/key）切换 reducedMotion = true
+  await app.press("id:reducedOn");
+  const snapped = await readSnapshot(app);
+  expectNear(snapped.dialogOpacity, 1, 0.02);
+  expectNear(snapped.dialogY, 0, 0.1);
+  expectNear(snapped.dialogScale, 1, 0.02);
+  expectNear(snapped.labelOpacity, 1, 0.02);
+  expectNear(snapped.labelY, 0, 0.1);
+  expectNear(snapped.fadeOpacity, 1, 0.02);
+  expectNear(snapped.indX, 120, 0.1);
+  expectNear(snapped.indScaleX, 0.8, 0.01);
+  expectNear(snapped.barY, 5 * 38 + 8, 0.1);
+
+  // 对话框反向连续性检查：关闭 reducedMotion 后快速关闭 -> 重开不跳回 dialogStart 并立即转向回升
+  await app.press("id:reducedOff");
+  await app.press("id:dialogClose");
+  await clock.runFor(45);
+  const exitingOpacity = (await readSnapshot(app)).dialogOpacity;
+  expect(exitingOpacity).toBeGreaterThan(motionOpacity.dialogStart + 0.05);
+  expect(exitingOpacity).toBeLessThan(0.99);
+
+  await app.press("id:dialogOpen");
+  const reopenStart = (await readSnapshot(app)).dialogOpacity;
+  expect(reopenStart).toBeGreaterThan(motionOpacity.dialogStart + 0.3);
+  await clock.runFor(48);
+  const reopenRising = (await readSnapshot(app)).dialogOpacity;
+  expect(reopenRising).toBeGreaterThan(reopenStart);
+  await clock.runFor(240);
+  expectNear((await readSnapshot(app)).dialogOpacity, 1, 0.02);
 });

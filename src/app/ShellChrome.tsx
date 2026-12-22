@@ -1,4 +1,4 @@
-import { Motion, feedback, pulse } from "../ui/motion";
+import { DirectionalLabel, interactionTransition, pulse } from "../ui/motion";
 import { colorScheme, Text, View } from "nsh";
 import { formatHeadSummary, type GitError } from "../contracts/git";
 import { dim, fill, font, monoFont, palette as c, row, border, scaledDim, tabular } from "../design/theme";
@@ -46,13 +46,12 @@ export function Footer(props: { s: State }) {
           height: 6,
           borderRadius: 3,
           backgroundColor: s.busy() || s.refreshing() || s.loading() ? c().accent : c().dotAccent,
-          ...feedback("status", "background-color, opacity"),
+          ...interactionTransition("status", "background-color, opacity"),
           ...(s.busy() || s.refreshing() || s.loading() ? pulse("status") : {}),
         }}
       />
       <View style={{ ...row, ...fill, gap: 8 }}>
-        <Motion
-          scene="label"
+        <DirectionalLabel
           value={footerHeadLabel(s)}
           direction={s.repoDirection()}
           style={{ flexShrink: 1, minWidth: 0, maxWidth: "42%" }}
@@ -63,7 +62,7 @@ export function Footer(props: { s: State }) {
           >
             {footerHeadLabel(s)}
           </Text>
-        </Motion>
+        </DirectionalLabel>
         <View style={{ width: 1, height: 12, backgroundColor: c().line, flexShrink: 0 }} />
         <Text
           accessibilityLiveRegion="polite"

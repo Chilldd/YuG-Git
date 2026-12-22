@@ -1,4 +1,4 @@
-import { Motion } from "../ui/motion";
+import { ContentFade } from "../ui/motion";
 import { computed, linkedSignal, Scroll, Text, View } from "nsh";
 import { repoName } from "../contracts/git";
 import { CreateWorktreeForm, worktreeStatusBadges } from "../features/Worktrees";
@@ -26,7 +26,7 @@ export function WorktreeDetail(props: { s: State }) {
   const viewKey = computed(() => (w.creating() ? "create" : `detail:${w.selected()?.path ?? "empty"}`));
 
   return (
-    <Motion scene="list" scope={s.settledRepo()} value={viewKey()} direction={0} style={{ ...fill, backgroundColor: c().canvas }}>
+    <ContentFade value={viewKey()} style={{ ...fill, backgroundColor: c().canvas }}>
       {w.creating() ? (
         <CreateWorktreeForm s={s} />
       ) : !w.selected() ? (
@@ -308,7 +308,7 @@ export function WorktreeDetail(props: { s: State }) {
           );
         })()
       )}
-    </Motion>
+    </ContentFade>
   );
 }
 

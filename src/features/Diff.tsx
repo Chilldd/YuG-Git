@@ -1,4 +1,4 @@
-import { Collapse, Motion, delayedLoading, feedback } from "../ui/motion";
+import { Collapse, delayedLoading, interactionTransition } from "../ui/motion";
 import { hasTextPatch, type DiffContent } from "../contracts/diff";
 import { formatHeadSummary, pathOf, splitGitPath, type Change, type FileStatus, type ServiceResult } from "../contracts/git";
 import { cleanup, computed, keymap, Text, View, signal, windowSize, type JSX } from "nsh";
@@ -68,7 +68,7 @@ function PathButton(p: { s: State; path: string; maxShrink?: boolean }) {
         cursor: p.path ? "pointer" : "default",
         flexShrink: 1,
         minWidth: p.path ? Math.round(120 * textScale()) : 0,
-        ...feedback("row", "background-color"),
+        ...interactionTransition("hover", "background-color"),
       }}
       hoverStyle={p.path ? { backgroundColor: c().hover } : undefined}
     >
@@ -248,10 +248,6 @@ export function Diff(p: {
       { when: "notEditing" },
     ),
   );
-  const diffBodyKey = computed(
-    () =>
-      `${fileKey()}:${split() ? "s" : "u"}:${p.labels?.join("|") ?? ""}:${isExpanded() ? "e" : "c"}`,
-  );
 
   function content() {
     const f = () => p.file!;
@@ -403,72 +399,70 @@ export function Diff(p: {
           return items;
         }}
       >
-<Motion scene="diff" value={diffBodyKey()} style={fill}>
-          <View style={fill}>
-            {split() ? (
-              <View
-                style={{
-                  ...row,
-                  height: controlSize.md.height,
-                  backgroundColor: c().chrome,
-                  borderBottomWidth: 1,
-                  borderColor: c().line,
-                }}
-              >
-                {(p.labels ?? ["修改前 · HEAD", "修改后 · 工作区"]).map(
-                  (label, idx) => (
+        <View style={fill}>
+          {split() ? (
+            <View
+              style={{
+                ...row,
+                height: controlSize.md.height,
+                backgroundColor: c().chrome,
+                borderBottomWidth: 1,
+                borderColor: c().line,
+              }}
+            >
+              {(p.labels ?? ["修改前 · HEAD", "修改后 · 工作区"]).map(
+                (label, idx) => (
+                  <View
+                    style={{
+                      ...row,
+                      ...fill,
+                      height: "100%",
+                      paddingLeft: 16,
+                      gap: 6,
+                      borderLeftWidth: idx === 1 ? 1 : 0,
+                      borderColor: c().line,
+                    }}
+                  >
                     <View
                       style={{
-                        ...row,
-                        ...fill,
-                        height: "100%",
-                        paddingLeft: 16,
-                        gap: 6,
-                        borderLeftWidth: idx === 1 ? 1 : 0,
-                        borderColor: c().line,
+                        width: 5,
+                        height: 5,
+                        borderRadius: 3,
+                        backgroundColor: idx === 0 ? c().delBar : c().addBar,
                       }}
-                    >
-                      <View
-                        style={{
-                          width: 5,
-                          height: 5,
-                          borderRadius: 3,
-                          backgroundColor: idx === 0 ? c().delBar : c().addBar,
-                        }}
-                      />
-                      <Text style={{ ...font(11.5, c().ink3), fontWeight: 500 }}>{label}</Text>
-                    </View>
-                  ),
-                )}
-              </View>
-            ) : p.file && p.file.status !== "M" ? (
+                    />
+                    <Text style={{ ...font(11.5, c().ink3), fontWeight: 500 }}>{label}</Text>
+                  </View>
+                ),
+              )}
+            </View>
+          ) : p.file && p.file.status !== "M" ? (
+            <View
+              style={{
+                ...row,
+                paddingHorizontal: 16,
+                height: controlSize.lg.height,
+                gap: 7,
+                backgroundColor: statusBannerBg(p.file.status),
+                borderBottomWidth: 1,
+                borderColor: c().lineSoft,
+              }}
+            >
               <View
                 style={{
-                  ...row,
-                  paddingHorizontal: 16,
-                  height: controlSize.lg.height,
-                  gap: 7,
-                  backgroundColor: statusBannerBg(p.file.status),
-                  borderBottomWidth: 1,
-                  borderColor: c().lineSoft,
+                  width: 6,
+                  height: 6,
+                  borderRadius: 3,
+                  backgroundColor: statusBannerInk(p.file.status),
                 }}
-              >
-                <View
-                  style={{
-                    width: 6,
-                    height: 6,
-                    borderRadius: 3,
-                    backgroundColor: statusBannerInk(p.file.status),
-                  }}
-                />
-                <Text style={{ ...font(12, statusBannerInk(p.file.status)), fontWeight: 500 }}>
-                  {statusBannerLabel(p.file.status)}
-                </Text>
-              </View>
-            ) : null}
-            {renderPatch(fileKey())}
-          </View>
-        </Motion>
+              />
+              <Text style={{ ...font(12, statusBannerInk(p.file.status)), fontWeight: 500 }}>
+                {statusBannerLabel(p.file.status)}
+              </Text>
+            </View>
+          ) : null}
+          {renderPatch(fileKey())}
+        </View>
       </DiffChrome>
     );
   }
