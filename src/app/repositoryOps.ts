@@ -421,7 +421,7 @@ export function createRepositoryOps(deps: RepositoryOpsDeps) {
         if (deps.counters.currentNavigation() !== removalNav || repo() !== id) return;
         if (refreshed?.length) {
           await deps.load(refreshed[0].id);
-        } else if (refreshed) {
+        } else {
           batch(() => {
             repo.set("");
             settledRepo.set("");
