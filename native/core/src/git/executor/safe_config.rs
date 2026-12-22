@@ -1,6 +1,9 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 /// 每次调用 Git 子进程时静态注入的安全 `-c` 参数，阻断仓库级 `.git/config` 中常见的命令执行入口。
 ///
@@ -28,6 +31,100 @@ pub(super) const STATIC_SAFE_GIT_CONFIG_ARGS: &[&str] = &[
 const MAX_ANCESTOR_SEARCH_DEPTH: usize = 64;
 const MAX_INCLUDE_DEPTH: usize = 16;
 const MAX_CONFIG_FILE_BYTES: u64 = 1024 * 1024;
+const MAX_CACHED_WORKTREES: usize = 64;
+
+type LocalOverrideArgs = Arc<Vec<(String, String)>>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileFingerprint {
+    len: u64,
+    modified: Option<SystemTime>,
+}
+
+impl FileFingerprint {
+    fn from_metadata(meta: &fs::Metadata) -> Self {
+        Self {
+            len: meta.len(),
+            modified: meta.modified().ok(),
+        }
+    }
+}
+
+type ConfigProbes = HashMap<PathBuf, Option<FileFingerprint>>;
+
+/// 按工作树缓存仓库本地危险配置的扫描结果。
+///
+/// 每次复用前都会核对扫描期间接触过的路径元数据（含缺失路径、`.git` 链接与 `commondir`），
+/// 任一文件增删或变化都会触发重新扫描，避免在安全配置上留下过期缓存。
+#[derive(Debug, Default)]
+pub(super) struct LocalOverrideConfigCache {
+    entries: Mutex<HashMap<PathBuf, Arc<CachedLocalOverrides>>>,
+}
+
+#[derive(Debug)]
+struct CachedLocalOverrides {
+    overrides: LocalOverrideArgs,
+    probes: ConfigProbes,
+    home: Option<OsString>,
+}
+
+impl LocalOverrideConfigCache {
+    pub(super) fn collect(&self, cwd: &Path) -> LocalOverrideArgs {
+        let home = current_home();
+        let cached = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(cwd)
+            .cloned();
+        if let Some(entry) = cached {
+            if entry.home == home && probes_are_fresh(&entry.probes) {
+                return Arc::clone(&entry.overrides);
+            }
+        }
+
+        let mut probes = HashMap::new();
+        let overrides = Arc::new(build_local_override_configs(
+            cwd,
+            home.as_deref(),
+            &mut probes,
+        ));
+        let entry = Arc::new(CachedLocalOverrides {
+            overrides: Arc::clone(&overrides),
+            probes,
+            home,
+        });
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !entries.contains_key(cwd) && entries.len() >= MAX_CACHED_WORKTREES {
+            entries.clear();
+        }
+        entries.insert(cwd.to_path_buf(), entry);
+        overrides
+    }
+}
+
+fn current_home() -> Option<OsString> {
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
+}
+
+fn probes_are_fresh(probes: &ConfigProbes) -> bool {
+    probes.iter().all(|(path, expected)| {
+        let current = fs::metadata(path)
+            .ok()
+            .map(|meta| FileFingerprint::from_metadata(&meta));
+        current == *expected
+    })
+}
+
+fn probe_path(path: &Path, probes: &mut ConfigProbes) -> Option<fs::Metadata> {
+    let meta = fs::metadata(path).ok();
+    let fingerprint = meta.as_ref().map(FileFingerprint::from_metadata);
+    probes.insert(path.to_path_buf(), fingerprint);
+    meta
+}
 
 #[derive(Default)]
 struct LocalDangerousConfig {
@@ -45,8 +142,12 @@ struct LocalDangerousConfig {
 /// 生成用于覆盖仓库级危险命令配置的 `(key, value)` 列表。
 ///
 /// 仅扫描仓库本地配置，不触碰用户全局或系统 Git 配置（如全局 Git LFS 过滤器）。
-pub(super) fn collect_local_override_configs(cwd: &Path) -> Vec<(String, String)> {
-    let Some((git_dir, git_common_dir)) = discover_local_git_dirs(cwd) else {
+fn build_local_override_configs(
+    cwd: &Path,
+    home: Option<&OsStr>,
+    probes: &mut ConfigProbes,
+) -> Vec<(String, String)> {
+    let Some((git_dir, git_common_dir)) = discover_local_git_dirs(cwd, probes) else {
         return Vec::new();
     };
 
@@ -63,7 +164,7 @@ pub(super) fn collect_local_override_configs(cwd: &Path) -> Vec<(String, String)
     }
 
     for config_path in roots {
-        scan_config_file(&config_path, 0, &mut visited, &mut found);
+        scan_config_file(&config_path, 0, home, &mut visited, &mut found, probes);
     }
 
     let mut overrides = Vec::new();
@@ -107,7 +208,7 @@ pub(super) fn collect_local_override_configs(cwd: &Path) -> Vec<(String, String)
     overrides
 }
 
-fn discover_local_git_dirs(cwd: &Path) -> Option<(PathBuf, PathBuf)> {
+fn discover_local_git_dirs(cwd: &Path, probes: &mut ConfigProbes) -> Option<(PathBuf, PathBuf)> {
     let mut current = Some(cwd);
     let mut depth = 0usize;
     let mut resolved_git_dir = None;
@@ -119,7 +220,7 @@ fn discover_local_git_dirs(cwd: &Path) -> Option<(PathBuf, PathBuf)> {
         depth += 1;
 
         let dot_git = dir.join(".git");
-        if let Ok(meta) = fs::metadata(&dot_git) {
+        if let Some(meta) = probe_path(&dot_git, probes) {
             if meta.is_dir() {
                 resolved_git_dir = Some(dot_git);
                 break;
@@ -131,15 +232,21 @@ fn discover_local_git_dirs(cwd: &Path) -> Option<(PathBuf, PathBuf)> {
                 }
             }
         }
-        if depth == 1 && dir.join("HEAD").is_file() && dir.join("config").is_file() {
-            resolved_git_dir = Some(dir.to_path_buf());
-            break;
+        if depth == 1 {
+            let head_is_file =
+                probe_path(&dir.join("HEAD"), probes).is_some_and(|meta| meta.is_file());
+            let config_is_file =
+                probe_path(&dir.join("config"), probes).is_some_and(|meta| meta.is_file());
+            if head_is_file && config_is_file {
+                resolved_git_dir = Some(dir.to_path_buf());
+                break;
+            }
         }
         current = dir.parent();
     }
 
     let git_dir = resolved_git_dir?;
-    let common_dir = resolve_common_dir(&git_dir);
+    let common_dir = resolve_common_dir(&git_dir, probes);
     Some((git_dir, common_dir))
 }
 
@@ -164,8 +271,11 @@ fn parse_gitdir_file(dot_git_file: &Path, base_dir: &Path) -> Option<PathBuf> {
     None
 }
 
-fn resolve_common_dir(git_dir: &Path) -> PathBuf {
+fn resolve_common_dir(git_dir: &Path, probes: &mut ConfigProbes) -> PathBuf {
     let commondir_file = git_dir.join("commondir");
+    if probe_path(&commondir_file, probes).is_none() {
+        return git_dir.to_path_buf();
+    }
     let Ok(raw) = fs::read(&commondir_file) else {
         return git_dir.to_path_buf();
     };
@@ -185,13 +295,15 @@ fn resolve_common_dir(git_dir: &Path) -> PathBuf {
 fn scan_config_file(
     path: &Path,
     depth: usize,
+    home: Option<&OsStr>,
     visited: &mut HashSet<PathBuf>,
     found: &mut LocalDangerousConfig,
+    probes: &mut ConfigProbes,
 ) {
     if depth > MAX_INCLUDE_DEPTH {
         return;
     }
-    let Ok(meta) = fs::metadata(path) else {
+    let Some(meta) = probe_path(path, probes) else {
         return;
     };
     if !meta.is_file() || meta.len() > MAX_CONFIG_FILE_BYTES {
@@ -209,13 +321,13 @@ fn scan_config_file(
 
     let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
     for include_raw in includes {
-        if let Some(include_path) = resolve_include_path(base_dir, &include_raw) {
-            scan_config_file(&include_path, depth + 1, visited, found);
+        if let Some(include_path) = resolve_include_path(base_dir, &include_raw, home) {
+            scan_config_file(&include_path, depth + 1, home, visited, found, probes);
         }
     }
 }
 
-fn resolve_include_path(base_dir: &Path, raw: &str) -> Option<PathBuf> {
+fn resolve_include_path(base_dir: &Path, raw: &str, home: Option<&OsStr>) -> Option<PathBuf> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
@@ -224,8 +336,7 @@ fn resolve_include_path(base_dir: &Path, raw: &str) -> Option<PathBuf> {
         .strip_prefix("~/")
         .or_else(|| trimmed.strip_prefix("~\\"))
     {
-        let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
-        return Some(PathBuf::from(home).join(rest));
+        return Some(PathBuf::from(home?).join(rest));
     }
     let path = Path::new(trimmed);
     Some(if path.is_absolute() {
@@ -566,5 +677,49 @@ mod tests {
             .credential_subsections
             .contains(&Some("https://example.com".to_owned())));
         assert_eq!(includes, vec!["extra.gitconfig", "branch-extra.gitconfig"]);
+    }
+
+    #[test]
+    fn cache_reuses_unchanged_scan_and_invalidates_on_config_changes() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let repo = dir.path();
+        let git_dir = repo.join(".git");
+        fs::create_dir_all(&git_dir).expect("create .git");
+        let config = git_dir.join("config");
+        let included = git_dir.join("included.gitconfig");
+        fs::write(
+            &config,
+            "[filter \"first\"]\n\tclean = echo pwn\n[include]\n\tpath = included.gitconfig\n",
+        )
+        .expect("write config");
+
+        let cache = LocalOverrideConfigCache::default();
+        let first = cache.collect(repo);
+        assert!(first.iter().any(|(key, _)| key == "filter.first.clean"));
+        assert!(!first.iter().any(|(key, _)| key == "filter.included.clean"));
+        assert!(Arc::ptr_eq(&first, &cache.collect(repo)));
+
+        fs::write(&included, "[filter \"included\"]\n\tclean = echo pwn\n")
+            .expect("write included config");
+        let after_include = cache.collect(repo);
+        assert!(after_include
+            .iter()
+            .any(|(key, _)| key == "filter.included.clean"));
+
+        fs::write(
+            &config,
+            "[filter \"replaced\"]\n\tclean = echo pwn\n[core]\n\tsshCommand = evil-ssh\n",
+        )
+        .expect("rewrite config");
+        let after_rewrite = cache.collect(repo);
+        assert!(!after_rewrite
+            .iter()
+            .any(|(key, _)| key == "filter.first.clean"));
+        assert!(after_rewrite
+            .iter()
+            .any(|(key, _)| key == "filter.replaced.clean"));
+        assert!(after_rewrite
+            .iter()
+            .any(|(key, value)| key == "core.sshCommand" && value == "ssh"));
     }
 }

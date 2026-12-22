@@ -128,4 +128,41 @@ mod locale_env_tests {
         assert!(args.windows(2).any(|w| w == ["-c", "filter.inc.clean="]));
         assert_eq!(args.last().map(String::as_str), Some("status"));
     }
+
+    #[test]
+    fn build_command_refreshes_safe_config_when_repo_config_changes() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let git_dir = dir.path().join(".git");
+        std::fs::create_dir_all(&git_dir).expect("create .git");
+        let config = git_dir.join("config");
+        std::fs::write(&config, "[filter \"first\"]\n\tclean = echo pwn\n").expect("write config");
+
+        let cli = GitCli::new();
+        let first = cli
+            .build_command(dir.path(), &["status"], false, &[])
+            .expect("build command");
+        let first_args: Vec<String> = first
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(first_args
+            .windows(2)
+            .any(|w| w == ["-c", "filter.first.clean="]));
+
+        std::fs::write(&config, "[filter \"second\"]\n\tclean = echo pwn\n")
+            .expect("rewrite config");
+        let second = cli
+            .build_command(dir.path(), &["status"], false, &[])
+            .expect("build command");
+        let second_args: Vec<String> = second
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(!second_args
+            .windows(2)
+            .any(|w| w == ["-c", "filter.first.clean="]));
+        assert!(second_args
+            .windows(2)
+            .any(|w| w == ["-c", "filter.second.clean="]));
+    }
 }
