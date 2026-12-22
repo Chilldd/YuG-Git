@@ -1,3 +1,4 @@
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::error::{CoreError, ErrorKind};
@@ -425,6 +426,88 @@ pub(crate) fn validate_and_resolve_paths(
         git_dir,
         git_common_dir,
     })
+}
+
+/// 复用缓存的上下文前，只通过文件系统确认根目录、`.git` 入口与元数据目录仍绑定到同一工作树；
+/// 任何不一致都回退完整解析，以保持目录被移走或替换为父仓库时的精确错误分类。
+pub(crate) fn reuse_or_validate_paths(
+    git: &GitCli,
+    cached: Option<&GitWorktreePaths>,
+    root: &Path,
+    operation: &'static str,
+) -> Result<GitWorktreePaths, CoreError> {
+    if let Some(cached) = cached {
+        if cached_paths_still_bound(cached, root) {
+            return Ok(cached.clone());
+        }
+    }
+    validate_and_resolve_paths(git, root, operation)
+}
+
+fn cached_paths_still_bound(paths: &GitWorktreePaths, root: &Path) -> bool {
+    let Ok(canonical) = canonicalize_existing(root) else {
+        return false;
+    };
+    if !canonical.is_dir() || !same_path(&canonical, &paths.root) {
+        return false;
+    }
+    if !paths.git_dir.is_dir() || !paths.git_common_dir.is_dir() {
+        return false;
+    }
+    if !dot_git_points_to(&paths.root, &paths.git_dir) {
+        return false;
+    }
+    if !same_path(&paths.git_dir, &paths.git_common_dir) {
+        let Some(common_dir) = read_first_trimmed_line(&paths.git_dir.join("commondir")) else {
+            return false;
+        };
+        let resolved = resolve_git_metadata_path(&paths.git_dir, &common_dir);
+        match canonicalize_existing(&resolved) {
+            Ok(actual) if same_path(&actual, &paths.git_common_dir) => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn dot_git_points_to(root: &Path, expected_git_dir: &Path) -> bool {
+    let dot_git = root.join(".git");
+    let Ok(metadata) = fs::metadata(&dot_git) else {
+        return false;
+    };
+    if metadata.is_dir() {
+        return canonicalize_existing(&dot_git)
+            .is_ok_and(|actual| same_path(&actual, expected_git_dir));
+    }
+    if !metadata.is_file() {
+        return false;
+    }
+    let Some(pointer) = read_git_dir_pointer(&dot_git) else {
+        return false;
+    };
+    let resolved = resolve_git_metadata_path(root, &pointer);
+    canonicalize_existing(&resolved).is_ok_and(|actual| same_path(&actual, expected_git_dir))
+}
+
+fn read_first_trimmed_line(path: &Path) -> Option<String> {
+    let content = fs::read_to_string(path).ok()?;
+    let line = content.lines().next()?.trim();
+    (!line.is_empty()).then(|| line.to_owned())
+}
+
+fn read_git_dir_pointer(path: &Path) -> Option<String> {
+    let line = read_first_trimmed_line(path)?;
+    let pointer = line.strip_prefix("gitdir:")?.trim();
+    (!pointer.is_empty()).then(|| pointer.to_owned())
+}
+
+fn resolve_git_metadata_path(base: &Path, pointer: &str) -> PathBuf {
+    let path = Path::new(pointer);
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        base.join(path)
+    }
 }
 
 fn resolve_directory_path(

@@ -611,6 +611,24 @@ fn history_operations_reject_repository_whose_root_belongs_to_parent() {
 
     let mut service = service_and_settings(&sandbox);
     let nested_tree = service.open_folder(&nested).expect("open nested repo");
+    service
+        .history(
+            &nested_tree,
+            HistoryRequest {
+                start_commit: None,
+                scope: yug_git_core::HistoryScope::CurrentHead,
+                query: None,
+                offset: 0,
+                limit: 5,
+            },
+        )
+        .expect("warm history cache");
+    service
+        .commit_detail(&nested_tree, &child_commit, None)
+        .expect("warm detail cache");
+    service
+        .commit_file_diff(&nested_tree, &child_commit, None, "子.txt", false)
+        .expect("warm diff cache");
     fs::rename(nested.join(".git"), nested.join(".git-moved")).expect("move nested metadata");
 
     let history_error = service
@@ -1153,7 +1171,19 @@ fn commit_file_diff_reuses_cached_changed_files_from_commit_detail_without_resca
         .expect("commit detail");
     assert_eq!(detail.files.len(), 2);
 
-    // 清空日志后连续查看多个文件差异（含重命名文件），不得再次执行 --name-status 全提交扫描。
+    // 再次读取同一提交详情应完全复用工作树上下文、提交元数据、引用和改动文件缓存。
+    fs::write(&log_file, b"").unwrap();
+    let repeated_detail = service
+        .commit_detail(&wt, &commit_id, None)
+        .expect("repeated commit detail");
+    assert_eq!(repeated_detail.commit.id, commit_id);
+    let repeat_log = fs::read_to_string(&log_file).expect("read repeat detail spawn log");
+    assert!(
+        repeat_log.trim().is_empty(),
+        "repeated commit detail must not spawn git subprocesses:\n{repeat_log}"
+    );
+
+    // 清空日志后连续查看多个文件差异（含重命名文件），每次只派生 1 次 diff，不再解析路径、校验对象或重扫改动文件。
     fs::write(&log_file, b"").unwrap();
     let alpha_diff = service
         .commit_file_diff(&wt, &commit_id, None, "alpha.txt", false)
@@ -1172,6 +1202,22 @@ fn commit_file_diff_reuses_cached_changed_files_from_commit_detail_without_resca
     }
 
     let log_text = fs::read_to_string(&log_file).expect("read diff spawn log");
+    let spawn_lines: Vec<&str> = log_text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    assert_eq!(
+        spawn_lines.len(),
+        2,
+        "each file diff should spawn only git diff:\n{log_text}"
+    );
+    assert!(
+        spawn_lines
+            .iter()
+            .all(|line| line.split_whitespace().any(|part| part == "diff")),
+        "file diffs should only run git diff subprocesses:\n{log_text}"
+    );
     assert!(
         !log_text.contains("--name-status"),
         "commit_file_diff must reuse cached changed files without re-running --name-status:\n{log_text}"
@@ -1346,6 +1392,11 @@ fn shallow_deepen_and_unshallow_invalidate_single_commit_history_and_search_cach
     let initial_ids: Vec<&str> = initial_list.commits.iter().map(|c| c.id.as_str()).collect();
     assert_eq!(initial_ids, vec![c3.as_str()]);
     assert!(search_head().commits.is_empty());
+    let initial_detail = service
+        .commit_detail(&wt, &c3, None)
+        .expect("initial shallow detail");
+    assert!(initial_detail.commit.parent_ids.is_empty());
+    assert_eq!(initial_detail.base, CommitBase::EmptyTree);
 
     // deepen=1 仅改写 .git/shallow（等长替换边界 OID），HEAD OID 保持 c3 不变。
     sandbox.git_ok(&shallow_repo, &["fetch", "--deepen=1"]);
@@ -1363,6 +1414,16 @@ fn shallow_deepen_and_unshallow_invalidate_single_commit_history_and_search_cach
         .map(|c| c.id.as_str())
         .collect();
     assert_eq!(deepened_search_ids, vec![c2.as_str()]);
+    let deepened_detail = service
+        .commit_detail(&wt, &c3, None)
+        .expect("deepened commit detail");
+    assert_eq!(deepened_detail.commit.parent_ids, vec![c2.clone()]);
+    assert_eq!(
+        deepened_detail.base,
+        CommitBase::Parent {
+            commit_id: c2.clone()
+        }
+    );
 
     // unshallow 删除 .git/shallow，HEAD OID 仍保持 c3 不变，应立即返回全部历史与搜索命中。
     sandbox.git_ok(&shallow_repo, &["fetch", "--unshallow"]);
@@ -1372,4 +1433,13 @@ fn shallow_deepen_and_unshallow_invalidate_single_commit_history_and_search_cach
     let full_search = search_head();
     let full_search_ids: Vec<&str> = full_search.commits.iter().map(|c| c.id.as_str()).collect();
     assert_eq!(full_search_ids, vec![c2.as_str(), c1.as_str()]);
+    let full_detail = service
+        .commit_detail(&wt, &c3, None)
+        .expect("full commit detail");
+    assert_eq!(full_detail.commit.parent_ids, vec![c2.clone()]);
+    let middle_detail = service
+        .commit_detail(&wt, &c2, None)
+        .expect("middle commit detail");
+    assert_eq!(middle_detail.commit.parent_ids, vec![c1.clone()]);
+    assert_eq!(middle_detail.base, CommitBase::Parent { commit_id: c1 });
 }
