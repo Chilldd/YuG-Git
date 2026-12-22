@@ -16,7 +16,8 @@ use super::model::{
     CommitSelection, FileEntrySnapshot,
 };
 use super::snapshot::{
-    ensure_regular_snapshot, inspect_worktree_file, snapshot_from_git, validate_relative_path,
+    ensure_regular_snapshot, inspect_worktree_file_modes, snapshot_from_git,
+    validate_relative_path, WorktreeModes,
 };
 
 const OPERATION: &str = "生成提交预览";
@@ -139,16 +140,14 @@ pub(crate) fn build_preview(
         path: String,
         action: CommitPathAction,
         staged: Option<FileEntrySnapshot>,
-        worktree_mode: Option<String>,
+        worktree_modes: Option<WorktreeModes>,
     }
     struct InspectedFile {
         status_index: usize,
         paths: Vec<InspectedPath>,
     }
 
-    let core_filemode = git_commit::read_core_filemode(git, &canonical_root, OPERATION)?;
     let mut inspected_files = Vec::with_capacity(plans.len());
-    let mut paths_to_hash = Vec::new();
     for plan in plans {
         let status_file = &status.files[plan.status_index];
         let missing_original = status_file.original_path.as_ref().map(|original| {
@@ -162,14 +161,9 @@ pub(crate) fn build_preview(
             if let Some(staged_snapshot) = &staged {
                 ensure_regular_snapshot(staged_snapshot, path, OPERATION)?;
             }
-            let worktree_mode = inspect_worktree_file(
-                &canonical_root,
-                path,
-                staged.as_ref(),
-                core_filemode,
-                OPERATION,
-            )?;
-            if missing_original == Some(true) && position == 0 && worktree_mode.is_some() {
+            let worktree_modes =
+                inspect_worktree_file_modes(&canonical_root, path, staged.as_ref(), OPERATION)?;
+            if missing_original == Some(true) && position == 0 && worktree_modes.is_some() {
                 return Err(invalid_request(
                     OPERATION,
                     path,
@@ -179,17 +173,14 @@ pub(crate) fn build_preview(
             }
             let action = path_action(
                 base_entries.contains_key(path),
-                worktree_mode.is_some(),
+                worktree_modes.is_some(),
                 path,
             )?;
-            if worktree_mode.is_some() {
-                paths_to_hash.push(path.clone());
-            }
             inspected_paths.push(InspectedPath {
                 path: path.clone(),
                 action,
                 staged,
-                worktree_mode,
+                worktree_modes,
             });
         }
         inspected_files.push(InspectedFile {
@@ -198,6 +189,24 @@ pub(crate) fn build_preview(
         });
     }
 
+    let core_filemode = if inspected_files
+        .iter()
+        .flat_map(|file| file.paths.iter())
+        .any(|item| {
+            item.worktree_modes
+                .as_ref()
+                .is_some_and(WorktreeModes::differs)
+        }) {
+        git_commit::read_core_filemode(git, &canonical_root, OPERATION)?
+    } else {
+        false
+    };
+    let paths_to_hash: Vec<String> = inspected_files
+        .iter()
+        .flat_map(|file| file.paths.iter())
+        .filter(|item| item.worktree_modes.is_some())
+        .map(|item| item.path.clone())
+        .collect();
     let hashes = entries::hash_worktree_contents_with_base(
         git,
         &canonical_root,
@@ -211,8 +220,8 @@ pub(crate) fn build_preview(
         let status_file = &status.files[inspected.status_index];
         let mut path_previews = Vec::with_capacity(inspected.paths.len());
         for item in inspected.paths {
-            let worktree = item.worktree_mode.map(|mode| FileEntrySnapshot {
-                mode,
+            let worktree = item.worktree_modes.map(|modes| FileEntrySnapshot {
+                mode: modes.resolve(core_filemode).to_owned(),
                 object_id: hashes
                     .get(&item.path)
                     .expect("batched hash must exist for inspected regular file")

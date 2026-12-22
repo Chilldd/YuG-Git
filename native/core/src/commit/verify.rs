@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use crate::git::entries;
+use crate::git::entries::{self, GitTreeDiffEntry};
 use crate::git::GitCli;
 
 use super::model::{
@@ -22,6 +22,7 @@ pub(crate) fn verify_commit(
     commit_id: &str,
     parent_ids: Vec<String>,
     actual_branch: Option<&str>,
+    diff_entries: Option<BTreeMap<String, GitTreeDiffEntry>>,
     operation: &'static str,
 ) -> VerificationReport {
     let verification = match verify_details(
@@ -31,6 +32,7 @@ pub(crate) fn verify_commit(
         commit_id,
         &parent_ids,
         actual_branch,
+        diff_entries,
         operation,
     ) {
         Ok(verification) => verification,
@@ -49,6 +51,7 @@ fn verify_details(
     commit_id: &str,
     actual_parents: &[String],
     actual_branch: Option<&str>,
+    diff_entries: Option<BTreeMap<String, GitTreeDiffEntry>>,
     operation: &'static str,
 ) -> Result<CommitVerification, crate::error::CoreError> {
     let expected_parents = preview.expected_parents.clone();
@@ -56,8 +59,10 @@ fn verify_details(
     for endpoint in preview.files.iter().flat_map(|file| file.paths.iter()) {
         expected_overrides.insert(endpoint.path.clone(), endpoint.worktree.clone());
     }
-    let diff_entries =
-        entries::read_tree_diff(git, root, preview.head.as_deref(), commit_id, operation)?;
+    let diff_entries = match diff_entries {
+        Some(entries) => entries,
+        None => entries::read_tree_diff(git, root, preview.head.as_deref(), commit_id, operation)?,
+    };
     let missing_paths: Vec<String> = expected_overrides
         .keys()
         .filter(|path| !diff_entries.contains_key(path.as_str()))

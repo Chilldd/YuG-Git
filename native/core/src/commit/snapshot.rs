@@ -43,6 +43,40 @@ pub(crate) fn inspect_worktree_file(
     core_filemode: bool,
     operation: &'static str,
 ) -> Result<Option<String>, CoreError> {
+    Ok(
+        inspect_worktree_file_modes(root, relative_path, index_entry, operation)?
+            .map(|modes| modes.resolve(core_filemode).to_owned()),
+    )
+}
+
+/// 普通文件在 `core.filemode` 为 true/false 时的候选 Git 模式。预览阶段可据此延迟读取
+/// `git config core.filemode`，仅在两者结果不同时才需要派生额外 Git 进程。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WorktreeModes {
+    filemode_true: String,
+    filemode_false: String,
+}
+
+impl WorktreeModes {
+    pub(crate) fn differs(&self) -> bool {
+        self.filemode_true != self.filemode_false
+    }
+
+    pub(crate) fn resolve(&self, core_filemode: bool) -> &str {
+        if core_filemode {
+            &self.filemode_true
+        } else {
+            &self.filemode_false
+        }
+    }
+}
+
+pub(crate) fn inspect_worktree_file_modes(
+    root: &Path,
+    relative_path: &str,
+    index_entry: Option<&FileEntrySnapshot>,
+    operation: &'static str,
+) -> Result<Option<WorktreeModes>, CoreError> {
     let full_path = root.join(relative_path);
     let metadata = match fs::symlink_metadata(&full_path) {
         Ok(metadata) => metadata,
@@ -82,7 +116,10 @@ pub(crate) fn inspect_worktree_file(
             "移除指向工作树外部的符号链接或取消选择",
         ));
     }
-    Ok(Some(worktree_mode(&metadata, index_entry, core_filemode)))
+    Ok(Some(WorktreeModes {
+        filemode_true: worktree_mode(&metadata, index_entry, true),
+        filemode_false: worktree_mode(&metadata, index_entry, false),
+    }))
 }
 
 fn worktree_mode(
