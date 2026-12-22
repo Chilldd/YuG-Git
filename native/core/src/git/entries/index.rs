@@ -13,54 +13,6 @@ use super::{GitFileEntry, GitIndexEntry};
 
 const INTENT_TO_ADD_FLAG: u64 = 0x2000_0000;
 
-pub(crate) fn read_index_entries(
-    git: &GitCli,
-    root: &Path,
-    paths: &[String],
-    operation: &'static str,
-) -> Result<BTreeMap<String, GitFileEntry>, CoreError> {
-    if paths.is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    let target = root.display().to_string();
-    let unique_paths = deduplicate_paths(paths);
-    let mut entries = BTreeMap::new();
-    for chunk in chunk_paths_by_bytes(&unique_paths, MAX_PATHSPEC_CHUNK_BYTES) {
-        let mut args = vec![
-            "--no-optional-locks",
-            "--literal-pathspecs",
-            "ls-files",
-            "--stage",
-            "-z",
-            "--",
-        ];
-        args.extend(chunk.iter().copied());
-        let output = run_in_worktree(git, root, &args, operation)?;
-        let requested: HashSet<&str> = chunk.iter().copied().collect();
-        for record in split_nul_records(&output.stdout, operation, &target)? {
-            let (entry, path) = parse_stage_record(record, operation, &target)?;
-            if !requested.contains(path.as_str()) {
-                if is_descendant_of_requested(&path, &requested) {
-                    continue;
-                }
-                return Err(invalid_output(
-                    operation,
-                    &target,
-                    format!("Git 返回了未请求的索引路径：{path}"),
-                ));
-            }
-            if entries.insert(path.clone(), entry).is_some() {
-                return Err(invalid_output(
-                    operation,
-                    &target,
-                    format!("Git 索引输出包含重复路径：{path}"),
-                ));
-            }
-        }
-    }
-    Ok(entries)
-}
-
 pub(crate) fn read_index_entries_with_flags(
     git: &GitCli,
     root: &Path,
