@@ -1,0 +1,103 @@
+{
+  "environment": {
+    "os": "Windows",
+    "nshVersion": "0.10.0 (138a434)",
+    "targetRefreshHz": 100,
+    "frameBudgetMs": 10.0,
+    "viewport": "1280x800",
+    "entry": "MockApp.tsx",
+    "command": "node scripts/bench/run-motion-bench.mjs"
+  },
+  "baselines": {
+    "A_legacy_system": [
+      {
+        "scene": "bench-1: 高频切文件与统一并排 Diff 布局切换",
+        "activeSeconds": 11,
+        "avgFrameMs": 3.48,
+        "p95FrameMsAvg": 7.07,
+        "maxFrameMs": 73.61,
+        "avgPaintMs": 3.06,
+        "maxPaintMs": 17.3,
+        "avgTickMs": 0.46,
+        "avgOverPct": 3.55,
+        "peakMemMB": 213.4,
+        "avgDrawnPct": 37.09,
+        "totalWholeRedraws": 15
+      },
+      {
+        "scene": "bench-2: 高频切页签、历史提交、仓库与弹层开关",
+        "activeSeconds": 13,
+        "avgFrameMs": 2.84,
+        "p95FrameMsAvg": 6.56,
+        "maxFrameMs": 26.57,
+        "avgPaintMs": 2.87,
+        "maxPaintMs": 26.49,
+        "avgTickMs": 0.1,
+        "avgOverPct": 1.46,
+        "peakMemMB": 178.1,
+        "avgDrawnPct": 31.38,
+        "totalWholeRedraws": 53
+      }
+    ],
+    "B_shader_disabled_only": [
+      {
+        "scene": "bench-1: 高频切文件与统一并排 Diff 布局切换",
+        "activeSeconds": 11,
+        "avgFrameMs": 1.48,
+        "p95FrameMsAvg": 2.76,
+        "maxFrameMs": 11.66,
+        "avgPaintMs": 1.37,
+        "maxPaintMs": 6.15,
+        "avgTickMs": 0.06,
+        "avgOverPct": 0.36,
+        "peakMemMB": 98.8,
+        "avgDrawnPct": 3.55,
+        "totalWholeRedraws": 2
+      },
+      {
+        "scene": "bench-2: 高频切页签、历史提交、仓库与弹层开关",
+        "activeSeconds": 13,
+        "avgFrameMs": 2.27,
+        "p95FrameMsAvg": 5.19,
+        "maxFrameMs": 23.81,
+        "avgPaintMs": 2.37,
+        "maxPaintMs": 23.72,
+        "avgTickMs": 0.05,
+        "avgOverPct": 1.46,
+        "peakMemMB": 112.1,
+        "avgDrawnPct": 33.23,
+        "totalWholeRedraws": 47
+      }
+    ],
+    "C_motion_v2_post_review": [
+      {
+        "scene": "bench-1: 高频切文件与统一并排 Diff 布局切换",
+        "activeSeconds": 12,
+        "avgFrameMs": 1.21,
+        "p95FrameMsAvg": 2.19,
+        "maxFrameMs": 12.13,
+        "avgPaintMs": 1.09,
+        "maxPaintMs": 12.11,
+        "avgTickMs": 0.06,
+        "avgOverPct": 0.25,
+        "peakMemMB": 99.1,
+        "avgDrawnPct": 3.58,
+        "totalWholeRedraws": 3
+      },
+      {
+        "scene": "bench-2: 高频切页签、历史提交、仓库与弹层开关",
+        "activeSeconds": 14,
+        "avgFrameMs": 1.27,
+        "p95FrameMsAvg": 2.91,
+        "maxFrameMs": 22.32,
+        "avgPaintMs": 1.45,
+        "maxPaintMs": 22.28,
+        "avgTickMs": 0.05,
+        "avgOverPct": 0.64,
+        "peakMemMB": 113.2,
+        "avgDrawnPct": 12.86,
+        "totalWholeRedraws": 51
+      }
+    ]
+  }
+}

@@ -39,6 +39,7 @@ export {
 export {
   DialogSurface,
   Reveal,
+  createDialogMotion,
   dialogAnimation,
   popupTransition,
   tooltipTransition,
@@ -56,6 +57,8 @@ export {
 export {
   ContentFade,
   DirectionalLabel,
+  createDirectionalMotion,
+  createFadeMotion,
   indexDirection,
   numericDirection,
 } from "./content";

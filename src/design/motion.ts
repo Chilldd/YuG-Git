@@ -7,6 +7,12 @@ export interface SpringSpec {
   readonly mass: number;
 }
 
+export type CubicBezierCurve = readonly [number, number, number, number];
+
+function formatCubicBezier([x1, y1, x2, y2]: CubicBezierCurve): `cubic-bezier(${string})` {
+  return `cubic-bezier(${x1}, ${y1}, ${x2}, ${y2})`;
+}
+
 export const motionDuration = {
   instant: 0,
   press: 70,
@@ -25,17 +31,18 @@ export const motionDuration = {
   status: 160,
 } as const;
 
-export const motionEasing = {
-  standard: "cubic-bezier(0.2, 0, 0, 1)",
-  enter: "cubic-bezier(0.16, 1, 0.3, 1)",
-  exit: "cubic-bezier(0.4, 0, 1, 1)",
-  linear: "linear",
+// 曲线数值元组为唯一源头，motionEasing 自动由此派生，避免 CSS 与原生驱动曲线漂移。
+export const motionCurve = {
+  standard: [0.2, 0, 0, 1] as CubicBezierCurve,
+  enter: [0.16, 1, 0.3, 1] as CubicBezierCurve,
+  exit: [0.4, 0, 1, 1] as CubicBezierCurve,
 } as const;
 
-export const motionCurve = {
-  standard: [0.2, 0, 0, 1] as readonly [number, number, number, number],
-  enter: [0.16, 1, 0.3, 1] as readonly [number, number, number, number],
-  exit: [0.4, 0, 1, 1] as readonly [number, number, number, number],
+export const motionEasing = {
+  standard: formatCubicBezier(motionCurve.standard),
+  enter: formatCubicBezier(motionCurve.enter),
+  exit: formatCubicBezier(motionCurve.exit),
+  linear: "linear" as const,
 } as const;
 
 // 桌面生产力工具默认高阻尼收敛，避免明显弹跳与多次振荡。
@@ -55,6 +62,7 @@ export const motionDistance = {
 } as const;
 
 export const motionScale = {
+  indicatorHidden: 0.25,
   pressSubtle: 0.98,
   pressIcon: 0.94,
   popupEnter: 0.985,

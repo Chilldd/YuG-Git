@@ -5,7 +5,7 @@ import {
   indexDirection,
   interactionTransition,
 } from "../ui/motion";
-import { cleanup, computed, effect, signal, Scroll, Text, untracked, View, type JSX } from "nsh";
+import { cleanup, computed, effect, signal, Scroll, Text, untracked, View, type JSX, type ViewRef } from "nsh";
 import { Menu } from "nsh/desktop";
 import { pathOf, splitGitPath, type Change, type FileStatus } from "../contracts/git";
 import { fileStatusDisplay } from "../contracts/fileStatus";
@@ -65,6 +65,7 @@ function FileList<T>(p: {
   const collapsed = signal<ReadonlySet<string>>(new Set());
   const viewport = createVirtualViewport();
   const { scrollTop, viewportHeight } = viewport;
+  let treeContainer: ViewRef | undefined;
   let lastSearchSeq = untracked(() => model.s.searchRequestSeq());
   effect(() => {
     const seq = model.s.searchRequestSeq();
@@ -197,12 +198,19 @@ function FileList<T>(p: {
       </Collapse>
       <View style={fill}>
         <Scroll
+          testID="fileListScroll"
           style={{ ...fill, paddingTop: 6, paddingBottom: 8 }}
           smoothWheel
           onLayout={viewport.onLayout}
           onScroll={viewport.onScroll}
         >
-          <View role={tree() ? "tree" : "list"} accessibilityLabel="改动文件列表">
+          <View
+            ref={(el) => {
+              treeContainer = el;
+            }}
+            role={tree() ? "tree" : "list"}
+            accessibilityLabel="改动文件列表"
+          >
             {!filtered().length && emptyLabel() ? (
               <EmptyState
                 label={emptyLabel()}
@@ -227,7 +235,11 @@ function FileList<T>(p: {
                         const root = fileTree();
                         const nextRows = root ? flattenFileTree(root, next).length : prevRows;
                         if (Math.max(prevRows, nextRows) <= VIRTUALIZE_MIN_ITEMS) {
-                          animateNextLayout({ itemDelta: nextRows - prevRows, mode: "spring" });
+                          animateNextLayout({
+                            target: treeContainer,
+                            itemDelta: nextRows - prevRows,
+                            mode: "spring",
+                          });
                         }
                         collapsed.set(next);
                       }}

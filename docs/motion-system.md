@@ -41,7 +41,7 @@ src/ui/motion/
 | **Interaction** | 按钮悬停/按压/释放、输入框聚焦、列表行选中、复选框 | 原生 `transitionProperty` + `cubic-bezier` / `spring(...)` | `interactionTransition`, `pressStyle`, `springTransition` |
 | **Spatial** | 页签下划线、仓库下划线、分段控件背板、列表选中条、目录箭头旋转 | `createAnimatedValue` + `AnimatedValue.spring` / `transform` 列表 | `createSlidingIndicator`, `createSlidingBar`, `createSelectionGate`, `rotateStyle` |
 | **Presence** | 对话框、Popover、Menu、Select、Tooltip、条件提示横幅 | `Dialog` + `Animated.parallel`/`timing`；弹出层 `popupStartingStyle`/`popupEndingStyle`；`createMotion` | `DialogSurface`, `dialogAnimation`, `popupTransition`, `tooltipTransition`, `Reveal` |
-| **Layout** | 搜索栏展开、撤销确认、诊断输出、新建分支、小范围目录树节点展开 | `Collapsible(reveal, revealSpring)`；`LayoutAnimation.configureNext` | `Collapse`, `animateNextLayout` |
+| **Layout** | 搜索栏展开、撤销确认、诊断输出、新建分支、小范围目录树节点展开 | `Collapsible(reveal, revealSpring)`；局部 `ViewRef.animateLayout`（回退 `LayoutAnimation.configureNext`） | `Collapse`, `animateNextLayout` |
 | **Content** | 页面切换、文件列表、提交历史、Diff 代码、局部数字/标签变化 | 默认稳定容器即时更新；局部 `Animated.parallel` / `timing` | `DirectionalLabel`, `ContentFade`, `indexDirection`, `numericDirection` |
 | **Loading** | 延迟骨架屏、状态点脉冲、刷新旋转 | 序号化延迟派生 `computed`；原生 Keyframe `pulse`/`spin` + `animationFrameRate` | `delayedLoading`, `pulse`, `spin` |
 
@@ -75,7 +75,9 @@ src/ui/motion/
 | `layout` | `200` | 小范围布局变化 |
 | `status` | `160` | 状态点颜色与显隐 |
 
-### 4.2 Easing
+### 4.2 Easing（由 `motionCurve` 唯一源头派生）
+
+`motionCurve`（数值 4 元组）为唯一定义源，`motionEasing` 自动由 `formatCubicBezier(motionCurve.*)` 派生，避免 CSS 过渡字符串与原生驱动曲线失步。
 
 | 令牌 | 曲线 | 语义 |
 | --- | --- | --- |
@@ -122,8 +124,11 @@ src/ui/motion/
 - **Presence 生命周期**：`DialogSurface` 明确区分 `idle` → `entering` → `active` → `exiting` → `idle`。通过 `Animated.parallel` + `Animated.timing` 驱动原生通道：
   - `entering → exiting` 或 `exiting → entering` 发生时，先停止旧动画但不重置通道，直接从当前实际值反向过渡；
   - 每次状态切换递增 `generation` 序号，过期完成回调自动丢弃；
+  - `reduceMotion()` 判断置于 `phase` 短路之前：动画运行中途系统开启减少动态效果时立即停止并归位终态；
   - 组件卸载时在 `cleanup` 中递增序号并调用 `stop()`。
-- **Spatial 身份与布局解耦**：`createSlidingIndicator` 同时追踪 `key` 与 `rect`。仅当 `key` 变化且通过用户交互门控时启动 `AnimatedValue.spring`；首次布局或同 `key` 因窗口缩放/侧栏拖拽导致的 `rect` 变化直接 `.set()`，避免漂移与重初始化。
+- **Content 高频连续更新**：`DirectionalLabel` 与 `ContentFade` 区分空闲态首次入场与动画进行中再次更新；连续快速更新时不通过 `.set()` 重置透明度或位移回起点，而是从当前实际显示值短时收敛至终态，并始终响应运行期 `reduceMotion()` 变化。
+- **Spatial 身份与布局解耦**：`createSlidingIndicator` 同时追踪 `key`、`pendingKey` 与像素目标值（容差 `0.25px`）。仅当目标切换且满足用户交互门控时启动 `AnimatedValue.spring`；重复布局测量（相同 `key`、相同或亚像素抖动目标）直接跳过不打断弹簧；同 `key` 发生真实缩放/拖拽位移时直接 `.set()` 即时落位；运行期开启 `reduceMotion()` 立即归位终态。
+- **局部 Layout 动画**：`animateNextLayout` 优先调用目标容器的 `ViewRef.animateLayout(transition)`，将动画范围限定在子树与被推移兄弟节点，避免全局 `LayoutAnimation.configureNext` 波及同一帧内的右侧 Diff 或顶栏。
 - **Loading 竞态安全**：`delayedLoading` 通过递增请求序号与纯派生 `computed` 计算可见态，在 `pending` 变为 `false` 时立即同步隐藏且不在 `effect` 同步体中写入 `signal`，组件卸载时自动清理定时器。
 
 ## 7. 使用示例
@@ -185,22 +190,30 @@ const dir = numericDirection(fileCount);
 
 ## 9. 性能基准与验收标准
 
-### 9.1 帧预算与监控手段
+### 9.1 帧预算与可复现基准命令
 
 - 帧时间预算：60Hz ≤ 16.67ms，100Hz ≤ 10.0ms，120Hz ≤ 8.33ms。
-- 真实 Windows 性能采集命令：`node scripts/nsh.mjs test --target windows --fps -v <test-file>`，结合 `nsh::fps` 输出核对平均帧时间、P95/最大帧时间、超时掉帧率 `over`、绘制时间 `paint`、重绘面积 `drawn` 与内存占用 `mem`。
+- 仓库内可复现基准场景与脚本：
+  - 场景定义：[bench/motion-bench.test.tsx](../bench/motion-bench.test.tsx)
+  - 执行与采样解析脚本：[scripts/bench/run-motion-bench.mjs](../scripts/bench/run-motion-bench.mjs)
+  - 原始 A/B/C 基准记录：[scripts/bench/motion-bench-baseline.json](../scripts/bench/motion-bench-baseline.json)
+- 一键复现命令（Windows 实窗，加 `--raw` 可输出逐秒 `nsh::fps` 原始日志）：
+
+```powershell
+node scripts/bench/run-motion-bench.mjs
+```
 
 ### 9.2 重构前后实测参考（Windows 100Hz 实窗，MockApp 同场景）
 
 | 场景 | 指标 | 旧系统 (A) | 仅禁 Shader (B) | Motion V2 (C) |
 | --- | --- | ---: | ---: | ---: |
-| 高频切文件与 Diff 布局 | 平均 / P95 帧时间 | 3.48 / 7.07 ms | 1.48 / 2.76 ms | **1.18 / 2.53 ms** |
-| 高频切文件与 Diff 布局 | 超时掉帧率 / 峰值内存 | 3.55% / 213.4 MB | 0.36% / 98.8 MB | **0.08% / 98.7 MB** |
-| 高频切页签、历史、仓库与弹层 | 平均 / P95 帧时间 | 2.84 / 6.56 ms | 2.27 / 5.19 ms | **1.18 / 2.73 ms** |
-| 高频切页签、历史、仓库与弹层 | 重绘面积均值 / 峰值内存 | 31.38% / 178.1 MB | 33.23% / 112.1 MB | **12.50% / 115.0 MB** |
+| bench-1：高频切文件与 Diff 布局 | 平均 / P95 帧时间 | 3.48 / 7.07 ms | 1.48 / 2.76 ms | **1.21 / 2.19 ms** |
+| bench-1：高频切文件与 Diff 布局 | 超时掉帧率 / 峰值内存 | 3.55% / 213.4 MB | 0.36% / 98.8 MB | **0.25% / 99.1 MB** |
+| bench-2：高频切页签、历史、仓库与弹层 | 平均 / P95 帧时间 | 2.84 / 6.56 ms | 2.27 / 5.19 ms | **1.27 / 2.91 ms** |
+| bench-2：高频切页签、历史、仓库与弹层 | 重绘面积均值 / 峰值内存 | 31.38% / 178.1 MB | 33.23% / 112.1 MB | **12.86% / 113.2 MB** |
 
 ### 9.3 验收清单
 
-1. **自动化回归**：`npm.cmd run verify -- Motion.test.tsx` 覆盖慢速切文件防闪烁与过期丢弃、上下文展开、仓库/页签/提交快速往返、动画中途改道与反向、对话框快速开关重开、多浮层快速切换、文件树连续展开折叠、600 文件大列表、窗口缩放/侧栏调整对齐、`reduceMotion()` 及卸载清理。
+1. **自动化回归**：`npm.cmd run verify -- Motion.test.tsx` 覆盖慢速切文件防闪烁与过期丢弃、上下文展开、仓库/页签/提交快速往返、动画中途改道与反向的实际显示值连续性、重复布局测量防打断弹簧与真实缩放落位、连续数字/内容更新不重置透明度与位移、运行期 `reducedMotion` 即时归位、对话框快速开关重开、多浮层快速切换、文件树连续展开折叠、600 文件大列表真实虚拟滚动与点击、窗口缩放/侧栏调整对齐及卸载清理。
 2. **全量与打包检查**：提交前通过 `npm.cmd run verify -- --all` 与 `npm.cmd run build`。
-3. **Windows 实窗目视核验**：在浅色与深色主题下确认浮层贴合触发器无偏移与阴影裁切、指示器无漂移、代码文字与下伸笔画清晰完整。
+3. **Windows 实窗目视与基准核验**：在浅色与深色主题下确认浮层贴合触发器无偏移与阴影裁切、指示器无漂移、代码文字与下伸笔画清晰完整；执行 `node scripts/bench/run-motion-bench.mjs` 核对与基线数据无性能回退。

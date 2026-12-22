@@ -5,8 +5,12 @@ import {
   formatSpringTiming,
   indexDirection,
   interactionTransition,
+  motionCurve,
+  motionDistance,
   motionDuration,
+  motionEasing,
   motionLoading,
+  motionOpacity,
   motionScale,
   numericDirection,
   popupTransition,
@@ -384,7 +388,7 @@ test("文件树连续展开折叠与虚拟大列表快速滚动保持状态稳�
   expect(treeApp.shows("id:overviewFile-src/app/Shell.tsx")).toBe(false);
   expect(treeApp.texts()).toContain("3/3 · 共 5");
 
-  // 2. 600 文件大列表虚拟滚动 + 选择文件加载 Diff
+  // 2. 600 文件大列表真实虚拟滚动 + 选中滚入视口的文件加载 Diff
   const largeApp = await open("./WorkspaceHarness.tsx", {
     clock: {},
     platform: "windows",
@@ -401,6 +405,30 @@ test("文件树连续展开折叠与虚拟大列表快速滚动保持状态稳�
   await largeClock.runFor(250);
   expect(largeApp.texts()).toContain("2/600");
   expect(largeApp.texts()).toContain("src/dir01/file-001.ts");
+
+  // 大幅向下滚动虚拟列表，验证旧顶部项滚出、深处文件滚入且可直接点击预览
+  await largeApp.scroll("id:fileListScroll", 1800);
+  await largeClock.runFor(80);
+  expect(largeApp.shows("id:overviewFile-src/dir00/file-000.ts")).toBe(false);
+  const deepTarget = Array.from({ length: 600 }, (_, i) =>
+    `src/dir${String(i % 20).padStart(2, "0")}/file-${String(i).padStart(3, "0")}.ts`,
+  ).find((path, idx) => idx >= 25 && largeApp.shows("id:overviewFile-" + path));
+  expect(deepTarget).toBeDefined();
+  const deepIndex = Number(deepTarget!.match(/file-(\d+)\.ts$/)![1]);
+  await largeApp.press("id:overviewFile-" + deepTarget!);
+  await largeClock.runFor(250);
+  expect(largeApp.texts()).toContain(`${deepIndex + 1}/600`);
+  expect(largeApp.texts()).toContain(deepTarget!);
+
+  // 连续再次大幅滚动并回滚顶部，确认虚拟窗口无残留、首项恢复可点
+  await largeApp.scroll("id:fileListScroll", 2400);
+  await largeClock.runFor(60);
+  await largeApp.scroll("id:fileListScroll", -5000);
+  await largeClock.runFor(100);
+  expect(largeApp.shows("id:overviewFile-src/dir00/file-000.ts")).toBe(true);
+  await largeApp.press("id:overviewFile-src/dir00/file-000.ts");
+  await largeClock.runFor(200);
+  expect(largeApp.texts()).toContain("1/600");
 });
 
 test("窗口调整大小、连续调整侧栏宽度与主题切换后布局对齐稳定", async () => {
@@ -446,11 +474,14 @@ test("窗口调整大小、连续调整侧栏宽度与主题切换后布局对�
 });
 
 test("Motion V2 原语：参数规范、方向推导、浮层过渡与延迟加载卸载清理", async () => {
-  // 参数与格式检查
+  // 参数来源统一与格式检查
   expect(motionDuration.press).toBeLessThan(motionDuration.hover);
   expect(motionDuration.popupExit).toBeLessThan(motionDuration.popupEnter);
   expect(motionDuration.dialogExit).toBeLessThan(motionDuration.dialogEnter);
   expect(motionScale.pressIcon).toBeLessThan(motionScale.pressSubtle);
+  expect(motionEasing.standard).toBe(`cubic-bezier(${motionCurve.standard.join(", ")})`);
+  expect(motionEasing.enter).toBe(`cubic-bezier(${motionCurve.enter.join(", ")})`);
+  expect(motionEasing.exit).toBe(`cubic-bezier(${motionCurve.exit.join(", ")})`);
   expect(formatSpringTiming("responsive")).toBe("spring(760, 50)");
   expect(formatSpringTiming("snappy")).toBe("spring(580, 38)");
 
@@ -495,4 +526,173 @@ test("Motion V2 原语：参数规范、方向推导、浮层过渡与延迟加�
   dispose();
   await new Promise<void>((resolve) => setTimeout(resolve, Math.min(motionLoading.delay, 50)));
   expect(shown()).toBe(false);
+});
+
+type MotionSnapshot = {
+  indX: number;
+  indScaleX: number;
+  barY: number;
+  labelOpacity: number;
+  labelY: number;
+  fadeOpacity: number;
+  dialogOpacity: number;
+  dialogY: number;
+  dialogScale: number;
+};
+
+function expectNear(actual: number, expected: number, tolerance = 0.05) {
+  expect(Math.abs(actual - expected)).toBeLessThanOrEqual(tolerance);
+}
+
+async function readSnapshot(app: Awaited<ReturnType<typeof open>>): Promise<MotionSnapshot> {
+  await app.press("id:sample");
+  await app.clock!.runFor(16);
+  const raw = app.texts().find((item) => item.startsWith("{") && item.includes('"indX"'));
+  expect(raw).toBeDefined();
+  return JSON.parse(raw!) as MotionSnapshot;
+}
+
+test("动画中途重新设置目标与重复布局测量：保持显示值连续性且真实缩放即时定位", async () => {
+  const app = await open("./MotionHarness.tsx", {
+    clock: {},
+    platform: "windows",
+    width: 800,
+    height: 480,
+    reducedMotion: false,
+  });
+  const clock = app.clock!;
+  clock.pause();
+  await clock.runFor(32);
+
+  // 首次落位直接定位到 0，不播放飞入动画
+  expectNear((await readSnapshot(app)).indX, 0, 0.1);
+
+  // 1. 启动向 120 的弹簧，中途进行重复布局测量（相同 key、相同/微抖动 rect），不得终止弹簧跳变到 120
+  await app.press("id:tabToB");
+  await clock.runFor(48);
+  const midBeforeDup = (await readSnapshot(app)).indX;
+  expect(midBeforeDup).toBeGreaterThan(2);
+  expect(midBeforeDup).toBeLessThan(118);
+
+  await app.press("id:tabDupRect");
+  const midAfterDup = (await readSnapshot(app)).indX;
+  expect(midAfterDup).toBeGreaterThanOrEqual(midBeforeDup - 0.5);
+  expect(midAfterDup).toBeLessThan(119);
+
+  // 2. 动画途中改道至新目标 240，显示值从当前位置连续出发，不跳回 0 也不瞬移到 240
+  await app.press("id:tabToC");
+  const afterRetarget = (await readSnapshot(app)).indX;
+  expect(afterRetarget).toBeGreaterThanOrEqual(midAfterDup - 1);
+  expect(afterRetarget).toBeLessThan(235);
+
+  // 3. 同一 key 发生真实布局变化（模拟窗口缩放/侧栏拖拽）：立即落位不漂移
+  await app.press("id:tabResizeSameKey");
+  const resized = await readSnapshot(app);
+  expectNear(resized.indX, 180, 0.1);
+  expectNear(resized.indScaleX, 0.9, 0.01);
+});
+
+test("连续数字与内容更新：首次入场后连续更新不重置透明度与位移，避免视觉跳变", async () => {
+  const app = await open("./MotionHarness.tsx", {
+    clock: {},
+    platform: "windows",
+    width: 800,
+    height: 480,
+    reducedMotion: false,
+  });
+  const clock = app.clock!;
+  clock.pause();
+  await clock.runFor(32);
+
+  // 1. DirectionalLabel 首次更新进入方向入场
+  await app.press("id:labelNext");
+  await clock.runFor(45);
+  const first = await readSnapshot(app);
+  expect(first.labelOpacity).toBeGreaterThan(motionOpacity.labelStart + 0.1);
+  expect(first.labelY).toBeLessThan(motionDistance.small - 0.3);
+
+  // 动画进行中高频连续更新：不得回落至 labelStart (0.25) 或跳回 shift (4)
+  await app.press("id:labelNext");
+  const second = await readSnapshot(app);
+  expect(second.labelOpacity).toBeGreaterThanOrEqual(first.labelOpacity - 0.05);
+  expect(second.labelY).toBeLessThanOrEqual(first.labelY + 0.3);
+
+  await app.press("id:labelNext");
+  const third = await readSnapshot(app);
+  expect(third.labelOpacity).toBeGreaterThanOrEqual(second.labelOpacity - 0.05);
+  expect(third.labelY).toBeLessThanOrEqual(second.labelY + 0.3);
+
+  await clock.runFor(160);
+  const settledLabel = await readSnapshot(app);
+  expectNear(settledLabel.labelOpacity, 1, 0.02);
+  expectNear(settledLabel.labelY, 0, 0.1);
+
+  // 2. ContentFade 首次淡入后连续切换不压暗回 contentStart (0.5)
+  await app.press("id:fadeNext");
+  await clock.runFor(40);
+  const fadeFirst = (await readSnapshot(app)).fadeOpacity;
+  expect(fadeFirst).toBeGreaterThan(motionOpacity.contentStart + 0.08);
+  await app.press("id:fadeNext");
+  const fadeSecond = (await readSnapshot(app)).fadeOpacity;
+  expect(fadeSecond).toBeGreaterThanOrEqual(fadeFirst - 0.05);
+  await clock.runFor(140);
+  expectNear((await readSnapshot(app)).fadeOpacity, 1, 0.02);
+});
+
+test("动画运行期间动态开启 reducedMotion：所有动画立即停止并归位终态", async () => {
+  const app = await open("./MotionHarness.tsx", {
+    clock: {},
+    platform: "windows",
+    width: 800,
+    height: 480,
+    reducedMotion: false,
+  });
+  const clock = app.clock!;
+  clock.pause();
+  await clock.runFor(32);
+
+  // 同时触发全部 5 类运行中动画
+  await app.press("id:dialogOpen");
+  await app.press("id:labelNext");
+  await app.press("id:fadeNext");
+  await app.press("id:tabToB");
+  await app.press("id:barTo5");
+  await clock.runFor(48);
+
+  const mid = await readSnapshot(app);
+  expect(mid.dialogOpacity).toBeLessThan(0.99);
+  expect(mid.indX).toBeGreaterThan(2);
+  expect(mid.indX).toBeLessThan(118);
+  expect(mid.barY).toBeGreaterThan(8);
+  expect(mid.barY).toBeLessThan(5 * 38 + 8 - 2);
+
+  // 动画运行期间（不改变 open/value/key）切换 reducedMotion = true
+  await app.press("id:reducedOn");
+  const snapped = await readSnapshot(app);
+  expectNear(snapped.dialogOpacity, 1, 0.02);
+  expectNear(snapped.dialogY, 0, 0.1);
+  expectNear(snapped.dialogScale, 1, 0.02);
+  expectNear(snapped.labelOpacity, 1, 0.02);
+  expectNear(snapped.labelY, 0, 0.1);
+  expectNear(snapped.fadeOpacity, 1, 0.02);
+  expectNear(snapped.indX, 120, 0.1);
+  expectNear(snapped.indScaleX, 0.8, 0.01);
+  expectNear(snapped.barY, 5 * 38 + 8, 0.1);
+
+  // 对话框反向连续性检查：关闭 reducedMotion 后快速关闭 -> 重开不跳回 dialogStart 并立即转向回升
+  await app.press("id:reducedOff");
+  await app.press("id:dialogClose");
+  await clock.runFor(45);
+  const exitingOpacity = (await readSnapshot(app)).dialogOpacity;
+  expect(exitingOpacity).toBeGreaterThan(motionOpacity.dialogStart + 0.05);
+  expect(exitingOpacity).toBeLessThan(0.99);
+
+  await app.press("id:dialogOpen");
+  const reopenStart = (await readSnapshot(app)).dialogOpacity;
+  expect(reopenStart).toBeGreaterThan(motionOpacity.dialogStart + 0.3);
+  await clock.runFor(48);
+  const reopenRising = (await readSnapshot(app)).dialogOpacity;
+  expect(reopenRising).toBeGreaterThan(reopenStart);
+  await clock.runFor(240);
+  expectNear((await readSnapshot(app)).dialogOpacity, 1, 0.02);
 });

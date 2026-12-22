@@ -26,18 +26,17 @@ export type PresencePhase = "idle" | "entering" | "active" | "exiting";
 export type PopupOrigin = "top left" | "top right" | "bottom left" | "bottom right";
 export type TooltipPlacement = "top" | "bottom" | "left" | "right";
 
-// 对话框卡片表面：统一管理 Idle / Entering / Active / Exiting 生命周期。
-// 使用 Animated.parallel + Animated.timing 驱动原生通道，从当前实际值平滑前往目标：
-// - Entering -> Exiting 或 Exiting -> Entering 快速切换时保留当前位置连续反向，不跳变；
-// - 过期回调通过 generation 序号丢弃，不会覆盖最新状态；
-// - 外层 Dialog 负责背景遮罩与焦点陷阱，卡片层不阻断首帧点击和键盘输入。
-export function DialogSurface(p: {
-  open: boolean;
-  style?: ViewStyle;
-  children: JSX.Element | (JSX.Element | null)[];
+// 对话框卡片表面动画控制器：
+// - 明确管理 Idle / Entering / Active / Exiting 生命周期；
+// - Entering <-> Exiting 快速切换保留当前实际值连续反向，不跳变；
+// - 运行中途开启 reducedMotion 时立即停止动画并归位终态，不被 phase 提前返回吞掉。
+export function createDialogMotion(options: {
+  open: () => boolean;
+  reduced?: () => boolean;
 }) {
   const surface = createMotion();
-  let phase: PresencePhase = p.open ? "active" : "idle";
+  const isReduced = options.reduced ?? reduceMotion;
+  let phase: PresencePhase = options.open() ? "active" : "idle";
   let generation = 0;
   let running: CompositeAnimation | undefined;
 
@@ -47,18 +46,22 @@ export function DialogSurface(p: {
   }
 
   effect(() => {
-    const isOpen = p.open;
-    const reduced = reduceMotion();
+    const reduced = isReduced();
+    const isOpen = options.open();
+
+    // reducedMotion 优先级高于 phase 短路：确保动画运行期间开启减少动态效果时立即停止并落位终态。
+    if (reduced) {
+      generation++;
+      stopRunning();
+      surface.reset();
+      phase = isOpen ? "active" : "idle";
+      return;
+    }
 
     if (isOpen) {
       if (phase === "entering" || phase === "active") return;
       const ticket = ++generation;
       stopRunning();
-      if (reduced) {
-        phase = "active";
-        surface.reset();
-        return;
-      }
       const fromIdle = phase === "idle";
       phase = "entering";
       if (fromIdle) {
@@ -86,11 +89,6 @@ export function DialogSurface(p: {
     if (phase === "idle" || phase === "exiting") return;
     const ticket = ++generation;
     stopRunning();
-    if (reduced) {
-      phase = "idle";
-      surface.reset();
-      return;
-    }
     phase = "exiting";
     const easing = curveTuple("exit");
     const duration = motionDuration.dialogExit;
@@ -113,6 +111,17 @@ export function DialogSurface(p: {
     stopRunning();
     surface.stop();
   });
+
+  return surface;
+}
+
+// 对话框卡片表面：外层 Dialog 负责背景遮罩与焦点陷阱，卡片层不阻断首帧点击和键盘输入。
+export function DialogSurface(p: {
+  open: boolean;
+  style?: ViewStyle;
+  children: JSX.Element | (JSX.Element | null)[];
+}) {
+  const surface = createDialogMotion({ open: () => p.open });
 
   const boxStyle = (): ViewStyle => {
     const base = p.style ?? {};
@@ -178,7 +187,7 @@ export function popupTransition(origin: PopupOrigin) {
         ? {}
         : {
             opacity: motionOpacity.visible,
-            transform: "translateY(0px) scale(1)",
+            transform: `translateY(${motionDistance.none}px) scale(${motionScale.normal})`,
             transformOrigin: origin,
             transitionProperty: props,
             transitionDuration: motionDuration.popupEnter,
@@ -222,7 +231,7 @@ export function tooltipTransition(placement: TooltipPlacement = "top") {
         ? {}
         : {
             opacity: motionOpacity.visible,
-            transform: "translate(0px, 0px)",
+            transform: `translate(${motionDistance.none}px, ${motionDistance.none}px)`,
             transitionProperty: props,
             transitionDuration: motionDuration.tooltip,
             transitionTimingFunction: motionEasing.enter,
@@ -231,6 +240,7 @@ export function tooltipTransition(placement: TooltipPlacement = "top") {
 }
 
 // 条件出现的横幅/通知入场容器：轻微上浮并淡入，不用于常驻工作区或大列表。
+// 运行中途开启 reducedMotion 时立即归位终态。
 export function Reveal(p: {
   style?: ViewStyle;
   role?: AccessibilityRole;
@@ -253,6 +263,9 @@ export function Reveal(p: {
           },
         },
   );
+  effect(() => {
+    if (reduceMotion()) fade.reset();
+  });
   cleanup(() => fade.stop());
   return (
     <View
