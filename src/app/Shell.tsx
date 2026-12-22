@@ -129,7 +129,6 @@ function Workspace(props: { s: State }) {
           if (!fullCanvasState()) s.save({ wrap: !s.pref().wrap });
         },
         [shortcutBinding("shortcuts")]: () => s.shortcutsOpen.set(!s.shortcutsOpen()),
-        "shift+/": () => s.shortcutsOpen.set(true),
       },
       { when: "notEditing" },
     ),
