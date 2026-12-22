@@ -2,13 +2,22 @@ import { Collapse, DirectionalLabel, interactionTransition } from "../ui/motion"
 import { cleanup, computed, effect, linkedSignal, signal, Scroll, untracked, View, Text, windowSize } from "nsh";
 import { formatHeadSummary, shortSha, type LocalBranch, type UpstreamTracking } from "../contracts/git";
 import { Badge, Btn, EmptyState, Flyout, FocusableRow, FormField, Icon, Search } from "../ui/controls";
-import { palette as c, row, fill, font, monoFont, controlSize, dim, textScale } from "../design/theme";
+import { palette as c, row, fill, font, monoFont, controlSize, dim, scalePx, textScale } from "../design/theme";
 import { shortcutLabel } from "../design/shortcuts";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import { createVirtualViewport, createVirtualWindow } from "../ui/virtualWindow";
 
-const BRANCH_ROW_STEP = 50;
+const BRANCH_ROW_PADDING_X = 10;
+const BRANCH_ROW_BASE = { height: 48, marginBottom: 2 };
+const branchRow = () => ({
+  height: scalePx(BRANCH_ROW_BASE.height),
+  marginBottom: BRANCH_ROW_BASE.marginBottom,
+});
+const branchRowStep = () => {
+  const metrics = branchRow();
+  return metrics.height + metrics.marginBottom;
+};
 const BRANCH_LIST_MAX_HEIGHT = () =>
   Math.min(320, Math.max(120, windowSize().height - dim.overlayMargin * 2 - 220));
 
@@ -35,15 +44,15 @@ function BranchRow(props: { s: State; b: LocalBranch; branchBlocked: () => boole
     <View
       style={{
         ...row,
-        minHeight: 48,
-        marginBottom: 2,
+        ...branchRow(),
         marginRight: 4,
         borderRadius: dim.radiusMd,
         borderCurve: "continuous",
         backgroundColor: isCurrent() ? c().selectedSoft : "transparent",
-        paddingHorizontal: 10,
+        paddingHorizontal: BRANCH_ROW_PADDING_X,
         paddingVertical: 6,
         gap: 8,
+        flexShrink: 0,
         ...interactionTransition("selection", "background-color"),
       }}
       onMouseEnter={() => hovered.set(true)}
@@ -115,7 +124,7 @@ function BranchRow(props: { s: State; b: LocalBranch; branchBlocked: () => boole
               style={{
                 ...monoFont(12.5, isCurrent() || showActions() ? c().ink : c().ink2),
                 fontWeight: isCurrent() ? 500 : 400,
-                numberOfLines: 2,
+                numberOfLines: 1,
                 flexShrink: 1,
               }}
             >
@@ -135,7 +144,18 @@ function BranchRow(props: { s: State; b: LocalBranch; branchBlocked: () => boole
         </View>
       </FocusableRow>
       {!isCurrent() && s.capabilities.branchWrite && showActions() ? (
-        <View style={{ ...row, gap: 4, flexShrink: 0 }}>
+        <View
+          style={{
+            ...row,
+            position: "absolute",
+            right: BRANCH_ROW_PADDING_X,
+            top: 0,
+            bottom: 0,
+            gap: 4,
+            backgroundColor: hovered() ? c().hover : c().overlayBg,
+            ...interactionTransition("hover", "background-color"),
+          }}
+        >
           <Btn
             id={"updateBranch-" + b.name}
             label="更新并合入"
@@ -172,12 +192,33 @@ function BranchRow(props: { s: State; b: LocalBranch; branchBlocked: () => boole
 
 export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
   const s = props.s;
-  const q = signal("");
-  const name = signal("");
-  const adding = signal(false);
+  const lifecycleKey = computed(() => {
+    const open = s.popup() === "branches";
+    const repoId = s.repo();
+    const current = s.overview()?.head;
+    const headKey =
+      !current
+        ? ""
+        : current.kind === "detached"
+          ? `detached:${current.commit ?? ""}`
+          : `${current.kind}:${current.branch ?? ""}`;
+    return `${repoId}\u0000${headKey}\u0000${open ? "open" : "closed"}`;
+  });
+  const q = linkedSignal(() => {
+    void lifecycleKey();
+    return "";
+  });
+  const name = linkedSignal(() => {
+    void lifecycleKey();
+    return "";
+  });
+  const adding = linkedSignal(() => {
+    void lifecycleKey();
+    return false;
+  });
   const createError = linkedSignal(() => {
     void name();
-    void (s.popup() === "branches");
+    void lifecycleKey();
     return "";
   });
   const head = () => s.overview()?.head;
@@ -192,7 +233,7 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
   const { scrollTop, viewportHeight } = viewport;
   const branchWindow = createVirtualWindow(
     () => localBranches().length,
-    () => BRANCH_ROW_STEP,
+    () => branchRowStep(),
     scrollTop,
     () => viewportHeight() || BRANCH_LIST_MAX_HEIGHT(),
   );
@@ -202,8 +243,7 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
   });
   effect(() => {
     void q();
-    const opened = s.popup() === "branches";
-    void opened;
+    void lifecycleKey();
     let active = true;
     cleanup(() => {
       active = false;

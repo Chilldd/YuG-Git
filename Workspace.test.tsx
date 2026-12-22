@@ -605,8 +605,11 @@ test("分支切换、新建与受阻提示展示受影响文件和可折叠原�
   await app.press("id:dismissNotice");
 
   await app.press("id:branch");
+  await app.waitFor("id:branch-feature");
+  expect(app.shows("id:newBranch")).toBe(false);
+  await app.press("新建");
   await app.waitFor("id:newBranch");
-  await app.clear("id:newBranch");
+  expect(app.value("id:newBranch")).toBe("");
   await app.type("id:newBranch", "feat/release");
   await app.press("id:createBranchSubmit");
   await app.waitFor("已新建并切换到分支 feat/release");
@@ -1161,6 +1164,81 @@ test("远程同步提供获取入口与未发布分支提示，分支行操作�
   expect(branches.texts().join(" ")).toContain("origin/main ↑0 ↓1");
 });
 
+test("分支浮层悬停不移动行，关闭重开与切换分支后清空搜索和新建状态", async () => {
+  const app = await openScenario("branchOps");
+  await app.waitFor("feature");
+  await app.press("id:branch");
+  await app.waitFor("id:branch-main");
+
+  const longBranch = "feature/long-branch-name-for-row";
+  const before = app.layout("id:branch-" + longBranch)!;
+  const nextBefore = app.layout("id:branch-blocked-branch")!;
+  await app.hover("id:branch-" + longBranch);
+  await app.waitFor("id:updateBranch-" + longBranch);
+  const after = app.layout("id:branch-" + longBranch)!;
+  const nextAfter = app.layout("id:branch-blocked-branch")!;
+  expect(after.y).toBe(before.y);
+  expect(after.height).toBe(before.height);
+  expect(nextAfter.y).toBe(nextBefore.y);
+
+  // 关闭重开后搜索词与新建表单状态不残留
+  await app.type("id:branchSearch", "main");
+  await app.waitFor("id:branch-main");
+  expect(app.shows("id:branch-feature")).toBe(false);
+  await app.keyboard.press("Escape");
+  await app.waitFor("id:branch-main", { state: "gone" });
+  await app.press("id:branch");
+  await app.waitFor("id:branch-main");
+  await app.waitUntil(() => app.value("id:branchSearch") === "");
+  expect(app.shows("id:branch-feature")).toBe(true);
+
+  await app.press("新建");
+  await app.waitFor("id:newBranch");
+  await app.type("id:newBranch", "wip");
+  await app.keyboard.press("Escape");
+  await app.waitFor("id:branch-main", { state: "gone" });
+  await app.press("id:branch");
+  await app.waitFor("id:branch-main");
+  expect(app.shows("id:newBranch")).toBe(false);
+  await app.press("新建");
+  await app.waitFor("id:newBranch");
+  expect(app.value("id:newBranch")).toBe("");
+
+  // 切换分支后重新打开同样清空上下文
+  await app.type("id:branchSearch", "main");
+  await app.waitFor("id:branch-main");
+  await app.press("id:branch-main");
+  await app.waitFor("已切换到分支 main");
+  await app.press("id:branch");
+  await app.waitFor("id:branch-feature");
+  await app.waitUntil(() => app.value("id:branchSearch") === "");
+  expect(app.shows("id:newBranch")).toBe(false);
+});
+
+test("分支浮层打开期间同上下文刷新保留搜索词与新建表单状态", async () => {
+  const app = await openScenario("branchOps");
+  await app.waitFor("feature");
+  await app.press("id:branch");
+  await app.waitFor("id:branch-main");
+
+  await app.type("id:branchSearch", "main");
+  await app.waitFor("id:branch-main");
+  expect(app.shows("id:branch-feature")).toBe(false);
+
+  await app.press("新建");
+  await app.waitFor("id:newBranch");
+  await app.type("id:newBranch", "wip-refresh");
+
+  await app.keyboard.press("Tab");
+  await app.keyboard.press("Control+r");
+  await app.waitUntil(() => app.texts().join(" ").includes("origin/main ↑0 ↓2"));
+
+  expect(app.value("id:branchSearch")).toBe("main");
+  expect(app.shows("id:newBranch")).toBe(true);
+  expect(app.value("id:newBranch")).toBe("wip-refresh");
+  expect(app.shows("id:branch-feature")).toBe(false);
+});
+
 test("干净工作区展示最新提交摘要，窄窗历史隐藏辅助列且不压扁提交说明", async () => {
   const app = await openScenario("historySkeletonsAndErrors");
   await app.waitFor("main");
@@ -1250,6 +1328,25 @@ test("大列表虚拟化限制提交预览、暂存详情与分支浮层挂载�
   await app.scroll("id:commitPreview", 20000);
   await app.scroll("id:commitPreview", 20000);
   await app.waitFor("src/dir19/file-599.ts");
+});
+
+test("字体放大时分支浮层行高与虚拟滚动步长同步缩放", async () => {
+  const app = await open("./WorkspaceHarness.tsx", {
+    width: 1280,
+    height: 800,
+    platform: "windows",
+    reducedMotion: true,
+    clock: {},
+    fontScale: 2,
+    storage: { __workspace_scenario: "largeLists" },
+  });
+  await app.waitFor("id:branch");
+  await app.press("id:branch");
+  await app.waitFor("id:branch-main");
+  await app.waitFor("id:branch-branch-001");
+  const first = app.layout("id:branch-main")!;
+  const second = app.layout("id:branch-branch-000")!;
+  expect(second.y - first.y).toBe(98);
 });
 
 test("暂存箱虚拟化条目列表并在滚动后定位到末尾记录", async () => {

@@ -445,6 +445,12 @@ function createScenarioClient(): NativeGitClient {
               upstream: { name: "origin/feature", aheadBehind: { ahead: 1, behind: 0 } },
             },
             {
+              name: "feature/long-branch-name-for-row",
+              commit: "5".repeat(40),
+              isCurrent: false,
+              upstream: null,
+            },
+            {
               name: "blocked-branch",
               commit: "2".repeat(40),
               isCurrent: false,
@@ -1999,6 +2005,24 @@ function createScenarioClient(): NativeGitClient {
             error: null,
           };
         }
+      }
+      if (scenario === "branchOps" && id === "wt-branch" && snapshot) {
+        refreshCount++;
+        if (refreshCount >= 2) {
+          return {
+            ok: true,
+            overview: {
+              ...snapshot,
+              branches: snapshot.branches.map((branch) =>
+                branch.name === "main"
+                  ? { ...branch, upstream: { name: "origin/main", aheadBehind: { ahead: 0, behind: 2 } } }
+                  : branch,
+              ),
+            },
+            error: null,
+          };
+        }
+        return { ok: true, overview: { ...snapshot }, error: null };
       }
       if (!snapshot) {
         return {
