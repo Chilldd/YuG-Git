@@ -149,6 +149,97 @@ export function StashFeedbackBar(p: {
   );
 }
 
+function StashConfirmBanner(p: {
+  entry: StashEntryView;
+  confirm?: StashConfirmTargetView;
+  disabled: boolean;
+  pendingAction: () => StashPendingActionView | undefined;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  // 收起时沿用上一次的确认内容，让折叠区域保持原有高度直至关闭动画结束。
+  const shown = computed<StashConfirmTargetView | undefined>(
+    (previous: StashConfirmTargetView | undefined) => {
+      const current = p.confirm;
+      if (current) return current;
+      return previous && previous.entry.commitId === p.entry.commitId ? previous : undefined;
+    },
+  );
+  const kind = () => shown()?.kind;
+  const isBusy = (target: "pop" | "drop") => {
+    const pending = p.pendingAction();
+    return !!pending && pending.kind === target && pending.commitId === p.entry.commitId;
+  };
+  const rowBusy = () => {
+    const current = kind();
+    return current ? isBusy(current) : false;
+  };
+  return (
+    <Collapse open={!!p.confirm}>
+      <Banner
+        tone={kind() === "drop" ? "danger" : "warn"}
+        busy={rowBusy()}
+        style={{
+          borderRadius: dim.radiusSm,
+          borderWidth: 1,
+          paddingHorizontal: 8,
+          paddingVertical: 7,
+          gap: 6,
+        }}
+      >
+        {shown() ? (
+          <>
+            <Text
+              style={{
+                ...font(11.5, kind() === "drop" ? c().dangerInk : c().warnInk),
+                lineHeight: scalePx(16),
+                fontWeight: 500,
+              }}
+            >
+              {kind() === "drop"
+                ? `确认永久删除 ${p.entry.reference}？此操作无法撤销。`
+                : `确认弹出 ${p.entry.reference}？将应用到工作区并移除该暂存记录。`}
+            </Text>
+            <View style={{ ...row, gap: 6, justifyContent: "flex-end" }}>
+              <Btn
+                label="取消"
+                framed
+                density="xs"
+                disabled={p.disabled}
+                style={{ backgroundColor: c().surface }}
+                onPress={p.onCancel}
+              />
+              {kind() === "drop" ? (
+                <Btn
+                  id="confirmDropStash"
+                  danger
+                  icon={rowBusy() ? "refresh" : undefined}
+                  busy={rowBusy()}
+                  label={rowBusy() ? "删除中…" : "确认删除"}
+                  density="xs"
+                  disabled={p.disabled}
+                  onPress={p.onConfirm}
+                />
+              ) : (
+                <Btn
+                  id="confirmPopStash"
+                  main
+                  icon={rowBusy() ? "refresh" : undefined}
+                  busy={rowBusy()}
+                  label={rowBusy() ? "弹出中…" : "确认弹出"}
+                  density="xs"
+                  disabled={p.disabled}
+                  onPress={p.onConfirm}
+                />
+              )}
+            </View>
+          </>
+        ) : null}
+      </Banner>
+    </Collapse>
+  );
+}
+
 export function StashEntryList(p: {
   entries: () => StashEntryView[];
   loading: () => boolean;
@@ -244,7 +335,7 @@ export function StashEntryList(p: {
                 testID={"stashItem-" + entry.index}
                 style={{
                   padding: 10,
-                  height: virtualized() && !confirming() ? STASH_ENTRY_CARD_HEIGHT : undefined,
+                  minHeight: virtualized() ? STASH_ENTRY_CARD_HEIGHT : undefined,
                   marginBottom: 4,
                   borderRadius: dim.radiusMd,
                   borderCurve: "continuous",
@@ -323,72 +414,14 @@ export function StashEntryList(p: {
                     onPress={() => p.onRequestDrop(entry)}
                   />
                 </View>
-                <Collapse open={!!confirming()}>
-                  {confirming() ? (
-                    <Banner
-                      tone={confirming()!.kind === "drop" ? "danger" : "warn"}
-                      busy={isRowBusy(entry, confirming()!.kind)}
-                      reveal
-                      style={{
-                        borderRadius: dim.radiusSm,
-                        borderWidth: 1,
-                        paddingHorizontal: 8,
-                        paddingVertical: 7,
-                        gap: 6,
-                      }}
-                    >
-                      <Text
-                        style={{
-                          ...font(
-                            11.5,
-                            confirming()!.kind === "drop" ? c().dangerInk : c().warnInk,
-                          ),
-                          lineHeight: scalePx(16),
-                          fontWeight: 500,
-                        }}
-                      >
-                        {confirming()!.kind === "drop"
-                          ? `确认永久删除 ${entry.reference}？此操作无法撤销。`
-                          : `确认弹出 ${entry.reference}？将应用到工作区并移除该暂存记录。`}
-                      </Text>
-                      <View style={{ ...row, gap: 6, justifyContent: "flex-end" }}>
-                        <Btn
-                          label="取消"
-                          framed
-                          density="xs"
-                          disabled={actionDisabled()}
-                          style={{ backgroundColor: c().surface }}
-                          onPress={p.onCancelConfirm}
-                        />
-                        {confirming()!.kind === "drop" ? (
-                          <Btn
-                            id="confirmDropStash"
-                            danger
-                            icon={isRowBusy(entry, "drop") ? "refresh" : undefined}
-                            busy={isRowBusy(entry, "drop")}
-                            label={isRowBusy(entry, "drop") ? "删除中…" : "确认删除"}
-                            density="xs"
-                            disabled={actionDisabled()}
-                            onPress={p.onConfirmAction}
-                          />
-                        ) : (
-                          <Btn
-                            id="confirmPopStash"
-                            main
-                            icon={isRowBusy(entry, "pop") ? "refresh" : undefined}
-                            busy={isRowBusy(entry, "pop")}
-                            label={isRowBusy(entry, "pop") ? "弹出中…" : "确认弹出"}
-                            density="xs"
-                            disabled={actionDisabled()}
-                            onPress={p.onConfirmAction}
-                          />
-                        )}
-                      </View>
-                    </Banner>
-                  ) : (
-                    <View />
-                  )}
-                </Collapse>
+                <StashConfirmBanner
+                  entry={entry}
+                  confirm={confirming()}
+                  disabled={actionDisabled()}
+                  pendingAction={p.pendingAction}
+                  onCancel={p.onCancelConfirm}
+                  onConfirm={p.onConfirmAction}
+                />
               </View>
             );
           })}
