@@ -934,6 +934,8 @@ test("历史视图加载骨架屏、视图感知切仓骨架屏、提交卡片�
 
   // 1. 首次进入历史视图加载日志时渲染列表骨架屏
   await app.press("id:tabHistory");
+  await app.wait(50);
+  expect(app.shows("id:historyListSkeleton")).toBe(false);
   await app.waitFor("id:historyListSkeleton");
   await app.waitFor("合并主题");
   await app.waitFor("id:historyCommitCard");
@@ -1043,6 +1045,11 @@ test("暂存箱与受阻引导：切分支触发 localChangesBlocked 打开暂�
   await app.waitFor("id:stashFile-notes.txt");
   expect(app.texts()).toContain("未跟踪");
   await app.press("id:stashFile-notes.txt");
+  await app.wait(40);
+  expect(app.shows("id:diffPreviewIdle")).toBe(true);
+  expect(app.shows("id:diffPreviewSkeleton")).toBe(false);
+  expect(app.texts()).not.toContain("untracked note");
+  await app.waitFor("id:diffPreviewSkeleton");
   await app.waitFor("untracked note");
 
   // 3. 创建新 Stash

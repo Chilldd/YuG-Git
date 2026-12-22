@@ -47,6 +47,7 @@ export function CodeDiffView(p: {
 
 export type DiffPreviewState =
   | { kind: "loading" }
+  | { kind: "idle" }
   | { kind: "error"; title: string; detail?: string; action?: JSX.Element }
   | { kind: "nonText"; text: string }
   | {
@@ -116,7 +117,11 @@ export function DiffPreview(p: {
   return (
     <View style={{ ...fill, ...p.style }}>
       {kind() === "loading" ? (
-        <Skeleton code />
+        <View testID="diffPreviewSkeleton" style={fill}>
+          <Skeleton code />
+        </View>
+      ) : kind() === "idle" ? (
+        <View testID="diffPreviewIdle" style={fill} />
       ) : kind() === "patch" ? (
         <View style={fill}>
           {truncated() ? (

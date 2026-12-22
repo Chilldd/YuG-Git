@@ -1,5 +1,6 @@
 import { formatLocalDateTime } from "../contracts/history";
 import { computed, signal, View, windowSize } from "nsh";
+import { delayedLoading } from "../ui/motion";
 import { hasTextPatch } from "../contracts/diff";
 import { splitGitPath, stashFileKey } from "../contracts/git";
 import type { State } from "../app/state";
@@ -42,6 +43,7 @@ export function StashDialog(props: { s: State }) {
     const res = st.fileDiff();
     return res?.ok && !hasTextPatch(res.value) ? res.value : undefined;
   });
+  const showFileDiffSkeleton = delayedLoading(() => st.fileDiffLoading());
 
   const dialogWidth = () =>
     Math.min(920, Math.max(560, windowSize().width - dim.overlayMargin * 2 - 40));
@@ -87,7 +89,7 @@ export function StashDialog(props: { s: State }) {
   });
 
   const previewState = (): DiffPreviewState => {
-    if (st.fileDiffLoading()) return { kind: "loading" };
+    if (st.fileDiffLoading()) return showFileDiffSkeleton() ? { kind: "loading" } : { kind: "idle" };
     if (diffError()) {
       const err = diffError()!;
       return {

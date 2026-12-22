@@ -1,4 +1,4 @@
-import { ContentFade } from "../ui/motion";
+import { ContentFade, delayedLoading } from "../ui/motion";
 import { computed, linkedSignal, Scroll, Text, View } from "nsh";
 import { repoName } from "../contracts/git";
 import { CreateWorktreeForm, worktreeStatusBadges } from "../features/Worktrees";
@@ -22,6 +22,7 @@ export function WorktreeDetail(props: { s: State }) {
   });
   const showRawError = createDiagnosticsToggle(() => w.actionError());
   const pathCopy = createCopyFeedback();
+  const showDetailSkeleton = delayedLoading(() => w.loading());
 
   const viewKey = computed(() => (w.creating() ? "create" : `detail:${w.selected()?.path ?? "empty"}`));
 
@@ -30,8 +31,10 @@ export function WorktreeDetail(props: { s: State }) {
       {w.creating() ? (
         <CreateWorktreeForm s={s} />
       ) : !w.selected() ? (
-        w.loading() ? (
+        showDetailSkeleton() ? (
           <Skeleton worktree />
+        ) : w.loading() ? (
+          <View style={fill} />
         ) : (
           <EmptyState
             label="选择左侧工作树查看详情，或新建关联工作树"
@@ -311,4 +314,3 @@ export function WorktreeDetail(props: { s: State }) {
     </ContentFade>
   );
 }
-

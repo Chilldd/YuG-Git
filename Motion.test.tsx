@@ -65,6 +65,71 @@ test("慢速切换文件时保留上一份代码和表头，迟到的差异不�
   expect(app.texts()).not.toContain("正在读取差异…");
 });
 
+test("延迟骨架屏：快速加载不闪烁、慢加载显示骨架，差异未返回前保持静默等待", async () => {
+  // 1. 历史列表与详情补丁：首屏列表 300ms、首个文件差异 300ms 时，120ms 前保持静默，超时后才显示对应骨架.
+  const hist = await open("./WorkspaceHarness.tsx", {
+    clock: {},
+    platform: "windows",
+    width: 1280,
+    height: 800,
+    reducedMotion: false,
+    storage: { __workspace_scenario: "historySkeletonsAndErrors" },
+  });
+  const histClock = hist.clock!;
+  histClock.pause();
+  await histClock.runFor(400);
+  await hist.press("id:tabHistory");
+  await histClock.runFor(300);
+  await histClock.runFor(20);
+  expect(hist.shows("id:historyListSkeleton")).toBe(false);
+  expect(hist.shows("id:diffPreviewIdle")).toBe(true);
+  expect(hist.shows("id:diffPreviewSkeleton")).toBe(false);
+  expect(hist.texts()).not.toContain("选择文件以查看差异");
+  await histClock.runFor(140);
+  expect(hist.shows("id:diffPreviewIdle")).toBe(false);
+  expect(hist.shows("id:diffPreviewSkeleton")).toBe(true);
+  await histClock.runFor(200);
+  expect(hist.shows("id:diffPreviewSkeleton")).toBe(false);
+  expect(hist.shows("id:diffPreviewIdle")).toBe(false);
+  expect(hist.texts()).toContain("合并主题.txt");
+
+  // 2. 工作树列表与详情：60ms 快速加载全程不显示骨架，260ms 慢加载在 120ms 后才显示骨架.
+  for (const scenario of ["worktreeFastLoad", "worktreeSlowLoad"] as const) {
+    const app = await open("./WorkspaceHarness.tsx", {
+      clock: {},
+      platform: "windows",
+      width: 1280,
+      height: 800,
+      reducedMotion: false,
+      storage: { __workspace_scenario: scenario },
+    });
+    const clock = app.clock!;
+    clock.pause();
+    await clock.runFor(300);
+    await app.press("id:tabWorktrees");
+    await clock.runFor(20);
+    expect(app.shows("id:worktreeListSkeleton")).toBe(false);
+    expect(app.shows("id:worktreeSkeleton")).toBe(false);
+    expect(app.texts()).not.toContain("暂无关联工作树");
+    expect(app.texts()).not.toContain("选择左侧工作树查看详情，或新建关联工作树");
+    await clock.runFor(50);
+    expect(app.shows("id:worktreeListSkeleton")).toBe(false);
+    expect(app.shows("id:worktreeSkeleton")).toBe(false);
+    expect(app.texts()).not.toContain("暂无关联工作树");
+    expect(app.texts()).not.toContain("选择左侧工作树查看详情，或新建关联工作树");
+    await clock.runFor(100);
+    if (scenario === "worktreeSlowLoad") {
+      expect(app.shows("id:worktreeListSkeleton")).toBe(true);
+      expect(app.shows("id:worktreeSkeleton")).toBe(true);
+      await clock.runFor(200);
+    }
+    expect(app.shows("id:worktreeListSkeleton")).toBe(false);
+    expect(app.shows("id:worktreeSkeleton")).toBe(false);
+    expect(app.shows("id:worktreeItem-demo-merged")).toBe(true);
+    expect(app.texts()).toContain("D:/Repos/demo");
+  }
+});
+
 test("展开上下文后连续切换文件，分隔行跟随当前补丁", async () => {
   const app = await open("./MockApp.tsx", {
     clock: {},
