@@ -657,3 +657,44 @@ fn discard_untracked_file_at_staged_rename_source_preserves_staged_rename() {
         "original content\nline2\n"
     );
 }
+
+#[test]
+fn discard_staged_rename_replacing_committed_directory_with_file() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo-dir-to-file-rename");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "old/inner.txt", "original content\n", "init");
+
+    // 将目录内已提交文件重命名为同名普通文件并暂存。
+    let moved = repo.join("moved.tmp");
+    fs::rename(repo.join("old/inner.txt"), &moved).unwrap();
+    fs::remove_dir(repo.join("old")).unwrap();
+    fs::rename(&moved, repo.join("old")).unwrap();
+    sandbox.git_ok(&repo, &["add", "-A"]);
+
+    let mut svc = service(&sandbox);
+    let tree = svc.open_folder(&repo).expect("open repo");
+    let before = svc.overview(&tree).expect("overview before");
+    let renamed = before
+        .files
+        .iter()
+        .find(|f| f.path == "old")
+        .expect("renamed file entry");
+    assert_eq!(renamed.original_path.as_deref(), Some("old/inner.txt"));
+
+    let res = svc
+        .discard_file(&tree, "old")
+        .expect("discard staged rename from directory file to same-name file");
+    let ov = unwrap_overview(res.refresh);
+    assert!(ov.is_clean());
+    assert!(repo.join("old").is_dir());
+    assert_eq!(
+        fs::read_to_string(repo.join("old/inner.txt")).unwrap(),
+        "original content\n"
+    );
+    let staged = sandbox.git_ok(&repo, &["diff", "--cached", "--name-status"]);
+    assert!(
+        staged.trim().is_empty(),
+        "index should be clean after discard, got: {staged}"
+    );
+}
