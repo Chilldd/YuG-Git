@@ -201,7 +201,7 @@ struct WorktreeContextCacheEntry {
 struct CommitMetadataCacheEntry {
     git_common_dir_key: String,
     commit_oid: String,
-    shallow: ShallowStamp,
+    stamp: CommitMetadataStamp,
     commit: Arc<ParsedCommit>,
 }
 
@@ -287,6 +287,90 @@ impl ShallowStamp {
                 }
             }
         }
+    }
+}
+
+/// 提交元数据缓存指纹：同时覆盖浅克隆边界（`.git/shallow`）与替换引用（`refs/replace/*`）。
+///
+/// `git log --no-walk=unsorted` 默认应用 `refs/replace/*`（如 `git replace --graft` 修改父提交），
+/// 因此替换引用变更时必须使提交元数据缓存失效。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CommitMetadataStamp {
+    shallow: ShallowStamp,
+    replace_hash_a: u64,
+    replace_hash_b: u64,
+}
+
+impl CommitMetadataStamp {
+    pub(crate) fn capture(git_common_dir: &Path) -> Option<Self> {
+        let shallow = ShallowStamp::capture(git_common_dir)?;
+        let mut hasher = DualHasher::new();
+
+        let reftable_list = git_common_dir.join("reftable").join("tables.list");
+        let has_reftable = match fs::read(&reftable_list) {
+            Ok(bytes) => {
+                hasher.write_bytes(b"reftable\0");
+                hasher.write_bytes(&bytes);
+                true
+            }
+            Err(err) if err.kind() == IoErrorKind::NotFound => false,
+            Err(_) => return None,
+        };
+
+        if !has_reftable {
+            let packed_path = git_common_dir.join("packed-refs");
+            let now = SystemTime::now();
+            match fs::metadata(&packed_path) {
+                Ok(meta) => {
+                    hasher.write_bytes(b"packed\0");
+                    hasher.write_u64(meta.len());
+                    let modified = meta.modified().ok();
+                    hasher.write_u64(modified_nanos(modified));
+                    let is_recent = modified
+                        .and_then(|mtime| now.duration_since(mtime).ok())
+                        .map(|age| age <= RECENT_MTIME_WINDOW)
+                        .unwrap_or(true);
+                    if meta.len() <= PACKED_REFS_HASH_LIMIT_BYTES && is_recent {
+                        let bytes = fs::read(&packed_path).ok()?;
+                        hasher.write_bytes(&bytes);
+                    }
+                }
+                Err(err) if err.kind() == IoErrorKind::NotFound => {
+                    hasher.write_bytes(b"no-packed\0");
+                }
+                Err(_) => return None,
+            }
+
+            let mut loose_replace = Vec::new();
+            collect_loose_refs(
+                &git_common_dir.join("refs").join("replace"),
+                "replace",
+                &mut loose_replace,
+            )?;
+            loose_replace.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
+            let read_all_contents = loose_replace.len() <= LOOSE_REF_CONTENT_THRESHOLD;
+            for item in &loose_replace {
+                hasher.write_bytes(item.rel_path.as_bytes());
+                hasher.write_u64(item.len);
+                hasher.write_u64(modified_nanos(item.modified));
+                let is_recent = item
+                    .modified
+                    .and_then(|mtime| now.duration_since(mtime).ok())
+                    .map(|age| age <= RECENT_MTIME_WINDOW)
+                    .unwrap_or(true);
+                if read_all_contents || is_recent {
+                    let bytes = fs::read(&item.full_path).ok()?;
+                    hasher.write_bytes(&bytes);
+                }
+            }
+        }
+
+        let (replace_hash_a, replace_hash_b) = hasher.finish();
+        Some(Self {
+            shallow,
+            replace_hash_a,
+            replace_hash_b,
+        })
     }
 }
 
@@ -630,14 +714,14 @@ impl HistoryCache {
         &self,
         git_common_dir: &Path,
         commit_oid: &str,
-        shallow: ShallowStamp,
+        stamp: CommitMetadataStamp,
     ) -> Option<Arc<ParsedCommit>> {
         let common_key = path_key(git_common_dir);
         let mut inner = self.lock();
         let pos = inner.commit_metadata_entries.iter().position(|entry| {
             entry.git_common_dir_key == common_key
                 && entry.commit_oid == commit_oid
-                && entry.shallow == shallow
+                && entry.stamp == stamp
         })?;
         let entry = inner.commit_metadata_entries.remove(pos)?;
         let commit = Arc::clone(&entry.commit);
@@ -649,7 +733,7 @@ impl HistoryCache {
         &self,
         git_common_dir: &Path,
         commit_oid: String,
-        shallow: ShallowStamp,
+        stamp: CommitMetadataStamp,
         commit: Arc<ParsedCommit>,
     ) {
         let common_key = path_key(git_common_dir);
@@ -657,7 +741,7 @@ impl HistoryCache {
         if let Some(pos) = inner.commit_metadata_entries.iter().position(|entry| {
             entry.git_common_dir_key == common_key
                 && entry.commit_oid == commit_oid
-                && entry.shallow == shallow
+                && entry.stamp == stamp
         }) {
             inner.commit_metadata_entries.remove(pos);
         }
@@ -669,7 +753,7 @@ impl HistoryCache {
             .push_back(CommitMetadataCacheEntry {
                 git_common_dir_key: common_key,
                 commit_oid,
-                shallow,
+                stamp,
                 commit,
             });
     }

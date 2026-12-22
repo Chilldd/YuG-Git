@@ -1443,3 +1443,49 @@ fn shallow_deepen_and_unshallow_invalidate_single_commit_history_and_search_cach
     assert_eq!(middle_detail.commit.parent_ids, vec![c1.clone()]);
     assert_eq!(middle_detail.base, CommitBase::Parent { commit_id: c1 });
 }
+
+#[test]
+fn replace_ref_graft_invalidates_commit_metadata_cache() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("replace-ref-cache");
+    sandbox.init_repo(&repo);
+    let c1 = sandbox.commit_file(&repo, "a.txt", "1\n", "初始提交");
+    let c2 = sandbox.commit_file(&repo, "a.txt", "2\n", "第二次提交");
+
+    let service =
+        WorkspaceService::with_git(sandbox.path("settings.json"), sandbox.git_cli()).unwrap();
+    let wt = service.open_folder(&repo).expect("open repo");
+
+    // 预热 c2 的提交元数据缓存，初始父提交为 c1。
+    let before = service
+        .commit_detail(&wt, &c2, None)
+        .expect("detail before replace");
+    assert_eq!(before.commit.parent_ids, vec![c1.clone()]);
+    assert_eq!(
+        before.base,
+        CommitBase::Parent {
+            commit_id: c1.clone()
+        }
+    );
+
+    // 使用 git replace --graft 移除 c2 的父提交：OID 与 shallow 均不变，仅 refs/replace/* 变化。
+    sandbox.git_ok(&repo, &["replace", "--graft", &c2]);
+    let after_graft = service
+        .commit_detail(&wt, &c2, None)
+        .expect("detail after replace --graft");
+    assert!(after_graft.commit.parent_ids.is_empty());
+    assert_eq!(after_graft.base, CommitBase::EmptyTree);
+
+    let diff_after_graft = service
+        .commit_file_diff(&wt, &c2, None, "a.txt", false)
+        .expect("diff after replace --graft");
+    assert_eq!(diff_after_graft.base, CommitBase::EmptyTree);
+
+    // 删除替换引用后应立即恢复原始父提交。
+    sandbox.git_ok(&repo, &["replace", "-d", &c2]);
+    let after_delete = service
+        .commit_detail(&wt, &c2, None)
+        .expect("detail after replace -d");
+    assert_eq!(after_delete.commit.parent_ids, vec![c1.clone()]);
+    assert_eq!(after_delete.base, CommitBase::Parent { commit_id: c1 });
+}

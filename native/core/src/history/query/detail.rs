@@ -8,7 +8,7 @@ use crate::git::history::{self, ParsedCommit, ParsedCommitFile};
 use crate::git::worktree::WorktreeContext;
 use crate::git::GitCli;
 
-use super::super::cache::{HistoryCache, ShallowStamp};
+use super::super::cache::{CommitMetadataStamp, HistoryCache};
 use super::super::model::{CommitDetail, CommitFileChange, CommitFileDiff};
 use super::shared::{
     base_object_id, invalid_request, map_summary, resolve_worktree_context, select_base,
@@ -30,7 +30,7 @@ pub(crate) fn read_commit_detail(
     let cached_refs = fingerprint
         .as_ref()
         .and_then(|fp| cache.get_refs(&ctx.git_common_dir, fp));
-    let shallow = ShallowStamp::capture(&ctx.git_common_dir);
+    let metadata_stamp = CommitMetadataStamp::capture(&ctx.git_common_dir);
 
     let (parsed_res, fresh_refs_res) = std::thread::scope(|scope| {
         let refs_handle = if cached_refs.is_none() {
@@ -39,7 +39,7 @@ pub(crate) fn read_commit_detail(
             None
         };
         let parsed_res =
-            load_commit_metadata(git, cache, &ctx, &commit_id, shallow, OPERATION_DETAIL);
+            load_commit_metadata(git, cache, &ctx, &commit_id, metadata_stamp, OPERATION_DETAIL);
         let fresh_refs_res = refs_handle.map(|handle| match handle.join() {
             Ok(res) => res,
             Err(payload) => std::panic::resume_unwind(payload),
@@ -89,8 +89,15 @@ pub(crate) fn read_commit_file_diff(
         ));
     }
     let commit_id = validated_commit_id(commit_id, OPERATION_DIFF)?;
-    let shallow = ShallowStamp::capture(&ctx.git_common_dir);
-    let parsed = load_commit_metadata(git, cache, &ctx, &commit_id, shallow, OPERATION_DIFF)?;
+    let metadata_stamp = CommitMetadataStamp::capture(&ctx.git_common_dir);
+    let parsed = load_commit_metadata(
+        git,
+        cache,
+        &ctx,
+        &commit_id,
+        metadata_stamp,
+        OPERATION_DIFF,
+    )?;
     let base = select_base(parent_id, &parsed.parent_ids, OPERATION_DIFF)?;
     let base_oid = base_object_id(git, &ctx.root, &base, OPERATION_DIFF)?;
     let files = load_changed_files(git, cache, &ctx, &base_oid, &commit_id, OPERATION_DIFF)?;
@@ -139,10 +146,10 @@ fn load_commit_metadata(
     cache: &HistoryCache,
     ctx: &WorktreeContext,
     commit_id: &str,
-    shallow: Option<ShallowStamp>,
+    metadata_stamp: Option<CommitMetadataStamp>,
     operation: &'static str,
 ) -> Result<Arc<ParsedCommit>, CoreError> {
-    if let Some(stamp) = shallow {
+    if let Some(stamp) = metadata_stamp {
         if let Some(parsed) = cache.get_commit_metadata(&ctx.git_common_dir, commit_id, stamp) {
             return Ok(parsed);
         }
@@ -150,7 +157,7 @@ fn load_commit_metadata(
     match history::read_single_commit(git, &ctx.root, commit_id, operation) {
         Ok(parsed) => {
             let parsed = Arc::new(parsed);
-            if let Some(stamp) = shallow {
+            if let Some(stamp) = metadata_stamp {
                 cache.put_commit_metadata(
                     &ctx.git_common_dir,
                     commit_id.to_owned(),
