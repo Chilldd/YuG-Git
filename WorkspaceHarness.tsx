@@ -800,6 +800,20 @@ function createScenarioClient(): NativeGitClient {
               patch: "@@ -1 +1 @@\n-stashOld\n+stashNew\n",
             })),
           },
+          ...Array.from({ length: 99 }, (_, offset) => {
+            const index = offset + 1;
+            return {
+              entry: {
+                index,
+                reference: `stash@{${index}}`,
+                commitId: index.toString(16).padStart(40, "0"),
+                branch: index % 2 === 0 ? "main" : null,
+                message: `大型暂存记录 ${index}`,
+                createdAt: 1700000100 - index * 60,
+              },
+              files: [],
+            };
+          }),
         ];
         drafts.set("wt-large", {
           message: "批量提交",

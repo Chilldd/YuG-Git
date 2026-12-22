@@ -1200,6 +1200,10 @@ test("大列表虚拟化限制提交预览、暂存详情与分支浮层挂载�
   await app.press("id:stashTrigger");
   await app.waitFor("id:stashDialog");
   await app.waitFor("id:stashFile-file-000.ts");
+  const mountedStashEntries = app.texts().filter((text) => /^stash@\{\d+\}$/.test(text));
+  expect(mountedStashEntries.length).toBeGreaterThan(0);
+  expect(mountedStashEntries.length).toBeLessThan(60);
+  expect(app.shows("id:stashItem-99")).toBe(false);
   const mountedStashFiles = app.texts().filter((text) => /^stash\/file-\d{3}\.ts$/.test(text));
   expect(mountedStashFiles.length).toBeGreaterThan(0);
   expect(mountedStashFiles.length).toBeLessThan(60);
@@ -1215,4 +1219,23 @@ test("大列表虚拟化限制提交预览、暂存详情与分支浮层挂载�
   await app.scroll("id:commitPreview", 20000);
   await app.scroll("id:commitPreview", 20000);
   await app.waitFor("src/dir19/file-599.ts");
+});
+
+test("暂存箱虚拟化条目列表并在滚动后定位到末尾记录", async () => {
+  const app = await openScenario("largeLists");
+  await app.waitFor("id:submit");
+  await app.press("id:stashTrigger");
+  await app.waitFor("id:stashDialog");
+  await app.waitFor("id:stashFile-file-000.ts");
+  const mountedEntries = app.texts().filter((text) => /^stash@\{\d+\}$/.test(text));
+  expect(mountedEntries.length).toBeGreaterThan(0);
+  expect(mountedEntries.length).toBeLessThan(60);
+  expect(app.shows("id:stashItem-0")).toBe(true);
+  expect(app.shows("id:stashItem-99")).toBe(false);
+  await app.scroll("id:stashEntryList", 20000);
+  await app.waitFor("stash@{99}");
+  expect(app.shows("id:stashItem-99")).toBe(true);
+  expect(app.shows("id:stashItem-0")).toBe(false);
+  await app.press("id:closeStashDialog");
+  await app.waitFor("id:stashDialog", { state: "gone" });
 });
