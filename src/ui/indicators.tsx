@@ -201,7 +201,7 @@ export function SlidingUnderline(p: {
         left: p.left ?? 0,
         width: 100,
         height: 2,
-        borderRadius: 1,
+        borderRadius: dim.radiusPill,
         backgroundColor: c().accent,
         ...indicator.style,
       }}
@@ -305,7 +305,7 @@ export function ActiveBar(p: { inset?: number }) {
         top: p.inset ?? 8,
         bottom: p.inset ?? 8,
         width: 2.5,
-        borderRadius: 2,
+        borderRadius: dim.radiusPill,
         backgroundColor: c().accent,
         pointerEvents: "none",
       }}
@@ -335,7 +335,7 @@ export function SlidingActiveBar(p: {
         top: 0,
         width: 2.5,
         height: p.row.height - 2 * p.inset,
-        borderRadius: 2,
+        borderRadius: dim.radiusPill,
         backgroundColor: c().accent,
         ...bar.style,
       }}

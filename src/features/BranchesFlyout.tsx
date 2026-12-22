@@ -66,8 +66,8 @@ function BranchRow(props: { s: State; b: LocalBranch; branchBlocked: () => boole
     >
       <FocusableRow
         id={"branch-" + b.name}
-        focusable={!branchBlocked()}
-        disabled={branchBlocked() && !isCurrent()}
+        focusable={!branchBlocked() && (s.capabilities.branchWrite || isCurrent())}
+        disabled={branchBlocked() || (!s.capabilities.branchWrite && !isCurrent())}
         selected={isCurrent()}
         role="button"
         accessibilityLabel={`${b.name}${isCurrent() ? "，当前分支" : ""}，${branchUpstreamBadge(b.upstream, isCurrent())}`}
@@ -93,18 +93,13 @@ function BranchRow(props: { s: State; b: LocalBranch; branchBlocked: () => boole
           gap: 8,
           height: "100%",
           opacity: branchBlocked() && !isCurrent() ? 0.5 : 1,
-          cursor: branchBlocked()
-            ? "not-allowed"
-            : s.capabilities.branchWrite || isCurrent()
-              ? "pointer"
-              : "default",
         }}
       >
         <View
           style={{
             width: 6,
             height: 6,
-            borderRadius: 3,
+            borderRadius: dim.radiusPill,
             backgroundColor: isCurrent() ? c().accent : c().lineStrong,
             flexShrink: 0,
           }}

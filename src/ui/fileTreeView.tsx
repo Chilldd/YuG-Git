@@ -56,7 +56,6 @@ export function TreeDirRow(p: {
         borderRadius: dim.radiusXs,
         borderCurve: "continuous",
         gap: 6,
-        cursor: "pointer",
         ...interactionTransition("hover", "background-color"),
       }}
       hoverStyle={{ backgroundColor: c().hover }}

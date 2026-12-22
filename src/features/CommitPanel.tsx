@@ -182,7 +182,6 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                 borderRadius: dim.radiusMd,
                 borderCurve: "continuous",
                 backgroundColor: c().surface,
-                cursor: "pointer",
                 ...interactionTransition("hover", "background-color"),
               }}
               hoverStyle={{ backgroundColor: c().hover }}
@@ -287,7 +286,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
               busy={isSubmitting() || s.submission.preparing()}
               style={{
                 borderWidth: 0,
-                borderRadius: 0,
+                borderRadius: dim.radiusNone,
                 boxShadow: undefined,
                 height: controlSize.sm.height,
               }}
@@ -310,7 +309,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                     width: controlSize.sm.height,
                     paddingHorizontal: 0,
                     borderWidth: 0,
-                    borderRadius: 0,
+                    borderRadius: dim.radiusNone,
                     boxShadow: undefined,
                     borderLeftWidth: 1,
                     borderColor: c().ctaHi,
@@ -333,7 +332,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
               style={{
                 width: 5,
                 height: 5,
-                borderRadius: 2.5,
+                borderRadius: dim.radiusPill,
                 backgroundColor: c().warnInk,
                 flexShrink: 0,
               }}

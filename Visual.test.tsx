@@ -20,8 +20,11 @@ test("置顶仓库名为下伸笔画留出行高，超过 480 像素时可横向
   expect(app.layout("text:yug-tender")!.height).toBeGreaterThanOrEqual(16);
   expect(app.layout("id:pinnedRepos")!.width).toBe(480);
   expect(app.layout("id:repoTab-doc-parser")!.clipped).toBe(true);
+  expect(app.shows("id:repoScrollLeftFade")).toBe(false);
+  expect(app.shows("id:repoScrollRightFade")).toBe(true);
   await app.scroll("id:pinnedRepos", 480);
   await app.waitUntil(() => app.layout("id:repoTab-doc-parser")?.clipped === false);
+  await app.waitFor("id:repoScrollLeftFade");
 });
 
 test("浅深色和窗口缩放下保留分栏对齐及主要操作", async () => {

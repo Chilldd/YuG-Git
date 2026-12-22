@@ -186,7 +186,7 @@ export function Btn(p: {
           style={{
             width: 6,
             height: 6,
-            borderRadius: 3,
+            borderRadius: dim.radiusPill,
             backgroundColor: p.dot,
           }}
         />
@@ -365,7 +365,7 @@ export function Check(p: {
         height: 14,
         alignItems: "center",
         justifyContent: "center",
-        borderRadius: 3.5,
+        borderRadius: dim.radiusSm,
         borderCurve: "continuous",
         borderWidth: 1,
         borderColor: checked() ? c().cbBg : c().cbBorder,
@@ -386,7 +386,7 @@ export function Check(p: {
         >
           {p.partial ? (
             <View
-              style={{ width: 6.5, height: 1.5, borderRadius: 1, backgroundColor: c().cbInk, pointerEvents: "none" }}
+              style={{ width: 6.5, height: 1.5, borderRadius: dim.radiusPill, backgroundColor: c().cbInk, pointerEvents: "none" }}
             />
           ) : (
             <Icon name="check" size={9} color={c().cbInk} />
@@ -435,6 +435,11 @@ export function FocusableRow(p: {
     if (p.expanded !== undefined) merged.expanded = p.expanded;
     return Object.keys(merged).length ? merged : undefined;
   };
+  const cursor = () => {
+    if (p.disabled) return "not-allowed";
+    if (p.focusable === false) return "default";
+    return p.onPress ? "pointer" : "default";
+  };
   return (
     <View
       testID={p.id}
@@ -448,7 +453,7 @@ export function FocusableRow(p: {
       onFocus={p.onFocus}
       onBlur={p.onBlur}
       onKeyDown={p.onKeyDown}
-      style={p.style}
+      style={{ cursor: cursor(), ...p.style }}
       hoverStyle={p.hoverStyle}
       focusVisibleStyle={focusRingStyle()}
     >

@@ -262,7 +262,7 @@ export function StashEntryList(p: {
                   selected={active(entry)}
                   accessibilityLabel={`${entry.reference}，${entry.message || "无说明"}${entry.branch ? `，分支 ${entry.branch}` : ""}`}
                   onPress={() => p.onSelect(entry.commitId)}
-                  style={{ gap: 3, cursor: "pointer", borderRadius: dim.radiusSm }}
+                  style={{ gap: 3, borderRadius: dim.radiusSm }}
                 >
                   <View style={{ ...row, gap: 6, justifyContent: "space-between" }}>
                     <Text style={{ ...monoFont(11.5, c().accent), fontWeight: 600 }}>
@@ -530,7 +530,6 @@ export function StashDetailPanel(p: {
                         borderRadius: dim.radiusSm,
                         gap: 8,
                         backgroundColor: active(file) ? c().selected : "transparent",
-                        cursor: "pointer",
                         ...interactionTransition("selection", "background-color"),
                       }}
                       hoverStyle={{ backgroundColor: active(file) ? c().selected : c().hover }}

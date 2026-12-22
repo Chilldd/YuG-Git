@@ -300,7 +300,7 @@ export function Files(p: FileListProps<Change>) {
             p.select(f);
           }}
           tooltip={f.originalPath ? f.originalPath + " → " + path : path}
-          style={{ ...row, ...fill, height: "100%", gap: 8, cursor: "pointer" }}
+          style={{ ...row, ...fill, height: "100%", gap: 8 }}
         >
           <View style={{ ...fill, gap: 2, justifyContent: "center" }}>
             <Text
@@ -449,7 +449,7 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
             p.select(f);
           }}
           tooltip={tooltip}
-          style={{ ...row, ...fill, height: "100%", gap: 8, cursor: "pointer" }}
+          style={{ ...row, ...fill, height: "100%", gap: 8 }}
         >
           <View style={{ ...fill, gap: 2, justifyContent: "center" }}>
             <Text

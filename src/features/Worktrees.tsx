@@ -160,7 +160,6 @@ export function WorktreeList(props: { s: State }) {
                     justifyContent: "center",
                     gap: 4,
                     backgroundColor: active() ? c().selected : "transparent",
-                    cursor: "pointer",
                     ...interactionTransition("selection", "background-color"),
                   }}
                   hoverStyle={{ backgroundColor: active() ? c().selected : c().hover }}
