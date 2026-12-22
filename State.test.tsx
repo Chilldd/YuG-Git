@@ -1042,6 +1042,24 @@ test("焦点切回在监听在线且概览未变时跳过冗余 fileDiff，监�
   }
 });
 
+test("仓库显示名称在重名时附加父目录，未重名时只保留目录名", async () => {
+  const repos: RepositoryEntry[] = [
+    { id: "repo-a", path: "/work/app", pinned: true },
+    { id: "repo-b", path: "/fork/app", pinned: false },
+    { id: "repo-c", path: "/work/unique", pinned: false },
+  ];
+  const { state, dispose } = createTestHarness(repos);
+  try {
+    await flushMicrotasks();
+    expect(state.displayName(repos[0]!)).toBe("work/app");
+    expect(state.displayName(repos[1]!)).toBe("fork/app");
+    expect(state.displayName(repos[2]!)).toBe("unique");
+    expect(state.displayName({ id: "unknown", path: "/other/app", pinned: false })).toBe("other/app");
+  } finally {
+    dispose();
+  }
+});
+
 test("偏好保存在连续拖拽时防抖合并、串行落盘并在清理时刷出最终宽度", async () => {
   const realSetItem = Storage.setItem;
   const writes: { payload: string; deferred: Deferred<void> }[] = [];
