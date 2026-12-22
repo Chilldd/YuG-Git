@@ -61,6 +61,7 @@ test("过滤不改变勾选，提交后历史和领先数同步", async () => {
   expect(app.texts()).toContain("已选 1/6");
   await app.press("id:按文件名过滤");
   await app.type("id:filter", "Legacy");
+  await app.waitFor("–/1 · 共 6");
   expect(app.texts()).toContain("–/1 · 共 6");
   expect(app.texts()).toContain("已选 1/6");
   await app.type("id:filter", "");
@@ -201,17 +202,47 @@ test("文件列表序号与提交区已选计数区分当前与勾选，过滤�
   expect(app.texts()).toContain("已选 1/6");
   await app.press("id:按文件名过滤");
   await app.type("id:filter", "Legacy");
+  await app.waitFor("–/1 · 共 6");
   expect(app.texts()).toContain("–/1 · 共 6");
   expect(app.texts()).toContain("已选 1/6");
   await app.press("id:overviewFile-src/Application/Obsolete/LegacyBidHelper.cs");
   expect(app.texts()).toContain("1/1 · 共 6");
   await app.type("id:filter", "NoSuchFile");
+  await app.waitFor("0/0 · 共 6");
   expect(app.texts()).toContain("0/0 · 共 6");
   await app.press("id:按文件名过滤");
   await app.press("id:tabHistory");
   await app.waitFor("id:copyCommitSha");
   await app.press("id:copyCommitSha");
   await app.waitUntil(() => app.texts().some((line) => line.startsWith("已复制 · ")));
+});
+
+test("文件筛选输入防抖，清空输入立即恢复完整列表", async () => {
+  const app = await open("./MockApp.tsx", {
+    clock: {},
+    width: 1280,
+    height: 800,
+    platform: "windows",
+    reducedMotion: true,
+    storage: { preferences: JSON.stringify({ tree: true }) },
+  });
+  const clock = app.clock!;
+  clock.pause();
+  await clock.runFor(400);
+  expect(app.texts()).toContain("3/6");
+  await app.press("id:按文件名过滤");
+  await clock.runFor(200);
+  await app.type("id:filter", "Legacy");
+  expect(app.texts()).toContain("3/6");
+  expect(app.texts()).not.toContain("–/1 · 共 6");
+  await clock.runFor(100);
+  expect(app.texts()).toContain("3/6");
+  await clock.runFor(100);
+  expect(app.texts()).toContain("–/1 · 共 6");
+  await app.press("id:清空搜索");
+  await clock.runFor(0);
+  expect(app.texts()).toContain("3/6");
+  expect(app.texts()).not.toContain("–/1 · 共 6");
 });
 
 test("新增与删除文件使用全宽差异布局，路径按钮可复制完整路径", async () => {
@@ -237,6 +268,7 @@ test("文件、分支、仓库与历史搜索支持清空和空结果重置", as
   // 文件过滤：清空按钮恢复列表，空结果可重置筛选
   await app.press("id:按文件名过滤");
   await app.type("id:filter", "Legacy");
+  await app.waitFor("–/1 · 共 6");
   expect(app.texts()).toContain("–/1 · 共 6");
   await app.waitFor("id:清空搜索");
   await app.press("id:清空搜索");

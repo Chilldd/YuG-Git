@@ -1,5 +1,5 @@
 import { Collapse, Motion, feedback, indexDirection } from "../ui/motion";
-import { computed, signal, Scroll, Text, View, type JSX } from "nsh";
+import { cleanup, computed, effect, signal, Scroll, Text, untracked, View, type JSX } from "nsh";
 import { Menu } from "nsh/desktop";
 import { pathOf, splitGitPath, type Change, type FileStatus } from "../contracts/git";
 import { fileStatusDisplay } from "../contracts/fileStatus";
@@ -22,6 +22,8 @@ import {
   SlidingActiveBar,
   StatusCodeMark,
 } from "../ui/controls";
+
+const FILTER_DEBOUNCE_MS = 150;
 
 type FileListProps<T> = {
   s: State;
@@ -50,10 +52,27 @@ function FileList<T>(p: {
   const tree = () => p.tree;
   const search = signal(false);
   const q = signal("");
+  const appliedQ = signal("");
   const collapsed = signal<ReadonlySet<string>>(new Set());
   const viewport = createVirtualViewport();
   const { scrollTop, viewportHeight } = viewport;
-  const filtered = computed(() => p.filter(q().toLowerCase()));
+  // 筛选输入防抖，避免每次击键同步重建目录树；清空输入时立即恢复完整列表。
+  effect(() => {
+    const raw = q();
+    if (!raw) {
+      let active = true;
+      cleanup(() => {
+        active = false;
+      });
+      queueMicrotask(() => {
+        if (active && untracked(appliedQ) !== "") appliedQ.set("");
+      });
+      return;
+    }
+    const timer = setTimeout(() => appliedQ.set(raw), FILTER_DEBOUNCE_MS);
+    cleanup(() => clearTimeout(timer));
+  });
+  const filtered = computed(() => p.filter(appliedQ().toLowerCase()));
   // 建树与排序仅依赖筛选结果，折叠/展开目录只重新执行 O(N) 扁平化。
   const fileTree = computed(() => (tree() ? buildFileTree(filtered(), p.path) : null));
   const treeRows = computed(() => {
@@ -289,7 +308,7 @@ export function Files(p: FileListProps<Change>) {
       model={p}
       tree={tree()}
       path={pathOf}
-      filter={(query) => p.items.filter((f) => pathOf(f).toLowerCase().includes(query))}
+      filter={(query) => (query ? p.items.filter((f) => pathOf(f).toLowerCase().includes(query)) : p.items)}
       isActive={isActive}
       entry={entry}
       empty={p.loading ? "" : "暂无文件"}
