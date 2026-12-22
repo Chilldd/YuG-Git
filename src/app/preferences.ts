@@ -60,6 +60,17 @@ export function createPreferences(options: {
   let pendingPayload: string | undefined;
   let writeQueue = Promise.resolve();
   let writeQueued = false;
+  let loadingInitial = false;
+  let editsBeforeLoad: Partial<UiPreferences> = {};
+
+  function scheduleSave(next: UiPreferences) {
+    pendingPayload = JSON.stringify(next);
+    if (saveTimer !== undefined) clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      saveTimer = undefined;
+      void flushSave();
+    }, PREF_SAVE_DEBOUNCE_MS);
+  }
 
   function flushSave(): Promise<void> {
     if (saveTimer !== undefined) {
@@ -101,27 +112,47 @@ export function createPreferences(options: {
       return;
     }
     pref.set(next);
-    pendingPayload = JSON.stringify(next);
-    if (saveTimer !== undefined) clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
-      saveTimer = undefined;
-      void flushSave();
-    }, PREF_SAVE_DEBOUNCE_MS);
+    if (loadingInitial) {
+      editsBeforeLoad = { ...editsBeforeLoad, ...change };
+      return;
+    }
+    scheduleSave(next);
   }
 
   const theme = computed(() => pref().theme);
   effect(() => setColorScheme(theme()));
 
   function load() {
+    loadingInitial = true;
     // 仅恢复界面偏好，忽略旧版 preferences 中的置顶与提交模式字段。
     Storage.getItem("preferences")
       .then((value) => {
-        if (value && !options.isDisposed()) {
+        loadingInitial = false;
+        const earlyEdits = editsBeforeLoad;
+        editsBeforeLoad = {};
+        const hadEarlyEdits = Object.keys(earlyEdits).length > 0;
+        if (options.isDisposed()) return;
+        if (value) {
           const parsed = JSON.parse(value);
-          pref.set({ ...pref(), ...pickUiPreferences(parsed) });
+          const stored = pickUiPreferences(parsed);
+          const merged: UiPreferences = { ...pref(), ...stored, ...earlyEdits };
+          pref.set(merged);
+          if (hadEarlyEdits) {
+            scheduleSave(merged);
+          }
+        } else if (hadEarlyEdits) {
+          scheduleSave(pref());
         }
       })
-      .catch(() => options.onStatus("偏好读取失败"));
+      .catch(() => {
+        loadingInitial = false;
+        const hadEarlyEdits = Object.keys(editsBeforeLoad).length > 0;
+        editsBeforeLoad = {};
+        if (!options.isDisposed()) {
+          if (hadEarlyEdits) scheduleSave(pref());
+          options.onStatus("偏好读取失败");
+        }
+      });
   }
 
   return { pref, dragged, measured, minLeft, maxLeft, left, maxLog, log, save, flushSave, load };

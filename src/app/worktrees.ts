@@ -1,4 +1,4 @@
-import { batch, cleanup, computed, effect, signal } from "nsh";
+import { batch, cleanup, computed, effect, signal, untracked } from "nsh";
 import type {
   GitError,
   GitService,
@@ -83,6 +83,30 @@ export function createWorktrees(options: WorktreeStateOptions) {
   effect(() => {
     const id = repo();
     void currentEpoch();
+    let active = true;
+    cleanup(() => {
+      active = false;
+    });
+    queueMicrotask(() => {
+      if (!active) return;
+      const willRefresh =
+        untracked(visible) && !!id && untracked(repo) === id && service.capabilities.worktreeManage;
+      batch(() => {
+        creating.set(false);
+        items.set([]);
+        loading.set(willRefresh);
+        error.set(undefined);
+        actionError.set(undefined);
+        actionNotice.set(undefined);
+        dirtyConfirm.set(undefined);
+        selectedPath.set("");
+      });
+    });
+  });
+
+  effect(() => {
+    const id = repo();
+    void currentEpoch();
     const isVisible = visible();
     if (!isVisible || !id || !service.capabilities.worktreeManage) return;
     let active = true;
@@ -97,28 +121,6 @@ export function createWorktrees(options: WorktreeStateOptions) {
         dirtyConfirm.set(undefined);
       });
       void refresh();
-    });
-  });
-
-  effect(() => {
-    void repo();
-    void currentEpoch();
-    let active = true;
-    cleanup(() => {
-      active = false;
-    });
-    queueMicrotask(() => {
-      if (!active) return;
-      batch(() => {
-        creating.set(false);
-        items.set([]);
-        loading.set(false);
-        error.set(undefined);
-        actionError.set(undefined);
-        actionNotice.set(undefined);
-        dirtyConfirm.set(undefined);
-        selectedPath.set("");
-      });
     });
   });
 

@@ -218,6 +218,7 @@ export function createRepositoryOps(deps: RepositoryOpsDeps) {
       });
     }
     let relocatedRoot: string | undefined;
+    let ended = false;
     try {
       const relocated = await service.relocateRepository(id, folder);
       if (disposed()) return;
@@ -244,12 +245,21 @@ export function createRepositoryOps(deps: RepositoryOpsDeps) {
       if (disposed()) return;
       relocatedRoot = relocated.value.root;
     } finally {
-      if (ownsOp && !disposed()) deps.endOperation(op);
+      if (!ended && ownsOp && !disposed()) {
+        deps.endOperation(op);
+        ended = true;
+      }
     }
     if (relocatedRoot) {
-      if (!disposed()) deps.endOperation(op);
-      if (id === repo()) {
+      if (!ended && !disposed()) {
+        deps.endOperation(op);
+        ended = true;
+      }
+      const isCurrentRepo = id === repo();
+      if (isCurrentRepo) {
         await deps.load(id, { skipActivate: true });
+        if (disposed()) return;
+        if (repo() !== id || workspaceError()) return;
       }
       const summary = "已重新定位 · " + repoName(relocatedRoot);
       deps.setOperationReport(id, { tone: "success", title: summary, details: relocatedRoot });

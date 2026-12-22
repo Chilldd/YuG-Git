@@ -352,7 +352,6 @@ export function createHistory(
       lastRefsSeq = seq;
       return;
     }
-    lastRefsSeq = seq;
     const ticket = generation;
     const limit = Math.min(200, Math.max(50, loadedCount));
     const currentScope = untracked(scope);
@@ -374,6 +373,7 @@ export function createHistory(
         ) {
           return;
         }
+        lastRefsSeq = seq;
         const page = response.value;
         if (rowStore.length > limit) {
           // 已加载超过 200 条时仅就地更新可见前缀的 branches/tags，绝不截断较旧记录或丢失选中。
@@ -492,7 +492,7 @@ export function createHistory(
     const headId = overview()?.head.commit;
     if (!headId) return undefined;
     const list = commits();
-    if (list.length && activeStart() === headId) {
+    if (list.length) {
       const row = rowStore.getRow(headId);
       if (row) return row;
     }
@@ -519,7 +519,7 @@ export function createHistory(
       const fetched = headSummaryFetched();
       return !!fetched && fetched.repoId === id && fetched.epoch === current && fetched.commit === head;
     });
-    if (cached || untracked(() => !!rowStore.getRow(head))) return;
+    if (cached || untracked(() => commits().length > 0 && !!rowStore.getRow(head))) return;
     const seq = ++headSummarySeq;
     let active = true;
     cleanup(() => {
