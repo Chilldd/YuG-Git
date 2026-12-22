@@ -758,6 +758,53 @@ function createScenarioClient(): NativeGitClient {
             ],
           },
         ];
+      } else if (scenario === "largeLists") {
+        repos = [{ id: "wt-large", path: "D:/Repos/large", pinned: true }];
+        const files = Array.from({ length: 600 }, (_, index) => ({
+          path: `src/dir${String(index % 20).padStart(2, "0")}/file-${String(index).padStart(3, "0")}.ts`,
+          originalPath: null,
+          state: { kind: "changed" as const, index: "unchanged" as const, worktree: "modified" as const },
+          kind: "regular" as const,
+          eligibility: { allowed: true, blockReason: null, reasonMessage: null },
+        }));
+        overviews.set("wt-large", {
+          head: { kind: "branch", branch: "main", commit: "1".repeat(40), upstream: null },
+          branches: [
+            { name: "main", commit: "1".repeat(40), isCurrent: true, upstream: null },
+            ...Array.from({ length: 220 }, (_, index) => ({
+              name: `branch-${String(index).padStart(3, "0")}`,
+              commit: "1".repeat(40),
+              isCurrent: false,
+              upstream: null,
+            })),
+          ],
+          operation: null,
+          files,
+          isClean: false,
+        });
+        stashes = [
+          {
+            entry: {
+              index: 0,
+              reference: "stash@{0}",
+              commitId: "a".repeat(40),
+              branch: "main",
+              message: "大型暂存记录",
+              createdAt: 1700000100,
+            },
+            files: Array.from({ length: 400 }, (_, index) => ({
+              path: `stash/file-${String(index).padStart(3, "0")}.ts`,
+              originalPath: null,
+              status: "M",
+              source: "tracked" as const,
+              patch: "@@ -1 +1 @@\n-stashOld\n+stashNew\n",
+            })),
+          },
+        ];
+        drafts.set("wt-large", {
+          message: "批量提交",
+          selectedPaths: files.map((file) => file.path),
+        });
       } else if (scenario === "historyAndDiffV02") {
         repos = [{ id: "wt-v02", path: "D:/Repos/v02-demo", pinned: true }];
         overviews.set("wt-v02", {

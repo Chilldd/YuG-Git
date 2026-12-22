@@ -1179,3 +1179,40 @@ test("分层改动把比较范围并入单一差异表头，窄面板隐藏提�
   await app.waitUntil(() => app.layout("id:sidebar")!.width === 260);
   expect(app.texts()).not.toContain("Ctrl + Enter");
 });
+
+test("大列表虚拟化限制提交预览、暂存详情与分支浮层挂载数量并支持滚动定位", async () => {
+  const app = await openScenario("largeLists");
+  await app.waitFor("id:submit");
+  await app.waitFor("预览提交 (600)");
+
+  await app.press("id:branch");
+  await app.waitFor("id:branch-main");
+  const mountedBranches = app.texts().filter((text) => /^branch-\d{3}$/.test(text));
+  expect(mountedBranches.length).toBeGreaterThan(0);
+  expect(mountedBranches.length).toBeLessThan(80);
+  await app.waitFor("id:branch-branch-005");
+  await app.hover("id:branch-branch-005");
+  await app.waitFor("id:updateBranch-branch-005");
+  expect(app.shows("id:updateBranch-branch-006")).toBe(false);
+  await app.keyboard.press("Escape");
+  await app.waitFor("id:branch-main", { state: "gone" });
+
+  await app.press("id:stashTrigger");
+  await app.waitFor("id:stashDialog");
+  await app.waitFor("id:stashFile-file-000.ts");
+  const mountedStashFiles = app.texts().filter((text) => /^stash\/file-\d{3}\.ts$/.test(text));
+  expect(mountedStashFiles.length).toBeGreaterThan(0);
+  expect(mountedStashFiles.length).toBeLessThan(60);
+  await app.press("id:closeStashDialog");
+  await app.waitFor("id:stashDialog", { state: "gone" });
+
+  await app.press("id:submit");
+  await app.waitFor("id:commitPreview");
+  await app.waitFor("已选 600 个文件");
+  const mountedPreviewFiles = app.texts().filter((text) => /^src\/dir\d{2}\/file-\d{3}\.ts$/.test(text));
+  expect(mountedPreviewFiles.length).toBeGreaterThan(0);
+  expect(mountedPreviewFiles.length).toBeLessThan(80);
+  await app.scroll("id:commitPreview", 20000);
+  await app.scroll("id:commitPreview", 20000);
+  await app.waitFor("src/dir19/file-599.ts");
+});

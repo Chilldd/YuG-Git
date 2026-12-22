@@ -1,4 +1,4 @@
-import { Scroll, Text, View, type Signal } from "nsh";
+import { cleanup, computed, effect, Scroll, Text, untracked, View, type Signal } from "nsh";
 import { dim, fill, font, monoFont, palette as c, row, tabular } from "../design/theme";
 import { feedback } from "./motion";
 import {
@@ -13,6 +13,7 @@ import {
   TextField,
 } from "./controls";
 import { DiffPreview, type DiffPreviewState } from "./diff";
+import { createVirtualViewport, createVirtualWindow } from "./virtualWindow";
 
 export interface StashEntryView {
   index: number;
@@ -304,6 +305,31 @@ export function StashDetailPanel(p: {
   softWrap: () => boolean;
 }) {
   const active = (file: StashFileView) => p.selectedFileKey() === file.key;
+  const viewport = createVirtualViewport();
+  const { scrollTop, viewportHeight } = viewport;
+  const win = createVirtualWindow(
+    () => p.files().length,
+    () => 28,
+    scrollTop,
+    () => viewportHeight() || 136,
+  );
+  const visibleFiles = computed(() => {
+    const { start, end } = win();
+    return p.files().slice(start, end);
+  });
+  effect(() => {
+    void p.files();
+    let active = true;
+    cleanup(() => {
+      active = false;
+    });
+    queueMicrotask(() => {
+      if (!active) return;
+      untracked(() => {
+        if (scrollTop() !== 0) scrollTop.set(0);
+      });
+    });
+  });
   return (
     <View style={{ ...fill, backgroundColor: c().canvas }}>
       {!p.hasSelection() ? (
@@ -320,58 +346,66 @@ export function StashDetailPanel(p: {
         <View style={fill}>
           <View
             style={{
-              maxHeight: 148,
               borderBottomWidth: 1,
               borderColor: c().line,
               backgroundColor: c().chrome,
             }}
           >
-            <Scroll style={{ padding: 6 }} smoothWheel>
+            <Scroll
+              style={{ maxHeight: 148, padding: 6 }}
+              smoothWheel
+              onLayout={viewport.onLayout}
+              onScroll={viewport.onScroll}
+            >
               {!p.files().length ? (
                 <Text style={{ ...font(12, c().ink3), padding: 10 }}>该暂存无文件改动</Text>
               ) : (
-                p.files().map((file) => (
-                  <FocusableRow
-                    id={"stashFile-" + file.name}
-                    role="button"
-                    focusable
-                    selected={active(file)}
-                    accessibilityLabel={file.originalPath ? `${file.originalPath} 重命名为 ${file.path}` : file.path}
-                    onPress={() => p.onSelectFile(file.key)}
-                    style={{
-                      ...row,
-                      height: 28,
-                      paddingHorizontal: 8,
-                      borderRadius: dim.radiusSm,
-                      gap: 8,
-                      backgroundColor: active(file) ? c().selected : "transparent",
-                      cursor: "pointer",
-                      ...feedback("row", "background-color"),
-                    }}
-                    hoverStyle={{ backgroundColor: active(file) ? c().selected : c().hover }}
-                  >
-                    <Text
+                <>
+                  {win().topSpacer > 0 ? <View style={{ height: win().topSpacer }} /> : null}
+                  {visibleFiles().map((file) => (
+                    <FocusableRow
+                      id={"stashFile-" + file.name}
+                      role="button"
+                      focusable
+                      selected={active(file)}
+                      accessibilityLabel={file.originalPath ? `${file.originalPath} 重命名为 ${file.path}` : file.path}
+                      onPress={() => p.onSelectFile(file.key)}
                       style={{
-                        ...fill,
-                        ...monoFont(12, active(file) ? c().ink : c().ink2),
-                        fontWeight: active(file) ? 600 : 400,
-                        numberOfLines: 1,
-                        textOverflow: "ellipsis-middle",
+                        ...row,
+                        height: 28,
+                        paddingHorizontal: 8,
+                        borderRadius: dim.radiusSm,
+                        gap: 8,
+                        backgroundColor: active(file) ? c().selected : "transparent",
+                        cursor: "pointer",
+                        ...feedback("row", "background-color"),
                       }}
+                      hoverStyle={{ backgroundColor: active(file) ? c().selected : c().hover }}
                     >
-                      {file.originalPath ? `${file.originalPath} → ${file.path}` : file.path}
-                    </Text>
-                    {file.source === "untracked" ? (
-                      <Badge label="未跟踪" tone="add" size={10} />
-                    ) : file.source === "index" ? (
-                      <Badge label="暂存区" tone="accent" size={10} />
-                    ) : null}
-                    <StatusCodeMark
-                      label={file.status}
-                      tone={file.status === "A" ? "add" : file.status === "D" ? "del" : "accent"}
-                    />
-                  </FocusableRow>
-                ))
+                      <Text
+                        style={{
+                          ...fill,
+                          ...monoFont(12, active(file) ? c().ink : c().ink2),
+                          fontWeight: active(file) ? 600 : 400,
+                          numberOfLines: 1,
+                          textOverflow: "ellipsis-middle",
+                        }}
+                      >
+                        {file.originalPath ? `${file.originalPath} → ${file.path}` : file.path}
+                      </Text>
+                      {file.source === "untracked" ? (
+                        <Badge label="未跟踪" tone="add" size={10} />
+                      ) : file.source === "index" ? (
+                        <Badge label="暂存区" tone="accent" size={10} />
+                      ) : null}
+                      <StatusCodeMark
+                        label={file.status}
+                        tone={file.status === "A" ? "add" : file.status === "D" ? "del" : "accent"}
+                      />
+                    </FocusableRow>
+                  ))}
+                  {win().bottomSpacer > 0 ? <View style={{ height: win().bottomSpacer }} /> : null}
+                </>
               )}
             </Scroll>
           </View>

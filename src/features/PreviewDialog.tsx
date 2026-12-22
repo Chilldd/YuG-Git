@@ -1,7 +1,10 @@
-import { Scroll, Text, View, windowSize, type JSX } from "nsh";
+import { computed, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
 import type { State } from "../app/state";
 import { palette as c, border, fill, row, font, monoFont, dim, tabular } from "../design/theme";
 import { Badge, Banner, Btn, ModalDialog, type BannerTone } from "../ui/controls";
+import { createVirtualViewport, createVirtualWindow } from "../ui/virtualWindow";
+
+const PREVIEW_FILE_ROW_STEP = 44;
 
 function actionTone(action: string): "neutral" | "accent" | "add" | "del" {
   if (action === "新增" || action === "A") return "add";
@@ -75,6 +78,19 @@ export function PreviewDialog(props: { s: State }) {
   };
   const bodyMaxHeight = () =>
     Math.max(120, Math.min(320, windowSize().height - dim.overlayMargin * 2 - (preview()?.rewritePublishedWarning ? 171 : 121)));
+  const viewport = createVirtualViewport();
+  const filesTop = signal(0);
+  const previewFiles = computed(() => preview()?.files ?? []);
+  const previewWindow = createVirtualWindow(
+    () => previewFiles().length,
+    () => PREVIEW_FILE_ROW_STEP,
+    () => Math.max(0, viewport.scrollTop() - filesTop()),
+    () => viewport.viewportHeight() || bodyMaxHeight(),
+  );
+  const visiblePreviewFiles = computed(() => {
+    const { start, end } = previewWindow();
+    return previewFiles().slice(start, end);
+  });
   return (
     <ModalDialog
       testID="commitPreview"
@@ -100,7 +116,12 @@ export function PreviewDialog(props: { s: State }) {
           </Text>
         </View>
       ) : null}
-      <Scroll style={{ maxHeight: bodyMaxHeight(), flexShrink: 1, minHeight: 0 }} smoothWheel>
+      <Scroll
+        style={{ maxHeight: bodyMaxHeight(), flexShrink: 1, minHeight: 0 }}
+        smoothWheel
+        onLayout={viewport.onLayout}
+        onScroll={viewport.onScroll}
+      >
         <View style={{ gap: 12 }}>
           <View
             style={{
@@ -134,7 +155,13 @@ export function PreviewDialog(props: { s: State }) {
               <Text style={{ ...font(13.5, c().ink), lineHeight: 19 }}>{preview()?.message}</Text>
             </View>
           </View>
-          <View style={{ gap: 6 }}>
+          <View
+            style={{ gap: 6 }}
+            onLayout={(e) => {
+              const y = Math.max(0, e.bounds.origin.y);
+              if (y !== filesTop()) filesTop.set(y);
+            }}
+          >
             <View style={{ ...row, justifyContent: "space-between", gap: 8 }}>
               <Text style={{ ...font(11.5, c().ink3), fontWeight: 500 }}>变更文件</Text>
               <Text style={{ ...font(12, c().ink2), ...tabular }}>
@@ -152,42 +179,52 @@ export function PreviewDialog(props: { s: State }) {
                   overflow: "hidden",
                 }}
               >
-                {preview()?.files.map((f, index) => (
-                  <View
-                    style={{
-                      ...row,
-                      gap: 8,
-                      paddingHorizontal: 10,
-                      paddingVertical: 6,
-                      borderTopWidth: index === 0 ? 0 : 1,
-                      borderColor: c().lineSoft,
-                    }}
-                  >
-                    <Badge label={f.action} tone={actionTone(f.action)} size={10.5} style={{ flexShrink: 0 }} />
-                    <View style={{ ...fill, gap: 1 }}>
-                      {f.originalPath ? (
+                {previewWindow().topSpacer > 0 ? (
+                  <View style={{ height: previewWindow().topSpacer }} />
+                ) : null}
+                {visiblePreviewFiles().map((f, offset) => {
+                  const index = previewWindow().start + offset;
+                  return (
+                    <View
+                      style={{
+                        ...row,
+                        gap: 8,
+                        height: PREVIEW_FILE_ROW_STEP,
+                        paddingHorizontal: 10,
+                        paddingVertical: 6,
+                        borderTopWidth: index === 0 ? 0 : 1,
+                        borderColor: c().lineSoft,
+                      }}
+                    >
+                      <Badge label={f.action} tone={actionTone(f.action)} size={10.5} style={{ flexShrink: 0 }} />
+                      <View style={{ ...fill, gap: 1 }}>
+                        {f.originalPath ? (
+                          <Text
+                            style={{
+                              ...monoFont(11, c().ink3),
+                              numberOfLines: 1,
+                              textOverflow: "ellipsis-middle",
+                            }}
+                          >
+                            {f.originalPath} →
+                          </Text>
+                        ) : null}
                         <Text
                           style={{
-                            ...monoFont(11, c().ink3),
+                            ...monoFont(12, c().ink),
                             numberOfLines: 1,
                             textOverflow: "ellipsis-middle",
                           }}
                         >
-                          {f.originalPath} →
+                          {f.path}
                         </Text>
-                      ) : null}
-                      <Text
-                        style={{
-                          ...monoFont(12, c().ink),
-                          numberOfLines: 1,
-                          textOverflow: "ellipsis-middle",
-                        }}
-                      >
-                        {f.path}
-                      </Text>
+                      </View>
                     </View>
-                  </View>
-                ))}
+                  );
+                })}
+                {previewWindow().bottomSpacer > 0 ? (
+                  <View style={{ height: previewWindow().bottomSpacer }} />
+                ) : null}
               </View>
             ) : null}
           </View>

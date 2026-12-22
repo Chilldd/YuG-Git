@@ -21,8 +21,10 @@ export type TreeRow<T> =
   | { kind: "dir"; key: string; name: string; depth: number; collapsed: boolean }
   | { kind: "file"; key: string; name: string; depth: number; item: T };
 
+const nameCollator = new Intl.Collator(undefined, { sensitivity: "base" });
+
 function compareNames(a: string, b: string): number {
-  return a.localeCompare(b, undefined, { sensitivity: "base" });
+  return nameCollator.compare(a, b);
 }
 
 function compactDir<T>(node: TreeDirNode<T>, isRoot: boolean): CompactDirNode<T> {

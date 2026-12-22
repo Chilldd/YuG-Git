@@ -1,10 +1,15 @@
 import { Collapse, Motion, feedback } from "../ui/motion";
-import { computed, linkedSignal, signal, Scroll, View, Text, windowSize } from "nsh";
+import { cleanup, computed, effect, linkedSignal, signal, Scroll, untracked, View, Text, windowSize } from "nsh";
 import { formatHeadSummary, shortSha, type LocalBranch, type UpstreamTracking } from "../contracts/git";
 import { Badge, Btn, EmptyState, Flyout, FocusableRow, FormField, Icon, Search } from "../ui/controls";
 import { palette as c, row, fill, font, monoFont, controlSize, dim } from "../design/theme";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
+import { createVirtualViewport, createVirtualWindow } from "../ui/virtualWindow";
+
+const BRANCH_ROW_STEP = 50;
+const BRANCH_LIST_MAX_HEIGHT = () =>
+  Math.min(320, Math.max(120, windowSize().height - dim.overlayMargin * 2 - 220));
 
 function branchUpstreamBadge(upstream: UpstreamTracking | null, isCurrent: boolean): string {
   if (!upstream) return "无上游";
@@ -14,6 +19,154 @@ function branchUpstreamBadge(upstream: UpstreamTracking | null, isCurrent: boole
 
 function upstreamHasDelta(upstream: UpstreamTracking | null): boolean {
   return !!upstream?.aheadBehind && (upstream.aheadBehind.ahead > 0 || upstream.aheadBehind.behind > 0);
+}
+
+function BranchRow(props: { s: State; b: LocalBranch; branchBlocked: () => boolean }) {
+  const s = props.s;
+  const b = props.b;
+  const hovered = signal(false);
+  const focused = signal(false);
+  let focusToken = 0;
+  const isCurrent = () => b.isCurrent;
+  const branchBlocked = () => props.branchBlocked();
+  const showActions = () => hovered() || focused();
+  return (
+    <View
+      style={{
+        ...row,
+        minHeight: 48,
+        marginBottom: 2,
+        marginRight: 4,
+        borderRadius: dim.radiusMd,
+        borderCurve: "continuous",
+        backgroundColor: isCurrent() ? c().selectedSoft : "transparent",
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+        gap: 8,
+        ...feedback("row", "background-color"),
+      }}
+      onMouseEnter={() => hovered.set(true)}
+      onMouseLeave={() => {
+        if (hovered()) hovered.set(false);
+      }}
+      onFocusIn={() => {
+        focusToken++;
+        focused.set(true);
+      }}
+      onFocusOut={() => {
+        const token = ++focusToken;
+        queueMicrotask(() => {
+          if (focusToken === token && focused()) {
+            focused.set(false);
+          }
+        });
+      }}
+      hoverStyle={{ backgroundColor: isCurrent() ? c().selectedSoft : c().hover }}
+    >
+      <FocusableRow
+        id={"branch-" + b.name}
+        focusable={!branchBlocked()}
+        disabled={branchBlocked() && !isCurrent()}
+        selected={isCurrent()}
+        role="button"
+        accessibilityLabel={`${b.name}${isCurrent() ? "，当前分支" : ""}，${branchUpstreamBadge(b.upstream, isCurrent())}`}
+        tooltip={
+          branchBlocked()
+            ? s.activeOperation()!.label
+            : s.capabilities.branchWrite || isCurrent()
+              ? `${b.name} · ${branchUpstreamBadge(b.upstream, isCurrent())}`
+              : "暂不支持切换分支"
+        }
+        onFocus={() => {
+          focusToken++;
+          focused.set(true);
+        }}
+        onPress={() => {
+          if (branchBlocked()) return;
+          if (isCurrent()) s.popup.set("");
+          else if (s.capabilities.branchWrite) void s.switchBranch(b.name);
+        }}
+        style={{
+          ...row,
+          ...fill,
+          gap: 8,
+          height: "100%",
+          opacity: branchBlocked() && !isCurrent() ? 0.5 : 1,
+          cursor: branchBlocked()
+            ? "not-allowed"
+            : s.capabilities.branchWrite || isCurrent()
+              ? "pointer"
+              : "default",
+        }}
+      >
+        <View
+          style={{
+            width: 6,
+            height: 6,
+            borderRadius: 3,
+            backgroundColor: isCurrent() ? c().accent : c().lineStrong,
+            flexShrink: 0,
+          }}
+        />
+        <View style={{ ...fill, gap: 3, justifyContent: "center" }}>
+          <View style={{ ...row, gap: 6, minWidth: 0 }}>
+            <Text
+              style={{
+                ...monoFont(12.5, isCurrent() || showActions() ? c().ink : c().ink2),
+                fontWeight: isCurrent() ? 500 : 400,
+                numberOfLines: 2,
+                flexShrink: 1,
+              }}
+            >
+              {b.name}
+            </Text>
+            {isCurrent() ? <Badge label="当前分支" tone="accent" /> : null}
+          </View>
+          <View style={{ ...row, gap: 4, minWidth: 0 }}>
+            <Badge
+              label={branchUpstreamBadge(b.upstream, isCurrent())}
+              tone={upstreamHasDelta(b.upstream) ? "accent" : "neutral"}
+              mono
+              size={10.5}
+              style={{ flexShrink: 1 }}
+            />
+          </View>
+        </View>
+      </FocusableRow>
+      {!isCurrent() && s.capabilities.branchWrite && showActions() ? (
+        <View style={{ ...row, gap: 4, flexShrink: 0 }}>
+          <Btn
+            id={"updateBranch-" + b.name}
+            label="更新并合入"
+            size={11.5}
+            main
+            disabled={!!s.busy()}
+            density="dense"
+            onPress={() => s.requestUpdateAndMergeBranch(b.name)}
+          />
+          <Btn
+            id={"mergeBranch-" + b.name}
+            label="合并"
+            size={11.5}
+            framed
+            disabled={!!s.busy()}
+            density="dense"
+            style={{ backgroundColor: c().surface }}
+            onPress={() => s.requestMergeBranch(b.name)}
+          />
+          <Btn
+            icon="trash"
+            tip={"删除分支 " + b.name}
+            disabled={!!s.busy()}
+            color={c().delInk}
+            density="dense"
+            style={{ width: controlSize.dense.height, paddingHorizontal: 0 }}
+            onPress={() => s.requestDeleteBranch(b.name)}
+          />
+        </View>
+      ) : null}
+    </View>
+  );
 }
 
 export function BranchesFlyout(props: { s: State }) {
@@ -26,9 +179,6 @@ export function BranchesFlyout(props: { s: State }) {
     void (s.popup() === "branches");
     return "";
   });
-  const hover = signal("");
-  const focusedBranch = signal("");
-  let focusToken = 0;
   const head = () => s.overview()?.head;
   const branchLabel = () =>
     formatHeadSummary(head(), !!s.repo(), s.skeleton(), !!s.workspaceError());
@@ -36,6 +186,33 @@ export function BranchesFlyout(props: { s: State }) {
     const query = q().trim().toLowerCase();
     const items = s.overview()?.branches ?? [];
     return items.filter((b) => b.name.toLowerCase().includes(query));
+  });
+  const viewport = createVirtualViewport();
+  const { scrollTop, viewportHeight } = viewport;
+  const branchWindow = createVirtualWindow(
+    () => localBranches().length,
+    () => BRANCH_ROW_STEP,
+    scrollTop,
+    () => viewportHeight() || BRANCH_LIST_MAX_HEIGHT(),
+  );
+  const visibleBranches = computed(() => {
+    const { start, end } = branchWindow();
+    return localBranches().slice(start, end);
+  });
+  effect(() => {
+    void q();
+    const opened = s.popup() === "branches";
+    void opened;
+    let active = true;
+    cleanup(() => {
+      active = false;
+    });
+    queueMicrotask(() => {
+      if (!active) return;
+      untracked(() => {
+        if (scrollTop() !== 0) scrollTop.set(0);
+      });
+    });
   });
   function create() {
     if (!s.capabilities.branchWrite || s.busy()) return;
@@ -178,152 +355,16 @@ export function BranchesFlyout(props: { s: State }) {
         </View>
       ) : null}
       <Scroll
-        style={{ maxHeight: Math.min(320, Math.max(120, windowSize().height - dim.overlayMargin * 2 - 220)) }}
+        style={{ maxHeight: BRANCH_LIST_MAX_HEIGHT() }}
         smoothWheel
+        onLayout={viewport.onLayout}
+        onScroll={viewport.onScroll}
       >
-        {localBranches().map((b) => {
-          const isCurrent = () => b.isCurrent;
-          const isHover = () => hover() === b.name;
-          const isFocused = () => focusedBranch() === b.name;
-          const showActions = () => isHover() || isFocused();
-          return (
-            <View
-              style={{
-                ...row,
-                minHeight: 48,
-                marginBottom: 2,
-                marginRight: 4,
-                borderRadius: dim.radiusMd,
-                borderCurve: "continuous",
-                backgroundColor: isCurrent() ? c().selectedSoft : "transparent",
-                paddingHorizontal: 10,
-                paddingVertical: 6,
-                gap: 8,
-                ...feedback("row", "background-color"),
-              }}
-              onMouseEnter={() => hover.set(b.name)}
-              onMouseLeave={() => {
-                if (hover() === b.name) hover.set("");
-              }}
-              onFocusIn={() => {
-                focusToken++;
-                focusedBranch.set(b.name);
-              }}
-              onFocusOut={() => {
-                const token = ++focusToken;
-                queueMicrotask(() => {
-                  if (focusToken === token && focusedBranch() === b.name) {
-                    focusedBranch.set("");
-                  }
-                });
-              }}
-              hoverStyle={{ backgroundColor: isCurrent() ? c().selectedSoft : c().hover }}
-            >
-              <FocusableRow
-                id={"branch-" + b.name}
-                focusable={!branchBlocked()}
-                disabled={branchBlocked() && !isCurrent()}
-                selected={isCurrent()}
-                role="button"
-                accessibilityLabel={`${b.name}${isCurrent() ? "，当前分支" : ""}，${branchUpstreamBadge(b.upstream, isCurrent())}`}
-                tooltip={
-                  branchBlocked()
-                    ? s.activeOperation()!.label
-                    : s.capabilities.branchWrite || isCurrent()
-                      ? `${b.name} · ${branchUpstreamBadge(b.upstream, isCurrent())}`
-                      : "暂不支持切换分支"
-                }
-                onFocus={() => {
-                  focusToken++;
-                  focusedBranch.set(b.name);
-                }}
-                onPress={() => {
-                  if (branchBlocked()) return;
-                  if (isCurrent()) s.popup.set("");
-                  else if (s.capabilities.branchWrite) void s.switchBranch(b.name);
-                }}
-                style={{
-                  ...row,
-                  ...fill,
-                  gap: 8,
-                  height: "100%",
-                  opacity: branchBlocked() && !isCurrent() ? 0.5 : 1,
-                  cursor: branchBlocked()
-                    ? "not-allowed"
-                    : s.capabilities.branchWrite || isCurrent()
-                      ? "pointer"
-                      : "default",
-                }}
-              >
-                <View
-                  style={{
-                    width: 6,
-                    height: 6,
-                    borderRadius: 3,
-                    backgroundColor: isCurrent() ? c().accent : c().lineStrong,
-                    flexShrink: 0,
-                  }}
-                />
-                <View style={{ ...fill, gap: 3, justifyContent: "center" }}>
-                  <View style={{ ...row, gap: 6, minWidth: 0 }}>
-                    <Text
-                      style={{
-                        ...monoFont(12.5, isCurrent() || showActions() ? c().ink : c().ink2),
-                        fontWeight: isCurrent() ? 500 : 400,
-                        numberOfLines: 2,
-                        flexShrink: 1,
-                      }}
-                    >
-                      {b.name}
-                    </Text>
-                    {isCurrent() ? <Badge label="当前分支" tone="accent" /> : null}
-                  </View>
-                  <View style={{ ...row, gap: 4, minWidth: 0 }}>
-                    <Badge
-                      label={branchUpstreamBadge(b.upstream, isCurrent())}
-                      tone={upstreamHasDelta(b.upstream) ? "accent" : "neutral"}
-                      mono
-                      size={10.5}
-                      style={{ flexShrink: 1 }}
-                    />
-                  </View>
-                </View>
-              </FocusableRow>
-              {!isCurrent() && s.capabilities.branchWrite && showActions() ? (
-                <View style={{ ...row, gap: 4, flexShrink: 0 }}>
-                  <Btn
-                    id={"updateBranch-" + b.name}
-                    label="更新并合入"
-                    size={11.5}
-                    main
-                    disabled={!!s.busy()}
-                    density="dense"
-                    onPress={() => s.requestUpdateAndMergeBranch(b.name)}
-                  />
-                  <Btn
-                    id={"mergeBranch-" + b.name}
-                    label="合并"
-                    size={11.5}
-                    framed
-                    disabled={!!s.busy()}
-                    density="dense"
-                    style={{ backgroundColor: c().surface }}
-                    onPress={() => s.requestMergeBranch(b.name)}
-                  />
-                  <Btn
-                    icon="trash"
-                    tip={"删除分支 " + b.name}
-                    disabled={!!s.busy()}
-                    color={c().delInk}
-                    density="dense"
-                    style={{ width: controlSize.dense.height, paddingHorizontal: 0 }}
-                    onPress={() => s.requestDeleteBranch(b.name)}
-                  />
-                </View>
-              ) : null}
-            </View>
-          );
-        })}
+        {branchWindow().topSpacer > 0 ? <View style={{ height: branchWindow().topSpacer }} /> : null}
+        {visibleBranches().map((b) => (
+          <BranchRow s={s} b={b} branchBlocked={branchBlocked} />
+        ))}
+        {branchWindow().bottomSpacer > 0 ? <View style={{ height: branchWindow().bottomSpacer }} /> : null}
         {!localBranches().length && head()?.kind !== "unborn" ? (
           <EmptyState
             label={q().trim() && (s.overview()?.branches.length ?? 0) > 0 ? "没有匹配的分支" : "暂无本地分支"}
