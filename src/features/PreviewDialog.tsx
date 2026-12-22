@@ -1,10 +1,15 @@
-import { computed, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
+import { computed, effect, Scroll, signal, Text, View, windowSize, type JSX, type ScrollRef, type ViewRef } from "nsh";
 import type { State } from "../app/state";
-import { palette as c, border, fill, row, font, monoFont, dim, tabular } from "../design/theme";
-import { Badge, Banner, Btn, ModalDialog, type BannerTone } from "../ui/controls";
-import { createVirtualViewport, createVirtualWindow } from "../ui/virtualWindow";
+import { palette as c, border, fill, row, font, monoFont, dim, tabular, scalePx, focusRingStyle } from "../design/theme";
+import { Badge, Banner, Btn, FocusableRow, ModalDialog, type BannerTone } from "../ui/controls";
+import {
+  createVirtualListNavigation,
+  createVirtualViewport,
+  createVirtualWindow,
+} from "../ui/virtualWindow";
 
-const PREVIEW_FILE_ROW_STEP = 44;
+const PREVIEW_FILE_ROW_BASE = 44;
+const previewFileRowHeight = () => scalePx(PREVIEW_FILE_ROW_BASE);
 
 function actionTone(action: string): "neutral" | "accent" | "add" | "del" {
   if (action === "新增" || action === "A") return "add";
@@ -79,14 +84,32 @@ export function PreviewDialog(props: { s: State }) {
   const bodyMaxHeight = () =>
     Math.max(120, Math.min(320, windowSize().height - dim.overlayMargin * 2 - (preview()?.rewritePublishedWarning ? 171 : 121)));
   const viewport = createVirtualViewport();
+  let scroller: ScrollRef | undefined;
+  let filesContainer: ViewRef | undefined;
+  let cancelButton: ViewRef | undefined;
+  effect(() => {
+    if (!preview()) return;
+    cancelButton?.focus();
+  });
   const filesTop = signal(0);
   const previewFiles = computed(() => preview()?.files ?? []);
   const previewWindow = createVirtualWindow(
     () => previewFiles().length,
-    () => PREVIEW_FILE_ROW_STEP,
+    previewFileRowHeight,
     () => Math.max(0, viewport.scrollTop() - filesTop()),
     () => viewport.viewportHeight() || bodyMaxHeight(),
   );
+  const nav = createVirtualListNavigation({
+    count: () => previewFiles().length,
+    rowStep: previewFileRowHeight,
+    viewport,
+    virtualWindow: previewWindow,
+    scrollRef: () => scroller,
+    containerRef: () => filesContainer,
+    offset: () => filesTop(),
+    viewportHeight: () => viewport.viewportHeight() || bodyMaxHeight(),
+    resetKey: () => preview(),
+  });
   const visiblePreviewFiles = computed(() => {
     const { start, end } = previewWindow();
     return previewFiles().slice(start, end);
@@ -98,6 +121,7 @@ export function PreviewDialog(props: { s: State }) {
       title={dialogTitle() || confirmLabel()}
       description={dialogDescription()}
       open={!!preview()}
+      autoFocus={false}
       onOpenChange={(e) => { if (!e.open && !submitting()) cancel(); }}
       surfaceStyle={{ width: 520, gap: 14 }}
     >
@@ -117,6 +141,9 @@ export function PreviewDialog(props: { s: State }) {
         </View>
       ) : null}
       <Scroll
+        ref={(el) => {
+          scroller = el;
+        }}
         style={{ maxHeight: bodyMaxHeight(), flexShrink: 1, minHeight: 0 }}
         smoothWheel
         onLayout={viewport.onLayout}
@@ -172,6 +199,15 @@ export function PreviewDialog(props: { s: State }) {
             </View>
             {preview()?.files.length ? (
               <View
+                ref={(el) => {
+                  filesContainer = el;
+                }}
+                role="listbox"
+                accessibilityLabel="变更文件列表"
+                focusable={previewFiles().length > 0}
+                onFocus={nav.onContainerFocus}
+                onBlur={nav.onContainerBlur}
+                focusVisibleStyle={focusRingStyle()}
                 style={{
                   ...border(dim.radiusMd),
                   borderColor: c().lineSoft,
@@ -184,24 +220,34 @@ export function PreviewDialog(props: { s: State }) {
                 ) : null}
                 {visiblePreviewFiles().map((f, offset) => {
                   const index = previewWindow().start + offset;
+                  const rowId = "previewFile-" + f.path;
                   return (
-                    <View
+                    <FocusableRow
+                      id={rowId}
+                      rowRef={nav.rowRef(index)}
+                      role="option"
+                      focusable
+                      accessibilityLabel={`${f.action} ${f.originalPath ? `${f.originalPath} → ${f.path}` : f.path}`}
+                      onPress={() => nav.focusRow(index)}
+                      onFocus={() => nav.onRowFocus(index)}
+                      onBlur={() => nav.onRowBlur(index)}
                       style={{
                         ...row,
                         gap: 8,
-                        height: PREVIEW_FILE_ROW_STEP,
+                        height: previewFileRowHeight(),
                         paddingHorizontal: 10,
-                        paddingVertical: 6,
+                        paddingVertical: scalePx(6),
                         borderTopWidth: index === 0 ? 0 : 1,
                         borderColor: c().lineSoft,
                       }}
                     >
                       <Badge label={f.action} tone={actionTone(f.action)} size={10.5} style={{ flexShrink: 0 }} />
-                      <View style={{ ...fill, gap: 1 }}>
+                      <View style={{ ...fill, gap: scalePx(1) }}>
                         {f.originalPath ? (
                           <Text
                             style={{
                               ...monoFont(11, c().ink3),
+                              lineHeight: 14,
                               numberOfLines: 1,
                               textOverflow: "ellipsis-middle",
                             }}
@@ -212,6 +258,7 @@ export function PreviewDialog(props: { s: State }) {
                         <Text
                           style={{
                             ...monoFont(12, c().ink),
+                            lineHeight: 16,
                             numberOfLines: 1,
                             textOverflow: "ellipsis-middle",
                           }}
@@ -219,7 +266,7 @@ export function PreviewDialog(props: { s: State }) {
                           {f.path}
                         </Text>
                       </View>
-                    </View>
+                    </FocusableRow>
                   );
                 })}
                 {previewWindow().bottomSpacer > 0 ? (
@@ -231,7 +278,15 @@ export function PreviewDialog(props: { s: State }) {
         </View>
       </Scroll>
       <View style={{ ...row, justifyContent: "flex-end", gap: 10 }}>
-        <Btn label="取消" framed disabled={submitting()} onPress={cancel} />
+        <Btn
+          label="取消"
+          framed
+          disabled={submitting()}
+          buttonRef={(node) => {
+            cancelButton = node;
+          }}
+          onPress={cancel}
+        />
         <Btn
           id="confirmCommit"
           label={confirmLabel()}

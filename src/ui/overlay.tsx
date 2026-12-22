@@ -133,6 +133,7 @@ export function ModalDialog(p: {
   title: string;
   description?: string;
   open: boolean;
+  autoFocus?: boolean;
   onOpenChange?: (e: { open: boolean }) => void;
   surfaceStyle?: ViewStyle;
   hideHeading?: boolean;
@@ -146,6 +147,7 @@ export function ModalDialog(p: {
       accessibilityDescription={p.description}
       backdropStyle={{ backgroundColor: c().scrim }}
       open={p.open}
+      autoFocus={p.autoFocus}
       onOpenChange={p.onOpenChange}
       animation={dialogAnimation()}
       style={{ margin: "auto", backgroundColor: "transparent" }}

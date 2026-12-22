@@ -1452,6 +1452,28 @@ function createScenarioClient(): NativeGitClient {
       return { ok: true, branch, forced: force, overview: nextOverview, refreshError: null, error: null };
     },
     async history(repoId, start, offset, _limit, scope, branch, query) {
+      if (scenario === "largeLists") {
+        const largeCommits = Array.from({ length: 120 }, (_, index) => ({
+          id: (index + 1).toString(16).padStart(40, "0"),
+          parentIds: index < 119 ? [(index + 2).toString(16).padStart(40, "0")] : [],
+          message: `大型历史提交 ${index}`,
+          authorName: "张三",
+          authorEmail: "large@example.com",
+          authorTime: 1700000000 - index * 60,
+          branches: ["main"],
+          tags: [],
+        }));
+        let list = largeCommits;
+        if (query?.trim()) {
+          const needle = query.trim().toLowerCase();
+          list = list.filter((c) => [c.message, c.authorName, c.id].some((v) => v.toLowerCase().includes(needle)));
+        }
+        return {
+          ok: true,
+          page: { startCommit: list[0]?.id ?? null, nextOffset: null, commits: list, scanTruncated: false },
+          error: null,
+        };
+      }
       if (scenario === "firstLaunch") {
         return { ok: true, page: { commits: [], scanTruncated: false }, error: null };
       }

@@ -1,5 +1,5 @@
 import { interactionTransition } from "./motion";
-import { Text, View } from "nsh";
+import { Text, View, type ViewRef } from "nsh";
 import { dim, monoFont, palette as c, row } from "../design/theme";
 import { FocusableRow, Icon } from "./controls";
 import { TREE_BASE_PAD, TREE_INDENT_STEP, scaledTreeRow } from "./fileTree";
@@ -38,15 +38,21 @@ export function TreeDirRow(p: {
   depth: number;
   collapsed: boolean;
   onToggle: () => void;
+  rowRef?: (node: ViewRef) => void;
+  onFocus?: () => void;
+  onBlur?: () => void;
 }) {
   return (
     <FocusableRow
       id={"treeDir-" + p.dirKey}
+      rowRef={p.rowRef}
       role="treeitem"
       focusable
       expanded={!p.collapsed}
       accessibilityLabel={`${p.name}，目录，${p.collapsed ? "已折叠" : "已展开"}`}
       onPress={p.onToggle}
+      onFocus={p.onFocus}
+      onBlur={p.onBlur}
       style={{
         ...row,
         height: scaledTreeRow().height,

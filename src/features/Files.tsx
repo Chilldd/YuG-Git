@@ -5,15 +5,20 @@ import {
   indexDirection,
   interactionTransition,
 } from "../ui/motion";
-import { cleanup, computed, effect, signal, Scroll, Text, untracked, View, type JSX, type ViewRef } from "nsh";
+import { cleanup, computed, effect, signal, Scroll, Text, untracked, View, type JSX, type ScrollRef, type ViewRef } from "nsh";
 import { Menu } from "nsh/desktop";
 import { pathOf, splitGitPath, type Change, type FileStatus } from "../contracts/git";
 import { fileStatusDisplay } from "../contracts/fileStatus";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
-import { palette as c, font, monoFont, row, fill, dim, tabular, controlSize, scaledControlHeight } from "../design/theme";
+import { palette as c, font, monoFont, row, fill, dim, tabular, controlSize, scaledControlHeight, focusRingStyle } from "../design/theme";
 import { shortcutLabel } from "../design/shortcuts";
-import { createVirtualViewport, createVirtualWindow, VIRTUALIZE_MIN_ITEMS } from "../ui/virtualWindow";
+import {
+  VIRTUALIZE_MIN_ITEMS,
+  createVirtualListNavigation,
+  createVirtualViewport,
+  createVirtualWindow,
+} from "../ui/virtualWindow";
 import { buildFileTree, flattenFileTree, TREE_BASE_PAD, TREE_INDENT_STEP, scaledTreeRow, scaledFlatRow, type TreeRow } from "../ui/fileTree";
 import { formatVisibleCounter, TreeDirRow, TreeGuides } from "../ui/fileTreeView";
 import {
@@ -45,6 +50,13 @@ type FileListProps<T> = {
   footer?: JSX.Element | null;
 };
 
+type RowBinding = {
+  rowRef: (node: ViewRef) => void;
+  onFocus: () => void;
+  onBlur: () => void;
+  focus: () => void;
+};
+
 function FileList<T>(p: {
   model: FileListProps<T>;
   tree: boolean;
@@ -53,7 +65,7 @@ function FileList<T>(p: {
   path: (file: T) => string;
   filter: (query: string) => T[];
   isActive: (file: T) => boolean;
-  entry: (file: T, depth: number) => JSX.Element;
+  entry: (file: T, depth: number, index: number, row: RowBinding) => JSX.Element;
   selectAll?: JSX.Element | null;
   empty: string;
 }) {
@@ -66,6 +78,7 @@ function FileList<T>(p: {
   const viewport = createVirtualViewport();
   const { scrollTop, viewportHeight } = viewport;
   let treeContainer: ViewRef | undefined;
+  let scroller: ScrollRef | undefined;
   let lastSearchSeq = untracked(() => model.s.searchRequestSeq());
   effect(() => {
     const seq = model.s.searchRequestSeq();
@@ -130,6 +143,28 @@ function FileList<T>(p: {
       ? treeRows().findIndex((item) => item.kind === "file" && p.isActive(item.item))
       : filtered().findIndex(p.isActive);
   });
+  const nav = createVirtualListNavigation({
+    count: totalRowCount,
+    rowStep,
+    viewport,
+    virtualWindow: win,
+    scrollRef: () => scroller,
+    containerRef: () => treeContainer,
+    selectedIndex: () => activeRow(),
+    onIndex: (index) => {
+      if (tree()) {
+        const row = treeRows()[index];
+        if (row?.kind === "file") model.select(row.item);
+      } else {
+        const file = filtered()[index];
+        if (file) model.select(file);
+      }
+    },
+    resetKey: () => {
+      tree();
+      appliedQ();
+    },
+  });
   const counterLabel = computed(() =>
     model.loading && model.items.length === 0
       ? " "
@@ -138,7 +173,6 @@ function FileList<T>(p: {
   const counterDirection = indexDirection(visibleFiles, activeVisibleIndex);
   const emptyLabel = () => (model.items.length ? "未匹配到相关文件" : p.empty);
   const filtering = () => model.items.length > 0 && !!q().trim();
-
   return (
     <View style={fill}>
       <PanelHeader style={{ paddingHorizontal: 14, gap: 8 }}>
@@ -199,6 +233,9 @@ function FileList<T>(p: {
       <View style={fill}>
         <Scroll
           testID="fileListScroll"
+          ref={(el) => {
+            scroller = el;
+          }}
           style={{ ...fill, paddingTop: 6, paddingBottom: 8 }}
           smoothWheel
           onLayout={viewport.onLayout}
@@ -210,6 +247,10 @@ function FileList<T>(p: {
             }}
             role={tree() ? "tree" : "list"}
             accessibilityLabel="改动文件列表"
+            focusable={totalRowCount() > 0}
+            onFocus={nav.onContainerFocus}
+            onBlur={nav.onContainerBlur}
+            focusVisibleStyle={focusRingStyle()}
           >
             {!filtered().length && emptyLabel() ? (
               <EmptyState
@@ -220,13 +261,17 @@ function FileList<T>(p: {
             ) : null}
             {win().topSpacer > 0 ? <View style={{ height: win().topSpacer }} /> : null}
             {tree()
-              ? visibleTreeRows().map((item) =>
-                  item.kind === "dir" ? (
+              ? visibleTreeRows().map((item, offset) => {
+                  const index = win().start + offset;
+                  return item.kind === "dir" ? (
                     <TreeDirRow
                       dirKey={item.key}
                       name={item.name}
                       depth={item.depth}
                       collapsed={item.collapsed}
+                      rowRef={nav.rowRef(index)}
+                      onFocus={() => nav.onRowFocus(index)}
+                      onBlur={() => nav.onRowBlur(index)}
                       onToggle={() => {
                         const prevRows = treeRows().length;
                         const next = new Set(collapsed());
@@ -245,10 +290,23 @@ function FileList<T>(p: {
                       }}
                     />
                   ) : (
-                    p.entry(item.item, item.depth)
-                  ),
-                )
-              : visibleFlatItems().map((f) => p.entry(f, 0))}
+                    p.entry(item.item, item.depth, index, {
+                      rowRef: nav.rowRef(index),
+                      onFocus: () => nav.onRowFocus(index),
+                      onBlur: () => nav.onRowBlur(index),
+                      focus: () => nav.focusRow(index),
+                    })
+                  );
+                })
+              : visibleFlatItems().map((f, offset) => {
+                  const index = win().start + offset;
+                  return p.entry(f, 0, index, {
+                    rowRef: nav.rowRef(index),
+                    onFocus: () => nav.onRowFocus(index),
+                    onBlur: () => nav.onRowBlur(index),
+                    focus: () => nav.focusRow(index),
+                  });
+                })}
             {win().bottomSpacer > 0 ? <View style={{ height: win().bottomSpacer }} /> : null}
             <SlidingActiveBar index={activeRow()} row={rowSpec()} inset={tree() ? 6 : 11} />
           </View>
@@ -264,7 +322,7 @@ export function Files(p: FileListProps<Change>) {
   const tree = computed(() => s.pref().historyTree);
   const isActive = (file: Change) => p.active === file;
 
-  function entry(f: Change, depth = 0) {
+  function entry(f: Change, depth = 0, _index = 0, rowBinding?: RowBinding) {
     const path = pathOf(f);
     const active = () => isActive(f);
     const badgeTone = () => (f.status === "D" ? "del" : f.status === "A" ? "add" : "accent");
@@ -291,11 +349,15 @@ export function Files(p: FileListProps<Change>) {
         {tree() ? <TreeGuides depth={depth} /> : null}
         <FocusableRow
           id={"file-" + f.name}
+          rowRef={rowBinding?.rowRef}
           role={tree() ? "treeitem" : "button"}
           selected={active()}
           accessibilityLabel={f.originalPath ? `${f.originalPath} 重命名为 ${path}` : path}
           focusable
+          onFocus={rowBinding?.onFocus}
+          onBlur={rowBinding?.onBlur}
           onPress={() => {
+            rowBinding?.focus();
             if (active()) return;
             p.select(f);
           }}
@@ -376,7 +438,7 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
     return list;
   }
 
-  function entry(f: FileStatus, depth = 0) {
+  function entry(f: FileStatus, depth = 0, _index = 0, rowBinding?: RowBinding) {
     const display = splitGitPath(f.path);
     const status = fileStatusDisplay(f);
     const on = () => s.chosenSet().has(f.path);
@@ -440,11 +502,15 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
         />
         <FocusableRow
           id={"overviewFile-" + f.path}
+          rowRef={rowBinding?.rowRef}
           accessibilityLabel={accessibilityLabel}
           role={tree() ? "treeitem" : "button"}
           selected={active()}
           focusable
+          onFocus={rowBinding?.onFocus}
+          onBlur={rowBinding?.onBlur}
           onPress={() => {
+            rowBinding?.focus();
             if (active()) return;
             p.select(f);
           }}

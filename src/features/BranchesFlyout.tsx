@@ -1,14 +1,20 @@
 import { Collapse, DirectionalLabel, interactionTransition } from "../ui/motion";
-import { cleanup, computed, effect, linkedSignal, signal, Scroll, untracked, View, Text, windowSize } from "nsh";
+import { cleanup, computed, effect, linkedSignal, signal, Scroll, untracked, View, Text, windowSize, type ScrollRef, type ViewRef } from "nsh";
 import { formatHeadSummary, shortSha, type LocalBranch, type UpstreamTracking } from "../contracts/git";
 import { Badge, Btn, EmptyState, Flyout, FocusableRow, FormField, Icon, Search } from "../ui/controls";
-import { palette as c, row, fill, font, monoFont, controlSize, dim, textScale } from "../design/theme";
+import { palette as c, row, fill, font, monoFont, controlSize, dim, textScale, scalePx, focusRingStyle } from "../design/theme";
 import { shortcutLabel } from "../design/shortcuts";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
-import { createVirtualViewport, createVirtualWindow } from "../ui/virtualWindow";
+import {
+  createVirtualListNavigation,
+  createVirtualViewport,
+  createVirtualWindow,
+} from "../ui/virtualWindow";
 
-const BRANCH_ROW_STEP = 50;
+const BRANCH_ROW_BASE_HEIGHT = 48;
+const branchRowHeight = () => scalePx(BRANCH_ROW_BASE_HEIGHT);
+const branchRowStep = () => branchRowHeight() + 2;
 const BRANCH_LIST_MAX_HEIGHT = () =>
   Math.min(320, Math.max(120, windowSize().height - dim.overlayMargin * 2 - 220));
 
@@ -22,7 +28,14 @@ function upstreamHasDelta(upstream: UpstreamTracking | null): boolean {
   return !!upstream?.aheadBehind && (upstream.aheadBehind.ahead > 0 || upstream.aheadBehind.behind > 0);
 }
 
-function BranchRow(props: { s: State; b: LocalBranch; branchBlocked: () => boolean }) {
+function BranchRow(props: {
+  s: State;
+  b: LocalBranch;
+  branchBlocked: () => boolean;
+  rowRef?: (node: ViewRef) => void;
+  onFocus?: () => void;
+  onBlur?: () => void;
+}) {
   const s = props.s;
   const b = props.b;
   const hovered = signal(false);
@@ -35,14 +48,15 @@ function BranchRow(props: { s: State; b: LocalBranch; branchBlocked: () => boole
     <View
       style={{
         ...row,
-        minHeight: 48,
+        height: branchRowHeight(),
+        minHeight: branchRowHeight(),
         marginBottom: 2,
         marginRight: 4,
         borderRadius: dim.radiusMd,
         borderCurve: "continuous",
         backgroundColor: isCurrent() ? c().selectedSoft : "transparent",
         paddingHorizontal: 10,
-        paddingVertical: 6,
+        paddingVertical: scalePx(6),
         gap: 8,
         ...interactionTransition("selection", "background-color"),
       }}
@@ -66,6 +80,7 @@ function BranchRow(props: { s: State; b: LocalBranch; branchBlocked: () => boole
     >
       <FocusableRow
         id={"branch-" + b.name}
+        rowRef={props.rowRef}
         focusable={!branchBlocked()}
         disabled={branchBlocked() && !isCurrent()}
         selected={isCurrent()}
@@ -81,7 +96,9 @@ function BranchRow(props: { s: State; b: LocalBranch; branchBlocked: () => boole
         onFocus={() => {
           focusToken++;
           focused.set(true);
+          props.onFocus?.();
         }}
+        onBlur={props.onBlur}
         onPress={() => {
           if (branchBlocked()) return;
           if (isCurrent()) s.popup.set("");
@@ -190,12 +207,24 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
   });
   const viewport = createVirtualViewport();
   const { scrollTop, viewportHeight } = viewport;
+  let scroller: ScrollRef | undefined;
+  let listContainer: ViewRef | undefined;
   const branchWindow = createVirtualWindow(
     () => localBranches().length,
-    () => BRANCH_ROW_STEP,
+    branchRowStep,
     scrollTop,
     () => viewportHeight() || BRANCH_LIST_MAX_HEIGHT(),
   );
+  const nav = createVirtualListNavigation({
+    count: () => localBranches().length,
+    rowStep: branchRowStep,
+    viewport,
+    virtualWindow: branchWindow,
+    scrollRef: () => scroller,
+    containerRef: () => listContainer,
+    viewportHeight: () => viewportHeight() || BRANCH_LIST_MAX_HEIGHT(),
+    resetKey: () => q(),
+  });
   const visibleBranches = computed(() => {
     const { start, end } = branchWindow();
     return localBranches().slice(start, end);
@@ -370,24 +399,49 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
         </View>
       ) : null}
       <Scroll
+        ref={(el) => {
+          scroller = el;
+        }}
         style={{ maxHeight: BRANCH_LIST_MAX_HEIGHT() }}
         smoothWheel
         onLayout={viewport.onLayout}
         onScroll={viewport.onScroll}
       >
-        {branchWindow().topSpacer > 0 ? <View style={{ height: branchWindow().topSpacer }} /> : null}
-        {visibleBranches().map((b) => (
-          <BranchRow s={s} b={b} branchBlocked={branchBlocked} />
-        ))}
-        {branchWindow().bottomSpacer > 0 ? <View style={{ height: branchWindow().bottomSpacer }} /> : null}
-        {!localBranches().length && head()?.kind !== "unborn" ? (
-          <EmptyState
-            label={q().trim() && (s.overview()?.branches.length ?? 0) > 0 ? "没有匹配的分支" : "暂无本地分支"}
-            actionLabel={q().trim() && (s.overview()?.branches.length ?? 0) > 0 ? "重置筛选" : undefined}
-            onAction={q().trim() && (s.overview()?.branches.length ?? 0) > 0 ? () => q.set("") : undefined}
-            style={{ paddingVertical: 20 }}
-          />
-        ) : null}
+        <View
+          ref={(el) => {
+            listContainer = el;
+          }}
+          role="list"
+          accessibilityLabel="本地分支"
+          focusable={localBranches().length > 0}
+          onFocus={nav.onContainerFocus}
+          onBlur={nav.onContainerBlur}
+          focusVisibleStyle={focusRingStyle()}
+        >
+          {branchWindow().topSpacer > 0 ? <View style={{ height: branchWindow().topSpacer }} /> : null}
+          {visibleBranches().map((b, offset) => {
+            const index = branchWindow().start + offset;
+            return (
+              <BranchRow
+                s={s}
+                b={b}
+                branchBlocked={branchBlocked}
+                rowRef={nav.rowRef(index)}
+                onFocus={() => nav.onRowFocus(index)}
+                onBlur={() => nav.onRowBlur(index)}
+              />
+            );
+          })}
+          {branchWindow().bottomSpacer > 0 ? <View style={{ height: branchWindow().bottomSpacer }} /> : null}
+          {!localBranches().length && head()?.kind !== "unborn" ? (
+            <EmptyState
+              label={q().trim() && (s.overview()?.branches.length ?? 0) > 0 ? "没有匹配的分支" : "暂无本地分支"}
+              actionLabel={q().trim() && (s.overview()?.branches.length ?? 0) > 0 ? "重置筛选" : undefined}
+              onAction={q().trim() && (s.overview()?.branches.length ?? 0) > 0 ? () => q.set("") : undefined}
+              style={{ paddingVertical: 20 }}
+            />
+          ) : null}
+        </View>
       </Scroll>
     </Flyout>
   );

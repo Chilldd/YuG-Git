@@ -1,5 +1,5 @@
-import { cleanup, computed, effect, Scroll, Text, untracked, View, type Signal } from "nsh";
-import { dim, fill, font, monoFont, palette as c, row, scalePx, tabular } from "../design/theme";
+import { cleanup, computed, effect, Scroll, Text, untracked, View, type ScrollRef, type Signal, type ViewRef } from "nsh";
+import { dim, fill, focusRingStyle, font, monoFont, palette as c, row, scalePx, tabular } from "../design/theme";
 import { Collapse, delayedLoading, interactionTransition } from "./motion";
 import { createDiagnosticsToggle, DiagnosticsBox } from "./diagnostics";
 import {
@@ -17,11 +17,18 @@ import {
   TextField,
 } from "./controls";
 import { DiffPreview, type DiffPreviewState } from "./diff";
-import { createVirtualViewport, createVirtualWindow, VIRTUALIZE_MIN_ITEMS } from "./virtualWindow";
+import {
+  createVirtualListNavigation,
+  createVirtualViewport,
+  createVirtualWindow,
+  VIRTUALIZE_MIN_ITEMS,
+} from "./virtualWindow";
 
 const STASH_ENTRY_ROW_STEP = 130;
 const STASH_ENTRY_CARD_HEIGHT = STASH_ENTRY_ROW_STEP - 4;
 const STASH_ENTRY_LIST_FALLBACK_HEIGHT = 360;
+const stashEntryRowStep = () => scalePx(STASH_ENTRY_ROW_STEP);
+const stashEntryCardHeight = () => scalePx(STASH_ENTRY_CARD_HEIGHT);
 
 export interface StashEntryView {
   index: number;
@@ -180,15 +187,36 @@ export function StashEntryList(p: {
   };
   const viewport = createVirtualViewport();
   const { scrollTop, viewportHeight } = viewport;
+  let scroller: ScrollRef | undefined;
+  let listContainer: ViewRef | undefined;
   const win = createVirtualWindow(
     () => p.entries().length,
-    () => STASH_ENTRY_ROW_STEP,
+    stashEntryRowStep,
     scrollTop,
     () => viewportHeight() || STASH_ENTRY_LIST_FALLBACK_HEIGHT,
   );
   const visibleEntries = computed(() => {
     const { start, end } = win();
     return p.entries().slice(start, end);
+  });
+  const selectedIndex = () => {
+    const selected = p.selectedEntryCommitId();
+    return selected ? p.entries().findIndex((entry) => entry.commitId === selected) : -1;
+  };
+  const nav = createVirtualListNavigation({
+    count: () => p.entries().length,
+    rowStep: stashEntryRowStep,
+    viewport,
+    virtualWindow: win,
+    scrollRef: () => scroller,
+    containerRef: () => listContainer,
+    viewportHeight: () => viewportHeight() || STASH_ENTRY_LIST_FALLBACK_HEIGHT,
+    selectedIndex,
+    onIndex: (index) => {
+      const entry = p.entries()[index];
+      if (entry) p.onSelect(entry.commitId);
+    },
+    resetKey: () => p.entries(),
   });
   const virtualized = () => p.entries().length > VIRTUALIZE_MIN_ITEMS;
   effect(() => {
@@ -231,44 +259,76 @@ export function StashEntryList(p: {
       ) : (
         <Scroll
           testID="stashEntryList"
+          ref={(el) => {
+            scroller = el;
+          }}
           style={{ ...fill, padding: 8 }}
           smoothWheel
           onLayout={viewport.onLayout}
           onScroll={viewport.onScroll}
         >
-          {win().topSpacer > 0 ? <View style={{ height: win().topSpacer }} /> : null}
-          {visibleEntries().map((entry) => {
-            const confirming = () => confirmingFor(entry);
-            return (
-              <View
-                testID={"stashItem-" + entry.index}
-                style={{
-                  padding: 10,
-                  height: virtualized() && !confirming() ? STASH_ENTRY_CARD_HEIGHT : undefined,
-                  marginBottom: 4,
+          <View
+            ref={(el) => {
+              listContainer = el;
+            }}
+            role="list"
+            accessibilityLabel="暂存记录列表"
+            focusable={p.entries().length > 0}
+            onFocus={nav.onContainerFocus}
+            onBlur={nav.onContainerBlur}
+            focusVisibleStyle={focusRingStyle()}
+          >
+            {win().topSpacer > 0 ? <View style={{ height: win().topSpacer }} /> : null}
+            {visibleEntries().map((entry, offset) => {
+              const index = win().start + offset;
+              const confirming = () => confirmingFor(entry);
+              return (
+                <View
+                  testID={"stashItem-" + entry.index}
+                  style={{
+                    padding: scalePx(10),
+                    height: virtualized() && !confirming() ? stashEntryCardHeight() : undefined,
+                    marginBottom: scalePx(4),
                   borderRadius: dim.radiusMd,
                   borderCurve: "continuous",
                   borderWidth: 1,
                   borderColor: active(entry) ? c().accentBorder : "transparent",
                   backgroundColor: active(entry) ? c().selected : "transparent",
-                  gap: 6,
+                  gap: scalePx(6),
                   ...interactionTransition("selection", "background-color, border-color"),
                 }}
                 hoverStyle={{ backgroundColor: active(entry) ? c().selected : c().hover }}
               >
                 <FocusableRow
+                  id={"stashEntry-" + entry.index}
+                  rowRef={nav.rowRef(index)}
                   role="button"
                   focusable
                   selected={active(entry)}
                   accessibilityLabel={`${entry.reference}，${entry.message || "无说明"}${entry.branch ? `，分支 ${entry.branch}` : ""}`}
-                  onPress={() => p.onSelect(entry.commitId)}
+                  onPress={() => {
+                    nav.focusRow(index);
+                    p.onSelect(entry.commitId);
+                  }}
+                  onFocus={() => nav.onRowFocus(index)}
+                  onBlur={() => nav.onRowBlur(index)}
                   style={{ gap: 3, cursor: "pointer", borderRadius: dim.radiusSm }}
                 >
                   <View style={{ ...row, gap: 6, justifyContent: "space-between" }}>
-                    <Text style={{ ...monoFont(11.5, c().accent), fontWeight: 600 }}>
+                    <Text
+                      style={{
+                        ...monoFont(11.5, c().accent),
+                        fontWeight: 600,
+                      }}
+                    >
                       {entry.reference}
                     </Text>
-                    <Text style={{ ...monoFont(10.5, c().ink3), ...tabular }}>
+                    <Text
+                      style={{
+                        ...monoFont(10.5, c().ink3),
+                        ...tabular,
+                      }}
+                    >
                       {entry.createdLabel}
                     </Text>
                   </View>
@@ -277,13 +337,18 @@ export function StashEntryList(p: {
                       ...font(12.5, active(entry) ? c().ink : c().ink2),
                       fontWeight: active(entry) ? 500 : 400,
                       numberOfLines: 2,
-                      lineHeight: scalePx(17),
+                      lineHeight: 17,
                     }}
                   >
                     {entry.message || "(无说明)"}
                   </Text>
                   {entry.branch ? (
-                    <Text style={{ ...monoFont(10.5, c().ink3), numberOfLines: 1 }}>
+                    <Text
+                      style={{
+                        ...monoFont(10.5, c().ink3),
+                        numberOfLines: 1,
+                      }}
+                    >
                       分支 · {entry.branch}
                     </Text>
                   ) : null}
@@ -343,7 +408,7 @@ export function StashEntryList(p: {
                             11.5,
                             confirming()!.kind === "drop" ? c().dangerInk : c().warnInk,
                           ),
-                          lineHeight: scalePx(16),
+                          lineHeight: 16,
                           fontWeight: 500,
                         }}
                       >
@@ -389,10 +454,11 @@ export function StashEntryList(p: {
                     <View />
                   )}
                 </Collapse>
-              </View>
-            );
-          })}
-          {win().bottomSpacer > 0 ? <View style={{ height: win().bottomSpacer }} /> : null}
+                </View>
+              );
+            })}
+            {win().bottomSpacer > 0 ? <View style={{ height: win().bottomSpacer }} /> : null}
+          </View>
         </Scroll>
       )}
     </View>
@@ -425,6 +491,8 @@ export function StashDetailPanel(p: {
   const fileRowHeight = () => scalePx(28);
   const viewport = createVirtualViewport();
   const { scrollTop, viewportHeight } = viewport;
+  let scroller: ScrollRef | undefined;
+  let listContainer: ViewRef | undefined;
   const win = createVirtualWindow(
     () => p.files().length,
     fileRowHeight,
@@ -434,6 +502,27 @@ export function StashDetailPanel(p: {
   const visibleFiles = computed(() => {
     const { start, end } = win();
     return p.files().slice(start, end);
+  });
+  const nav = createVirtualListNavigation({
+    count: () => p.files().length,
+    rowStep: fileRowHeight,
+    viewport,
+    virtualWindow: win,
+    scrollRef: () => scroller,
+    containerRef: () => listContainer,
+    viewportHeight: () => viewportHeight() || 136,
+    selectedIndex: () => {
+      const selected = p.selectedFileKey();
+      return selected ? p.files().findIndex((file) => file.key === selected) : -1;
+    },
+    onIndex: (index) => {
+      const file = p.files()[index];
+      if (file) p.onSelectFile(file.key);
+    },
+    resetKey: () => {
+      const files = p.files();
+      return files.length ? `${files[0].key}:${files.length}` : "";
+    },
   });
   const effectiveLayout = () => (p.canSplit?.() && p.layout ? p.layout() : "unified");
   const isPatch = () => p.preview().kind === "patch";
@@ -505,24 +594,46 @@ export function StashDetailPanel(p: {
             }}
           >
             <Scroll
+              ref={(el) => {
+                scroller = el;
+              }}
               style={{ maxHeight: p.fileListMaxHeight ?? 148, padding: 6 }}
               smoothWheel
               onLayout={viewport.onLayout}
               onScroll={viewport.onScroll}
             >
-              {!p.files().length ? (
-                <Text style={{ ...font(12, c().ink3), padding: 10 }}>该暂存无文件改动</Text>
-              ) : (
-                <>
-                  {win().topSpacer > 0 ? <View style={{ height: win().topSpacer }} /> : null}
-                  {visibleFiles().map((file) => (
-                    <FocusableRow
-                      id={"stashFile-" + file.name}
+              <View
+                ref={(el) => {
+                  listContainer = el;
+                }}
+                role="list"
+                accessibilityLabel="暂存文件列表"
+                focusable={p.files().length > 0}
+                onFocus={nav.onContainerFocus}
+                onBlur={nav.onContainerBlur}
+                focusVisibleStyle={focusRingStyle()}
+              >
+                {!p.files().length ? (
+                  <Text style={{ ...font(12, c().ink3), padding: 10 }}>该暂存无文件改动</Text>
+                ) : (
+                  <>
+                    {win().topSpacer > 0 ? <View style={{ height: win().topSpacer }} /> : null}
+                    {visibleFiles().map((file, offset) => {
+                      const index = win().start + offset;
+                      return (
+                        <FocusableRow
+                          id={"stashFile-" + file.name}
+                          rowRef={nav.rowRef(index)}
                       role="button"
                       focusable
                       selected={active(file)}
                       accessibilityLabel={file.originalPath ? `${file.originalPath} 重命名为 ${file.path}` : file.path}
-                      onPress={() => p.onSelectFile(file.key)}
+                  onPress={() => {
+                    nav.focusRow(index);
+                    p.onSelectFile(file.key);
+                  }}
+                      onFocus={() => nav.onRowFocus(index)}
+                      onBlur={() => nav.onRowBlur(index)}
                       style={{
                         ...row,
                         height: fileRowHeight(),
@@ -555,11 +666,13 @@ export function StashDetailPanel(p: {
                         label={file.status}
                         tone={file.status === "A" ? "add" : file.status === "D" ? "del" : "accent"}
                       />
-                    </FocusableRow>
-                  ))}
-                  {win().bottomSpacer > 0 ? <View style={{ height: win().bottomSpacer }} /> : null}
-                </>
-              )}
+                        </FocusableRow>
+                      );
+                    })}
+                    {win().bottomSpacer > 0 ? <View style={{ height: win().bottomSpacer }} /> : null}
+                  </>
+                )}
+              </View>
             </Scroll>
           </View>
           {p.selectedFilePath?.() && isPatch() ? (

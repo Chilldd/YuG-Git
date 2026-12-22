@@ -1241,3 +1241,124 @@ test("暂存箱虚拟化条目列表并在滚动后定位到末尾记录", async
   await app.press("id:closeStashDialog");
   await app.waitFor("id:stashDialog", { state: "gone" });
 });
+
+test("大列表虚拟化支持键盘选中屏外文件、历史与暂存条目并保持焦点", async () => {
+  const app = await openScenario("largeLists");
+  await app.waitFor("id:submit");
+
+  await app.press("id:overviewFile-src/dir00/file-000.ts");
+  await app.keyboard.press("end");
+  await app.waitFor("id:overviewFile-src/dir19/file-599.ts");
+  expect(app.accessibility("id:overviewFile-src/dir19/file-599.ts")?.selected).toBe(true);
+  await app.keyboard.press("home");
+  await app.waitFor("id:overviewFile-src/dir00/file-000.ts");
+  await app.keyboard.press("down");
+  await app.waitFor("id:overviewFile-src/dir01/file-001.ts");
+  expect(app.accessibility("id:overviewFile-src/dir01/file-001.ts")?.selected).toBe(true);
+
+  // 手动滚动让当前聚焦行卸载后，焦点交给列表容器，继续方向键仍可定位到屏外项
+  await app.keyboard.press("home");
+  await app.waitFor("id:overviewFile-src/dir00/file-000.ts");
+  await app.scroll("id:fileListScroll", 1800);
+  await app.waitFor("id:overviewFile-src/dir00/file-000.ts", { state: "gone" });
+  await app.keyboard.press("end");
+  await app.waitFor("id:overviewFile-src/dir19/file-599.ts");
+  expect(app.accessibility("id:overviewFile-src/dir19/file-599.ts")?.selected).toBe(true);
+
+  await app.press("id:tabHistory");
+  const firstSha = "1".padStart(40, "0");
+  const secondSha = "2".padStart(40, "0");
+  const lastSha = (120).toString(16).padStart(40, "0");
+  await app.waitFor("id:historyRow-" + firstSha);
+  await app.press("id:historyRow-" + firstSha);
+  await app.keyboard.press("end");
+  await app.waitFor("id:historyRow-" + lastSha);
+  expect(app.accessibility("id:historyRow-" + lastSha)?.selected).toBe(true);
+  await app.keyboard.press("home");
+  await app.waitFor("id:historyRow-" + firstSha);
+  await app.keyboard.press("down");
+  await app.waitFor("id:historyRow-" + secondSha);
+  expect(app.accessibility("id:historyRow-" + secondSha)?.selected).toBe(true);
+
+  await app.press("id:tabChanges");
+  await app.waitFor("id:stashTrigger");
+  await app.press("id:stashTrigger");
+  await app.waitFor("id:stashDialog");
+  await app.waitFor("id:stashEntry-0");
+  await app.press("id:stashEntry-0");
+  await app.keyboard.press("end");
+  await app.waitFor("id:stashEntry-99");
+  expect(app.accessibility("id:stashEntry-99")?.selected).toBe(true);
+  expect(app.shows("id:stashItem-0")).toBe(false);
+  await app.keyboard.press("home");
+  await app.waitFor("id:stashItem-0");
+  await app.waitFor("id:stashFile-file-000.ts");
+  await app.press("id:stashFile-file-000.ts");
+  await app.keyboard.press("end");
+  await app.waitFor("id:stashFile-file-399.ts");
+  expect(app.accessibility("id:stashFile-file-399.ts")?.selected).toBe(true);
+});
+
+test("大列表虚拟化分支浮层与提交预览支持键盘访问屏外项", async () => {
+  const app = await openScenario("largeLists");
+  await app.waitFor("id:submit");
+
+  await app.press("id:branch");
+  await app.waitFor("id:branchSearch");
+  await app.keyboard.press("Tab");
+  await app.keyboard.press("Tab");
+  await app.keyboard.press("end");
+  await app.waitFor("id:branch-branch-219");
+  await app.keyboard.press("Enter");
+  await app.waitFor("id:branchSearch", { state: "gone" });
+  expect(app.texts().some((text) => text.includes("branch-219"))).toBe(true);
+
+  await app.press("id:submit");
+  await app.waitFor("id:commitPreview");
+  await app.waitFor("id:previewFile-src/dir00/file-000.ts");
+  await app.keyboard.press("Shift+Tab");
+  await app.keyboard.press("home");
+  await app.waitFor("id:previewFile-src/dir00/file-000.ts");
+  await app.keyboard.press("end");
+  await app.waitFor("id:previewFile-src/dir19/file-599.ts");
+  await app.keyboard.press("home");
+  await app.waitFor("id:previewFile-src/dir00/file-000.ts");
+  await app.keyboard.press("down");
+  await app.waitFor("id:previewFile-src/dir01/file-001.ts");
+});
+
+test("大列表在 200% 文本缩放下虚拟化行高随字体缩放且内容不截断", async () => {
+  const app = await open("./WorkspaceHarness.tsx", {
+    width: 1280,
+    height: 800,
+    platform: "windows",
+    reducedMotion: true,
+    clock: {},
+    fontScale: 2,
+    storage: { __workspace_scenario: "largeLists" },
+  });
+  await app.waitFor("id:submit");
+
+  await app.press("id:branch");
+  await app.waitFor("id:branch-main");
+  expect(app.layout("id:branch-main")!.height).toBe(72);
+  await app.keyboard.press("Escape");
+  await app.waitFor("id:branch-main", { state: "gone" });
+
+  await app.press("id:stashTrigger");
+  await app.waitFor("id:stashDialog");
+  await app.waitFor("id:stashFile-file-000.ts");
+  const card = app.layout("id:stashItem-0")!;
+  expect(card.height).toBe(252);
+  const apply = app.layout("id:applyStash-0")!;
+  expect(apply.y).toBeGreaterThanOrEqual(card.y);
+  expect(apply.y + apply.height).toBeLessThanOrEqual(card.y + card.height);
+  expect(app.layout("id:stashFile-file-000.ts")!.height).toBe(56);
+  await app.press("id:closeStashDialog");
+  await app.waitFor("id:stashDialog", { state: "gone" });
+
+  await app.press("id:submit");
+  await app.waitFor("id:commitPreview");
+  await app.waitFor("id:previewFile-src/dir00/file-000.ts");
+  expect(app.layout("id:previewFile-src/dir00/file-000.ts")!.height).toBe(88);
+});

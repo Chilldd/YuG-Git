@@ -1,12 +1,16 @@
 import { interactionTransition } from "../ui/motion";
-import { computed, effect, fontScale, linkedSignal, Scroll, Text, View, signal, untracked, windowSize, type JSX } from "nsh";
+import { computed, effect, fontScale, linkedSignal, Scroll, Text, View, signal, untracked, windowSize, type JSX, type ScrollRef, type ViewRef } from "nsh";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import { shortSha, splitCommitMessage, type GitError } from "../contracts/git";
-import { border, dim, fill, font, monoFont, palette as c, row, scaledDim, tabular, textScale } from "../design/theme";
+import { border, dim, fill, font, focusRingStyle, monoFont, palette as c, row, scaledDim, tabular, textScale } from "../design/theme";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import { createIncrementalGraphLayout, HistoryGraph } from "../ui/historyGraph";
-import { createVirtualViewport, createVirtualWindow } from "../ui/virtualWindow";
+import {
+  createVirtualListNavigation,
+  createVirtualViewport,
+  createVirtualWindow,
+} from "../ui/virtualWindow";
 import {
   Badge,
   Banner,
@@ -31,6 +35,8 @@ export function History(props: { s: State; h: State["logState"] }) {
   const showRaw = createDiagnosticsToggle(() => h.pageError());
   const viewport = createVirtualViewport();
   const { scrollTop, viewportHeight } = viewport;
+  let scroller: ScrollRef | undefined;
+  let listContainer: ViewRef | undefined;
   const graphLayout = createIncrementalGraphLayout(h.commits);
   const rowHeight = computed(() => scaledDim.row());
   const paneWidth = signal(0);
@@ -67,6 +73,24 @@ export function History(props: { s: State; h: State["logState"] }) {
   const activeIndex = computed(() => {
     const current = h.current();
     return current ? h.commits().indexOf(current) : -1;
+  });
+  const nav = createVirtualListNavigation({
+    count: () => h.commits().length,
+    rowStep: rowHeight,
+    viewport,
+    virtualWindow: win,
+    scrollRef: () => scroller,
+    containerRef: () => listContainer,
+    selectedIndex: () => activeIndex(),
+    onIndex: (index) => {
+      const item = h.commits()[index];
+      if (item) h.sha.set(item.fullSha);
+    },
+    resetKey: () => {
+      h.query();
+      h.scope();
+      h.branch();
+    },
   });
   const scopeItems = computed<SelectItem[]>(() => {
     const branchNames = s.overview()?.branches.map((b) => b.name) ?? [];
@@ -114,6 +138,9 @@ export function History(props: { s: State; h: State["logState"] }) {
         </View>
       ) : (
         <Scroll
+          ref={(el) => {
+            scroller = el;
+          }}
           style={{ ...fill, paddingVertical: 4 }}
           smoothWheel
           onLayout={viewport.onLayout}
@@ -134,7 +161,18 @@ export function History(props: { s: State; h: State["logState"] }) {
               />
               {win().bottomSpacer > 0 ? <View style={{ height: win().bottomSpacer }} /> : null}
             </View>
-            <View style={fill}>
+            <View
+              ref={(el) => {
+                listContainer = el;
+              }}
+              role="list"
+              accessibilityLabel="提交历史"
+              focusable={h.commits().length > 0}
+              onFocus={nav.onContainerFocus}
+              onBlur={nav.onContainerBlur}
+              focusVisibleStyle={focusRingStyle()}
+              style={fill}
+            >
               {win().topSpacer > 0 ? <View style={{ height: win().topSpacer }} /> : null}
               {visibleCommits().map((item, offset) => {
                 const index = win().start + offset;
@@ -177,14 +215,18 @@ export function History(props: { s: State; h: State["logState"] }) {
                 return (
                   <FocusableRow
                     id={"historyRow-" + item.fullSha}
+                    rowRef={nav.rowRef(index)}
                     role="button"
                     focusable
                     selected={active()}
                     accessibilityLabel={rowLabel()}
                     tooltip={rowTooltip()}
                     onPress={() => {
+                      nav.focusRow(index);
                       h.sha.set(item.fullSha);
                     }}
+                    onFocus={() => nav.onRowFocus(index)}
+                    onBlur={() => nav.onRowBlur(index)}
                     style={{
                       ...row,
                       minHeight: rowHeight(),

@@ -51,6 +51,7 @@ export function createCopyFeedback(durationMs = 1500) {
 
 export function Btn(p: {
   id?: string;
+  buttonRef?: (node: ViewRef) => void;
   label?: string;
   labelLineHeight?: number;
   tip?: string;
@@ -96,6 +97,7 @@ export function Btn(p: {
   };
   return (
     <Button
+      ref={p.buttonRef}
       testID={p.id ?? p.tip}
       accessibilityLabel={resolvedLabel()}
       accessibilityHint={resolvedHint()}
@@ -411,6 +413,7 @@ export function Check(p: {
 
 export function FocusableRow(p: {
   id?: string;
+  rowRef?: (node: ViewRef) => void;
   role?: AccessibilityRole;
   focusable?: boolean;
   disabled?: boolean;
@@ -437,6 +440,7 @@ export function FocusableRow(p: {
   };
   return (
     <View
+      ref={p.rowRef}
       testID={p.id}
       role={p.role ?? "button"}
       focusable={p.focusable ?? !p.disabled}
