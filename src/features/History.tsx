@@ -1,4 +1,4 @@
-import { feedback } from "../ui/motion";
+import { interactionTransition } from "../ui/motion";
 import { computed, effect, fontScale, linkedSignal, Scroll, Text, View, signal, untracked, windowSize, type JSX } from "nsh";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
@@ -195,7 +195,7 @@ export function History(props: { s: State; h: State["logState"] }) {
                       borderCurve: "continuous",
                       backgroundColor: active() ? c().selected : "transparent",
                       cursor: "pointer",
-                      ...feedback("row", "background-color"),
+                      ...interactionTransition("selection", "background-color"),
                     }}
                     hoverStyle={{ backgroundColor: active() ? c().selected : c().hover }}
                   >
@@ -373,7 +373,7 @@ export function SidebarCommitCard(props: { s: State }) {
                 borderRadius: dim.radiusSm,
                 borderCurve: "continuous",
                 cursor: "pointer",
-                ...feedback("row", "background-color"),
+                ...interactionTransition("hover", "background-color"),
               }}
               hoverStyle={{ backgroundColor: c().hover }}
             >

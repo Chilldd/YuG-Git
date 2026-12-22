@@ -1,4 +1,4 @@
-import { Motion, feedback } from "../ui/motion";
+import { interactionTransition } from "../ui/motion";
 import { cleanup, computed, effect, keymap, lifecycle, signal, wakeCount, Text, View } from "nsh";
 import { ResizablePanelGroup, ResizablePanel, type ResizeHandleContext } from "nsh/base";
 import { Window } from "nsh/desktop";
@@ -42,7 +42,7 @@ function SplitHandle(ctx: ResizeHandleContext) {
         backgroundColor: seamColor,
         alignItems: "center",
         justifyContent: "center",
-        ...feedback("field", "background-color"),
+        ...interactionTransition("press", "background-color"),
       }}
     >
       <View
@@ -54,7 +54,7 @@ function SplitHandle(ctx: ResizeHandleContext) {
           backgroundColor: active ? c().accent : c().accentBorder,
           opacity: gripVisible ? 0.85 : 0,
           pointerEvents: "none",
-          ...feedback("field", "opacity, background-color"),
+          ...interactionTransition("press", "opacity, background-color"),
         }}
       />
     </View>
@@ -90,19 +90,6 @@ function Workspace(props: { s: State }) {
       ) : null}
     </Btn>
   ) : null;
-  const paneStatus = computed(() => {
-    if (s.skeleton()) return "s";
-    if (hasInitError()) return "init";
-    if (!hasRepo()) return "emptyRepo";
-    if (hasWorkspaceError()) return "err";
-    return hasFiles() ? "files" : "clean";
-  });
-  const leftModeKey = computed(() => {
-    const status = paneStatus();
-    const mode = status === "s" ? "s" : status === "files" || status === "clean" ? "r" : "e";
-    return `${view()}:${mode}`;
-  });
-  const rightPaneKey = computed(() => `${s.settledRepo()}:${view()}:${paneStatus()}`);
   const listScope = computed(() => `${s.settledRepo()}:${view()}:${hasFiles() ? "1" : "0"}`);
   const historyCommit = () => h.info()?.commit.id;
   const fullCanvasState = computed(() => hasInitError() || !hasRepo() || hasWorkspaceError());
@@ -172,7 +159,7 @@ function Workspace(props: { s: State }) {
       }}
     >
       {fullCanvasState() ? (
-        <Motion scene="pane" surface="canvas" value={rightPaneKey()} direction={s.transitionDirection()} style={fill}>
+        <View style={fill}>
           {hasInitError() ? (
             <ErrorPanel
               error={s.initError()!}
@@ -198,7 +185,7 @@ function Workspace(props: { s: State }) {
               }
             />
           )}
-        </Motion>
+        </View>
       ) : (
       <ResizablePanelGroup
         axis="horizontal"
@@ -215,7 +202,7 @@ function Workspace(props: { s: State }) {
           onResize={(e) => s.save({ left: e.size })}
           style={{ backgroundColor: c().chrome }}
         >
-          <Motion scene="pane" surface="chrome" value={leftModeKey()} direction={s.transitionDirection()} style={fill}>
+          <View style={fill}>
             {s.skeleton() ? (
               <Skeleton />
             ) : s.tab() === "worktrees" ? (
@@ -255,10 +242,10 @@ function Workspace(props: { s: State }) {
                 }
               />
             )}
-          </Motion>
+          </View>
         </ResizablePanel>
         <ResizablePanel minSize={340}>
-          <Motion scene="pane" surface="canvas" value={rightPaneKey()} direction={s.transitionDirection()} style={fill}>
+          <View style={fill}>
             {s.skeleton() ? (
               s.tab() === "worktrees" ? (
                 <Skeleton worktree />
@@ -310,7 +297,7 @@ function Workspace(props: { s: State }) {
             ) : (
               <OverviewDetail s={s} file={s.activeOverviewFile()} />
             )}
-          </Motion>
+          </View>
         </ResizablePanel>
       </ResizablePanelGroup>
       )}

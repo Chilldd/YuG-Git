@@ -1,4 +1,4 @@
-import { feedback } from "./motion";
+import { interactionTransition } from "./motion";
 import { Text, View } from "nsh";
 import { dim, monoFont, palette as c, row } from "../design/theme";
 import { FocusableRow, Icon } from "./controls";
@@ -57,7 +57,7 @@ export function TreeDirRow(p: {
         borderCurve: "continuous",
         gap: 6,
         cursor: "pointer",
-        ...feedback("row", "background-color"),
+        ...interactionTransition("hover", "background-color"),
       }}
       hoverStyle={{ backgroundColor: c().hover }}
     >

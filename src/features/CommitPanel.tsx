@@ -1,4 +1,4 @@
-import { feedback } from "../ui/motion";
+import { interactionTransition } from "../ui/motion";
 import { cleanup, keymap, signal, Text, View, type JSX, type ViewRef } from "nsh";
 import { palette as c, border, row, fill, font, monoFont, dim, controlSize, tabular, textScale } from "../design/theme";
 import { shortcutBinding, shortcutLabel } from "../design/shortcuts";
@@ -183,7 +183,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                 borderCurve: "continuous",
                 backgroundColor: c().surface,
                 cursor: "pointer",
-                ...feedback("row", "background-color"),
+                ...interactionTransition("hover", "background-color"),
               }}
               hoverStyle={{ backgroundColor: c().hover }}
             >
@@ -221,7 +221,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
           gap: 7,
           backgroundColor: c().canvas,
           boxShadow: c().cardShadow,
-          ...feedback("field", "border-color"),
+          ...interactionTransition("field", "border-color"),
         }}
         focusWithinStyle={{
           borderColor: c().focusRing,
@@ -278,7 +278,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
               boxShadow: c().ctaShadow,
               overflow: "hidden",
               opacity: s.commitGate.canSubmit() ? 1 : 0.48,
-              ...feedback("button", "opacity, background-color, border-color"),
+              ...interactionTransition("selection", "opacity, background-color, border-color"),
             }}
           >
             <Btn

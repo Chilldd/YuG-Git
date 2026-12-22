@@ -1,4 +1,4 @@
-import { Collapse, Motion, feedback } from "../ui/motion";
+import { Collapse, DirectionalLabel, interactionTransition } from "../ui/motion";
 import { cleanup, computed, effect, linkedSignal, signal, Scroll, untracked, View, Text, windowSize } from "nsh";
 import { formatHeadSummary, shortSha, type LocalBranch, type UpstreamTracking } from "../contracts/git";
 import { Badge, Btn, EmptyState, Flyout, FocusableRow, FormField, Icon, Search } from "../ui/controls";
@@ -44,7 +44,7 @@ function BranchRow(props: { s: State; b: LocalBranch; branchBlocked: () => boole
         paddingHorizontal: 10,
         paddingVertical: 6,
         gap: 8,
-        ...feedback("row", "background-color"),
+        ...interactionTransition("selection", "background-color"),
       }}
       onMouseEnter={() => hovered.set(true)}
       onMouseLeave={() => {
@@ -268,7 +268,7 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
           }}
         >
           <Icon name={s.isBranchBusy() ? "refresh" : "branch"} color={c().ink} busy={s.isBranchBusy()} />
-          <Motion scene="label" value={branchLabel()} direction={s.repoDirection()} style={fill}>
+          <DirectionalLabel value={branchLabel()} direction={s.repoDirection()} style={fill}>
             <Text
               style={{
                 ...fill,
@@ -280,7 +280,7 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
             >
               {branchLabel()}
             </Text>
-          </Motion>
+          </DirectionalLabel>
           <Icon name="down" size={12} color={c().ink3} />
         </Btn>
       }

@@ -1,6 +1,6 @@
 # yug-git 设计规范
 
-设计或审查界面时，先确定用户正在看什么、要做什么，以及哪些内容应当保持不动。具体颜色、尺寸和动效参数以 [主题定义](../src/design/theme.ts) 为准。
+设计或审查界面时，先确定用户正在看什么、要做什么，以及哪些内容应当保持不动。具体颜色与尺寸以[主题定义](../src/design/theme.ts)为准，动效参数以[动效令牌](../src/design/motion.ts)与[动画系统规范](motion-system.md)为准。
 
 ## 1. 设计原则与视觉层级
 
@@ -39,41 +39,23 @@
 
 ## 5. 动效使用规范
 
-业务页面统一从 [动效模块](../src/ui/motion.tsx) 引入 `Motion`，只包住变化的内容。固定外框、表头和常驻工具栏留在外面。时长、位移和缓动由 `motionTokens` 集中维护。
+业务与基础控件统一从[动效模块](../src/ui/motion/index.ts)按行为语义引入所需能力，设计参数单一维护在[动效令牌](../src/design/motion.ts)。完整架构、参数表、业务场景清单与禁止事项见[动画系统规范](motion-system.md)。
 
-| `scene` | 使用场景 | 效果 |
-| --- | --- | --- |
-| `pane` | 切换仓库、改动与历史页签 | 旧内容原位淡出，新内容沿导航方向轻微横移并淡入 |
-| `list` | 切换树形与平铺列表、切换历史提交 | 原位交叉淡化。随仓库切换时传入方向，与主面板同步 |
-| `diff` | 切换文件、并排与统一视图、展开上下文 | 原位交叉淡化，不传方向，保持代码和行号稳定 |
-| `label` | 文件序号、分支名、单行计数 | 有明确方向时纵向切换，否则原位淡化 |
-| `reveal` | 条件显示搜索框或提示条 | 出现时轻微上浮并淡入，无需 `value` |
+| 动画类别 | 典型场景 | 底层机制 | 导出接口 |
+| --- | --- | --- | --- |
+| **Interaction** | 悬停、按压、释放、焦点、复选框、选中行 | NSH 原生 Style Transition / CSS Spring | `interactionTransition`, `pressStyle`, `springTransition` |
+| **Spatial** | 页签下划线、仓库下划线、分段滑块、列表选中条、目录箭头旋转 | 原生 UI 线程 `AnimatedValue` + 物理弹簧 / 旋转过渡 | `createSlidingIndicator`, `createSlidingBar`, `rotateStyle` |
+| **Presence** | 对话框、Popover、Menu、Select、Tooltip、条件提示横幅 | `Animated.parallel` 生命周期 / 原生 `startingStyle` & `endingStyle` | `DialogSurface`, `dialogAnimation`, `popupTransition`, `tooltipTransition`, `Reveal` |
+| **Layout** | 搜索栏、撤销确认、诊断详情、新建分支、小范围目录树展开 | 原生 `Collapsible` / 受控 `LayoutAnimation` | `Collapse`, `animateNextLayout` |
+| **Content** | 工作区、文件列表、Diff 代码区、局部数字滚动、独立次级表单 | 默认稳定容器即时更新 / 局部短时位移或微淡入 | `DirectionalLabel`, `ContentFade`, `indexDirection`, `numericDirection` |
+| **Loading** | 延迟骨架屏、忙碌脉冲、刷新旋转 | 延迟判定 + 限帧原生 Keyframe 动画 | `delayedLoading`, `pulse`, `spin` |
 
-### 触发时机
+### 核心约束
 
-- 保持 `Motion` 实例稳定，用字符串 `value` 标识展示内容。Diff 要区分文件、提交、比较方式、布局和上下文展开状态。勾选、输入提交说明或刷新相同内容时不重播。
-- 按可见顺序前进传 `direction={1}`，后退传 `direction={-1}`。筛选或折叠引起的序号变化传 `0` 或省略方向。
-- 文件名、比较标签和正文随同一份读取结果更新。需要重建 `DiffView` 恢复语法高亮时保留外层过渡容器，避免旧代码先移动或整栏闪黑。
-
-例如从第 2 个文件切到第 3 个，只有序号纵向滚动，代码原位淡化。
-
-```tsx
-<Motion scene="label" value={counterLabel()} direction={counterDirection()}>
-  <Text>{counterLabel()}</Text>
-</Motion>
-```
-
-```tsx
-<Motion scene="diff" value={diffBodyKey()} style={fill}>
-  {renderPatch(fileKey())}
-</Motion>
-```
-
-### 原生控件反馈
-
-- 控件直接使用 `feedback` 设置悬停、按压和浮层过渡，避免额外容器改变焦点或点击范围。
-- 导航指示条与分段背板使用 `springMotion("indicator")`，勾选反馈使用 `springMotion("check")`。对话框使用 `dialogAnimation()`。
-- 开启「减少动态效果」时即时切换。GPU 着色器不可用时，内容切换降级为普通交叉淡化。
+- **最小动画范围**：工作区主面板、文件列表、提交历史和 Diff 代码区域默认即时更新，不对整个工作区、列表或代码编辑区执行位移、缩放或 `ShaderTransition` 混合，避免父子过渡叠加。
+- **视觉连续性与可中断**：导航指示器、分段滑块与列表选中条必须保持元素身份持续存在；首次测量与窗口缩放/分栏拖拽直接落位不漂移，仅在切换目标时运行原生弹簧并支持随时中断反向。
+- **浮层与对话框**：`Popover` / `Menu` / `Select` 统一使用 `popupTransition`（原生 `opacity` + `transform` + `transformOrigin`），方向与触发锚点一致；对话框使用 `ModalDialog`（外层遮罩 `fade` + 内层 `DialogSurface` 卡片生命周期）。
+- **减少动态效果**：所有动效均遵循系统 `reduceMotion()`，开启后即时切换、停止持续脉冲与旋转装饰动画，不改变正常交互与焦点行为。
 
 ## 6. 加载、空状态与异常反馈
 

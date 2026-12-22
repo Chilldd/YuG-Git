@@ -1,4 +1,10 @@
-import { Collapse, Motion, feedback, indexDirection } from "../ui/motion";
+import {
+  Collapse,
+  DirectionalLabel,
+  animateNextLayout,
+  indexDirection,
+  interactionTransition,
+} from "../ui/motion";
 import { cleanup, computed, effect, signal, Scroll, Text, untracked, View, type JSX } from "nsh";
 import { Menu } from "nsh/desktop";
 import { pathOf, splitGitPath, type Change, type FileStatus } from "../contracts/git";
@@ -7,7 +13,7 @@ import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import { palette as c, font, monoFont, row, fill, dim, tabular, controlSize, scaledControlHeight } from "../design/theme";
 import { shortcutLabel } from "../design/shortcuts";
-import { createVirtualViewport, createVirtualWindow } from "../ui/virtualWindow";
+import { createVirtualViewport, createVirtualWindow, VIRTUALIZE_MIN_ITEMS } from "../ui/virtualWindow";
 import { buildFileTree, flattenFileTree, TREE_BASE_PAD, TREE_INDENT_STEP, scaledTreeRow, scaledFlatRow, type TreeRow } from "../ui/fileTree";
 import { formatVisibleCounter, TreeDirRow, TreeGuides } from "../ui/fileTreeView";
 import {
@@ -140,8 +146,7 @@ function FileList<T>(p: {
           <SectionHeading level={2} style={{ ...font(12.5, c().ink2), lineHeight: 16, fontWeight: 500, numberOfLines: 1 }}>
             改动文件
           </SectionHeading>
-          <Motion
-            scene="label"
+          <DirectionalLabel
             value={counterLabel()}
             direction={counterDirection()}
             style={{ flexShrink: 1, minWidth: 0, height: 16, justifyContent: "center", marginBottom: 2 }}
@@ -158,7 +163,7 @@ function FileList<T>(p: {
             >
               {counterLabel()}
             </Text>
-          </Motion>
+          </DirectionalLabel>
         </View>
         <View style={{ ...row, gap: 2 }}>
           {!model.readOnly ? (model.headerExtra ?? null) : null}
@@ -190,58 +195,54 @@ function FileList<T>(p: {
           <Search focus id="filter" value={q} hint={t("fileSearch")} accessibilityLabel="按文件名过滤" />
         </View>
       </Collapse>
-      <Motion
-        scene="list"
-        scope={model.scope}
-        value={`${model.revision ?? ""}:${tree() ? "tree" : "flat"}`}
-        direction={model.s.transitionDirection()}
-        style={fill}
-      >
-        <View style={fill}>
-          <Scroll
-            style={{ ...fill, paddingTop: 6, paddingBottom: 8 }}
-            smoothWheel
-            onLayout={viewport.onLayout}
-            onScroll={viewport.onScroll}
-          >
-            <View role={tree() ? "tree" : "list"} accessibilityLabel="改动文件列表">
-              {!filtered().length && emptyLabel() ? (
-                <EmptyState
-                  label={emptyLabel()}
-                  actionLabel={filtering() ? "重置筛选" : undefined}
-                  onAction={filtering() ? () => q.set("") : undefined}
-                />
-              ) : null}
-              {win().topSpacer > 0 ? <View style={{ height: win().topSpacer }} /> : null}
-              {tree()
-                ? visibleTreeRows().map((item) =>
-                    item.kind === "dir" ? (
-                      <TreeDirRow
-                        dirKey={item.key}
-                        name={item.name}
-                        depth={item.depth}
-                        collapsed={item.collapsed}
-                        onToggle={() =>
-                          collapsed.update((prev) => {
-                            const next = new Set(prev);
-                            if (next.has(item.key)) next.delete(item.key);
-                            else next.add(item.key);
-                            return next;
-                          })
+      <View style={fill}>
+        <Scroll
+          style={{ ...fill, paddingTop: 6, paddingBottom: 8 }}
+          smoothWheel
+          onLayout={viewport.onLayout}
+          onScroll={viewport.onScroll}
+        >
+          <View role={tree() ? "tree" : "list"} accessibilityLabel="改动文件列表">
+            {!filtered().length && emptyLabel() ? (
+              <EmptyState
+                label={emptyLabel()}
+                actionLabel={filtering() ? "重置筛选" : undefined}
+                onAction={filtering() ? () => q.set("") : undefined}
+              />
+            ) : null}
+            {win().topSpacer > 0 ? <View style={{ height: win().topSpacer }} /> : null}
+            {tree()
+              ? visibleTreeRows().map((item) =>
+                  item.kind === "dir" ? (
+                    <TreeDirRow
+                      dirKey={item.key}
+                      name={item.name}
+                      depth={item.depth}
+                      collapsed={item.collapsed}
+                      onToggle={() => {
+                        const prevRows = treeRows().length;
+                        const next = new Set(collapsed());
+                        if (next.has(item.key)) next.delete(item.key);
+                        else next.add(item.key);
+                        const root = fileTree();
+                        const nextRows = root ? flattenFileTree(root, next).length : prevRows;
+                        if (Math.max(prevRows, nextRows) <= VIRTUALIZE_MIN_ITEMS) {
+                          animateNextLayout({ itemDelta: nextRows - prevRows, mode: "spring" });
                         }
-                      />
-                    ) : (
-                      p.entry(item.item, item.depth)
-                    ),
-                  )
-                : visibleFlatItems().map((f) => p.entry(f, 0))}
-              {win().bottomSpacer > 0 ? <View style={{ height: win().bottomSpacer }} /> : null}
-              <SlidingActiveBar index={activeRow()} row={rowSpec()} inset={tree() ? 6 : 11} />
-            </View>
-          </Scroll>
-          {model.footer ?? null}
-        </View>
-      </Motion>
+                        collapsed.set(next);
+                      }}
+                    />
+                  ) : (
+                    p.entry(item.item, item.depth)
+                  ),
+                )
+              : visibleFlatItems().map((f) => p.entry(f, 0))}
+            {win().bottomSpacer > 0 ? <View style={{ height: win().bottomSpacer }} /> : null}
+            <SlidingActiveBar index={activeRow()} row={rowSpec()} inset={tree() ? 6 : 11} />
+          </View>
+        </Scroll>
+        {model.footer ?? null}
+      </View>
     </View>
   );
 }
@@ -268,7 +269,7 @@ export function Files(p: FileListProps<Change>) {
           borderCurve: "continuous",
           gap: 8,
           backgroundColor: active() ? c().selected : "transparent",
-          ...feedback("row", "background-color"),
+          ...interactionTransition("selection", "background-color"),
         }}
         hoverStyle={{ backgroundColor: active() ? c().selected : c().hover }}
         onContextMenu={(e) =>
@@ -393,7 +394,7 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
           borderCurve: "continuous",
           gap: 4,
           backgroundColor: active() ? c().selected : "transparent",
-          ...feedback("row", "background-color, opacity"),
+          ...interactionTransition("selection", "background-color, opacity"),
         }}
         hoverStyle={{ backgroundColor: active() ? c().selected : c().hover }}
         onContextMenu={(e) => {

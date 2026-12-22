@@ -1,6 +1,6 @@
 import { Text, View, type JSX, type TextStyle, type ViewStyle } from "nsh";
 import { dim, fill, font, palette as c, row, scaledDim } from "../design/theme";
-import { Motion, pulse } from "./motion";
+import { Reveal, pulse } from "./motion";
 import { Icon } from "./icons";
 import { Btn } from "./inputs";
 
@@ -104,14 +104,13 @@ export function Banner(p: {
     </>
   );
   return p.reveal ? (
-    <Motion
-      scene="reveal"
+    <Reveal
       role={resolvedRole()}
       accessibilityLiveRegion={resolvedLive()}
       style={boxStyle()}
     >
       {content}
-    </Motion>
+    </Reveal>
   ) : (
     <View
       role={resolvedRole()}

@@ -1,4 +1,17 @@
+import { mount, signal, View } from "nsh";
 import { open, test, expect } from "nsh/test";
+import {
+  delayedLoading,
+  formatSpringTiming,
+  indexDirection,
+  interactionTransition,
+  motionDuration,
+  motionLoading,
+  motionScale,
+  numericDirection,
+  popupTransition,
+  tooltipTransition,
+} from "./src/ui/motion";
 
 test("慢速切换文件时保留上一份代码和表头，迟到的差异不会覆盖当前选择", async () => {
   const app = await open("./WorkspaceHarness.tsx", {
@@ -273,4 +286,213 @@ test("折叠区域、弹层与确认对话框在开关动画期间快速往返�
     await clock.runFor(250);
     expect(app.texts()).toContain("全部分支");
   }
+});
+
+test("三页签中途改变目标与反向切换，对话框与多浮层快速开关均保持可中断且状态一致", async () => {
+  for (const reducedMotion of [false, true]) {
+    const app = await open("./MockApp.tsx", {
+      clock: {},
+      platform: "windows",
+      width: 1280,
+      height: 800,
+      reducedMotion,
+    });
+    const clock = app.clock!;
+    clock.pause();
+    await clock.runFor(400);
+
+    // 页签动画中途连续改变目标并反向：改动 -> 历史 -> 工作树 -> 历史 -> 改动 -> 工作树
+    await app.press("id:tabHistory");
+    await clock.runFor(35);
+    await app.press("id:tabWorktrees");
+    await clock.runFor(35);
+    await app.press("id:tabHistory");
+    await clock.runFor(35);
+    await app.press("id:tabChanges");
+    await clock.runFor(35);
+    await app.press("id:tabWorktrees");
+    await clock.runFor(300);
+    expect(app.shows("id:worktreeList")).toBe(true);
+    expect(app.shows("id:log")).toBe(false);
+
+    await app.press("id:tabChanges");
+    await clock.runFor(250);
+    expect(app.shows("id:submit")).toBe(true);
+
+    // 对话框快速打开 -> 关闭 -> 再次打开（验证 DialogSurface Entering <-> Exiting 可中断）
+    await app.press("id:shortcutsTrigger");
+    await clock.runFor(45);
+    await app.keyboard.press("Escape");
+    await clock.runFor(40);
+    await app.press("id:shortcutsTrigger");
+    await clock.runFor(260);
+    expect(app.texts()).toContain("快捷键参考");
+    await app.keyboard.press("Escape");
+    await clock.runFor(200);
+    expect(app.texts()).not.toContain("快捷键参考");
+
+    // 多个 Popover 快速切换：分支 -> 仓库 -> 布局 -> 主题 -> 关闭
+    await app.press("id:branch");
+    await clock.runFor(50);
+    await app.press("id:repos");
+    await clock.runFor(50);
+    await app.press("id:layoutTrigger");
+    await clock.runFor(50);
+    await app.press("id:themeTrigger");
+    await clock.runFor(220);
+    expect(app.shows("id:branchSearch")).toBe(false);
+    expect(app.shows("id:repoSearch")).toBe(false);
+    expect(app.shows("id:narrowSidebar")).toBe(false);
+    expect(app.texts()).toContain("深色");
+    await app.press("深色");
+    await clock.runFor(220);
+    expect(JSON.parse(app.storage().preferences ?? "{}").theme).toBe("dark");
+  }
+});
+
+test("文件树连续展开折叠与虚拟大列表快速滚动保持状态稳定", async () => {
+  // 1. 嵌套文件树连续快速折叠/展开目录
+  const treeApp = await open("./WorkspaceHarness.tsx", {
+    clock: {},
+    platform: "windows",
+    width: 1280,
+    height: 800,
+    reducedMotion: false,
+    storage: { __workspace_scenario: "nestedTree" },
+  });
+  const treeClock = treeApp.clock!;
+  treeClock.pause();
+  await treeClock.runFor(450);
+
+  // 切换到目录树视图
+  await treeApp.press("切换目录树 / 扁平列表");
+  await treeClock.runFor(100);
+  expect(treeApp.shows("id:treeDir-src")).toBe(true);
+  expect(treeApp.shows("id:overviewFile-src/app/Shell.tsx")).toBe(true);
+
+  // 连续快速折叠/展开/再折叠/再展开同一目录
+  for (let i = 0; i < 4; i++) {
+    await treeApp.press("id:treeDir-src");
+    await treeClock.runFor(40);
+  }
+  await treeClock.runFor(250);
+  expect(treeApp.shows("id:overviewFile-src/app/Shell.tsx")).toBe(true);
+
+  // 折叠后文件隐藏且计数反映可见列表（目录排在前，package.json 位于第 3 位）
+  await treeApp.press("id:treeDir-src");
+  await treeClock.runFor(220);
+  expect(treeApp.shows("id:overviewFile-src/app/Shell.tsx")).toBe(false);
+  expect(treeApp.texts()).toContain("3/3 · 共 5");
+
+  // 2. 600 文件大列表虚拟滚动 + 选择文件加载 Diff
+  const largeApp = await open("./WorkspaceHarness.tsx", {
+    clock: {},
+    platform: "windows",
+    width: 1280,
+    height: 800,
+    reducedMotion: false,
+    storage: { __workspace_scenario: "largeLists" },
+  });
+  const largeClock = largeApp.clock!;
+  largeClock.pause();
+  await largeClock.runFor(500);
+  expect(largeApp.texts()).toContain("1/600");
+  await largeApp.press("id:overviewFile-src/dir01/file-001.ts");
+  await largeClock.runFor(250);
+  expect(largeApp.texts()).toContain("2/600");
+  expect(largeApp.texts()).toContain("src/dir01/file-001.ts");
+});
+
+test("窗口调整大小、连续调整侧栏宽度与主题切换后布局对齐稳定", async () => {
+  const app = await open("./MockApp.tsx", {
+    clock: {},
+    platform: "windows",
+    width: 1280,
+    height: 800,
+    reducedMotion: false,
+  });
+  const clock = app.clock!;
+  clock.pause();
+  await clock.runFor(400);
+
+  // 连续通过快捷键调整侧栏宽度（直接操控无滞后）
+  const initialWidth = app.layout("id:sidebar")!.width;
+  for (let i = 0; i < 3; i++) {
+    await app.keyboard.press("Alt+Shift+]");
+    await clock.runFor(20);
+  }
+  const widened = app.layout("id:sidebar")!.width;
+  expect(widened).toBeGreaterThan(initialWidth);
+  expect(app.layout("id:tabs")!.width).toBe(widened);
+
+  // 窗口缩放时顶栏与侧栏保持同步且指示器所在容器不裁切
+  await app.setViewport(1024, 720);
+  await clock.runFor(100);
+  expect(app.layout("id:tabs")!.width).toBe(app.layout("id:sidebar")!.width);
+  await app.setViewport(1440, 900);
+  await clock.runFor(100);
+  expect(app.layout("id:tabs")!.width).toBe(app.layout("id:sidebar")!.width);
+
+  // 连续切换主题后状态正确
+  await app.press("id:themeTrigger");
+  await clock.runFor(200);
+  await app.press("深色");
+  await clock.runFor(150);
+  await app.press("id:themeTrigger");
+  await clock.runFor(200);
+  await app.press("浅色");
+  await clock.runFor(250);
+  expect(JSON.parse(app.storage().preferences ?? "{}").theme).toBe("light");
+});
+
+test("Motion V2 原语：参数规范、方向推导、浮层过渡与延迟加载卸载清理", async () => {
+  // 参数与格式检查
+  expect(motionDuration.press).toBeLessThan(motionDuration.hover);
+  expect(motionDuration.popupExit).toBeLessThan(motionDuration.popupEnter);
+  expect(motionDuration.dialogExit).toBeLessThan(motionDuration.dialogEnter);
+  expect(motionScale.pressIcon).toBeLessThan(motionScale.pressSubtle);
+  expect(formatSpringTiming("responsive")).toBe("spring(760, 50)");
+  expect(formatSpringTiming("snappy")).toBe("spring(580, 38)");
+
+  // 浮层与 Tooltip 方向语义
+  const topPop = popupTransition("top left");
+  expect(topPop.startingStyle().transform).toContain("translateY(-");
+  expect(topPop.baseStyle().transitionProperty).toBe("opacity, transform");
+  const bottomPop = popupTransition("bottom right");
+  expect(bottomPop.startingStyle().transform).toContain("translateY(4px)");
+  const tip = tooltipTransition("top");
+  expect(tip.baseStyle().transitionDuration).toBe(motionDuration.tooltip);
+  expect(interactionTransition("press").transitionDuration).toBe(motionDuration.press);
+
+  // 方向推导与组件卸载资源清理
+  let shown!: () => boolean;
+  const dispose = mount(() => {
+    const count = signal(2);
+    const dir = numericDirection(count);
+    expect(dir()).toBe(0);
+    count.set(5);
+    expect(dir()).toBe(1);
+    count.set(3);
+    expect(dir()).toBe(-1);
+
+    const list = signal(["a", "b", "c"]);
+    const idx = signal(0);
+    const idxDir = indexDirection(list, idx);
+    expect(idxDir()).toBe(0);
+    idx.set(2);
+    expect(idxDir()).toBe(1);
+    idx.set(1);
+    expect(idxDir()).toBe(-1);
+    list.set(["a", "b"]);
+    expect(idxDir()).toBe(0);
+
+    const pending = signal(true);
+    shown = delayedLoading(pending, 30);
+    expect(shown()).toBe(false);
+    return <View />;
+  });
+  // 在延迟到达前卸载，确认不会抛出异常或触发过期更新
+  dispose();
+  await new Promise<void>((resolve) => setTimeout(resolve, Math.min(motionLoading.delay, 50)));
+  expect(shown()).toBe(false);
 });

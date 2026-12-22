@@ -1,8 +1,9 @@
 import { setTheme, colorScheme, fontScale } from "nsh";
 import { Scrollbar } from "nsh/base";
+import { motionTokens } from "./motion";
 import { obsidian, paper, themes, type Palette } from "./palettes";
 
-export { themes, type Palette };
+export { motionTokens, themes, type Palette };
 
 function nativeTokens(t: Palette) {
   return {
@@ -111,25 +112,6 @@ export const scaledControlHeight = (key: keyof typeof controlSize) =>
 export const sans = '"Segoe UI Variable Text", "Microsoft YaHei UI", "PingFang SC", sans-serif';
 export const display = '"Segoe UI Variable Display", "Segoe UI Variable Text", "Microsoft YaHei UI", sans-serif';
 export const mono = '"JetBrains Mono", "Cascadia Code", "Consolas", monospace';
-export const motionTokens = {
-  pane: { duration: 195, shift: 10 },
-  label: { duration: 155, shift: 5 },
-  diff: { duration: 280, stagger: 0.34 },
-  list: { duration: 170, shift: 8 },
-  reveal: { duration: 190, shift: 6 },
-  dialog: { duration: 210 },
-  feedback: { row: 110, button: 125, field: 140, icon: 160, popup: 185, popupExit: 120, status: 180 },
-  pulse: { busy: 680, status: 900, skeleton: 1500 },
-  spin: { refresh: 820 },
-  scrollbar: { idle: 900, enter: 120, exit: 260 },
-  ease: "cubic-bezier(0.22, 1, 0.36, 1)",
-  easeOut: "cubic-bezier(0.22, 1, 0.36, 1)",
-  easeIn: "cubic-bezier(0.4, 0, 1, 1)",
-  easeOutCurve: [0.22, 1, 0.36, 1] as const,
-  spring: "spring(380, 34)",
-  springSnappy: "spring(460, 30)",
-  revealSpring: { stiffness: 480, damping: 38, mass: 1 },
-} as const;
 
 export const row = { flexDirection: "row", alignItems: "center" } as const;
 export const fill = { flex: 1, minWidth: 0, minHeight: 0 } as const;

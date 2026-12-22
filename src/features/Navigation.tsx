@@ -1,4 +1,4 @@
-import { Motion, feedback } from "../ui/motion";
+import { DirectionalLabel, interactionTransition, numericDirection } from "../ui/motion";
 import { computed, platform, signal, View, Text, windowSize, type JSX, type Signal } from "nsh";
 import { titleBar } from "nsh/desktop";
 import { BrandLogo, Btn, Icon, SlidingUnderline, TitleBarSurface, indicatorSelection } from "../ui/controls";
@@ -36,10 +36,9 @@ export function TopBar(props: {
   const effectiveStripWidth = () =>
     localStripWidth() || Math.max(0, windowSize().width - s.left() - dim.barInset * 2 - titleBarInsets().rightControls);
   const compactStrip = () => effectiveStripWidth() < 520 * textScale();
-  const changesCount = () => {
-    if (s.workspaceError() || !s.repo()) return "0";
-    return String(s.overviewFiles().length);
-  };
+  const changesNum = () => (s.workspaceError() || !s.repo() ? 0 : s.overviewFiles().length);
+  const changesCount = () => String(changesNum());
+  const changesDirection = numericDirection(changesNum);
   const tabs: { key: "changes" | "history" | "worktrees"; id: string; label: string }[] = [
     { key: "changes", id: "tabChanges", label: t("changes") },
     { key: "history", id: "tabHistory", label: t("history") },
@@ -135,9 +134,9 @@ export function TopBar(props: {
                   onPress={() => tabSelection.select(item.key)}
                 >
                   {item.key === "changes" ? (
-                    <Motion
-                      scene="label"
+                    <DirectionalLabel
                       value={changesCount()}
+                      direction={changesDirection()}
                       style={{ height: 17, justifyContent: "center", marginTop: 1.5 }}
                     >
                       <Text
@@ -151,13 +150,13 @@ export function TopBar(props: {
                       >
                         {changesCount()}
                       </Text>
-                    </Motion>
+                    </DirectionalLabel>
                   ) : null}
                 </Btn>
               </View>
             );
           })}
-          <SlidingUnderline rect={activeTabRect()} />
+          <SlidingUnderline activeKey={s.tab()} rect={activeTabRect()} animate={tabSelection.animate()} />
         </View>
         <View
           testID="titleResize"
@@ -211,7 +210,7 @@ export function TopBar(props: {
                     ? c().accentBorder
                     : "transparent",
               pointerEvents: "none",
-              ...feedback("field", "background-color"),
+              ...interactionTransition("press", "background-color"),
             }}
           />
         </View>

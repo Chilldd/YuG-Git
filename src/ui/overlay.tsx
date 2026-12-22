@@ -1,7 +1,13 @@
-import { Text, View, reduceMotion, windowSize, type JSX, type Signal, type ViewStyle } from "nsh";
+import { Text, View, windowSize, type JSX, type Signal, type ViewStyle } from "nsh";
 import { Dialog, Menu, MenuItem, MenuSeparator, Popover, TitleBar } from "nsh/base";
 import { border, dim, focusRingStyle, font, palette as c, row } from "../design/theme";
-import { DialogSurface, dialogAnimation, feedback, popupTransition } from "./motion";
+import {
+  DialogSurface,
+  dialogAnimation,
+  interactionTransition,
+  popupTransition,
+  pressStyle,
+} from "./motion";
 import { SectionHeading } from "./feedback";
 import { Icon } from "./icons";
 
@@ -62,10 +68,10 @@ export function RowActionMenu(p: {
                 borderCurve: "continuous",
                 cursor: "pointer",
                 flexShrink: 0,
-                ...feedback("button", "background-color, transform"),
+                ...interactionTransition("release", "background-color, transform"),
               }}
-              hoverStyle={{ backgroundColor: c().hover }}
-              activeStyle={reduceMotion() ? undefined : { transform: "scale(0.94)" }}
+              hoverStyle={{ backgroundColor: c().hover, ...interactionTransition("hover", "background-color") }}
+              activeStyle={pressStyle("icon")}
               focusVisibleStyle={focusRingStyle()}
             >
               <Icon name="more" size={14} color={c().ink3} />
@@ -93,7 +99,7 @@ export function RowActionMenu(p: {
                     borderCurve: "continuous",
                     opacity: item.disabled ? 0.45 : 1,
                     cursor: item.disabled ? "not-allowed" : "pointer",
-                    ...feedback("row", "background-color"),
+                    ...interactionTransition("hover", "background-color"),
                   }}
                   hoverStyle={item.disabled ? undefined : { backgroundColor: c().hover }}
                   focusStyle={item.disabled ? undefined : { backgroundColor: c().selected }}
