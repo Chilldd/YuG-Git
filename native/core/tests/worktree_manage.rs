@@ -503,7 +503,12 @@ fn remove_worktree_checks_branch_merge_against_main_branch_from_linked_worktree(
             },
         )
         .expect("create unmerged wt");
-    sandbox.commit_file(&unmerged_path, "only-active.txt", "wip\n", "仅合入当前关联工作树");
+    sandbox.commit_file(
+        &unmerged_path,
+        "only-active.txt",
+        "wip\n",
+        "仅合入当前关联工作树",
+    );
     sandbox.git_ok(&active_path, &["merge", "--no-edit", "feat/only-in-active"]);
 
     // 从关联工作树 active_wt 清理：已合入 main 的分支应安全删除（尽管未合入 wt-active）
@@ -543,4 +548,120 @@ fn remove_worktree_checks_branch_merge_against_main_branch_from_linked_worktree(
         .is_some_and(|r| r.contains("尚未合并")));
     let unmerged_branch_list = sandbox.git_ok(&repo, &["branch", "--list", "feat/only-in-active"]);
     assert!(unmerged_branch_list.contains("feat/only-in-active"));
+}
+
+#[test]
+fn worktree_create_scans_only_new_entry_and_dirty_probe_short_circuits() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "README.md", "base\n", "初始提交");
+
+    for index in 0..10 {
+        let branch = format!("feat/wt-{index}");
+        let path = sandbox.path(&format!("wt-{index}"));
+        sandbox.git_ok(
+            &repo,
+            &["worktree", "add", "-b", &branch, &path.to_string_lossy()],
+        );
+    }
+
+    let dirty_dir = sandbox.path("wt-9");
+    for index in 0..200 {
+        fs::write(
+            dirty_dir.join(format!("untracked_{index:03}.txt")),
+            format!("dirty {index}\n"),
+        )
+        .unwrap();
+    }
+
+    let log_file = sandbox.path("worktree-git-spawns.log");
+    let wrapper = if cfg!(windows) {
+        let path = sandbox.path("worktree-git-wrapper.cmd");
+        let lock_dir = sandbox.path("worktree-git-log.lock");
+        let script = format!(
+            "@echo off\r\n:lock\r\nmkdir \"{}\" 2>nul\r\nif errorlevel 1 goto lock\r\necho %*>>\"{}\"\r\nrmdir \"{}\"\r\ngit %*\r\n",
+            lock_dir.display(),
+            log_file.display()
+            , lock_dir.display()
+        );
+        fs::write(&path, script).unwrap();
+        path
+    } else {
+        let path = sandbox.path("worktree-git-wrapper.sh");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"{}\"\nexec git \"$@\"\n",
+            log_file.display()
+        );
+        fs::write(&path, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = fs::metadata(&path).unwrap().permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(&path, perms).unwrap();
+        }
+        path
+    };
+
+    let service = WorkspaceService::with_git(
+        sandbox.path("settings.json"),
+        sandbox.git_cli_with_program(&wrapper),
+    )
+    .expect("service");
+    let main_wt = service.open_folder(&repo).expect("open main");
+
+    let list = service
+        .list_worktrees(&main_wt)
+        .expect("list mixed worktrees");
+    assert_eq!(list.len(), 11);
+    let dirty = list
+        .iter()
+        .find(|item| item.branch.as_deref() == Some("feat/wt-9"))
+        .expect("dirty worktree");
+    assert_eq!(dirty.dirty, Some(true));
+    let clean = list
+        .iter()
+        .find(|item| item.branch.as_deref() == Some("feat/wt-8"))
+        .expect("clean worktree");
+    assert_eq!(clean.dirty, Some(false));
+
+    fs::write(&log_file, b"").unwrap();
+    let target = sandbox.path("wt-new");
+    let created = service
+        .create_worktree(
+            &main_wt,
+            CreateWorktreeRequest {
+                branch_name: "feat/new".to_owned(),
+                base_ref: "main".to_owned(),
+                target_path: target.to_string_lossy().into_owned(),
+            },
+        )
+        .expect("create worktree");
+    assert_eq!(created.branch.as_deref(), Some("feat/new"));
+    assert_eq!(created.dirty, Some(false));
+
+    let log = fs::read_to_string(&log_file).expect("read spawn log");
+    let status_count = log
+        .lines()
+        .filter(|line| git_subcommand(line) == "status")
+        .count();
+    assert_eq!(
+        status_count, 1,
+        "create_worktree must only probe the new worktree, spawn log:\n{log}"
+    );
+}
+
+fn git_subcommand(line: &str) -> &str {
+    let mut tokens = line.split_whitespace();
+    while let Some(token) = tokens.next() {
+        if token == "-c" || token == "-C" {
+            let _ = tokens.next();
+            continue;
+        }
+        if !token.starts_with('-') {
+            return token;
+        }
+    }
+    ""
 }

@@ -139,6 +139,19 @@ pub(crate) fn empty_tree_oid(
     Ok(oid.to_owned())
 }
 
+/// 按对象 ID 长度返回对应的 Git 空树对象 ID 常量。
+/// 仅在完整 40 位 SHA-1 或 64 位 SHA-256 十六进制 OID 时命中。
+pub(crate) fn empty_tree_oid_for_oid(oid: &str) -> Option<&'static str> {
+    if validate_oid(oid, "空树对象 ID").is_err() {
+        return None;
+    }
+    match oid.len() {
+        40 => Some("4b825dc642cb6eb9a060e54bf8d69288fbee4904"),
+        64 => Some("6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"),
+        _ => None,
+    }
+}
+
 fn build_args(mode: &DiffMode, paths: &[String], full_context: bool) -> Vec<String> {
     let mut args = base_args(full_context);
     match mode {
@@ -249,7 +262,7 @@ fn is_binary_patch(patch: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_no_index_args, is_binary_patch};
+    use super::{build_no_index_args, empty_tree_oid_for_oid, is_binary_patch};
 
     #[test]
     fn detects_binary_patch_headers_and_ignores_text_hunk_lines() {
@@ -271,5 +284,20 @@ mod tests {
         assert_eq!(args.last().map(String::as_str), Some("./-"));
         let normal = build_no_index_args("-note.txt", false);
         assert_eq!(normal.last().map(String::as_str), Some("-note.txt"));
+    }
+
+    #[test]
+    fn resolves_empty_tree_oid_by_object_id_length() {
+        assert_eq!(
+            empty_tree_oid_for_oid(&"a".repeat(40)),
+            Some("4b825dc642cb6eb9a060e54bf8d69288fbee4904")
+        );
+        assert_eq!(
+            empty_tree_oid_for_oid(&"b".repeat(64)),
+            Some("6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321")
+        );
+        assert_eq!(empty_tree_oid_for_oid("abc"), None);
+        assert_eq!(empty_tree_oid_for_oid(&"g".repeat(40)), None);
+        assert_eq!(empty_tree_oid_for_oid(&"a".repeat(41)), None);
     }
 }

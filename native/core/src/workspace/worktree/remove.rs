@@ -184,12 +184,8 @@ pub(crate) fn remove_worktree(
     })
 }
 
-pub(super) fn populate_merged_flags(
-    git: &GitCli,
-    ctx: &WorktreeContext,
-    items: &mut [LinkedWorktree],
-) -> Result<(), CoreError> {
-    let base_branch = items
+pub(super) fn merged_base_branch(items: &[LinkedWorktree]) -> Option<String> {
+    items
         .iter()
         .find(|item| item.is_main)
         .and_then(|item| item.branch.as_deref())
@@ -199,31 +195,40 @@ pub(super) fn populate_merged_flags(
                 .find(|item| item.is_current)
                 .and_then(|item| item.branch.as_deref())
         })
-        .map(str::to_owned);
+        .map(str::to_owned)
+}
 
-    let Some(base_branch) = base_branch else {
-        return Ok(());
-    };
+pub(super) fn load_merged_branches(
+    git: &GitCli,
+    ctx: &WorktreeContext,
+    base_branch: &str,
+) -> Result<Option<(String, HashSet<String>)>, CoreError> {
     let Some(base_commit) =
-        branches::resolve_local_branch_commit(git, &ctx.root, &base_branch, OP_LIST)?
+        branches::resolve_local_branch_commit(git, &ctx.root, base_branch, OP_LIST)?
     else {
-        return Ok(());
+        return Ok(None);
     };
+    let merged = worktree_manage::list_merged_branches(git, &ctx.root, base_branch, OP_LIST)?;
+    Ok(Some((base_commit, merged)))
+}
 
-    let merged: HashSet<String> =
-        worktree_manage::list_merged_branches(git, &ctx.root, &base_branch, OP_LIST)?;
-
+pub(super) fn apply_merged_flags(
+    items: &mut [LinkedWorktree],
+    base_commit: Option<&str>,
+    merged: Option<&HashSet<String>>,
+) {
+    let (Some(base_commit), Some(merged)) = (base_commit, merged) else {
+        return;
+    };
     for item in items.iter_mut() {
         if item.is_main || item.is_current || item.branch.is_none() || item.dirty != Some(false) {
             continue;
         }
         let branch_name = item.branch.as_deref().unwrap_or_default();
-        let is_merged = merged.contains(branch_name)
-            && item.head_commit.as_deref() != Some(base_commit.as_str());
+        let is_merged =
+            merged.contains(branch_name) && item.head_commit.as_deref() != Some(base_commit);
         item.merged_into_base = Some(is_merged);
     }
-
-    Ok(())
 }
 
 pub(crate) fn resolve_base_ref(

@@ -102,9 +102,17 @@ pub(crate) fn stash_detail(
     commit_id: &str,
 ) -> Result<StashDetail, CoreError> {
     let commit_id = validated_commit_id(commit_id, OP_DETAIL)?;
-    history::ensure_commit(git, &ctx.root, &commit_id, OP_DETAIL)?;
-
-    let entries = git_stash::list_stashes(git, &ctx.root, OP_DETAIL)?;
+    let (inspect_res, list_res) = std::thread::scope(|scope| {
+        let list_handle = scope.spawn(|| git_stash::list_stashes(git, &ctx.root, OP_DETAIL));
+        let inspect_res = git_stash::inspect_stash_commit(git, &ctx.root, &commit_id, OP_DETAIL);
+        let list_res = match list_handle.join() {
+            Ok(result) => result,
+            Err(payload) => std::panic::resume_unwind(payload),
+        };
+        (inspect_res, list_res)
+    });
+    let parents = inspect_res?;
+    let entries = list_res?;
     let entry = entries
         .into_iter()
         .find(|item| item.commit_id == commit_id)
@@ -120,17 +128,56 @@ pub(crate) fn stash_detail(
         })?;
 
     let parent1 = format!("{commit_id}^1");
-    let tracked = history::read_changed_files(git, &ctx.root, &parent1, &commit_id, OP_DETAIL)?;
+    let parent2 = parents.has_index_parent.then(|| format!("{commit_id}^2"));
+    let parent3 = parents
+        .has_untracked_parent
+        .then(|| format!("{commit_id}^3"));
+    let empty_tree = if parents.has_untracked_parent {
+        Some(match diff::empty_tree_oid_for_oid(&commit_id) {
+            Some(oid) => oid.to_owned(),
+            None => diff::empty_tree_oid(git, &ctx.root, OP_DETAIL)?,
+        })
+    } else {
+        None
+    };
+
+    let (tracked_res, index_res, untracked_res) = std::thread::scope(|scope| {
+        let tracked_handle = scope
+            .spawn(|| history::read_changed_files(git, &ctx.root, &parent1, &commit_id, OP_DETAIL));
+        let index_handle = parent2.as_deref().map(|parent2| {
+            scope
+                .spawn(|| history::read_changed_files(git, &ctx.root, &parent1, parent2, OP_DETAIL))
+        });
+        let untracked_handle = match (parent3.as_deref(), empty_tree.as_deref()) {
+            (Some(parent3), Some(empty_tree)) => Some(scope.spawn(|| {
+                history::read_changed_files(git, &ctx.root, empty_tree, parent3, OP_DETAIL)
+            })),
+            _ => None,
+        };
+        let tracked_res = match tracked_handle.join() {
+            Ok(result) => result,
+            Err(payload) => std::panic::resume_unwind(payload),
+        };
+        let index_res = index_handle.map(|handle| match handle.join() {
+            Ok(result) => result,
+            Err(payload) => std::panic::resume_unwind(payload),
+        });
+        let untracked_res = untracked_handle.map(|handle| match handle.join() {
+            Ok(result) => result,
+            Err(payload) => std::panic::resume_unwind(payload),
+        });
+        (tracked_res, index_res, untracked_res)
+    });
+
+    let tracked = tracked_res?;
     let tracked_paths: HashSet<String> = tracked.iter().map(|file| file.path.clone()).collect();
     let mut files: Vec<StashFileChange> = tracked
         .into_iter()
         .map(|file| map_stash_file(file, StashFileSource::Tracked))
         .collect();
 
-    if git_stash::has_index_parent(git, &ctx.root, &commit_id, OP_DETAIL)? {
-        let parent2 = format!("{commit_id}^2");
-        let index_only =
-            history::read_changed_files(git, &ctx.root, &parent1, &parent2, OP_DETAIL)?;
+    if let Some(index_res) = index_res {
+        let index_only = index_res?;
         files.extend(
             index_only
                 .into_iter()
@@ -139,11 +186,8 @@ pub(crate) fn stash_detail(
         );
     }
 
-    if git_stash::has_untracked_parent(git, &ctx.root, &commit_id, OP_DETAIL)? {
-        let empty_tree = diff::empty_tree_oid(git, &ctx.root, OP_DETAIL)?;
-        let parent3 = format!("{commit_id}^3");
-        let untracked =
-            history::read_changed_files(git, &ctx.root, &empty_tree, &parent3, OP_DETAIL)?;
+    if let Some(untracked_res) = untracked_res {
+        let untracked = untracked_res?;
         files.extend(
             untracked
                 .into_iter()
@@ -181,7 +225,6 @@ pub(crate) fn stash_file_diff(
         ));
     }
     let commit_id = validated_commit_id(commit_id, OP_DIFF)?;
-    history::ensure_commit(git, &ctx.root, &commit_id, OP_DIFF)?;
 
     let (mode, paths, renamed) = match source {
         StashFileSource::Tracked => {
@@ -196,21 +239,13 @@ pub(crate) fn stash_file_diff(
             (
                 DiffMode::CommitToCommit {
                     base: format!("{commit_id}^1"),
-                    commit: commit_id,
+                    commit: commit_id.clone(),
                 },
                 paths,
                 renamed,
             )
         }
         StashFileSource::Index => {
-            if !git_stash::has_index_parent(git, &ctx.root, &commit_id, OP_DIFF)? {
-                return Err(invalid_request(
-                    OP_DIFF,
-                    path,
-                    "该暂存记录不包含暂存区父提交",
-                    "请刷新暂存详情后重新选择文件",
-                ));
-            }
             let mut paths = vec![path.to_owned()];
             let mut renamed = false;
             if let Some(orig) = original_path {
@@ -229,15 +264,10 @@ pub(crate) fn stash_file_diff(
             )
         }
         StashFileSource::Untracked => {
-            if !git_stash::has_untracked_parent(git, &ctx.root, &commit_id, OP_DIFF)? {
-                return Err(invalid_request(
-                    OP_DIFF,
-                    path,
-                    "该暂存记录不包含未跟踪文件",
-                    "请刷新暂存详情后重新选择文件",
-                ));
-            }
-            let empty_tree = diff::empty_tree_oid(git, &ctx.root, OP_DIFF)?;
+            let empty_tree = match diff::empty_tree_oid_for_oid(&commit_id) {
+                Some(oid) => oid.to_owned(),
+                None => diff::empty_tree_oid(git, &ctx.root, OP_DIFF)?,
+            };
             (
                 DiffMode::CommitToCommit {
                     base: empty_tree,
@@ -249,15 +279,46 @@ pub(crate) fn stash_file_diff(
         }
     };
 
-    let raw = diff::diff_tracked(
-        git,
-        &ctx.root,
-        &mode,
-        &paths,
-        full_context,
-        DIFF_PREVIEW_LIMIT_BYTES,
-        OP_DIFF,
-    )?;
+    let (inspect_res, diff_res) = std::thread::scope(|scope| {
+        let diff_handle = scope.spawn(|| {
+            diff::diff_tracked(
+                git,
+                &ctx.root,
+                &mode,
+                &paths,
+                full_context,
+                DIFF_PREVIEW_LIMIT_BYTES,
+                OP_DIFF,
+            )
+        });
+        let inspect_res = git_stash::inspect_stash_commit(git, &ctx.root, &commit_id, OP_DIFF);
+        let diff_res = match diff_handle.join() {
+            Ok(result) => result,
+            Err(payload) => std::panic::resume_unwind(payload),
+        };
+        (inspect_res, diff_res)
+    });
+    let parents = inspect_res?;
+    match source {
+        StashFileSource::Index if !parents.has_index_parent => {
+            return Err(invalid_request(
+                OP_DIFF,
+                path,
+                "该暂存记录不包含暂存区父提交",
+                "请刷新暂存详情后重新选择文件",
+            ));
+        }
+        StashFileSource::Untracked if !parents.has_untracked_parent => {
+            return Err(invalid_request(
+                OP_DIFF,
+                path,
+                "该暂存记录不包含未跟踪文件",
+                "请刷新暂存详情后重新选择文件",
+            ));
+        }
+        _ => {}
+    }
+    let raw = diff_res?;
     Ok(changes::raw_to_content(raw, renamed))
 }
 
@@ -272,5 +333,13 @@ pub(crate) fn stash_file_diff_for_root(
     full_context: bool,
 ) -> Result<DiffContent, CoreError> {
     let ctx = worktree::validate_and_resolve_paths(git, root, OP_DIFF)?;
-    stash_file_diff(git, &ctx, commit_id, path, original_path, source, full_context)
+    stash_file_diff(
+        git,
+        &ctx,
+        commit_id,
+        path,
+        original_path,
+        source,
+        full_context,
+    )
 }

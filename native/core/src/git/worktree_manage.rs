@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use crate::error::{CoreError, ErrorKind};
@@ -6,7 +7,9 @@ use crate::paths::canonicalize_existing;
 
 use super::executor::GitCli;
 use super::status::{validate_oid, ParseError};
-use super::{execute, invalid_output, run_in_worktree, short_ref_name, CommandOutput};
+use super::{
+    execute, execute_stream_nul, invalid_output, run_in_worktree, short_ref_name, CommandOutput,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ParsedWorktreeEntry {
@@ -52,7 +55,7 @@ pub(crate) fn probe_worktree_dirty(
     operation: &'static str,
 ) -> Result<bool, CoreError> {
     let target = worktree_path.display().to_string();
-    let output = execute(
+    let stream = execute_stream_nul(
         git,
         worktree_path,
         &[
@@ -64,18 +67,28 @@ pub(crate) fn probe_worktree_dirty(
         ],
         operation,
         &target,
+        |record| {
+            if record.is_empty() {
+                ControlFlow::Continue(())
+            } else {
+                ControlFlow::Break(())
+            }
+        },
     )?;
-    if !output.success {
+    if stream.stopped_early {
+        return Ok(true);
+    }
+    if !stream.success {
         return Err(CoreError::new(
             ErrorKind::GitCommandFailed,
             operation,
             target,
-            format!("探测工作树改动状态失败（{}）", output.exit_description()),
+            format!("探测工作树改动状态失败（{}）", stream.exit_description()),
             "确认目标工作树状态正常后重试",
         )
-        .with_stderr(&output.stderr));
+        .with_stderr(&stream.stderr));
     }
-    Ok(!output.stdout.is_empty())
+    Ok(false)
 }
 
 /// 单次读取已完全合入 `refs/heads/<base_branch>` 的全部本地分支名集合。

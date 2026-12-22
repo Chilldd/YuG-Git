@@ -4,7 +4,7 @@ use crate::error::{CoreError, ErrorKind};
 
 use super::executor::GitCli;
 use super::status::{validate_oid, ParseError};
-use super::{execute, invalid_output, run_in_worktree, CommandOutput};
+use super::{execute, execute_with_input, invalid_output, run_in_worktree, CommandOutput};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ParsedStashEntry {
@@ -120,63 +120,88 @@ pub(crate) fn resolve_stash_ref(
     .with_stderr(&output.stderr))
 }
 
-/// 检查指定 Stash 提交是否包含暂存区父提交（`<commit_id>^2`）。
-pub(crate) fn has_index_parent(
-    git: &GitCli,
-    root: &Path,
-    commit_id: &str,
-    operation: &'static str,
-) -> Result<bool, CoreError> {
-    has_stash_parent(git, root, commit_id, 2, "暂存区父提交", operation)
+/// 指定 Stash 提交的对象类型与父提交存在性探测结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StashCommitParents {
+    pub has_index_parent: bool,
+    pub has_untracked_parent: bool,
 }
 
-/// 检查指定 Stash 提交是否包含未跟踪文件父提交（`<commit_id>^3`）。
-pub(crate) fn has_untracked_parent(
+/// 通过单次 `git cat-file --batch-check` 同时校验提交对象并探测 `^2` / `^3` 父提交。
+pub(crate) fn inspect_stash_commit(
     git: &GitCli,
     root: &Path,
     commit_id: &str,
     operation: &'static str,
-) -> Result<bool, CoreError> {
-    has_stash_parent(git, root, commit_id, 3, "未跟踪父提交", operation)
-}
-
-fn has_stash_parent(
-    git: &GitCli,
-    root: &Path,
-    commit_id: &str,
-    parent_index: u8,
-    label: &str,
-    operation: &'static str,
-) -> Result<bool, CoreError> {
+) -> Result<StashCommitParents, CoreError> {
     let target = root.display().to_string();
-    let expr = format!("{commit_id}^{parent_index}^{{commit}}");
-    let output = execute(
+    let input = format!("{commit_id}\n{commit_id}^2^{{commit}}\n{commit_id}^3^{{commit}}\n");
+    let output = execute_with_input(
         git,
         root,
         &[
             "--no-optional-locks",
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            expr.as_str(),
+            "cat-file",
+            "--batch-check=%(objecttype)",
         ],
+        input.as_bytes(),
         operation,
         &target,
     )?;
-    if output.success {
-        return Ok(true);
+    if !output.success {
+        return Err(CoreError::new(
+            ErrorKind::GitCommandFailed,
+            operation,
+            target,
+            format!("检查暂存提交对象失败（{}）", output.exit_description()),
+            "确认仓库状态后重试",
+        )
+        .with_stderr(&output.stderr));
     }
-    if output.exit_code == Some(1) {
-        return Ok(false);
+    parse_stash_commit_parents(&output.stdout, operation, &target)
+}
+
+pub(crate) fn parse_stash_commit_parents(
+    stdout: &[u8],
+    operation: &'static str,
+    target: &str,
+) -> Result<StashCommitParents, CoreError> {
+    let text = std::str::from_utf8(stdout)
+        .map_err(|_| invalid_output(operation, target, "检查暂存提交对象的输出不是有效的 UTF-8"))?;
+    let mut lines = text
+        .lines()
+        .map(|line| line.strip_suffix('\r').unwrap_or(line).trim());
+    let first = lines
+        .next()
+        .ok_or_else(|| invalid_output(operation, target, "检查暂存提交对象的输出行数不足"))?;
+    if first == "missing" || first.ends_with(" missing") {
+        return Err(CoreError::new(
+            ErrorKind::InvalidRequest,
+            operation,
+            target,
+            "指定的提交不存在或无法读取",
+            "使用历史列表返回的完整提交 ID 重新查询",
+        ));
     }
-    Err(CoreError::new(
-        ErrorKind::GitCommandFailed,
-        operation,
-        target,
-        format!("检查暂存{label}失败（{}）", output.exit_description()),
-        "确认仓库状态后重试",
-    )
-    .with_stderr(&output.stderr))
+    if first != "commit" {
+        return Err(CoreError::new(
+            ErrorKind::InvalidRequest,
+            operation,
+            target,
+            "指定的对象不是提交",
+            "使用历史列表返回的完整提交 ID 重新查询",
+        ));
+    }
+    let index_parent = lines
+        .next()
+        .ok_or_else(|| invalid_output(operation, target, "检查暂存提交对象的输出行数不足"))?;
+    let untracked_parent = lines
+        .next()
+        .ok_or_else(|| invalid_output(operation, target, "检查暂存提交对象的输出行数不足"))?;
+    Ok(StashCommitParents {
+        has_index_parent: index_parent == "commit",
+        has_untracked_parent: untracked_parent == "commit",
+    })
 }
 
 pub(crate) fn run_stash_push(
@@ -360,5 +385,45 @@ mod tests {
     fn rejects_invalid_stash_record() {
         assert!(parse_stash_list_z(b"stash@{0}\x1fbad\x1f123\x1fmsg\0").is_err());
         assert!(parse_stash_list_z(b"stash@{0}\x1f").is_err());
+    }
+
+    #[test]
+    fn parses_stash_commit_parents_variants_and_errors() {
+        let only_index = parse_stash_commit_parents(b"commit\ncommit\nabc^3 missing\n", "op", "t")
+            .expect("only index parent");
+        assert!(only_index.has_index_parent);
+        assert!(!only_index.has_untracked_parent);
+
+        let both = parse_stash_commit_parents(b"commit\r\ncommit\r\ncommit\r\n", "op", "t")
+            .expect("both parents with CRLF");
+        assert!(both.has_index_parent);
+        assert!(both.has_untracked_parent);
+
+        let none = parse_stash_commit_parents(b"commit\nabc^2 missing\nabc^3 missing\n", "op", "t")
+            .expect("no parents");
+        assert!(!none.has_index_parent);
+        assert!(!none.has_untracked_parent);
+
+        let missing = parse_stash_commit_parents(
+            b"1111111111111111111111111111111111111111 missing\n",
+            "op",
+            "t",
+        )
+        .expect_err("missing commit");
+        assert_eq!(missing.kind(), ErrorKind::InvalidRequest);
+        assert_eq!(missing.reason(), "指定的提交不存在或无法读取");
+
+        let tag = parse_stash_commit_parents(b"tag\ncommit\ncommit\n", "op", "t")
+            .expect_err("tag object");
+        assert_eq!(tag.kind(), ErrorKind::InvalidRequest);
+        assert_eq!(tag.reason(), "指定的对象不是提交");
+
+        let tree = parse_stash_commit_parents(b"tree\ncommit\ncommit\n", "op", "t")
+            .expect_err("tree object");
+        assert_eq!(tree.kind(), ErrorKind::InvalidRequest);
+
+        let short = parse_stash_commit_parents(b"commit\ncommit\n", "op", "t")
+            .expect_err("missing third line");
+        assert_eq!(short.kind(), ErrorKind::InvalidGitOutput);
     }
 }

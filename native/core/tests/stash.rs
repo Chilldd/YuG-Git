@@ -285,8 +285,14 @@ fn create_stash_handles_noop_phrase_in_message_and_same_second_identical_stash()
         )
         .expect("stash with no-op phrase in message must succeed");
     assert_eq!(with_phrase.reference, "stash@{0}");
-    assert!(with_phrase.overview.as_ref().is_some_and(|ov| ov.is_clean()));
-    assert_eq!(fs::read_to_string(repo.join("tracked.txt")).unwrap(), "base\n");
+    assert!(with_phrase
+        .overview
+        .as_ref()
+        .is_some_and(|ov| ov.is_clean()));
+    assert_eq!(
+        fs::read_to_string(repo.join("tracked.txt")).unwrap(),
+        "base\n"
+    );
 
     // 2. 同一秒内连续创建完全相同的改动与说明也不应误报失败
     fs::write(repo.join("tracked.txt"), "same-edit\n").unwrap();
@@ -313,7 +319,10 @@ fn create_stash_handles_noop_phrase_in_message_and_same_second_identical_stash()
         .expect("second identical stash within same second must succeed");
     assert_eq!(second.reference, "stash@{0}");
     assert!(second.overview.as_ref().is_some_and(|ov| ov.is_clean()));
-    assert_eq!(fs::read_to_string(repo.join("tracked.txt")).unwrap(), "base\n");
+    assert_eq!(
+        fs::read_to_string(repo.join("tracked.txt")).unwrap(),
+        "base\n"
+    );
 }
 
 #[test]
@@ -359,7 +368,11 @@ fn stash_detail_and_diff_include_index_only_staged_changes_without_duplicating_t
         .expect("staged-only.txt must appear with Index source");
     assert_eq!(index_file.status, CommitFileStatus::Modified);
 
-    let both_matches: Vec<_> = detail.files.iter().filter(|f| f.path == "both.txt").collect();
+    let both_matches: Vec<_> = detail
+        .files
+        .iter()
+        .filter(|f| f.path == "both.txt")
+        .collect();
     assert_eq!(both_matches.len(), 1);
     assert_eq!(both_matches[0].source, StashFileSource::Tracked);
 
@@ -381,4 +394,187 @@ fn stash_detail_and_diff_include_index_only_staged_changes_without_duplicating_t
         }
         other => panic!("expected text diff, got {other:?}"),
     }
+}
+
+#[test]
+fn stash_read_pipelines_avoid_serial_subprocess_waterfalls() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "tracked.txt", "v1\n", "init tracked");
+    sandbox.commit_file(&repo, "second.txt", "v1\n", "init second");
+
+    let log_file = sandbox.path("stash-git-spawns.log");
+    let wrapper = if cfg!(windows) {
+        let path = sandbox.path("stash-git-wrapper.cmd");
+        let lock_dir = sandbox.path("stash-git-log.lock");
+        let script = format!(
+            "@echo off\r\n:lock\r\nmkdir \"{}\" 2>nul\r\nif errorlevel 1 goto lock\r\necho %*>>\"{}\"\r\nrmdir \"{}\"\r\ngit %*\r\n",
+            lock_dir.display(),
+            log_file.display()
+            , lock_dir.display()
+        );
+        fs::write(&path, script).unwrap();
+        path
+    } else {
+        let path = sandbox.path("stash-git-wrapper.sh");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"{}\"\nexec git \"$@\"\n",
+            log_file.display()
+        );
+        fs::write(&path, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = fs::metadata(&path).unwrap().permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(&path, perms).unwrap();
+        }
+        path
+    };
+    let service = WorkspaceService::with_git(
+        sandbox.path("settings.json"),
+        sandbox.git_cli_with_program(&wrapper),
+    )
+    .expect("service");
+    let wt = service.open_folder(&repo).expect("open");
+
+    // 暂存包含已暂存+工作区改动、未跟踪文件，生成带 ^2 与 ^3 父提交的 Stash。
+    fs::write(repo.join("tracked.txt"), "staged\n").unwrap();
+    sandbox.git_ok(&repo, &["add", "tracked.txt"]);
+    fs::write(repo.join("tracked.txt"), "worktree\n").unwrap();
+    fs::write(repo.join("extra.txt"), "untracked\n").unwrap();
+    service
+        .create_stash(
+            &wt,
+            CreateStashRequest {
+                message: Some("bundle".to_owned()),
+                include_untracked: true,
+            },
+        )
+        .expect("create untracked stash");
+    let with_untracked = service.list_stashes(&wt).expect("list").remove(0);
+
+    fs::write(&log_file, b"").unwrap();
+    let detail = service
+        .stash_detail(&wt, &with_untracked.commit_id)
+        .expect("stash detail");
+    assert!(detail
+        .files
+        .iter()
+        .any(|f| f.source == StashFileSource::Untracked));
+    assert!(detail
+        .files
+        .iter()
+        .any(|f| f.source == StashFileSource::Tracked));
+    let log = fs::read_to_string(&log_file).expect("read detail log");
+    let counts = count_subcommands(&log);
+    assert_eq!(
+        counts.total, 6,
+        "stash_detail with ^3 should use 6 subprocesses, got {counts:?}\n{log}"
+    );
+    assert_eq!(counts.cat_file, 1);
+    assert_eq!(counts.hash_object, 0);
+    assert_eq!(counts.diff, 3);
+
+    for (path, source) in [
+        ("tracked.txt", StashFileSource::Tracked),
+        ("tracked.txt", StashFileSource::Index),
+        ("extra.txt", StashFileSource::Untracked),
+    ] {
+        fs::write(&log_file, b"").unwrap();
+        service
+            .stash_file_diff(&wt, &with_untracked.commit_id, path, None, source, false)
+            .expect("stash file diff");
+        let log = fs::read_to_string(&log_file).expect("read diff log");
+        let counts = count_subcommands(&log);
+        assert_eq!(
+            counts.total, 3,
+            "stash_file_diff({source:?}) should use 3 subprocesses, got {counts:?}\n{log}"
+        );
+        assert_eq!(counts.cat_file, 1);
+        assert_eq!(counts.hash_object, 0);
+    }
+
+    // 不含未跟踪文件的 Stash：stash_detail 只需 5 次子进程，且请求 Untracked 差异返回明确错误。
+    fs::write(repo.join("second.txt"), "v2\n").unwrap();
+    service
+        .create_stash(
+            &wt,
+            CreateStashRequest {
+                message: Some("tracked-only".to_owned()),
+                include_untracked: false,
+            },
+        )
+        .expect("create tracked-only stash");
+    let tracked_only = service.list_stashes(&wt).expect("list").remove(0);
+    fs::write(&log_file, b"").unwrap();
+    service
+        .stash_detail(&wt, &tracked_only.commit_id)
+        .expect("tracked-only detail");
+    let log = fs::read_to_string(&log_file).expect("read tracked-only log");
+    let counts = count_subcommands(&log);
+    assert_eq!(
+        counts.total, 5,
+        "stash_detail without ^3 should use 5 subprocesses, got {counts:?}\n{log}"
+    );
+    assert_eq!(counts.hash_object, 0);
+
+    let missing_parent = service
+        .stash_file_diff(
+            &wt,
+            &tracked_only.commit_id,
+            "extra.txt",
+            None,
+            StashFileSource::Untracked,
+            false,
+        )
+        .expect_err("missing ^3 must fail");
+    assert_eq!(missing_parent.kind(), ErrorKind::InvalidRequest);
+    assert_eq!(missing_parent.reason(), "该暂存记录不包含未跟踪文件");
+
+    let missing_commit = service
+        .stash_detail(&wt, &"1".repeat(40))
+        .expect_err("missing commit must fail");
+    assert_eq!(missing_commit.kind(), ErrorKind::InvalidRequest);
+    assert_eq!(missing_commit.reason(), "指定的提交不存在或无法读取");
+}
+
+#[derive(Debug, Default)]
+struct SpawnCounts {
+    total: usize,
+    cat_file: usize,
+    diff: usize,
+    hash_object: usize,
+}
+
+fn count_subcommands(log: &str) -> SpawnCounts {
+    let mut counts = SpawnCounts::default();
+    for line in log.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        counts.total += 1;
+        match git_subcommand(line) {
+            "cat-file" => counts.cat_file += 1,
+            "diff" => counts.diff += 1,
+            "hash-object" => counts.hash_object += 1,
+            _ => {}
+        }
+    }
+    counts
+}
+
+fn git_subcommand(line: &str) -> &str {
+    let mut tokens = line.split_whitespace();
+    while let Some(token) = tokens.next() {
+        if token == "-c" || token == "-C" {
+            let _ = tokens.next();
+            continue;
+        }
+        if !token.starts_with('-') {
+            return token;
+        }
+    }
+    ""
 }

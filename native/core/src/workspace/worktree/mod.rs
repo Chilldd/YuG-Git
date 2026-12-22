@@ -1,4 +1,6 @@
+use std::collections::HashSet;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::error::{CoreError, ErrorKind};
 use crate::git::branches;
@@ -13,7 +15,7 @@ use super::failure;
 mod remove;
 mod support;
 
-use remove::populate_merged_flags;
+use remove::{apply_merged_flags, load_merged_branches, merged_base_branch};
 pub(crate) use remove::{remove_worktree, resolve_base_ref};
 use support::{invalid_request, normalize_entry_path, resolve_and_validate_target_path};
 
@@ -70,6 +72,7 @@ pub(crate) fn list_worktrees(
 ) -> Result<Vec<LinkedWorktree>, CoreError> {
     let entries = worktree_manage::list_worktrees(git, &ctx.root, OP_LIST)?;
     let mut items = Vec::with_capacity(entries.len());
+    let mut probe_paths = Vec::with_capacity(entries.len());
 
     let current_norm = lexical_normalize(&ctx.root);
     for entry in entries {
@@ -79,8 +82,8 @@ pub(crate) fn list_worktrees(
         } else {
             same_path(&norm_path, &current_norm)
         };
-        let dirty = if !entry.prunable && exists {
-            worktree_manage::probe_worktree_dirty(git, &norm_path, OP_LIST).ok()
+        let probe_path = if !entry.prunable && exists {
+            Some(norm_path.clone())
         } else {
             None
         };
@@ -96,12 +99,83 @@ pub(crate) fn list_worktrees(
             lock_reason: entry.lock_reason,
             prunable: entry.prunable,
             prunable_reason: entry.prunable_reason,
-            dirty,
+            dirty: None,
             merged_into_base: None,
         });
+        probe_paths.push(probe_path);
     }
 
-    populate_merged_flags(git, ctx, &mut items)?;
+    let base_branch = merged_base_branch(&items);
+    let probe_indices: Vec<usize> = probe_paths
+        .iter()
+        .enumerate()
+        .filter_map(|(index, path)| path.as_ref().map(|_| index))
+        .collect();
+    let cursor = AtomicUsize::new(0);
+
+    let (dirty_results, merged_result) = std::thread::scope(|scope| {
+        let merged_handle =
+            scope.spawn(|| -> Result<Option<(String, HashSet<String>)>, CoreError> {
+                match base_branch.as_deref() {
+                    Some(branch) => load_merged_branches(git, ctx, branch),
+                    None => Ok(None),
+                }
+            });
+        let mut dirty_results: Vec<Option<bool>> = vec![None; probe_paths.len()];
+        if !probe_indices.is_empty() {
+            let worker_count = std::thread::available_parallelism()
+                .map(usize::from)
+                .unwrap_or(4)
+                .clamp(2, 8)
+                .min(probe_indices.len());
+            let handles: Vec<_> = (0..worker_count)
+                .map(|_| {
+                    let cursor = &cursor;
+                    let probe_indices = &probe_indices;
+                    let probe_paths = &probe_paths;
+                    scope.spawn(move || {
+                        let mut local = Vec::new();
+                        loop {
+                            let slot = cursor.fetch_add(1, Ordering::Relaxed);
+                            if slot >= probe_indices.len() {
+                                break;
+                            }
+                            let index = probe_indices[slot];
+                            let path = probe_paths[index]
+                                .as_deref()
+                                .expect("probe target path must exist");
+                            local.push((
+                                index,
+                                worktree_manage::probe_worktree_dirty(git, path, OP_LIST).ok(),
+                            ));
+                        }
+                        local
+                    })
+                })
+                .collect();
+            for handle in handles {
+                let local = match handle.join() {
+                    Ok(local) => local,
+                    Err(payload) => std::panic::resume_unwind(payload),
+                };
+                for (index, dirty) in local {
+                    dirty_results[index] = dirty;
+                }
+            }
+        }
+        let merged_result = match merged_handle.join() {
+            Ok(result) => result,
+            Err(payload) => std::panic::resume_unwind(payload),
+        };
+        (dirty_results, merged_result)
+    });
+    let merged_result = merged_result?;
+    for (item, dirty) in items.iter_mut().zip(dirty_results) {
+        item.dirty = dirty;
+    }
+    if let Some((base_commit, merged)) = merged_result {
+        apply_merged_flags(&mut items, Some(base_commit.as_str()), Some(&merged));
+    }
     Ok(items)
 }
 
@@ -200,9 +274,31 @@ pub(crate) fn create_worktree(
     }
 
     let created_norm = canonicalize_existing(&target_path).unwrap_or(target_path);
-    let list = list_worktrees(git, ctx)?;
-    list.into_iter()
-        .find(|item| same_path(Path::new(&item.path), &created_norm))
+    let current_norm = lexical_normalize(&ctx.root);
+    let entries = worktree_manage::list_worktrees(git, &ctx.root, OP_CREATE)?;
+    let base_branch = entries
+        .iter()
+        .find(|entry| entry.is_main)
+        .and_then(|entry| entry.branch.clone())
+        .or_else(|| {
+            entries
+                .iter()
+                .find(|entry| {
+                    let (norm_path, exists) = normalize_entry_path(&entry.path);
+                    if exists {
+                        same_path(&norm_path, &ctx.root)
+                    } else {
+                        same_path(&norm_path, &current_norm)
+                    }
+                })
+                .and_then(|entry| entry.branch.clone())
+        });
+    let entry = entries
+        .into_iter()
+        .find(|entry| {
+            let (norm_path, _) = normalize_entry_path(&entry.path);
+            same_path(&norm_path, &created_norm)
+        })
         .ok_or_else(|| {
             CoreError::new(
                 ErrorKind::InvalidGitOutput,
@@ -211,5 +307,39 @@ pub(crate) fn create_worktree(
                 "工作树已创建但未能在工作树列表中定位到对应条目",
                 "请刷新工作树列表确认结果",
             )
-        })
+        })?;
+    let (norm_path, exists) = normalize_entry_path(&entry.path);
+    let is_current = if exists {
+        same_path(&norm_path, &ctx.root)
+    } else {
+        same_path(&norm_path, &current_norm)
+    };
+    let dirty = if !entry.prunable && exists {
+        worktree_manage::probe_worktree_dirty(git, &norm_path, OP_CREATE).ok()
+    } else {
+        None
+    };
+    let mut item = LinkedWorktree {
+        path: norm_path.to_string_lossy().into_owned(),
+        is_main: entry.is_main,
+        is_current,
+        head_commit: entry.head_commit,
+        branch: entry.branch,
+        detached: entry.detached,
+        locked: entry.locked,
+        lock_reason: entry.lock_reason,
+        prunable: entry.prunable,
+        prunable_reason: entry.prunable_reason,
+        dirty,
+        merged_into_base: None,
+    };
+    if let Some(base_branch) = base_branch.as_deref() {
+        let merged_info = load_merged_branches(git, ctx, base_branch)?;
+        let (base_commit, merged) = match &merged_info {
+            Some((base_commit, merged)) => (Some(base_commit.as_str()), Some(merged)),
+            None => (None, None),
+        };
+        apply_merged_flags(std::slice::from_mut(&mut item), base_commit, merged);
+    }
+    Ok(item)
 }
