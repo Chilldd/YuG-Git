@@ -145,9 +145,16 @@ fn finish_success(
     ctx: &WorktreeContext,
     preview: &CommitPreview,
 ) -> Result<CommittedCommit, CoreError> {
-    let (new_commit, parent_ids) =
-        match entries::read_head_commit_and_parents(git, &ctx.root, OPERATION) {
-            Ok(result) => result,
+    // 追加提交（amend）需要对比旧 HEAD 与新提交的树差异，不能复用相对父提交的默认 diff。
+    let combined_diff = if preview.amend {
+        None
+    } else {
+        entries::read_head_commit_and_tree_diff(git, &ctx.root, OPERATION).ok()
+    };
+    let (new_commit, parent_ids, diff_entries) = match combined_diff {
+        Some(result) => (result.commit_id, result.parent_ids, Some(result.entries)),
+        None => match entries::read_head_commit_and_parents(git, &ctx.root, OPERATION) {
+            Ok((new_commit, parent_ids)) => (new_commit, parent_ids, None),
             Err(error) => {
                 return Err(commit_result_unknown(
                     OPERATION,
@@ -161,7 +168,8 @@ fn finish_success(
                     preview_paths(preview),
                 ));
             }
-        };
+        },
+    };
     let actual_branch =
         match entries::read_symbolic_branch_in_git_dir(git, &ctx.root, &ctx.git_dir, OPERATION) {
             Ok(branch) => branch,
@@ -212,6 +220,7 @@ fn finish_success(
         &new_commit,
         parent_ids,
         actual_branch.as_deref(),
+        diff_entries,
         OPERATION,
     );
     Ok(CommittedCommit {

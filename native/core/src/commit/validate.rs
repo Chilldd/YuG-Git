@@ -82,7 +82,17 @@ pub(crate) fn validate_preview(
     }
     let endpoints = validate_preview_paths(preview, operation, canonical_root)?;
 
-    let status = status::read_status_with_operation(git, canonical_root, operation)?;
+    let path_groups: Vec<Vec<&str>> = preview
+        .files
+        .iter()
+        .map(|file| {
+            file.paths
+                .iter()
+                .map(|endpoint| endpoint.path.as_str())
+                .collect()
+        })
+        .collect();
+    let status = status::read_status_for_path_groups(git, canonical_root, &path_groups, operation)?;
     let ongoing = operations::detect_operation(git, canonical_root, git_dir);
     if ongoing.is_some() {
         return Err(version_changed(
@@ -92,10 +102,13 @@ pub(crate) fn validate_preview(
             endpoints.iter().cloned().collect(),
         ));
     }
-    if status
-        .files
-        .iter()
-        .any(|file| matches!(file.state, ParsedFileState::Unmerged { .. }))
+    let (index_entries, has_unmerged_index) =
+        entries::read_index_entries_and_unmerged(git, canonical_root, &endpoints, operation)?;
+    if has_unmerged_index
+        || status
+            .files
+            .iter()
+            .any(|file| matches!(file.state, ParsedFileState::Unmerged { .. }))
     {
         return Err(version_changed(
             operation,
@@ -168,8 +181,6 @@ pub(crate) fn validate_preview(
             index_matches_head,
         }));
     }
-
-    let index_entries = entries::read_index_entries(git, canonical_root, &endpoints, operation)?;
 
     let mut worktree_checks: Vec<(&CommitPathPreview, String)> = Vec::new();
     let mut paths_to_hash: Vec<String> = Vec::new();

@@ -1057,9 +1057,12 @@ fn multi_file_commit_subprocess_count_does_not_scale_linearly_with_file_count() 
         let log_file = sandbox.path("git-spawns.log");
         let wrapper = if cfg!(windows) {
             let path = sandbox.path("git-wrapper.cmd");
+            let lock_dir = sandbox.path("git-spawns.lock");
             let script = format!(
-                "@echo off\r\necho %*>>\"{}\"\r\ngit %*\r\n",
-                log_file.display()
+                "@echo off\r\n:acquire\r\nmkdir \"{}\" 2>nul\r\nif errorlevel 1 goto acquire\r\necho %*>>\"{}\"\r\nrmdir \"{}\"\r\ngit %*\r\n",
+                lock_dir.display(),
+                log_file.display(),
+                lock_dir.display()
             );
             fs::write(&path, script).unwrap();
             path
@@ -1130,6 +1133,13 @@ fn multi_file_commit_subprocess_count_does_not_scale_linearly_with_file_count() 
     assert!(
         large.preview_total + large.commit_total <= 25,
         "expected <= 25 total git spawns (preview={} + commit={})",
+        large.preview_total,
+        large.commit_total
+    );
+    assert!(
+        large.preview_total + large.commit_total <= 15,
+        "expected <= 15 total git spawns for preview + commit, got {} (preview={} + commit={})",
+        large.preview_total + large.commit_total,
         large.preview_total,
         large.commit_total
     );

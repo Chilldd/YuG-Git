@@ -100,6 +100,64 @@ pub(crate) fn read_index_entries_with_flags(
     Ok(entries)
 }
 
+/// 单次读取整个索引以检测任意路径上的未合并条目，同时只保留请求路径的 stage-0 条目。
+/// 用于提交校验：既能保留“整个工作树存在冲突时只读”的语义，又避免为少量目标路径读取全仓状态。
+pub(crate) fn read_index_entries_and_unmerged(
+    git: &GitCli,
+    root: &Path,
+    paths: &[String],
+    operation: &'static str,
+) -> Result<(BTreeMap<String, GitFileEntry>, bool), CoreError> {
+    let target = root.display().to_string();
+    let requested: HashSet<&str> = paths.iter().map(String::as_str).collect();
+    let output = run_in_worktree(
+        git,
+        root,
+        &["--no-optional-locks", "ls-files", "--stage", "-z"],
+        operation,
+    )?;
+    let mut entries = BTreeMap::new();
+    let mut has_unmerged = false;
+    for record in split_nul_records(&output.stdout, operation, &target)? {
+        let tab = record
+            .iter()
+            .position(|byte| *byte == b'\t')
+            .ok_or_else(|| invalid_output(operation, &target, "索引条目缺少路径分隔符"))?;
+        let header = std::str::from_utf8(&record[..tab])
+            .map_err(|_| invalid_output(operation, &target, "索引条目头不是有效的 UTF-8"))?;
+        let path = decode_path(&record[tab + 1..], operation, &target)?;
+        let mut fields = header.split(' ');
+        let (Some(mode), Some(object_id), Some(stage), None) =
+            (fields.next(), fields.next(), fields.next(), fields.next())
+        else {
+            return Err(invalid_output(operation, &target, "索引条目字段数量无效"));
+        };
+        validate_mode_or_oid(mode, object_id, operation, &target)?;
+        if stage != "0" {
+            has_unmerged = true;
+            continue;
+        }
+        if requested.contains(path.as_str())
+            && entries
+                .insert(
+                    path.clone(),
+                    GitFileEntry {
+                        mode: mode.to_owned(),
+                        object_id: object_id.to_owned(),
+                    },
+                )
+                .is_some()
+        {
+            return Err(invalid_output(
+                operation,
+                &target,
+                format!("Git 索引输出包含重复路径：{path}"),
+            ));
+        }
+    }
+    Ok((entries, has_unmerged))
+}
+
 pub(super) fn parse_stage_record(
     record: &[u8],
     operation: &'static str,

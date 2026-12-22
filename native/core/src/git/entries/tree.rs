@@ -6,6 +6,7 @@ use tempfile::TempDir;
 use crate::error::{CoreError, ErrorKind};
 
 use super::super::executor::GitCli;
+use super::super::status::validate_oid;
 use super::super::{invalid_output, run_in_worktree, run_in_worktree_with_env};
 use super::parse::{
     chunk_paths_by_bytes, decode_path, deduplicate_paths, is_descendant_of_requested,
@@ -131,6 +132,84 @@ pub(crate) fn read_tree_diff(
         operation,
     )?;
     parse_tree_diff_output(&output.stdout, operation, &target)
+}
+
+pub(crate) struct HeadCommitDiff {
+    pub commit_id: String,
+    pub parent_ids: Vec<String>,
+    pub entries: BTreeMap<String, GitTreeDiffEntry>,
+}
+
+/// 单次读取当前 HEAD 的提交 ID、父提交 ID 以及相对于父提交（或根提交为空树）的原始树差异。
+pub(crate) fn read_head_commit_and_tree_diff(
+    git: &GitCli,
+    root: &Path,
+    operation: &'static str,
+) -> Result<HeadCommitDiff, CoreError> {
+    let target = root.display().to_string();
+    let args = [
+        "--no-optional-locks",
+        "--literal-pathspecs",
+        "diff-tree",
+        "-r",
+        "--raw",
+        "-z",
+        "--no-renames",
+        "--no-abbrev",
+        "--root",
+        "--format=%H%x00%P",
+        "HEAD",
+    ];
+    let isolated_dir = create_isolated_index_dir(operation, &target)?;
+    let missing_index = isolated_dir.path().join("index");
+    let missing_index = missing_index.to_string_lossy();
+    let output = run_in_worktree_with_env(
+        git,
+        root,
+        &args,
+        &[("GIT_INDEX_FILE", missing_index.as_ref())],
+        operation,
+    )?;
+    let first_nul = output
+        .stdout
+        .iter()
+        .position(|byte| *byte == 0)
+        .ok_or_else(|| invalid_output(operation, &target, "HEAD 元数据缺少 NUL 分隔"))?;
+    let commit_id = std::str::from_utf8(&output.stdout[..first_nul])
+        .map_err(|_| invalid_output(operation, &target, "HEAD 提交 ID 不是有效的 UTF-8"))?;
+    validate_oid(commit_id, "HEAD 提交 ID")
+        .map_err(|error| invalid_output(operation, &target, error.message))?;
+    let rest = &output.stdout[first_nul + 1..];
+    let second_nul = rest
+        .iter()
+        .position(|byte| *byte == 0)
+        .ok_or_else(|| invalid_output(operation, &target, "HEAD 父提交元数据缺少 NUL 分隔"))?;
+    let parents_text = std::str::from_utf8(&rest[..second_nul])
+        .map_err(|_| invalid_output(operation, &target, "HEAD 父提交元数据不是有效的 UTF-8"))?;
+    let mut parent_ids = Vec::new();
+    for parent in parents_text.split_whitespace() {
+        validate_oid(parent, "父提交 ID")
+            .map_err(|error| invalid_output(operation, &target, error.message))?;
+        parent_ids.push(parent.to_owned());
+    }
+    let diff_bytes = &rest[second_nul + 1..];
+    let diff_bytes = if let Some(bytes) = diff_bytes.strip_prefix(b"\r\n") {
+        bytes
+    } else if let Some(bytes) = diff_bytes.strip_prefix(b"\n") {
+        bytes
+    } else {
+        return Err(invalid_output(
+            operation,
+            &target,
+            "HEAD 元数据与树差异之间缺少换行分隔",
+        ));
+    };
+    let entries = parse_tree_diff_output(diff_bytes, operation, &target)?;
+    Ok(HeadCommitDiff {
+        commit_id: commit_id.to_owned(),
+        parent_ids,
+        entries,
+    })
 }
 
 fn create_isolated_index_dir(operation: &'static str, target: &str) -> Result<TempDir, CoreError> {

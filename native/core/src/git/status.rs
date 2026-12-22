@@ -1,5 +1,7 @@
 use std::path::Path;
 
+use std::collections::HashSet;
+
 use crate::error::CoreError;
 
 use super::executor::GitCli;
@@ -156,4 +158,81 @@ pub(crate) fn read_status_for_path(
     )?;
     super::status_parse::parse_status_output(&output.stdout)
         .map_err(|error| invalid_output(operation, &target, error.message))
+}
+
+const MAX_STATUS_PATHSPEC_CHUNK_BYTES: usize = 16 * 1024;
+
+/// 仅扫描与提交预览相关的字面路径组（重命名的旧、新路径保持在同一组），避免在
+/// validate_preview 中为了已知目标路径而递归扫描整个工作树的所有未跟踪文件。
+pub(crate) fn read_status_for_path_groups(
+    git: &GitCli,
+    root: &Path,
+    path_groups: &[Vec<&str>],
+    operation: &'static str,
+) -> Result<ParsedStatus, CoreError> {
+    if path_groups.is_empty() {
+        return read_status_for_preflight(git, root, operation);
+    }
+    let mut chunks: Vec<Vec<&str>> = Vec::new();
+    let mut current: Vec<&str> = Vec::new();
+    let mut current_bytes = 0usize;
+    for group in path_groups {
+        let group_bytes: usize = group.iter().map(|path| path.len().saturating_add(1)).sum();
+        if !current.is_empty()
+            && current_bytes.saturating_add(group_bytes) >= MAX_STATUS_PATHSPEC_CHUNK_BYTES
+        {
+            chunks.push(std::mem::take(&mut current));
+            current_bytes = 0;
+        }
+        current.extend(group.iter().copied());
+        current_bytes = current_bytes.saturating_add(group_bytes);
+    }
+    if !current.is_empty() {
+        chunks.push(current);
+    }
+
+    let target = root.display().to_string();
+    let mut combined: Option<ParsedStatus> = None;
+    for chunk in chunks {
+        let mut args = vec![
+            "--no-optional-locks",
+            "--literal-pathspecs",
+            "status",
+            "--porcelain=v2",
+            "-z",
+            "--branch",
+            "--untracked-files=all",
+            "--",
+        ];
+        args.extend(chunk);
+        let output = run_in_worktree(git, root, &args, operation)?;
+        let parsed = super::status_parse::parse_status_output(&output.stdout)
+            .map_err(|error| invalid_output(operation, &target, error.message))?;
+        match &mut combined {
+            None => combined = Some(parsed),
+            Some(status) => {
+                if status.head != parsed.head {
+                    return Err(invalid_output(
+                        operation,
+                        &target,
+                        "分段读取的文件状态包含不一致的 HEAD 信息",
+                    ));
+                }
+                let mut existing: HashSet<String> =
+                    status.files.iter().map(|file| file.path.clone()).collect();
+                for file in parsed.files {
+                    if existing.insert(file.path.clone()) {
+                        status.files.push(file);
+                    } else {
+                        return Err(invalid_output(
+                            operation,
+                            &target,
+                            format!("Git 文件状态输出包含重复路径：{}", file.path),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(combined.expect("at least one non-empty path chunk"))
 }
