@@ -1,6 +1,8 @@
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::ops::ControlFlow;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, ChildStderr, Command, Stdio};
 use std::sync::Arc;
@@ -9,6 +11,10 @@ mod output;
 mod safe_config;
 
 pub(crate) use output::{CommandOutput, ExecutorError, StreamCommandOutput};
+
+/// Windows 上隐藏控制台子进程窗口，避免桌面 GUI 模式下执行 Git 命令时反复弹出黑窗口。
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// 限制后台线程捕获的 stderr 最大字节数，避免超长警告占用过多内存，同时继续排空管道防止死锁。
 const MAX_CAPTURED_STDERR_BYTES: u64 = 64 * 1024;
@@ -168,6 +174,8 @@ impl GitCli {
         }
 
         let mut command = Command::new(&self.program);
+        #[cfg(windows)]
+        command.creation_flags(CREATE_NO_WINDOW);
         command.current_dir(cwd);
         let apply_safe_config = {
             #[cfg(test)]
