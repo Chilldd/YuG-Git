@@ -1,7 +1,7 @@
 import { computed, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
 import type { State } from "../app/state";
 import { palette as c, border, fill, row, font, monoFont, dim, tabular } from "../design/theme";
-import { Badge, Banner, Btn, ModalDialog, type BannerTone } from "../ui/controls";
+import { Badge, Banner, Btn, ModalDialog, type BannerTone, type ControlFocusBinder } from "../ui/controls";
 import { createVirtualViewport, createVirtualWindow } from "../ui/virtualWindow";
 
 const PREVIEW_FILE_ROW_STEP = 44;
@@ -259,6 +259,7 @@ export function OperationStatusBanner(props: {
   onCopy?: (value: string) => void;
   actions?: JSX.Element | (JSX.Element | null)[];
   overflow?: JSX.Element | null;
+  focusControl?: ControlFocusBinder;
 }) {
   return (
     <Banner
@@ -286,6 +287,7 @@ export function OperationStatusBanner(props: {
           density="sm"
           style={{ backgroundColor: c().surface }}
           onPress={() => props.onCopy?.(props.copyValue ?? "")}
+          {...(props.focusControl?.(props.copyId ?? "copyStatusSha") ?? {})}
         />
       ) : null}
       {props.actions}
@@ -294,9 +296,10 @@ export function OperationStatusBanner(props: {
   );
 }
 
-export function CommitReport(props: { s: State; overflow?: JSX.Element | null }) {
+export function CommitReport(props: { s: State; overflow?: JSX.Element | null; focusControl?: ControlFocusBinder }) {
   const s = props.s;
   const result = s.submission.report;
+  const focus = (key: string) => props.focusControl?.(key) ?? {};
   const title = () => {
     const r = result();
     if (!r) return "";
@@ -313,6 +316,7 @@ export function CommitReport(props: { s: State; overflow?: JSX.Element | null })
       copyLabel="复制提交 SHA"
       onCopy={(value) => void s.copy(value)}
       overflow={props.overflow}
+      focusControl={props.focusControl}
       actions={
         <>
           {result()?.retryPush ? (
@@ -322,13 +326,25 @@ export function CommitReport(props: { s: State; overflow?: JSX.Element | null })
               main
               disabled={!!s.busy() || s.refreshing()}
               onPress={() => void s.retryPushAfterCommit()}
+              {...focus("retryPush")}
             />
           ) : null}
-          <Btn label="查看历史" framed onPress={() => s.setHistory(true)} />
+          <Btn label="查看历史" framed onPress={() => s.setHistory(true)} {...focus("commitHistory")} />
           {result()?.refresh ? (
-            <Btn label="重新读取" framed disabled={s.refreshing() || !!s.busy()} onPress={() => void s.refresh()} />
+            <Btn
+              label="重新读取"
+              framed
+              disabled={s.refreshing() || !!s.busy()}
+              onPress={() => void s.refresh()}
+              {...focus("commitRefresh")}
+            />
           ) : (
-            <Btn label={result()?.review ? "已人工核对" : "关闭提示"} framed onPress={s.submission.dismiss} />
+            <Btn
+              label={result()?.review ? "已人工核对" : "关闭提示"}
+              framed
+              onPress={s.submission.dismiss}
+              {...focus("commitDismiss")}
+            />
           )}
         </>
       }

@@ -49,6 +49,15 @@ export function createCopyFeedback(durationMs = 1500) {
   };
 }
 
+/** Focus wiring passed to controls so a banner slot can keep keyboard focus across rebuilds. */
+export type ControlFocusProps = {
+  controlRef?: (node: ViewRef | null) => void;
+  onFocusIn?: () => void;
+  onFocusOut?: () => void;
+};
+
+export type ControlFocusBinder = (key: string) => ControlFocusProps;
+
 export function Btn(p: {
   id?: string;
   label?: string;
@@ -71,6 +80,9 @@ export function Btn(p: {
   framed?: boolean;
   disabled?: boolean;
   onPress?: () => void;
+  controlRef?: (node: ViewRef | null) => void;
+  onFocusIn?: () => void;
+  onFocusOut?: () => void;
   style?: ViewStyle;
   color?: string;
   size?: number;
@@ -108,6 +120,9 @@ export function Btn(p: {
       tooltip={p.tip}
       onPress={p.onPress}
       disabled={p.disabled}
+      ref={p.controlRef}
+      onFocusIn={p.onFocusIn}
+      onFocusOut={p.onFocusOut}
       style={{
         ...row,
         justifyContent: "center",

@@ -359,6 +359,42 @@ test("清除草稿失败时仍显示已创建的提交", async () => {
   expect(app.texts()).toContain("成功");
 });
 
+test("工作区横幅切换与关闭提示后保持键盘焦点", async () => {
+  const app = await confirmScenario("清除失败");
+  await app.waitFor("清除草稿失败 · 写入受限");
+  expect(app.texts()).toContain("1/2");
+
+  // 用键盘切换横幅：重建后的“下一条”按钮仍保持焦点，可连续按回车浏览
+  for (let i = 0; i < 14; i++) await app.keyboard.press("Tab");
+  await app.keyboard.press("Enter");
+  await app.waitFor("2/2");
+  expect(app.texts()).toContain("成功");
+  await app.keyboard.press("Enter");
+  await app.waitFor("1/2");
+  expect(app.texts()).toContain("清除草稿失败 · 写入受限");
+  await app.keyboard.press("Enter");
+  await app.waitFor("2/2");
+  await app.keyboard.press("Enter");
+  await app.waitFor("1/2");
+
+  // 键盘聚焦关闭按钮并触发，焦点应移到剩余提交报告的首个操作按钮
+  await app.keyboard.press("Shift+Tab");
+  await app.keyboard.press("Enter");
+  await app.waitUntil(() => !app.shows("id:dismissNotice"));
+  expect(app.texts()).not.toContain("1/2");
+  await app.keyboard.press("Enter");
+  await app.waitUntil(() => app.texts().some((line) => line.includes("已复制 · abcdef0")));
+
+  // 关闭最后一条横幅后焦点回到顶部视图标签，可继续用 Tab/Enter 切换视图
+  await app.keyboard.press("Tab");
+  await app.keyboard.press("Tab");
+  await app.keyboard.press("Enter");
+  await app.waitUntil(() => !app.shows("id:copyCommitReportSha"));
+  await app.keyboard.press("Tab");
+  await app.keyboard.press("Enter");
+  await app.waitFor("id:historySearch");
+});
+
 test("旧工作树迟到的草稿不覆盖新输入", async () => {
   const app = await openScenario("lateDraft");
   await app.waitFor("id:repoTab-wt-b");

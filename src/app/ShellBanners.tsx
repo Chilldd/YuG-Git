@@ -1,9 +1,9 @@
-import { computed, linkedSignal, Text, View, type JSX } from "nsh";
+import { cleanup, computed, effect, linkedSignal, Text, View, type JSX, type ViewRef } from "nsh";
 import type { State } from "./state";
 import type { NoticeRetry } from "./operations";
 import { shortSha, type GitError, type OngoingOperation } from "../contracts/git";
 import { CommitReport, OperationStatusBanner } from "../features/PreviewDialog";
-import { Banner, Btn } from "../ui/controls";
+import { Banner, Btn, type ControlFocusBinder } from "../ui/controls";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import { fill, font, monoFont, palette as c, row, tabular } from "../design/theme";
 
@@ -28,8 +28,10 @@ function NoticeBanner(props: {
   onOpenStash?: () => void;
   overflow?: JSX.Element | null;
   onDismiss: () => void;
+  focusControl?: ControlFocusBinder;
 }) {
   const showRaw = createDiagnosticsToggle(() => props.error());
+  const focus = (key: string) => props.focusControl?.(key) ?? {};
   return (
     <Banner reveal tone="danger" style={{ gap: 6 }}>
       <View style={{ ...row, gap: 10 }}>
@@ -54,6 +56,7 @@ function NoticeBanner(props: {
             density="sm"
             style={{ backgroundColor: c().surface }}
             onPress={props.onOpenStash}
+            {...focus("openStashFromNotice")}
           />
         ) : null}
         {props.retry?.() ? (
@@ -66,6 +69,7 @@ function NoticeBanner(props: {
             density="sm"
             style={{ backgroundColor: c().surface }}
             onPress={() => props.retry?.()?.run()}
+            {...focus("retryNotice")}
           />
         ) : null}
         {props.error()?.diagnostics ? (
@@ -77,6 +81,7 @@ function NoticeBanner(props: {
             density="sm"
             style={{ backgroundColor: c().surface }}
             onPress={() => showRaw.set(!showRaw())}
+            {...focus("toggleNoticeDiagnostics")}
           />
         ) : null}
         <Btn
@@ -87,6 +92,7 @@ function NoticeBanner(props: {
           density="sm"
           style={{ backgroundColor: c().surface }}
           onPress={props.onDismiss}
+          {...focus("dismissNotice")}
         />
         {props.overflow ?? null}
       </View>
@@ -110,8 +116,69 @@ type BannerEntry = {
   render: (overflow: JSX.Element | null) => JSX.Element;
 };
 
-export function WorkspaceBannerSlot(props: { s: State }) {
+export function WorkspaceBannerSlot(props: { s: State; fallbackFocus?: () => void }) {
   const s = props.s;
+  const refs = new Map<string, ViewRef>();
+  const mountOrder = new Map<string, number>();
+  let mountSeq = 0;
+  let focusedKey: string | null = null;
+  let restoreEpoch = 0;
+  let blurTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const cancelBlurTimer = () => {
+    if (blurTimer !== undefined) {
+      clearTimeout(blurTimer);
+      blurTimer = undefined;
+    }
+  };
+  cleanup(cancelBlurTimer);
+
+  const bindFocus: ControlFocusBinder = (key) => {
+    let current: ViewRef | null = null;
+    return {
+      controlRef: (node: ViewRef | null) => {
+        if (node) {
+          current = node;
+          refs.set(key, node);
+          mountOrder.set(key, ++mountSeq);
+        } else if (current && refs.get(key) === current) {
+          current = null;
+          refs.delete(key);
+          mountOrder.delete(key);
+        }
+      },
+      onFocusIn: () => {
+        cancelBlurTimer();
+        focusedKey = key;
+        restoreEpoch++;
+      },
+    };
+  };
+
+  const restoreFocus = (key: string, epoch: number) => {
+    if (epoch !== restoreEpoch || focusedKey !== key) return;
+    let targetKey = key;
+    let target = refs.get(key);
+    if (!target) {
+      let firstOrder = Infinity;
+      for (const [candidateKey, order] of mountOrder) {
+        if (order < firstOrder && refs.has(candidateKey)) {
+          firstOrder = order;
+          targetKey = candidateKey;
+        }
+      }
+      target = refs.get(targetKey);
+    }
+    if (!target) {
+      focusedKey = null;
+      props.fallbackFocus?.();
+      return;
+    }
+    cancelBlurTimer();
+    focusedKey = targetKey;
+    target.focus();
+  };
+
   const entries = computed<BannerEntry[]>(() => {
     const list: BannerEntry[] = [];
     const gitErr = s.gitError();
@@ -131,6 +198,7 @@ export function WorkspaceBannerSlot(props: { s: State }) {
               density="sm"
               style={{ backgroundColor: c().surface }}
               onPress={() => void s.bootstrap()}
+              {...bindFocus("retryGit")}
             />
             {overflow}
           </Banner>
@@ -182,6 +250,7 @@ export function WorkspaceBannerSlot(props: { s: State }) {
                   density="xs"
                   style={{ backgroundColor: c().surface }}
                   onPress={() => s.selectConflict(-1)}
+                  {...bindFocus("prevConflict")}
                 />
                 <Btn
                   id="nextConflict"
@@ -191,6 +260,7 @@ export function WorkspaceBannerSlot(props: { s: State }) {
                   density="xs"
                   style={{ backgroundColor: c().surface }}
                   onPress={() => s.selectConflict(1)}
+                  {...bindFocus("nextConflict")}
                 />
               </View>
             ) : null}
@@ -203,6 +273,7 @@ export function WorkspaceBannerSlot(props: { s: State }) {
                 disabled={!!s.busy() || s.refreshing()}
                 density="sm"
                 onPress={() => s.requestAbortMerge()}
+                {...bindFocus("abortMerge")}
               />
             ) : null}
             <Btn
@@ -214,6 +285,7 @@ export function WorkspaceBannerSlot(props: { s: State }) {
               density="sm"
               style={{ backgroundColor: c().surface }}
               onPress={() => void s.refresh()}
+              {...bindFocus("refreshConflict")}
             />
             {overflow}
           </Banner>
@@ -231,6 +303,7 @@ export function WorkspaceBannerSlot(props: { s: State }) {
             onOpenStash={s.capabilities.stash ? s.stashState.openDialog : undefined}
             overflow={overflow}
             onDismiss={s.dismissNotice}
+            focusControl={bindFocus}
           />
         ),
       });
@@ -242,7 +315,7 @@ export function WorkspaceBannerSlot(props: { s: State }) {
     if (highPriorityCommit) {
       list.push({
         key: "commitReport",
-        render: (overflow) => <CommitReport s={s} overflow={overflow} />,
+        render: (overflow) => <CommitReport s={s} overflow={overflow} focusControl={bindFocus} />,
       });
     }
     if (s.overview()?.operation && conflicts.length === 0) {
@@ -268,6 +341,7 @@ export function WorkspaceBannerSlot(props: { s: State }) {
                 disabled={!!s.busy() || s.refreshing()}
                 density="sm"
                 onPress={() => s.requestAbortMerge()}
+                {...bindFocus("abortMerge")}
               />
             ) : null}
             <Btn
@@ -279,6 +353,7 @@ export function WorkspaceBannerSlot(props: { s: State }) {
               density="sm"
               style={{ backgroundColor: c().surface }}
               onPress={() => void s.refresh()}
+              {...bindFocus("refreshConflict")}
             />
             {overflow}
           </Banner>
@@ -302,7 +377,7 @@ export function WorkspaceBannerSlot(props: { s: State }) {
     if (commitReport && !highPriorityCommit) {
       list.push({
         key: "commitReport",
-        render: (overflow) => <CommitReport s={s} overflow={overflow} />,
+        render: (overflow) => <CommitReport s={s} overflow={overflow} focusControl={bindFocus} />,
       });
     }
     const opReport = s.operationReport();
@@ -327,6 +402,7 @@ export function WorkspaceBannerSlot(props: { s: State }) {
                     density="sm"
                     style={{ backgroundColor: c().surface }}
                     onPress={() => void s.refresh()}
+                    {...bindFocus("opReportRefresh")}
                   />
                 ) : null}
                 {opReport.retry ? (
@@ -338,6 +414,7 @@ export function WorkspaceBannerSlot(props: { s: State }) {
                     density="sm"
                     style={{ backgroundColor: c().surface }}
                     onPress={opReport.retry.run}
+                    {...bindFocus("opReportRetry")}
                   />
                 ) : null}
                 <Btn
@@ -348,6 +425,7 @@ export function WorkspaceBannerSlot(props: { s: State }) {
                   density="sm"
                   style={{ backgroundColor: c().surface }}
                   onPress={s.dismissOperationReport}
+                  {...bindFocus("dismissOperationReport")}
                 />
               </>
             }
@@ -376,10 +454,33 @@ export function WorkspaceBannerSlot(props: { s: State }) {
     return idx >= 0 ? entries()[idx] : undefined;
   });
 
+  effect(() => {
+    void entries();
+    void activeIndex();
+    if (!focusedKey) return;
+    const key = focusedKey;
+    const epoch = ++restoreEpoch;
+    queueMicrotask(() => restoreFocus(key, epoch));
+  });
+
   return (
-    <View testID="workspaceBannerSlot">
+    <View
+      testID="workspaceBannerSlot"
+      onFocusOut={() => {
+        restoreEpoch++;
+        cancelBlurTimer();
+        blurTimer = setTimeout(() => {
+          blurTimer = undefined;
+          focusedKey = null;
+        }, 0);
+      }}
+    >
       {(() => {
         const item = current();
+        // 每次重建都会挂载新的控件节点；旧节点卸载后不会回调 ref，主动清空以免恢复焦点时命中已卸载的引用。
+        refs.clear();
+        mountOrder.clear();
+        mountSeq = 0;
         if (!item) return null;
         const total = entries().length;
         const idx = activeIndex();
@@ -405,6 +506,7 @@ export function WorkspaceBannerSlot(props: { s: State }) {
                   const nextIdx = (idx + 1) % list.length;
                   selectedKey.set(list[nextIdx]!.key);
                 }}
+                {...bindFocus("bannerOverflowNext")}
               />
             </View>
           ) : null;

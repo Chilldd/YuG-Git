@@ -1,5 +1,5 @@
 import { interactionTransition } from "../ui/motion";
-import { cleanup, computed, effect, keymap, lifecycle, signal, wakeCount, Text, View } from "nsh";
+import { cleanup, computed, effect, keymap, lifecycle, signal, wakeCount, Text, View, type ViewRef } from "nsh";
 import { ResizablePanelGroup, ResizablePanel, type ResizeHandleContext } from "nsh/base";
 import { Window } from "nsh/desktop";
 import {
@@ -311,6 +311,7 @@ export function Shell(props: { service: GitService }) {
   const focused = signal(true);
   const minimized = signal(false);
   const stripWidth = signal(0);
+  let changesTab: ViewRef | null = null;
   const currentWindowMode = computed(() => {
     const appState = lifecycle();
     return minimized() || appState === "background"
@@ -358,11 +359,14 @@ export function Shell(props: { service: GitService }) {
         <TopBar
           s={s}
           stripWidth={stripWidth}
+          changesTabRef={(node) => {
+            changesTab = node;
+          }}
           branches={<BranchesFlyout s={s} stripWidth={stripWidth} />}
           repositories={<RepositoriesBar s={s} stripWidth={stripWidth} />}
           remoteSync={<RemoteSyncControls s={s} stripWidth={stripWidth} />}
         />
-        <WorkspaceBannerSlot s={s} />
+        <WorkspaceBannerSlot s={s} fallbackFocus={() => changesTab?.focus()} />
         <Workspace s={s} />
         <Footer s={s} />
         <PreviewDialog s={s} />
