@@ -69,17 +69,16 @@ export function createRepositoryOps(deps: RepositoryOpsDeps) {
     workspaceError.set(undefined);
     deps.dismissNotice();
 
-    const [versionResult, initialized] = await Promise.all([
-      service.gitVersion(),
-      service.initialize(),
-    ]);
+    // Git 版本探测会启动独立的外部进程，不阻塞初始化、仓库列表与首个工作区加载。
+    const versionPromise = service.gitVersion().then((result) => {
+      if (disposed()) return result;
+      if (result.ok) deps.gitVersion.set(result.value);
+      else deps.gitError.set(result.error);
+      return result;
+    });
+    void versionPromise.catch(() => undefined);
+    const initialized = await service.initialize();
     if (disposed() || ticket !== deps.counters.currentNavigation()) return;
-
-    if (versionResult.ok) {
-      deps.gitVersion.set(versionResult.value);
-    } else {
-      deps.gitError.set(versionResult.error);
-    }
 
     if (!initialized.ok) {
       deps.clearSkeletonTimer();
@@ -103,6 +102,8 @@ export function createRepositoryOps(deps: RepositoryOpsDeps) {
 
     deps.setRepos(listed.value);
     if (!listed.value.length) {
+      const versionResult = await versionPromise;
+      if (disposed() || ticket !== deps.counters.currentNavigation()) return;
       deps.clearSkeletonTimer();
       batch(() => {
         repo.set("");
@@ -219,6 +220,7 @@ export function createRepositoryOps(deps: RepositoryOpsDeps) {
     }
     let relocatedRoot: string | undefined;
     let ended = false;
+    let relocatedOk = false;
     try {
       const relocated = await service.relocateRepository(id, folder);
       if (disposed()) return;
@@ -241,29 +243,41 @@ export function createRepositoryOps(deps: RepositoryOpsDeps) {
       }
       deps.bumpEpoch(id);
       deps.selections.delete(id);
-      await deps.refreshRepositories();
-      if (disposed()) return;
       relocatedRoot = relocated.value.root;
+      if (id === repo()) {
+        if (!ended && !disposed()) {
+          deps.endOperation(op);
+          ended = true;
+        }
+        if (relocatedRoot) {
+          await Promise.all([
+            deps.refreshRepositories(),
+            deps.load(id, { skipActivate: true }),
+          ]);
+          if (disposed()) return;
+          if (repo() !== id || workspaceError()) return;
+        }
+      } else {
+        await deps.refreshRepositories();
+        if (disposed()) return;
+      }
+      relocatedOk = true;
     } finally {
       if (!ended && ownsOp && !disposed()) {
         deps.endOperation(op);
         ended = true;
       }
     }
-    if (relocatedRoot) {
+    if (relocatedOk) {
       if (!ended && !disposed()) {
         deps.endOperation(op);
         ended = true;
       }
-      const isCurrentRepo = id === repo();
-      if (isCurrentRepo) {
-        await deps.load(id, { skipActivate: true });
-        if (disposed()) return;
-        if (repo() !== id || workspaceError()) return;
+      if (relocatedRoot) {
+        const summary = "已重新定位 · " + repoName(relocatedRoot);
+        deps.setOperationReport(id, { tone: "success", title: summary, details: relocatedRoot });
+        status.set(summary);
       }
-      const summary = "已重新定位 · " + repoName(relocatedRoot);
-      deps.setOperationReport(id, { tone: "success", title: summary, details: relocatedRoot });
-      status.set(summary);
     }
   }
 
@@ -325,7 +339,10 @@ export function createRepositoryOps(deps: RepositoryOpsDeps) {
     deps.confirm.set(undefined);
     deps.submission.cancel();
     let removedOk = false;
-    let nextList: RepositoryEntry[] = [];
+    let removedCurrentRepo = false;
+    let nextTargetId: string | undefined;
+    let removalNav = 0;
+    let ended = false;
     try {
       await deps.submission.flush();
       if (repo() === id) {
@@ -347,29 +364,73 @@ export function createRepositoryOps(deps: RepositoryOpsDeps) {
       deps.setOperationReport(id);
       deps.bumpEpoch(id);
       repos.update((list) => list.filter((entry) => entry.id !== id));
-      nextList = (await deps.refreshRepositories()) ?? repos();
+      removedCurrentRepo = repo() === id;
+      if (removedCurrentRepo) {
+        nextTargetId = repos()[0]?.id;
+        deps.counters.bumpVersion();
+        removalNav = deps.counters.nextNavigation();
+        batch(() => {
+          overview.set(undefined);
+          workspaceError.set(undefined);
+          selected.set("");
+          chosen.set([]);
+          draft.set("");
+        });
+        if (!disposed()) {
+          deps.endOperation(op);
+          ended = true;
+        }
+      } else {
+        await deps.refreshRepositories();
+        if (disposed()) return;
+      }
     } finally {
-      if (!disposed()) deps.endOperation(op);
+      if (!ended && !disposed()) {
+        deps.endOperation(op);
+        ended = true;
+      }
     }
     if (disposed() || !removedOk) return;
-    if (repo() === id) {
-      deps.counters.bumpVersion();
-      overview.set(undefined);
-      workspaceError.set(undefined);
-      selected.set("");
-      chosen.set([]);
-      draft.set("");
-      if (nextList.length) {
-        await deps.load(nextList[0].id);
+    if (removedCurrentRepo) {
+      if (nextTargetId) {
+        const loadPromise = deps.load(nextTargetId);
+        const expectedNav = deps.counters.currentNavigation();
+        const [refreshed] = await Promise.all([
+          deps.refreshRepositories(),
+          loadPromise,
+        ]);
+        if (disposed()) return;
+        if (!refreshed || deps.counters.currentNavigation() !== expectedNav) return;
+        if (refreshed[0]?.id !== nextTargetId && repo() === nextTargetId) {
+          if (refreshed.length) {
+            await deps.load(refreshed[0].id);
+          } else {
+            batch(() => {
+              repo.set("");
+              settledRepo.set("");
+              refreshing.set(false);
+              loading.set(false);
+              skeleton.set(false);
+              status.set("尚未打开仓库");
+            });
+          }
+        }
       } else {
-        batch(() => {
-          repo.set("");
-          settledRepo.set("");
-          refreshing.set(false);
-          loading.set(false);
-          skeleton.set(false);
-          status.set("尚未打开仓库");
-        });
+        const refreshed = await deps.refreshRepositories();
+        if (disposed()) return;
+        if (deps.counters.currentNavigation() !== removalNav || repo() !== id) return;
+        if (refreshed?.length) {
+          await deps.load(refreshed[0].id);
+        } else if (refreshed) {
+          batch(() => {
+            repo.set("");
+            settledRepo.set("");
+            refreshing.set(false);
+            loading.set(false);
+            skeleton.set(false);
+            status.set("尚未打开仓库");
+          });
+        }
       }
     } else {
       status.set("已从仓库列表移除");

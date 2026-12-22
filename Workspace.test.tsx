@@ -871,22 +871,23 @@ test("首绘不被慢差异预取阻塞，跳过启动重复刷新与推送后�
 
   // 3. 历史视图加载分页后，切离再切回保留已加载分页与选中状态且不重跑 IPC；重复访问提交命中 LRU 缓存
   await app.press("id:tabHistory");
-  await app.waitFor("h=1 d=1 cd=1 → 合并主题.txt");
+  // 启动时已与概览并行预取当前 HEAD（h=1），进入历史页只发一次分页读取。
+  await app.waitFor("h=2 d=1 cd=1 → 合并主题.txt");
   await app.press("加载更多提交");
   await app.waitFor("首次提交");
   await app.press("修改说明");
-  await app.waitFor("h=2 d=2 cd=2 → 修改说明.txt");
+  await app.waitFor("h=3 d=2 cd=2 → 修改说明.txt");
   await app.press("首次提交");
-  await app.waitFor("h=2 d=3 cd=3 → 首次提交.txt");
+  await app.waitFor("h=3 d=3 cd=3 → 首次提交.txt");
   // 切回已访问提交直接命中 LRU 缓存，不增加 detail / commitFileDiff 调用次数
   await app.press("修改说明");
-  await app.waitFor("h=2 d=2 cd=2 → 修改说明.txt");
+  await app.waitFor("h=3 d=2 cd=2 → 修改说明.txt");
 
   // 切离到改动视图再切回历史（HEAD 未变）：保留第 2 页与当前选中，不重跑 3 跳 IPC
   await app.press("id:tabChanges");
   await app.waitFor("id:overviewFile-src/slow.ts");
   await app.press("id:tabHistory");
-  await app.waitFor("h=2 d=2 cd=2 → 修改说明.txt");
+  await app.waitFor("h=3 d=2 cd=2 → 修改说明.txt");
   expect(app.texts()).toContain("首次提交");
 });
 

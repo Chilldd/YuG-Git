@@ -448,11 +448,17 @@ export function createState(service: GitService) {
 
   async function fetchWorkspaceState(id: string, ticket: number, epoch: number, isRefresh: boolean) {
     const restoring = !selections.has(id);
+    if (!isRefresh) {
+      stashState.prefetchList(id, epoch);
+      logState.prefetchHead(id, epoch);
+    }
     const [ovResult, saved] = await Promise.all([
       service.overview(id), restoring ? submission.restore(id) : undefined,
     ]);
     if (disposed || ticket !== version || epoch !== epochOf(id)) return;
     if (!ovResult.ok) {
+      stashState.clearListPrefetch();
+      logState.clearHeadPrefetch();
       clearSkeletonTimer();
       watchController.stopImmediate();
       batch(() => {
@@ -473,6 +479,8 @@ export function createState(service: GitService) {
       return;
     }
     if (saved && !saved.ok) {
+      stashState.clearListPrefetch();
+      logState.clearHeadPrefetch();
       clearSkeletonTimer();
       watchController.stopImmediate();
       batch(() => {
@@ -538,6 +546,8 @@ export function createState(service: GitService) {
     void submission.flush();
     clearSkeletonTimer();
     clearPendingRefresh();
+    stashState.clearListPrefetch();
+    logState.clearHeadPrefetch();
     watchController.stopImmediate();
     watchDegraded.set(undefined);
     navigation++;
@@ -1222,6 +1232,15 @@ export function createState(service: GitService) {
     onStatus: (text) => status.set(text),
   });
 
+  const logState = createHistory(
+    service,
+    settledRepo,
+    overview,
+    history,
+    refsRefreshSeq,
+    () => epochOf(settledRepo()),
+  );
+
   async function pickDirectory(): Promise<string | null> {
     const picked = await service.pickFolder();
     if (!picked.ok) {
@@ -1259,14 +1278,7 @@ export function createState(service: GitService) {
     setTab,
     history,
     setHistory,
-    logState: createHistory(
-      service,
-      settledRepo,
-      overview,
-      history,
-      refsRefreshSeq,
-      () => epochOf(settledRepo()),
-    ),
+    logState,
     worktreeState,
     stashState,
     gitVersion,

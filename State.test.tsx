@@ -1593,6 +1593,184 @@ test("打开仓库后并行刷新仓库列表与加载目标工作区并先释�
   }
 });
 
+test("启动时仓库列表与首个工作区加载不被 git 版本探测阻塞", async () => {
+  const repos: RepositoryEntry[] = [{ id: "repo-a", path: "/repos/a", pinned: true }];
+  const versionGate = deferred<ServiceResult<string>>();
+  const { state, dispose } = createTestHarness(repos, {
+    gitVersion: () => versionGate.promise,
+  });
+  try {
+    await flushMicrotasks();
+    expect(state.settledRepo()).toBe("repo-a");
+    expect(state.loading()).toBe(false);
+    expect(state.gitVersion()).toBe("");
+
+    versionGate.resolve(succeeded("git version 2.99.0"));
+    await flushMicrotasks();
+    expect(state.gitVersion()).toBe("git version 2.99.0");
+  } finally {
+    dispose();
+  }
+});
+
+test("重定位当前仓库时并行刷新仓库列表与加载目标工作区并先释放操作锁", async () => {
+  const repos: RepositoryEntry[] = [{ id: "repo-a", path: "/repos/a", pinned: true }];
+  const after = makeOverview("main", "2".repeat(40), [makeFile("b.txt")]);
+  const reposGate = deferred<ServiceResult<RepositoryEntry[]>>();
+  const overviewGate = deferred<ServiceResult<WorkspaceOverview>>();
+  const events: string[] = [];
+  let repoListCalls = 0;
+  let relocating = false;
+  let activeDuringLoad: unknown = "unset";
+  const { state, dispose } = createTestHarness(repos, {
+    repositories: async () => {
+      repoListCalls++;
+      if (repoListCalls === 1) return succeeded(repos);
+      events.push("repositories:start");
+      return reposGate.promise;
+    },
+    relocateRepository: async (id, folder) => {
+      relocating = true;
+      return succeeded({ id, root: folder });
+    },
+    overview: async () => {
+      if (!relocating) return succeeded(makeOverview("main", "1".repeat(40), [makeFile("a.txt")]));
+      events.push("overview:relocating");
+      activeDuringLoad = state.activeOperation();
+      return overviewGate.promise;
+    },
+  });
+  try {
+    await flushMicrotasks();
+    events.length = 0;
+    const relocatingTask = state.relocateRepository("repo-a", "/repos/a2");
+    await flushMicrotasks();
+    expect(events).toContain("repositories:start");
+    expect(events).toContain("overview:relocating");
+    expect(activeDuringLoad).toBeUndefined();
+
+    reposGate.resolve(succeeded([{ id: "repo-a", path: "/repos/a2", pinned: true }]));
+    overviewGate.resolve(succeeded(after));
+    await relocatingTask;
+    await flushMicrotasks();
+    expect(state.settledRepo()).toBe("repo-a");
+    expect(state.loading()).toBe(false);
+    expect(state.status()).toContain("已重新定位");
+  } finally {
+    dispose();
+  }
+});
+
+test("移除当前仓库时并行刷新仓库列表与加载下一个工作区并先释放操作锁", async () => {
+  const repos: RepositoryEntry[] = [
+    { id: "repo-a", path: "/repos/a", pinned: true },
+    { id: "repo-b", path: "/repos/b", pinned: true },
+  ];
+  const remaining: RepositoryEntry[] = [{ id: "repo-b", path: "/repos/b", pinned: true }];
+  const reposGate = deferred<ServiceResult<RepositoryEntry[]>>();
+  const overviewGate = deferred<ServiceResult<WorkspaceOverview>>();
+  const events: string[] = [];
+  let repoListCalls = 0;
+  let removing = false;
+  let activeDuringLoad: unknown = "unset";
+  const { state, dispose } = createTestHarness(repos, {
+    repositories: async () => {
+      repoListCalls++;
+      if (repoListCalls === 1) return succeeded(repos);
+      events.push("repositories:start");
+      return reposGate.promise;
+    },
+    removeRepository: async () => succeeded(undefined),
+    overview: async (id) => {
+      if (!removing || id !== "repo-b") {
+        return succeeded(
+          id === "repo-a"
+            ? makeOverview("main", "1".repeat(40), [makeFile("a.txt")])
+            : makeOverview("main", "2".repeat(40), [makeFile("b.txt")]),
+        );
+      }
+      events.push("overview:repo-b");
+      activeDuringLoad = state.activeOperation();
+      return overviewGate.promise;
+    },
+  });
+  try {
+    await flushMicrotasks();
+    expect(state.settledRepo()).toBe("repo-a");
+    events.length = 0;
+    removing = true;
+    const removingTask = state.removeRepository("repo-a");
+    await flushMicrotasks();
+    expect(events).toContain("repositories:start");
+    expect(events).toContain("overview:repo-b");
+    expect(activeDuringLoad).toBeUndefined();
+
+    reposGate.resolve(succeeded(remaining));
+    overviewGate.resolve(succeeded(makeOverview("main", "2".repeat(40), [makeFile("b.txt")])));
+    await removingTask;
+    await flushMicrotasks();
+    expect(state.repo()).toBe("repo-b");
+    expect(state.settledRepo()).toBe("repo-b");
+    expect(state.loading()).toBe(false);
+  } finally {
+    dispose();
+  }
+});
+
+test("加载干净仓库时与概览并行预取暂存列表与最近提交摘要且不重复读取", async () => {
+  const head = "1".repeat(40);
+  const entry = makeStashEntry("a".repeat(40));
+  const repos: RepositoryEntry[] = [{ id: "repo-a", path: "/repos/a", pinned: true }];
+  const overviewGate = deferred<ServiceResult<WorkspaceOverview>>();
+  const stashGate = deferred<ServiceResult<StashEntry[]>>();
+  const historyGate = deferred<ServiceResult<HistoryPage>>();
+  const events: string[] = [];
+  let stashCalls = 0;
+  let historyCalls = 0;
+  const { state, dispose } = createTestHarness(repos, {
+    overview: async () => {
+      events.push("overview");
+      return overviewGate.promise;
+    },
+    listStashes: async () => {
+      stashCalls++;
+      events.push("listStashes");
+      return stashGate.promise;
+    },
+    history: async (id, _start, _offset, _limit, scope, branch, query) => {
+      historyCalls++;
+      events.push("history:" + scope);
+      return historyGate.promise;
+    },
+  });
+  try {
+    await flushMicrotasks();
+    expect(events).toContain("listStashes");
+    expect(events).toContain("history:currentHead");
+    expect(stashCalls).toBe(1);
+    expect(historyCalls).toBe(1);
+
+    overviewGate.resolve(succeeded(makeOverview("main", head, [])));
+    stashGate.resolve(succeeded([entry]));
+    historyGate.resolve(
+      succeeded<HistoryPage>({
+        startCommit: head,
+        commits: [makeSummary(head, "clean head", { branches: ["main"] })],
+        nextOffset: null,
+        scanTruncated: false,
+      }),
+    );
+    await flushMicrotasks();
+    expect(state.settledRepo()).toBe("repo-a");
+    expect(state.stashState.entries()).toEqual([entry]);
+    expect(state.logState.headCommitRow()?.fullSha).toBe(head);
+    expect(stashCalls).toBe(1);
+    expect(historyCalls).toBe(1);
+  } finally {
+    dispose();
+  }
+});
+
 test("监听触发概览刷新时，未改动的当前文件不重复读取 fileDiff", async () => {
   let emitWatch: Parameters<GitService["startWatch"]>[2] | undefined;
   let files = [makeFile("a.txt")];
@@ -1657,6 +1835,85 @@ test("监听触发概览刷新时，未改动的当前文件不重复读取 file
     expect(diffCalls).toBe(2);
   } finally {
     unmountReader();
+    dispose();
+  }
+});
+
+test("移除最后一个仓库期间打开新仓库时，旧列表刷新不会清空新工作区", async () => {
+  let repoList: RepositoryEntry[] = [{ id: "repo-a", path: "/repos/a", pinned: false }];
+  let listCall = 0;
+  const removalRefreshGate = deferred<ServiceResult<RepositoryEntry[]>>();
+  const { state, dispose } = createTestHarness(repoList, {
+    repositories: async () => {
+      listCall++;
+      if (listCall === 2) return removalRefreshGate.promise;
+      return succeeded(repoList);
+    },
+    removeRepository: async () => {
+      repoList = [];
+      return succeeded(undefined);
+    },
+    openFolder: async (folder) => {
+      repoList = [{ id: "repo-b", path: folder, pinned: false }];
+      return succeeded({ id: "repo-b", root: folder });
+    },
+    overview: async (id) =>
+      succeeded(makeOverview("main", id === "repo-b" ? "2".repeat(40) : "1".repeat(40), [makeFile(`${id}.txt`)])),
+  });
+  try {
+    await flushMicrotasks();
+    expect(state.settledRepo()).toBe("repo-a");
+
+    const removePromise = state.removeRepository("repo-a");
+    await flushMicrotasks();
+    // 操作锁已提前释放，用户在旧刷新返回前打开新仓库。
+    expect(state.busy()).toBe("");
+    await state.openFolder("/repos/b");
+    await flushMicrotasks();
+    expect(state.repo()).toBe("repo-b");
+    expect(state.settledRepo()).toBe("repo-b");
+
+    // 旧的空列表刷新此时才返回，不得抹掉已打开的 repo-b。
+    removalRefreshGate.resolve(succeeded([]));
+    await removePromise;
+    await flushMicrotasks();
+    expect(state.repo()).toBe("repo-b");
+    expect(state.settledRepo()).toBe("repo-b");
+    expect(state.overview()?.files[0]?.path).toBe("repo-b.txt");
+  } finally {
+    dispose();
+  }
+});
+
+test("重新打开同一仓库后显式刷新暂存列表不会消费陈旧预取快照", async () => {
+  const firstEntry = makeStashEntry("a".repeat(40));
+  const secondEntry = makeStashEntry("b".repeat(40));
+  let currentStashes: StashEntry[] = [firstEntry];
+  let stashCalls = 0;
+  const repos: RepositoryEntry[] = [{ id: "repo-a", path: "/repos/a", pinned: false }];
+  const { state, dispose } = createTestHarness(repos, {
+    openFolder: async (folder) => succeeded({ id: "repo-a", root: folder }),
+    listStashes: async () => {
+      stashCalls++;
+      return succeeded(currentStashes);
+    },
+    overview: async () => succeeded(makeOverview("main", "1".repeat(40), [makeFile("a.txt")])),
+  });
+  try {
+    await flushMicrotasks();
+    expect(state.stashState.entries()).toEqual([firstEntry]);
+    expect(stashCalls).toBe(1);
+
+    // 重新打开同一仓库（同 repo+epoch），不应残留未消费的旧暂存快照。
+    await state.openFolder("/repos/a");
+    await flushMicrotasks();
+
+    // 外部新增暂存条目后，显式刷新必须读取最新列表而非陈旧快照。
+    currentStashes = [secondEntry, firstEntry];
+    await state.stashState.refreshList(false);
+    await flushMicrotasks();
+    expect(state.stashState.entries()).toEqual([secondEntry, firstEntry]);
+  } finally {
     dispose();
   }
 });
