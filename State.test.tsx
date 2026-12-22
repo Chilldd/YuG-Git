@@ -1574,3 +1574,71 @@ test("打开仓库后并行刷新仓库列表与加载目标工作区并先释�
     dispose();
   }
 });
+
+test("监听触发概览刷新时，未改动的当前文件不重复读取 fileDiff", async () => {
+  let emitWatch: Parameters<GitService["startWatch"]>[2] | undefined;
+  let files = [makeFile("a.txt")];
+  let diffCalls = 0;
+
+  const { state, dispose } = createTestHarness([{ id: "repo-a", path: "/repos/a", pinned: false }], {
+    overview: async () => succeeded(makeOverview("main", "1".repeat(40), files)),
+    fileDiff: async () => {
+      diffCalls++;
+      return succeeded<DiffContent>({ kind: "text", text: "@@ -1 +1 @@\n-a\n+b\n", truncated: false });
+    },
+    startWatch: async (_id, _mode, onEvent) => {
+      emitWatch = onEvent;
+      return succeeded(undefined);
+    },
+  });
+
+  let reader!: ReturnType<State["createPatchReader"]>;
+  const unmountReader = mount(() => {
+    reader = state.createPatchReader();
+    return <View />;
+  });
+
+  try {
+    await flushMicrotasks();
+    expect(reader.result()?.file.path).toBe("a.txt");
+    expect(diffCalls).toBe(1);
+    expect(emitWatch).toBeDefined();
+    const initialFileRef = state.activeOverviewFile();
+
+    // 无关文件变化会重建概览里的文件状态对象，但当前文件未改动时不应重读差异。
+    files = [makeFile("a.txt"), makeFile("b.txt")];
+    emitWatch!({
+      worktreeId: "repo-a",
+      worktreeChanged: true,
+      gitStateChanged: false,
+      gitRefsChanged: false,
+      rescan: false,
+      pathsOverflow: false,
+      hasDirEvent: false,
+      touchedPaths: ["b.txt"],
+      degradedReason: null,
+    });
+    await flushMicrotasks();
+    expect(state.activeOverviewFile()?.path).toBe("a.txt");
+    expect(state.activeOverviewFile()).not.toBe(initialFileRef);
+    expect(diffCalls).toBe(1);
+
+    // 事件命中当前文件时仍需刷新其差异。
+    emitWatch!({
+      worktreeId: "repo-a",
+      worktreeChanged: true,
+      gitStateChanged: false,
+      gitRefsChanged: false,
+      rescan: false,
+      pathsOverflow: false,
+      hasDirEvent: false,
+      touchedPaths: ["a.txt"],
+      degradedReason: null,
+    });
+    await flushMicrotasks();
+    expect(diffCalls).toBe(2);
+  } finally {
+    unmountReader();
+    dispose();
+  }
+});
