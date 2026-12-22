@@ -222,6 +222,7 @@ pub(crate) fn create_worktree(
     }
 
     git_worktree::validate_write_preflight_with_context(
+        git,
         ctx,
         OP_CREATE,
         ctx.root.display().to_string(),

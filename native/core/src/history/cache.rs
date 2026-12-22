@@ -717,27 +717,30 @@ impl RefsFingerprint {
         }
 
         let reftable_list = git_common_dir.join("reftable").join("tables.list");
-        match fs::read(&reftable_list) {
+        let has_reftable = match fs::read(&reftable_list) {
             Ok(bytes) => {
                 hasher.write_bytes(b"reftable\0");
                 hasher.write_bytes(&bytes);
+                true
             }
-            Err(err) if err.kind() == IoErrorKind::NotFound => {}
+            Err(err) if err.kind() == IoErrorKind::NotFound => false,
             Err(_) => return None,
-        }
+        };
 
         let mut loose_refs = Vec::new();
-        collect_loose_refs(
-            &git_common_dir.join("refs").join("heads"),
-            "heads",
-            &mut loose_refs,
-        )?;
-        collect_loose_refs(
-            &git_common_dir.join("refs").join("tags"),
-            "tags",
-            &mut loose_refs,
-        )?;
-        loose_refs.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
+        if !has_reftable {
+            collect_loose_refs(
+                &git_common_dir.join("refs").join("heads"),
+                "heads",
+                &mut loose_refs,
+            )?;
+            collect_loose_refs(
+                &git_common_dir.join("refs").join("tags"),
+                "tags",
+                &mut loose_refs,
+            )?;
+            loose_refs.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
+        }
 
         let now = SystemTime::now();
         let read_all_contents = loose_refs.len() <= LOOSE_REF_CONTENT_THRESHOLD;
@@ -1075,5 +1078,36 @@ mod tests {
             cache.capture_refs_fingerprint(&common_dir),
             Some(RefsFingerprint::Full { .. })
         ));
+    }
+
+    #[test]
+    fn refs_fingerprint_captures_reftable_when_refs_heads_is_stub_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let common_dir = dir.path();
+        fs::create_dir_all(common_dir.join("reftable")).unwrap();
+        fs::create_dir_all(common_dir.join("refs")).unwrap();
+        fs::write(
+            common_dir.join("refs").join("heads"),
+            "this repository uses the reftable format\n",
+        )
+        .unwrap();
+        fs::write(
+            common_dir.join("reftable").join("tables.list"),
+            "0x000000000001-0x000000000001-aabbccdd.ref\n",
+        )
+        .unwrap();
+
+        let fp_before =
+            RefsFingerprint::capture(common_dir).expect("reftable capture should succeed");
+        assert!(matches!(fp_before, RefsFingerprint::Full { loose_count: 0, .. }));
+
+        fs::write(
+            common_dir.join("reftable").join("tables.list"),
+            "0x000000000001-0x000000000002-11223344.ref\n",
+        )
+        .unwrap();
+        let fp_after =
+            RefsFingerprint::capture(common_dir).expect("reftable capture after update");
+        assert_ne!(fp_before, fp_after);
     }
 }

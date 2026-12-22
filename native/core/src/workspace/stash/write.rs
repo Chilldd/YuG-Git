@@ -22,7 +22,7 @@ pub(crate) fn create_stash(
     request: CreateStashRequest,
     write_guard: &ActiveWriteGuard,
 ) -> Result<StashActionResult, CoreError> {
-    preflight_stash_write(ctx, OP_CREATE, true)?;
+    preflight_stash_write(git, ctx, OP_CREATE, true)?;
     let status = status::read_status_for_preflight(git, &ctx.root, OP_CREATE)?;
     if let ParsedHead::Unborn { branch } = &status.head {
         return Err(invalid_request(
@@ -126,7 +126,7 @@ pub(crate) fn drop_stash(
 ) -> Result<StashActionResult, CoreError> {
     validate_stash_reference(reference, OP_DROP)?;
     let expected_commit = validated_commit_id(commit_id, OP_DROP)?;
-    preflight_stash_write(ctx, OP_DROP, false)?;
+    preflight_stash_write(git, ctx, OP_DROP, false)?;
     verify_stash_target(git, ctx, reference, &expected_commit, OP_DROP)?;
 
     let output = git_stash::run_stash_drop(git, &ctx.root, reference, OP_DROP)?;
@@ -156,7 +156,7 @@ fn apply_or_pop_stash(
     let operation = if pop { OP_POP } else { OP_APPLY };
     validate_stash_reference(reference, operation)?;
     let expected_commit = validated_commit_id(commit_id, operation)?;
-    preflight_stash_write(ctx, operation, true)?;
+    preflight_stash_write(git, ctx, operation, true)?;
     let status = status::read_status_for_preflight(git, &ctx.root, operation)?;
     failure::ensure_no_conflicts(
         &status.files,

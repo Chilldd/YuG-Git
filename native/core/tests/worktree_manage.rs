@@ -652,6 +652,65 @@ fn worktree_create_scans_only_new_entry_and_dirty_probe_short_circuits() {
     );
 }
 
+#[test]
+fn create_worktree_from_remote_ref_does_not_track_remote_base_branch() {
+    let sandbox = TestSandbox::new();
+    let remote = sandbox.path("remote.git");
+    fs::create_dir_all(&remote).unwrap();
+    sandbox.git_ok(&remote, &["init", "--bare", "-b", "main"]);
+
+    let repo = sandbox.path("repo-remote-wt");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "README.md", "base\n", "init");
+    sandbox.git_ok(
+        &repo,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    sandbox.git_ok(&repo, &["push", "-u", "origin", "main"]);
+
+    let service = make_service(&sandbox);
+    let wt = service.open_folder(&repo).expect("open repo");
+    let target = sandbox.path("wt-from-origin-main");
+    let created = service
+        .create_worktree(
+            &wt,
+            CreateWorktreeRequest {
+                branch_name: "feat/from-remote".to_owned(),
+                base_ref: "origin/main".to_owned(),
+                target_path: target.to_string_lossy().into_owned(),
+            },
+        )
+        .expect("create worktree from origin/main");
+    assert_eq!(created.branch.as_deref(), Some("feat/from-remote"));
+
+    let tracked_remote = sandbox.git(&target, &["config", "--get", "branch.feat/from-remote.remote"]);
+    assert!(
+        !tracked_remote.status.success(),
+        "new branch from origin/main must not track origin/main as upstream"
+    );
+    let tracked_merge = sandbox.git(&target, &["config", "--get", "branch.feat/from-remote.merge"]);
+    assert!(
+        !tracked_merge.status.success(),
+        "new branch from origin/main must not set branch.*.merge"
+    );
+
+    // 在新工作树提交并推送，应发布到 origin/feat/from-remote 而不是推送到 origin/main。
+    let main_before = sandbox.git_ok(&remote, &["rev-parse", "refs/heads/main"]);
+    sandbox.commit_file(&target, "feature.txt", "feature\n", "feat commit");
+    let linked_wt = service.open_folder(&target).expect("open linked worktree");
+    let pushed = service
+        .push(&linked_wt)
+        .expect("push should publish new branch");
+    assert_eq!(pushed.remote, "origin");
+    assert_eq!(pushed.branch, "feat/from-remote");
+    assert!(pushed.published);
+
+    let main_after = sandbox.git_ok(&remote, &["rev-parse", "refs/heads/main"]);
+    assert_eq!(main_before, main_after, "origin/main must not be modified");
+    let feat_ref = sandbox.git(&remote, &["rev-parse", "--verify", "refs/heads/feat/from-remote"]);
+    assert!(feat_ref.status.success(), "origin/feat/from-remote must exist");
+}
+
 fn git_subcommand(line: &str) -> &str {
     let mut tokens = line.split_whitespace();
     while let Some(token) = tokens.next() {

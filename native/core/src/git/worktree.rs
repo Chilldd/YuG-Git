@@ -131,12 +131,13 @@ pub(crate) fn validate_write_preflight(
     extra: impl FnOnce(&WorktreeContext) -> Result<(), CoreError>,
 ) -> Result<WorktreeContext, CoreError> {
     let ctx = validate_and_resolve_paths(git, root, operation)?;
-    validate_write_preflight_with_context(&ctx, operation, target, ongoing_next_step, extra)?;
+    validate_write_preflight_with_context(git, &ctx, operation, target, ongoing_next_step, extra)?;
     Ok(ctx)
 }
 
 /// 在已解析的工作树上下文上执行写前校验，供复用上下文的调用方避免重复解析路径。
 pub(crate) fn validate_write_preflight_with_context(
+    git: &GitCli,
     ctx: &WorktreeContext,
     operation: &'static str,
     target: impl Into<String>,
@@ -144,7 +145,7 @@ pub(crate) fn validate_write_preflight_with_context(
     extra: impl FnOnce(&WorktreeContext) -> Result<(), CoreError>,
 ) -> Result<(), CoreError> {
     extra(ctx)?;
-    if let Some(op) = super::operations::detect_operation(&ctx.git_dir) {
+    if let Some(op) = super::operations::detect_operation(git, &ctx.root, &ctx.git_dir) {
         return Err(CoreError::new(
             ErrorKind::InvalidRequest,
             operation,

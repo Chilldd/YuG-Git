@@ -68,21 +68,28 @@ pub(crate) fn discard_file(
         }
     };
 
-    let mut check_paths = vec![file.path.clone()];
+    let is_untracked = matches!(file.state, ParsedFileState::Untracked);
+
+    let mut check_paths = Vec::new();
+    if !is_untracked {
+        check_paths.push(file.path.clone());
+    }
     if let Some(orig) = renamed_original {
         check_paths.push(orig.to_owned());
     }
 
     let head_entries = match head_commit {
-        Some(commit) => {
+        Some(commit) if !check_paths.is_empty() => {
             entries::read_tree_entries(git, &ctx.root, commit, &check_paths, OPERATION)?
         }
-        None => Default::default(),
+        _ => Default::default(),
     };
 
     // 在任何 Git 写操作前先校验磁盘元数据，避免 restore/删除覆盖或删除未选中的目录内容。
     let canonical_root = &ctx.root;
-    if let Some(entry) = head_entries.get(&file.path) {
+    if is_untracked {
+        preflight_worktree_path(canonical_root, &file.path, ExpectedDiskKind::File)?;
+    } else if let Some(entry) = head_entries.get(&file.path) {
         preflight_worktree_path(canonical_root, &file.path, expected_restore_kind(entry))?;
     } else {
         preflight_worktree_path(canonical_root, &file.path, ExpectedDiskKind::File)?;
@@ -93,12 +100,12 @@ pub(crate) fn discard_file(
         }
     }
 
-    if head_entries.contains_key(&file.path) {
+    if is_untracked {
+        safe_remove_worktree_file(&ctx.root, &file.path)?;
+    } else if head_entries.contains_key(&file.path) {
         git_discard::restore_from_head(git, &ctx.root, &file.path, OPERATION)?;
     } else {
-        if !matches!(file.state, ParsedFileState::Untracked) {
-            git_discard::remove_from_index(git, &ctx.root, &file.path, OPERATION)?;
-        }
+        git_discard::remove_from_index(git, &ctx.root, &file.path, OPERATION)?;
         safe_remove_worktree_file(&ctx.root, &file.path)?;
     }
 

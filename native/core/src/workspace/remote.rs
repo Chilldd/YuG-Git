@@ -19,7 +19,7 @@ pub(crate) fn pull(
     ctx: &WorktreeContext,
     write_guard: &ActiveWriteGuard,
 ) -> Result<PullResult, CoreError> {
-    preflight(ctx, OP_PULL)?;
+    preflight(git, ctx, OP_PULL)?;
     let status = status::read_status_for_preflight(git, &ctx.root, OP_PULL)?;
     failure::ensure_no_conflicts(
         &status.files,
@@ -93,7 +93,7 @@ pub(crate) fn push(
     ctx: &WorktreeContext,
     write_guard: &ActiveWriteGuard,
 ) -> Result<PushResult, CoreError> {
-    preflight(ctx, OP_PUSH)?;
+    preflight(git, ctx, OP_PUSH)?;
     let status = status::read_status_for_preflight(git, &ctx.root, OP_PUSH)?;
     failure::ensure_no_conflicts(
         &status.files,
@@ -163,7 +163,7 @@ pub(crate) fn fetch(
     ctx: &WorktreeContext,
     write_guard: &ActiveWriteGuard,
 ) -> Result<FetchResult, CoreError> {
-    preflight(ctx, OP_FETCH)?;
+    preflight(git, ctx, OP_FETCH)?;
     let remotes = git_remote::list_remotes(git, &ctx.root, OP_FETCH)?;
     if remotes.is_empty() {
         return Err(CoreError::new(
@@ -182,8 +182,13 @@ pub(crate) fn fetch(
     Ok(FetchResult { refresh })
 }
 
-fn preflight(ctx: &WorktreeContext, operation: &'static str) -> Result<(), CoreError> {
+fn preflight(
+    git: &GitCli,
+    ctx: &WorktreeContext,
+    operation: &'static str,
+) -> Result<(), CoreError> {
     worktree::validate_write_preflight_with_context(
+        git,
         ctx,
         operation,
         ctx.root.display().to_string(),

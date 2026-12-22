@@ -110,6 +110,7 @@ pub(crate) fn remove_worktree(
         .and_then(|entry| entry.branch.clone());
 
     git_worktree::validate_write_preflight_with_context(
+        git,
         ctx,
         OP_REMOVE,
         target_norm.display().to_string(),

@@ -57,7 +57,7 @@ pub(crate) fn read_overview_with_context(
     });
     let status = status_res?;
     let branch_list = branches_res?;
-    let operation = operations::detect_operation(&ctx.git_dir);
+    let operation = operations::detect_operation(git, &ctx.root, &ctx.git_dir);
     Ok(assemble_overview(status, branch_list, operation))
 }
 

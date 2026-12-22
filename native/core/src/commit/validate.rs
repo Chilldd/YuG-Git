@@ -18,6 +18,7 @@ use super::snapshot::{inspect_worktree_file, validate_relative_path};
 pub(crate) struct PreparedCommit {
     pub endpoints: Vec<String>,
     pub untracked_paths: Vec<String>,
+    pub preserve_filemode_in_isolated_index: bool,
 }
 
 struct MappedFile {
@@ -82,7 +83,7 @@ pub(crate) fn validate_preview(
     let endpoints = validate_preview_paths(preview, operation, canonical_root)?;
 
     let status = status::read_status_with_operation(git, canonical_root, operation)?;
-    let ongoing = operations::detect_operation(git_dir);
+    let ongoing = operations::detect_operation(git, canonical_root, git_dir);
     if ongoing.is_some() {
         return Err(version_changed(
             operation,
@@ -287,9 +288,22 @@ pub(crate) fn validate_preview(
             untracked_paths.push(preview_file.path.clone());
         }
     }
+    let preserve_filemode_in_isolated_index = !core_filemode
+        && preview
+            .files
+            .iter()
+            .flat_map(|file| file.paths.iter())
+            .any(|endpoint| match endpoint.worktree.as_ref() {
+                Some(wt) if wt.mode == "100755" => true,
+                Some(wt) if wt.mode == "100644" => base_entries
+                    .get(&endpoint.path)
+                    .is_some_and(|head_entry| head_entry.mode == "100755"),
+                _ => false,
+            });
     Ok(PreparedCommit {
         endpoints,
         untracked_paths,
+        preserve_filemode_in_isolated_index,
     })
 }
 

@@ -220,6 +220,7 @@ pub(crate) fn run_worktree_add(
         &[
             "worktree",
             "add",
+            "--no-track",
             "-b",
             branch_name,
             "--",

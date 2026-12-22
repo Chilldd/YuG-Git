@@ -204,6 +204,7 @@ pub(super) fn preflight(
     operation: &'static str,
 ) -> Result<ParsedStatus, CoreError> {
     worktree::validate_write_preflight_with_context(
+        git,
         ctx,
         operation,
         ctx.root.display().to_string(),

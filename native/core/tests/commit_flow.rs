@@ -1672,3 +1672,59 @@ fn tracked_crlf_files_respect_gitattributes_text_auto_and_explicit_rules_under_a
         b"l1\nl2 updated\n"
     );
 }
+
+#[test]
+fn core_filemode_false_preserves_staged_exec_mode_for_chmod_and_rename() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo-filemode-false");
+    sandbox.init_repo(&repo);
+    sandbox.git_ok(&repo, &["config", "core.filemode", "false"]);
+    sandbox.commit_file(&repo, "tool.sh", "#!/bin/sh\necho v1\n", "init tool");
+    sandbox.commit_file(&repo, "other.txt", "base\n", "init other");
+
+    // 场景 1：仅通过索引修改可执行权限（100644 -> 100755），同时存在未选中的其他暂存改动。
+    sandbox.git_ok(&repo, &["update-index", "--chmod=+x", "tool.sh"]);
+    fs::write(repo.join("other.txt"), "staged untouched\n").unwrap();
+    sandbox.git_ok(&repo, &["add", "other.txt"]);
+
+    let mut svc = service(&sandbox);
+    let worktree = svc.open_folder(&repo).expect("open repo");
+    let chmod_preview = preview(&svc, &worktree, "设为可执行", &["tool.sh"]);
+    let chmod_result = svc
+        .commit(&worktree, CommitRequest::new(chmod_preview))
+        .expect("chmod-only commit should succeed under core.filemode=false");
+    assert_eq!(chmod_result.committed.verification, CommitVerification::Matched);
+
+    let mode_line = sandbox.git_ok(&repo, &["ls-tree", "HEAD", "--", "tool.sh"]);
+    assert!(
+        mode_line.starts_with("100755 "),
+        "committed tool.sh must have 100755 mode, got: {mode_line}"
+    );
+    // 未选中的 other.txt 仍保留在暂存区且未被提交。
+    assert_eq!(
+        sandbox.git_ok(&repo, &["show", "HEAD:other.txt"]).trim(),
+        "base"
+    );
+    assert_eq!(
+        sandbox.git_ok(&repo, &["diff", "--cached", "--name-only"]).trim(),
+        "other.txt"
+    );
+
+    // 场景 2：重命名 100755 可执行脚本（tool.sh -> run.sh），保留 100755 且不卷入 other.txt。
+    sandbox.git_ok(&repo, &["mv", "tool.sh", "run.sh"]);
+    let rename_preview = preview(&svc, &worktree, "重命名可执行脚本", &["run.sh"]);
+    let rename_result = svc
+        .commit(&worktree, CommitRequest::new(rename_preview))
+        .expect("rename of executable script should succeed under core.filemode=false");
+    assert_eq!(rename_result.committed.verification, CommitVerification::Matched);
+
+    let renamed_mode_line = sandbox.git_ok(&repo, &["ls-tree", "HEAD", "--", "run.sh"]);
+    assert!(
+        renamed_mode_line.starts_with("100755 "),
+        "renamed run.sh must keep 100755 mode, got: {renamed_mode_line}"
+    );
+    assert_eq!(
+        sandbox.git_ok(&repo, &["diff", "--cached", "--name-only"]).trim(),
+        "other.txt"
+    );
+}

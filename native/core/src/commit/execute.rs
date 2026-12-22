@@ -43,11 +43,12 @@ pub(crate) fn execute_commit_in_context(
         git_commit::ensure_identity_strict(git, &ctx.root, OPERATION)?;
     }
 
-    let registrations = if prepared.untracked_paths.is_empty() {
-        Vec::new()
-    } else {
-        prepare_untracked_files(git, &ctx, &preview, &prepared.untracked_paths)?
-    };
+    let registrations =
+        if prepared.preserve_filemode_in_isolated_index || prepared.untracked_paths.is_empty() {
+            Vec::new()
+        } else {
+            prepare_untracked_files(git, &ctx, &preview, &prepared.untracked_paths)?
+        };
     if let Some(lock) = worktree::find_lock_file_in_context(&ctx) {
         let kept = rollback_registrations(git, &ctx.root, &registrations, OPERATION);
         return Err(append_paths_to_error(
@@ -56,14 +57,39 @@ pub(crate) fn execute_commit_in_context(
         ));
     }
 
-    let committed = match git_commit::run_commit_only(
-        git,
-        &ctx.root,
-        &preview.message,
-        &prepared.endpoints,
-        preview.amend,
-        OPERATION,
-    ) {
+    let commit_result = if prepared.preserve_filemode_in_isolated_index {
+        let mode_endpoints: Vec<(String, Option<String>)> = preview
+            .files
+            .iter()
+            .flat_map(|file| file.paths.iter())
+            .map(|endpoint| {
+                (
+                    endpoint.path.clone(),
+                    endpoint.worktree.as_ref().map(|wt| wt.mode.clone()),
+                )
+            })
+            .collect();
+        git_commit::run_commit_with_preserved_modes(
+            git,
+            &ctx.root,
+            preview.head.as_deref(),
+            &preview.message,
+            &mode_endpoints,
+            preview.amend,
+            OPERATION,
+        )
+    } else {
+        git_commit::run_commit_only(
+            git,
+            &ctx.root,
+            &preview.message,
+            &prepared.endpoints,
+            preview.amend,
+            OPERATION,
+        )
+    };
+
+    let committed = match commit_result {
         Ok(output) if output.success => finish_success(git, &ctx, &preview)?,
         Ok(output) => return Err(handle_failure(git, &ctx, &preview, &registrations, &output)),
         Err(error) => {
@@ -101,7 +127,7 @@ fn prepare_untracked_files(
                 return Err(append_paths_to_error(error, untracked_paths.to_vec()));
             }
         };
-    if operations::detect_operation(&ctx.git_dir).is_some() {
+    if operations::detect_operation(git, &ctx.root, &ctx.git_dir).is_some() {
         let kept = rollback_registrations(git, &ctx.root, &registrations, OPERATION);
         let error = version_changed(
             OPERATION,

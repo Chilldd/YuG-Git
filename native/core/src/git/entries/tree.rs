@@ -134,18 +134,22 @@ pub(crate) fn read_tree_diff(
 }
 
 fn create_isolated_index_dir(operation: &'static str, target: &str) -> Result<TempDir, CoreError> {
-    tempfile::Builder::new()
-        .prefix("yug-git-no-index-")
-        .tempdir()
-        .map_err(|error| {
-            CoreError::new(
-                ErrorKind::GitCommandFailed,
-                operation,
-                target,
-                format!("创建临时索引隔离目录失败：{error}"),
-                "检查系统临时目录可用空间和权限后重试",
-            )
-        })
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("yug-git-no-index-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    builder.tempdir().map_err(|error| {
+        CoreError::new(
+            ErrorKind::GitCommandFailed,
+            operation,
+            target,
+            format!("创建临时索引隔离目录失败：{error}"),
+            "检查系统临时目录可用空间和权限后重试",
+        )
+    })
 }
 
 fn parse_tree_diff_output(

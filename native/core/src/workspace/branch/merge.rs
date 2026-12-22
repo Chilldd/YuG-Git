@@ -269,7 +269,8 @@ fn execute_merge(
         });
     }
 
-    let in_merge_state = operations::detect_operation(&ctx.git_dir) == Some(ParsedOperation::Merge);
+    let in_merge_state =
+        operations::detect_operation(git, &ctx.root, &ctx.git_dir) == Some(ParsedOperation::Merge);
     let write_snapshot = write_guard.current_seq();
     let refreshed = overview::read_overview_with_context(git, ctx);
     let has_unmerged = refreshed
@@ -320,7 +321,7 @@ pub(crate) fn abort_merge(
     write_guard: &ActiveWriteGuard,
 ) -> Result<AbortMergeResult, CoreError> {
     let target = ctx.root.display().to_string();
-    if operations::detect_operation(&ctx.git_dir) != Some(ParsedOperation::Merge) {
+    if operations::detect_operation(git, &ctx.root, &ctx.git_dir) != Some(ParsedOperation::Merge) {
         return Err(CoreError::new(
             ErrorKind::InvalidRequest,
             OP_ABORT_MERGE,

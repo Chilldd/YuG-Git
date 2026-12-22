@@ -6,7 +6,9 @@ use tempfile::TempPath;
 use crate::error::{CoreError, ErrorKind};
 
 use super::executor::GitCli;
-use super::{execute, execute_with_input, CommandOutput};
+use super::{
+    execute, execute_with_env, execute_with_env_and_input, execute_with_input, CommandOutput,
+};
 
 /// 读取仓库的 `core.filemode` 配置；未显式设置时按 Git 默认语义回退（Unix 为 `true`，其他平台为 `false`）。
 pub(crate) fn read_core_filemode(
@@ -368,6 +370,201 @@ pub(crate) fn run_commit_only(
         args.push("--pathspec-file-nul");
     }
     execute_with_input(git, root, &args, message.as_bytes(), operation, &target)
+}
+
+/// 在 `core.filemode=false` 且存在暂存可执行位变更或可执行脚本重命名时，
+/// 通过独立临时索引提交所选路径以精确保留预期文件模式，避免 `git commit --only` 重建索引时丢失 `100755`/降权变更。
+pub(crate) fn run_commit_with_preserved_modes(
+    git: &GitCli,
+    root: &Path,
+    head: Option<&str>,
+    message: &str,
+    endpoints: &[(String, Option<String>)],
+    amend: bool,
+    operation: &'static str,
+) -> Result<CommandOutput, CoreError> {
+    let target = root.display().to_string();
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("yug-git-commit-index-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    let temp_dir = builder.tempdir().map_err(|error| {
+        CoreError::new(
+            ErrorKind::GitCommandFailed,
+            operation,
+            &target,
+            format!("创建临时提交索引目录失败：{error}"),
+            "检查系统临时目录可用空间和权限后重试",
+        )
+    })?;
+    let temp_index_path = temp_dir.path().join("index");
+    let temp_index_str = temp_index_path.to_string_lossy().into_owned();
+    let env = [("GIT_INDEX_FILE", temp_index_str.as_str())];
+
+    if let Some(head_oid) = head {
+        let output = execute_with_env(
+            git,
+            root,
+            &["read-tree", head_oid],
+            &env,
+            operation,
+            &target,
+        )?;
+        if !output.success {
+            return Ok(output);
+        }
+    }
+
+    let mut deleted_paths = Vec::new();
+    let mut present_paths = Vec::new();
+    let mut exec_paths = Vec::new();
+    let mut non_exec_paths = Vec::new();
+    let mut all_paths = Vec::with_capacity(endpoints.len());
+    for (path, mode) in endpoints {
+        all_paths.push(path.clone());
+        match mode.as_deref() {
+            None => deleted_paths.push(path.clone()),
+            Some("100755") => {
+                present_paths.push(path.clone());
+                exec_paths.push(path.clone());
+            }
+            Some(_) => {
+                present_paths.push(path.clone());
+                non_exec_paths.push(path.clone());
+            }
+        }
+    }
+
+    if !deleted_paths.is_empty() {
+        let input = encode_nul_paths(&deleted_paths);
+        let output = execute_with_env_and_input(
+            git,
+            root,
+            &[
+                "--literal-pathspecs",
+                "update-index",
+                "--force-remove",
+                "-z",
+                "--stdin",
+            ],
+            &input,
+            &env,
+            operation,
+            &target,
+        )?;
+        if !output.success {
+            return Ok(output);
+        }
+    }
+
+    if !present_paths.is_empty() {
+        let input = encode_nul_paths(&present_paths);
+        let output = execute_with_env_and_input(
+            git,
+            root,
+            &[
+                "--literal-pathspecs",
+                "add",
+                "-f",
+                "--pathspec-from-file=-",
+                "--pathspec-file-nul",
+            ],
+            &input,
+            &env,
+            operation,
+            &target,
+        )?;
+        if !output.success {
+            return Ok(output);
+        }
+    }
+
+    if !exec_paths.is_empty() {
+        let input = encode_nul_paths(&exec_paths);
+        let output = execute_with_env_and_input(
+            git,
+            root,
+            &[
+                "--literal-pathspecs",
+                "update-index",
+                "--chmod=+x",
+                "-z",
+                "--stdin",
+            ],
+            &input,
+            &env,
+            operation,
+            &target,
+        )?;
+        if !output.success {
+            return Ok(output);
+        }
+    }
+
+    if !non_exec_paths.is_empty() {
+        let input = encode_nul_paths(&non_exec_paths);
+        let output = execute_with_env_and_input(
+            git,
+            root,
+            &[
+                "--literal-pathspecs",
+                "update-index",
+                "--chmod=-x",
+                "-z",
+                "--stdin",
+            ],
+            &input,
+            &env,
+            operation,
+            &target,
+        )?;
+        if !output.success {
+            return Ok(output);
+        }
+    }
+
+    let mut commit_args = vec!["commit"];
+    if amend {
+        commit_args.push("--amend");
+    }
+    commit_args.extend(["-F", "-"]);
+    let commit_output = execute_with_env_and_input(
+        git,
+        root,
+        &commit_args,
+        message.as_bytes(),
+        &env,
+        operation,
+        &target,
+    )?;
+    if !commit_output.success {
+        return Ok(commit_output);
+    }
+
+    // 提交已写入历史，将真实索引中本次提交涉及的路径同步到新 HEAD，保持其他未选中暂存改动不动。
+    if !all_paths.is_empty() {
+        let input = encode_nul_paths(&all_paths);
+        let _ = execute_with_input(
+            git,
+            root,
+            &[
+                "--literal-pathspecs",
+                "reset",
+                "-q",
+                "HEAD",
+                "--pathspec-from-file=-",
+                "--pathspec-file-nul",
+            ],
+            &input,
+            operation,
+            &target,
+        );
+    }
+
+    Ok(commit_output)
 }
 
 fn encode_nul_paths(paths: &[String]) -> Vec<u8> {

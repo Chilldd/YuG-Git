@@ -53,7 +53,7 @@ pub(crate) fn build_preview(
         ));
     }
     let status = status::read_status_with_operation(git, &canonical_root, OPERATION)?;
-    let operation = operations::detect_operation(&git_dir);
+    let operation = operations::detect_operation(git, &canonical_root, &git_dir);
     let eligibilities = eligibility::evaluate_status_files(&status, operation);
     let selected = select_status_files(&status, &eligibilities, &selection.paths)?;
     if operation.is_some() {

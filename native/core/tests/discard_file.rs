@@ -616,3 +616,44 @@ fn discard_rejects_rename_source_path_when_not_present_in_worktree() {
         .expect_err("rename source should not be discardable directly");
     assert_eq!(err.kind(), ErrorKind::InvalidRequest);
 }
+
+#[test]
+fn discard_untracked_file_at_staged_rename_source_preserves_staged_rename() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo-untracked-rename-source");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "old.txt", "original content\nline2\n", "init");
+    sandbox.git_ok(&repo, &["mv", "old.txt", "new.txt"]);
+    fs::write(repo.join("old.txt"), "brand new untracked\n").unwrap();
+
+    let mut svc = service(&sandbox);
+    let tree = svc.open_folder(&repo).expect("open repo");
+
+    // 丢弃重命名目标前应因原路径存在未跟踪文件而被拒绝。
+    let err = svc
+        .discard_file(&tree, "new.txt")
+        .expect_err("discarding rename target should be rejected while source has untracked file");
+    assert_eq!(err.kind(), ErrorKind::InvalidRequest);
+
+    // 丢弃原路径上的未跟踪文件后，仅删除该未跟踪文件，不还原 HEAD 中的旧文件，暂存重命名完好无损。
+    svc.discard_file(&tree, "old.txt")
+        .expect("discard untracked file at rename source");
+    assert!(!repo.join("old.txt").exists(), "untracked file should be deleted");
+    assert!(repo.join("new.txt").exists(), "renamed target should remain");
+
+    let staged = sandbox.git_ok(&repo, &["diff", "--cached", "--name-status"]);
+    assert!(
+        staged.contains("R100\told.txt\tnew.txt"),
+        "staged rename must stay intact, got: {staged}"
+    );
+
+    // 随后可以正常撤销重命名目标，恢复原文件。
+    svc.discard_file(&tree, "new.txt")
+        .expect("discard rename target after removing untracked source");
+    assert!(repo.join("old.txt").exists());
+    assert!(!repo.join("new.txt").exists());
+    assert_eq!(
+        fs::read_to_string(repo.join("old.txt")).unwrap(),
+        "original content\nline2\n"
+    );
+}

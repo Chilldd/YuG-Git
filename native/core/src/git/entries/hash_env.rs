@@ -38,18 +38,22 @@ pub(super) struct TempGitIndexEnv {
 
 impl TempGitIndexEnv {
     pub(super) fn create(operation: &'static str, target: &str) -> Result<Self, CoreError> {
-        let dir = tempfile::Builder::new()
-            .prefix("yug-git-hash-env-")
-            .tempdir()
-            .map_err(|error| {
-                CoreError::new(
-                    ErrorKind::GitCommandFailed,
-                    operation,
-                    target,
-                    format!("创建临时 Git 索引目录失败：{error}"),
-                    "检查系统临时目录可用空间和权限后重试",
-                )
-            })?;
+        let mut builder = tempfile::Builder::new();
+        builder.prefix("yug-git-hash-env-");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(fs::Permissions::from_mode(0o700));
+        }
+        let dir = builder.tempdir().map_err(|error| {
+            CoreError::new(
+                ErrorKind::GitCommandFailed,
+                operation,
+                target,
+                format!("创建临时 Git 索引目录失败：{error}"),
+                "检查系统临时目录可用空间和权限后重试",
+            )
+        })?;
         let objects_dir = dir.path().join("objects");
         let index_file = dir.path().join("index");
 

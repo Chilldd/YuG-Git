@@ -7,6 +7,7 @@ use crate::git::GitCli;
 use super::super::failure;
 
 pub(super) fn preflight_stash_write(
+    git: &GitCli,
     ctx: &WorktreeContext,
     operation: &'static str,
     check_ongoing_op: bool,
@@ -19,6 +20,7 @@ pub(super) fn preflight_stash_write(
     };
     if check_ongoing_op {
         git_worktree::validate_write_preflight_with_context(
+            git,
             ctx,
             operation,
             ctx.root.display().to_string(),

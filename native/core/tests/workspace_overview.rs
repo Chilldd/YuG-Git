@@ -434,3 +434,56 @@ fn missing_git_is_reported_as_git_unavailable() {
         ErrorKind::GitUnavailable
     );
 }
+
+#[test]
+fn detects_ongoing_cherry_pick_and_revert_in_reftable_repo() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("reftable-op-repo");
+    fs::create_dir_all(&repo).unwrap();
+    let init = sandbox.git(&repo, &["init", "--ref-format=reftable", "-b", "main"]);
+    if !init.status.success() {
+        // 本机 Git 版本不支持 reftable 后端时跳过。
+        return;
+    }
+    sandbox.git_ok(&repo, &["config", "user.name", "Test User"]);
+    sandbox.git_ok(&repo, &["config", "user.email", "test@example.com"]);
+    sandbox.git_ok(&repo, &["config", "commit.gpgsign", "false"]);
+
+    sandbox.commit_file(&repo, "file.txt", "line1\n", "base");
+    sandbox.git_ok(&repo, &["branch", "side"]);
+    sandbox.commit_file(&repo, "file.txt", "main-change\n", "main edit");
+    sandbox.git_ok(&repo, &["checkout", "side"]);
+    sandbox.commit_file(&repo, "file.txt", "side-change\n", "side edit");
+    let side_commit = sandbox.git_ok(&repo, &["rev-parse", "HEAD"]).trim().to_owned();
+    sandbox.git_ok(&repo, &["checkout", "main"]);
+
+    // 1. 触发 cherry-pick 冲突
+    let cp = sandbox.git(&repo, &["cherry-pick", &side_commit]);
+    assert!(!cp.status.success(), "cherry-pick should conflict");
+
+    let mut svc = WorkspaceService::with_git(settings_path(&sandbox), sandbox.git_cli())
+        .expect("load service");
+    let wt = svc.open_folder(&repo).expect("open reftable repo");
+    let ov_cp = svc.overview(&wt).expect("overview during cherry-pick");
+    assert_eq!(ov_cp.operation, Some(OngoingOperation::CherryPick));
+    // 写前校验应拦截 create_stash
+    let stash_err = svc
+        .create_stash(&wt, yug_git_core::CreateStashRequest { message: None, include_untracked: false })
+        .expect_err("create_stash must be blocked during reftable cherry-pick");
+    assert_eq!(stash_err.kind(), ErrorKind::InvalidRequest);
+
+    sandbox.git_ok(&repo, &["cherry-pick", "--abort"]);
+
+    // 2. 触发 revert 冲突：再提交一次覆盖同一行，然后 revert 较早的 main edit
+    let main_edit = sandbox.git_ok(&repo, &["rev-parse", "HEAD"]).trim().to_owned();
+    sandbox.commit_file(&repo, "file.txt", "main-change-2\n", "main edit 2");
+    let rv = sandbox.git(&repo, &["revert", &main_edit]);
+    assert!(!rv.status.success(), "revert should conflict");
+
+    let ov_rv = svc.overview(&wt).expect("overview during revert");
+    assert_eq!(ov_rv.operation, Some(OngoingOperation::Revert));
+    let stash_err_rv = svc
+        .create_stash(&wt, yug_git_core::CreateStashRequest { message: None, include_untracked: false })
+        .expect_err("create_stash must be blocked during reftable revert");
+    assert_eq!(stash_err_rv.kind(), ErrorKind::InvalidRequest);
+}
