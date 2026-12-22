@@ -425,6 +425,56 @@ fn text_patch(content: &yug_git_core::DiffContent) -> &str {
 }
 
 #[test]
+fn previews_split_staged_rename_entries_when_rename_detection_disabled() {
+    for (key, value) in [("diff.renames", "false"), ("status.renames", "false")] {
+        let sandbox = TestSandbox::new();
+        let repo = sandbox.path(&format!("禁用重命名-{key}"));
+        sandbox.init_repo(&repo);
+        sandbox.commit_file(&repo, "旧源.txt", "唯一重命名内容\n", "初始");
+        sandbox.git_ok(&repo, &["config", key, value]);
+        sandbox.git_ok(&repo, &["mv", "--", "旧源.txt", "新目标.txt"]);
+
+        let service = service_and_settings(&sandbox);
+        let worktree = service.open_folder(&repo).expect("open repo");
+        let overview = service.overview(&worktree).expect("overview");
+        assert_eq!(
+            overview.files.len(),
+            2,
+            "unexpected overview for {key}={value}"
+        );
+        let deleted = file(&overview, "旧源.txt");
+        assert_eq!(deleted.original_path, None);
+        assert_eq!(
+            deleted.state,
+            FileState::Changed {
+                index: StatusCode::Deleted,
+                worktree: StatusCode::Unchanged,
+            }
+        );
+        let added = file(&overview, "新目标.txt");
+        assert_eq!(added.original_path, None);
+        assert_eq!(
+            added.state,
+            FileState::Changed {
+                index: StatusCode::Added,
+                worktree: StatusCode::Unchanged,
+            }
+        );
+
+        for comparison in [DiffComparison::HeadToWorktree, DiffComparison::HeadToIndex] {
+            let deleted_diff = service
+                .file_diff(&worktree, "旧源.txt", comparison, false)
+                .expect("deleted source diff");
+            assert!(text_patch(&deleted_diff.content).contains("-唯一重命名内容"));
+            let added_diff = service
+                .file_diff(&worktree, "新目标.txt", comparison, false)
+                .expect("added target diff");
+            assert!(text_patch(&added_diff.content).contains("+唯一重命名内容"));
+        }
+    }
+}
+
+#[test]
 fn blocks_untracked_nested_repository_directory_from_selection_and_diff() {
     let sandbox = TestSandbox::new();
     let parent = sandbox.path("父仓库");
