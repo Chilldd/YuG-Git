@@ -445,6 +445,12 @@ function createScenarioClient(): NativeGitClient {
               upstream: { name: "origin/feature", aheadBehind: { ahead: 1, behind: 0 } },
             },
             {
+              name: "feature/long-branch-name-for-row",
+              commit: "5".repeat(40),
+              isCurrent: false,
+              upstream: null,
+            },
+            {
               name: "blocked-branch",
               commit: "2".repeat(40),
               isCurrent: false,
