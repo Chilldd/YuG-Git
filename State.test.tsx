@@ -1820,3 +1820,82 @@ test("监听触发概览刷新时，未改动的当前文件不重复读取 file
     dispose();
   }
 });
+
+test("移除最后一个仓库期间打开新仓库时，旧列表刷新不会清空新工作区", async () => {
+  let repoList: RepositoryEntry[] = [{ id: "repo-a", path: "/repos/a", pinned: false }];
+  let listCall = 0;
+  const removalRefreshGate = deferred<ServiceResult<RepositoryEntry[]>>();
+  const { state, dispose } = createTestHarness(repoList, {
+    repositories: async () => {
+      listCall++;
+      if (listCall === 2) return removalRefreshGate.promise;
+      return succeeded(repoList);
+    },
+    removeRepository: async () => {
+      repoList = [];
+      return succeeded(undefined);
+    },
+    openFolder: async (folder) => {
+      repoList = [{ id: "repo-b", path: folder, pinned: false }];
+      return succeeded({ id: "repo-b", root: folder });
+    },
+    overview: async (id) =>
+      succeeded(makeOverview("main", id === "repo-b" ? "2".repeat(40) : "1".repeat(40), [makeFile(`${id}.txt`)])),
+  });
+  try {
+    await flushMicrotasks();
+    expect(state.settledRepo()).toBe("repo-a");
+
+    const removePromise = state.removeRepository("repo-a");
+    await flushMicrotasks();
+    // 操作锁已提前释放，用户在旧刷新返回前打开新仓库。
+    expect(state.busy()).toBe("");
+    await state.openFolder("/repos/b");
+    await flushMicrotasks();
+    expect(state.repo()).toBe("repo-b");
+    expect(state.settledRepo()).toBe("repo-b");
+
+    // 旧的空列表刷新此时才返回，不得抹掉已打开的 repo-b。
+    removalRefreshGate.resolve(succeeded([]));
+    await removePromise;
+    await flushMicrotasks();
+    expect(state.repo()).toBe("repo-b");
+    expect(state.settledRepo()).toBe("repo-b");
+    expect(state.overview()?.files[0]?.path).toBe("repo-b.txt");
+  } finally {
+    dispose();
+  }
+});
+
+test("重新打开同一仓库后显式刷新暂存列表不会消费陈旧预取快照", async () => {
+  const firstEntry = makeStashEntry("a".repeat(40));
+  const secondEntry = makeStashEntry("b".repeat(40));
+  let currentStashes: StashEntry[] = [firstEntry];
+  let stashCalls = 0;
+  const repos: RepositoryEntry[] = [{ id: "repo-a", path: "/repos/a", pinned: false }];
+  const { state, dispose } = createTestHarness(repos, {
+    openFolder: async (folder) => succeeded({ id: "repo-a", root: folder }),
+    listStashes: async () => {
+      stashCalls++;
+      return succeeded(currentStashes);
+    },
+    overview: async () => succeeded(makeOverview("main", "1".repeat(40), [makeFile("a.txt")])),
+  });
+  try {
+    await flushMicrotasks();
+    expect(state.stashState.entries()).toEqual([firstEntry]);
+    expect(stashCalls).toBe(1);
+
+    // 重新打开同一仓库（同 repo+epoch），不应残留未消费的旧暂存快照。
+    await state.openFolder("/repos/a");
+    await flushMicrotasks();
+
+    // 外部新增暂存条目后，显式刷新必须读取最新列表而非陈旧快照。
+    currentStashes = [secondEntry, firstEntry];
+    await state.stashState.refreshList(false);
+    await flushMicrotasks();
+    expect(state.stashState.entries()).toEqual([secondEntry, firstEntry]);
+  } finally {
+    dispose();
+  }
+});

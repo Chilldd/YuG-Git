@@ -72,16 +72,28 @@ export function createStash(options: StashStateOptions) {
 
   // 仓库加载时与概览并行预取暂存列表，供当前作用域首次刷新直接复用。
   function prefetchList(id: string, epoch: number) {
-    if (!id || !service.capabilities.stash) return;
+    if (!id || !service.capabilities.stash) {
+      listPrefetch = undefined;
+      return;
+    }
+    // 同一 repo+epoch 再次加载时 stash effect 不会重跑，避免滞留陈旧快照被后续显式刷新误消费。
+    if (`${id}:${epoch}` === lastScope) {
+      listPrefetch = undefined;
+      return;
+    }
     const promise = service.listStashes(id);
     listPrefetch = { repoId: id, epoch, promise };
     void promise.catch(() => undefined);
   }
 
+  function clearListPrefetch() {
+    listPrefetch = undefined;
+  }
+
   function takeListPrefetch(id: string, epoch: number): Promise<ServiceResult<StashEntry[]>> | undefined {
     const record = listPrefetch;
-    if (!record || record.repoId !== id || record.epoch !== epoch) return undefined;
     listPrefetch = undefined;
+    if (!record || record.repoId !== id || record.epoch !== epoch) return undefined;
     return record.promise;
   }
 
@@ -140,9 +152,10 @@ export function createStash(options: StashStateOptions) {
     return file ? `${file.source}\0${file.path}\0${file.originalPath ?? ""}` : "";
   });
 
-  async function refreshList(silent = false) {
+  async function refreshList(silent = false, usePrefetch = false) {
     const id = repo();
     if (!id || !service.capabilities.stash) {
+      listPrefetch = undefined;
       batch(() => {
         entries.set([]);
         loading.set(false);
@@ -154,7 +167,9 @@ export function createStash(options: StashStateOptions) {
     const ticket = ++listSeq;
     if (!silent) loading.set(true);
     error.set(undefined);
-    const result = await (takeListPrefetch(id, epoch) ?? service.listStashes(id));
+    const prefetched = usePrefetch ? takeListPrefetch(id, epoch) : undefined;
+    if (!usePrefetch) listPrefetch = undefined;
+    const result = await (prefetched ?? service.listStashes(id));
     if (ticket !== listSeq || repo() !== id || currentEpoch() !== epoch) return;
     if (!result.ok) {
       batch(() => {
@@ -230,7 +245,7 @@ export function createStash(options: StashStateOptions) {
       });
     }
     queueMicrotask(() => {
-      if (active) void refreshList(!open());
+      if (active) void refreshList(!open(), scopeChanged);
     });
   });
 
@@ -660,6 +675,7 @@ export function createStash(options: StashStateOptions) {
     closeDialog,
     refreshList,
     prefetchList,
+    clearListPrefetch,
     selectEntry,
     selectFile,
     create,

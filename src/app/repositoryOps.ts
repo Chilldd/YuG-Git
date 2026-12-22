@@ -341,6 +341,7 @@ export function createRepositoryOps(deps: RepositoryOpsDeps) {
     let removedOk = false;
     let removedCurrentRepo = false;
     let nextTargetId: string | undefined;
+    let removalNav = 0;
     let ended = false;
     try {
       await deps.submission.flush();
@@ -367,6 +368,7 @@ export function createRepositoryOps(deps: RepositoryOpsDeps) {
       if (removedCurrentRepo) {
         nextTargetId = repos()[0]?.id;
         deps.counters.bumpVersion();
+        removalNav = deps.counters.nextNavigation();
         batch(() => {
           overview.set(undefined);
           workspaceError.set(undefined);
@@ -391,12 +393,15 @@ export function createRepositoryOps(deps: RepositoryOpsDeps) {
     if (disposed() || !removedOk) return;
     if (removedCurrentRepo) {
       if (nextTargetId) {
+        const loadPromise = deps.load(nextTargetId);
+        const expectedNav = deps.counters.currentNavigation();
         const [refreshed] = await Promise.all([
           deps.refreshRepositories(),
-          deps.load(nextTargetId),
+          loadPromise,
         ]);
         if (disposed()) return;
-        if (refreshed && refreshed[0]?.id !== nextTargetId && repo() === nextTargetId) {
+        if (!refreshed || deps.counters.currentNavigation() !== expectedNav) return;
+        if (refreshed[0]?.id !== nextTargetId && repo() === nextTargetId) {
           if (refreshed.length) {
             await deps.load(refreshed[0].id);
           } else {
@@ -413,9 +418,10 @@ export function createRepositoryOps(deps: RepositoryOpsDeps) {
       } else {
         const refreshed = await deps.refreshRepositories();
         if (disposed()) return;
+        if (deps.counters.currentNavigation() !== removalNav || repo() !== id) return;
         if (refreshed?.length) {
           await deps.load(refreshed[0].id);
-        } else {
+        } else if (refreshed) {
           batch(() => {
             repo.set("");
             settledRepo.set("");

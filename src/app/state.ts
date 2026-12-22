@@ -438,6 +438,8 @@ export function createState(service: GitService) {
     ]);
     if (disposed || ticket !== version || epoch !== epochOf(id)) return;
     if (!ovResult.ok) {
+      stashState.clearListPrefetch();
+      logState.clearHeadPrefetch();
       clearSkeletonTimer();
       watchController.stopImmediate();
       batch(() => {
@@ -458,6 +460,8 @@ export function createState(service: GitService) {
       return;
     }
     if (saved && !saved.ok) {
+      stashState.clearListPrefetch();
+      logState.clearHeadPrefetch();
       clearSkeletonTimer();
       watchController.stopImmediate();
       batch(() => {
@@ -523,6 +527,8 @@ export function createState(service: GitService) {
     void submission.flush();
     clearSkeletonTimer();
     clearPendingRefresh();
+    stashState.clearListPrefetch();
+    logState.clearHeadPrefetch();
     watchController.stopImmediate();
     watchDegraded.set(undefined);
     navigation++;

@@ -78,6 +78,10 @@ export function createHistory(
     if (headPrefetch && headPrefetch.repoId === id && headPrefetch.epoch === epoch) headPrefetch = undefined;
   }
 
+  function clearHeadPrefetch() {
+    headPrefetch = undefined;
+  }
+
   const listOwned = computed(() => {
     const id = repo();
     return !!id && summariesRepo() === id && summariesEpoch() === currentEpoch();
@@ -536,13 +540,18 @@ export function createHistory(
     const current = currentEpoch();
     const head = ov?.head.commit ?? "";
     const clean = !!ov && ov.isClean && ov.files.length === 0;
-    if (!isVisible && id && !clean) untracked(() => discardHeadPrefetch(id, current));
-    if (isVisible || !id || !head || !clean || !service.capabilities.history) return;
+    if (isVisible || !id || !head || !clean || !service.capabilities.history) {
+      if (id) untracked(() => discardHeadPrefetch(id, current));
+      return;
+    }
     const cached = untracked(() => {
       const fetched = headSummaryFetched();
       return !!fetched && fetched.repoId === id && fetched.epoch === current && fetched.commit === head;
     });
-    if (cached || untracked(() => commits().length > 0 && !!rowStore.getRow(head))) return;
+    if (cached || untracked(() => commits().length > 0 && !!rowStore.getRow(head))) {
+      untracked(() => discardHeadPrefetch(id, current));
+      return;
+    }
     const seq = ++headSummarySeq;
     let active = true;
     cleanup(() => {
@@ -599,5 +608,6 @@ export function createHistory(
     pageError: activePageError,
     more,
     prefetchHead,
+    clearHeadPrefetch,
   };
 }
