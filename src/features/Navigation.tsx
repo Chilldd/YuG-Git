@@ -124,7 +124,7 @@ export function TopBar(props: {
                   selected={active()}
                   disabled={disabled()}
                   size={13}
-                  weight={active() ? 600 : 400}
+                  weight={500}
                   color={active() ? c().ink : c().ink3}
                   density="item"
                   style={{
@@ -157,7 +157,7 @@ export function TopBar(props: {
               </View>
             );
           })}
-          <SlidingUnderline rect={activeTabRect()} animate={tabSelection.animate()} />
+          <SlidingUnderline rect={activeTabRect()} />
         </View>
         <View
           testID="titleResize"

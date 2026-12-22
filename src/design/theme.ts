@@ -112,21 +112,22 @@ export const sans = '"Segoe UI Variable Text", "Microsoft YaHei UI", "PingFang S
 export const display = '"Segoe UI Variable Display", "Segoe UI Variable Text", "Microsoft YaHei UI", sans-serif';
 export const mono = '"JetBrains Mono", "Cascadia Code", "Consolas", monospace';
 export const motionTokens = {
-  pane: { duration: 210, shift: 6 },
-  label: { duration: 140, shift: 4 },
-  diff: { duration: 260, stagger: 0.36 },
-  list: { duration: 140, shift: 0 },
-  reveal: { duration: 170, shift: 5 },
-  dialog: { duration: 180 },
-  feedback: { row: 90, button: 110, field: 130, icon: 150, popup: 175, popupExit: 110, status: 180 },
+  pane: { duration: 195, shift: 10 },
+  label: { duration: 155, shift: 5 },
+  diff: { duration: 280, stagger: 0.34 },
+  list: { duration: 170, shift: 8 },
+  reveal: { duration: 190, shift: 6 },
+  dialog: { duration: 210 },
+  feedback: { row: 110, button: 125, field: 140, icon: 160, popup: 185, popupExit: 120, status: 180 },
   pulse: { busy: 680, status: 900, skeleton: 1500 },
   spin: { refresh: 820 },
   scrollbar: { idle: 900, enter: 120, exit: 260 },
-  ease: "cubic-bezier(0.16, 1, 0.3, 1)",
-  easeOut: "cubic-bezier(0.16, 1, 0.3, 1)",
+  ease: "cubic-bezier(0.22, 1, 0.36, 1)",
+  easeOut: "cubic-bezier(0.22, 1, 0.36, 1)",
   easeIn: "cubic-bezier(0.4, 0, 1, 1)",
-  spring: "spring(760, 50)",
-  springSnappy: "spring(580, 32)",
+  easeOutCurve: [0.22, 1, 0.36, 1] as const,
+  spring: "spring(380, 34)",
+  springSnappy: "spring(460, 30)",
   revealSpring: { stiffness: 480, damping: 38, mass: 1 },
 } as const;
 

@@ -34,7 +34,7 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
   effect(() => {
     const rect = activeRect();
     const viewW = viewportWidth();
-    if (!rect || !viewW || !scroller) return;
+    if (!rect || !viewW || !scroller || totalWidth() <= viewW) return;
     const targetX = Math.max(0, Math.round(rect.x + rect.width / 2 - viewW / 2));
     scroller.scrollTo({ x: targetX, animated: !reduceMotion() });
   });
@@ -152,7 +152,7 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                     </View>
                   );
                 })}
-                <SlidingUnderline rect={activeRect()} inset={9} bottom={5} animate={selection.animate()} />
+                <SlidingUnderline rect={activeRect()} inset={9} bottom={5} />
               </View>
             </Scroll>
             {canScrollRight() ? (

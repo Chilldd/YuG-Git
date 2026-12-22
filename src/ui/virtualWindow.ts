@@ -46,7 +46,14 @@ export function createVirtualWindow(
 ) {
   let prev: VirtualWindow | undefined;
   return computed(() => {
-    const next = computeVirtualWindow(count(), rowStep(), scrollTop(), viewportHeight());
+    const totalCount = count();
+    // 小列表不启用虚拟化时直接短路，不订阅 scrollTop/viewportHeight，避免滚动每帧触发 JS 重算。
+    const next =
+      totalCount <= 0
+        ? { start: 0, end: 0, topSpacer: 0, bottomSpacer: 0 }
+        : totalCount <= VIRTUALIZE_MIN_ITEMS
+          ? { start: 0, end: totalCount, topSpacer: 0, bottomSpacer: 0 }
+          : computeVirtualWindow(totalCount, rowStep(), scrollTop(), viewportHeight());
     if (
       prev &&
       prev.start === next.start &&
@@ -68,13 +75,13 @@ export function createVirtualViewport() {
     scrollTop,
     viewportHeight,
     onLayout(e: { bounds: { size: { height: number } } }) {
-      const height = e.bounds.size.height;
+      const height = Math.round(e.bounds.size.height);
       if (height > 0 && height !== viewportHeight()) viewportHeight.set(height);
     },
     onScroll(e: { offset: { y: number }; size: { height: number } }) {
-      const y = Math.max(0, e.offset.y);
+      const y = Math.round(Math.max(0, e.offset.y));
       if (y !== scrollTop()) scrollTop.set(y);
-      const height = e.size.height;
+      const height = Math.round(e.size.height);
       if (height > 0 && height !== viewportHeight()) viewportHeight.set(height);
     },
   };

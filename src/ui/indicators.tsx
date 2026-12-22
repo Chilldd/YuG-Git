@@ -1,4 +1,4 @@
-import { Text, View, computed, signal, type ViewStyle } from "nsh";
+import { Text, View, cleanup, computed, effect, signal, type ViewStyle } from "nsh";
 import { dim, font, monoFont, palette as c, row, tabular } from "../design/theme";
 import { feedback, springMotion } from "./motion";
 import { Icon } from "./icons";
@@ -169,6 +169,17 @@ export function StatusCodeMark(p: {
   );
 }
 
+// 首帧测量落位时不播放飞入动画，落稳后持久开启弹簧，避免首切跳帧或无关重算打断滑行。
+function useArmedIndicator(ready: () => boolean) {
+  const armed = signal(false);
+  effect(() => {
+    if (armed() || !ready()) return;
+    const timer = setTimeout(() => armed.set(true), 0);
+    cleanup(() => clearTimeout(timer));
+  });
+  return armed;
+}
+
 // 首次测量或恢复初始选择时直接定位，用户选择后再启用弹簧过渡。
 export function indicatorSelection<T extends number | string | boolean>(active: () => T, select: (key: T) => void) {
   const initial = active();
@@ -192,13 +203,7 @@ export function SlidingUnderline(p: {
   const inset = () => p.inset ?? 0;
   const x = () => (p.rect?.x ?? 0) + inset();
   const width = () => Math.max(0, (p.rect?.width ?? 0) - 2 * inset());
-  let lastRect: { x: number; width: number } | undefined;
-  const animate = () => {
-    const rect = p.rect;
-    const moved = p.animate !== false && rect !== undefined && lastRect !== undefined;
-    lastRect = rect;
-    return moved;
-  };
+  const armed = useArmedIndicator(() => p.rect !== undefined);
   return (
     <View
       style={{
@@ -213,7 +218,7 @@ export function SlidingUnderline(p: {
         transform: `translateX(${x()}px) scaleX(${width() / 100})`,
         opacity: p.rect ? 1 : 0,
         pointerEvents: "none",
-        ...(animate() ? springMotion("indicator") : {}),
+        ...(armed() && p.animate !== false ? springMotion("indicator") : {}),
       }}
     />
   );
@@ -228,6 +233,7 @@ export function Segmented(p: {
   const rects = signal<Record<number, { x: number; width: number }>>({});
   const selection = indicatorSelection(() => p.active, (i) => p.onSelect(i));
   const activeRect = computed(() => rects()[p.active]);
+  const armed = useArmedIndicator(() => activeRect() !== undefined);
   const baseWidth = () => rects()[0]?.width || activeRect()?.width || 1;
   return (
     <View
@@ -267,7 +273,7 @@ export function Segmented(p: {
             transform: `translateX(${activeRect()?.x ?? 0}px) scaleX(${(activeRect()?.width ?? 0) / baseWidth()})`,
             opacity: activeRect() ? 1 : 0,
             pointerEvents: "none",
-            ...(selection.animate() ? springMotion("indicator") : {}),
+            ...(armed() ? springMotion("indicator") : {}),
           }}
         />
         {p.options.map((label, i) => (
@@ -327,19 +333,14 @@ export function SlidingActiveBar(p: {
   inset: number;
   left?: number;
 }) {
-  let lastY: number | undefined;
-  let lastVisible = false;
+  let lastY = 0;
   const visible = () => p.index >= 0;
-  const currentY = () => p.index * (p.row.height + (p.row.marginBottom ?? 0)) + p.inset;
-  const animate = () => {
-    const shown = visible();
-    const next = shown ? currentY() : undefined;
-    const moved = lastY !== undefined && next !== undefined && next !== lastY;
-    const revealed = !lastVisible && shown && lastY !== undefined;
-    const hidden = lastVisible && !shown;
-    lastVisible = shown;
-    if (shown) lastY = next;
-    return moved || revealed || hidden;
+  const armed = useArmedIndicator(visible);
+  const resolvedY = () => {
+    if (visible()) {
+      lastY = p.index * (p.row.height + (p.row.marginBottom ?? 0)) + p.inset;
+    }
+    return lastY;
   };
   return (
     <View
@@ -352,9 +353,9 @@ export function SlidingActiveBar(p: {
         borderRadius: 2,
         backgroundColor: c().accent,
         opacity: visible() ? 1 : 0,
-        transform: `translateY(${visible() ? currentY() : (lastY ?? 0)}px) scaleY(${visible() ? 1 : 0.25})`,
+        transform: `translateY(${resolvedY()}px) scaleY(${visible() ? 1 : 0.25})`,
         pointerEvents: "none",
-        ...(animate() ? springMotion("indicator") : {}),
+        ...(armed() ? springMotion("indicator") : {}),
       }}
     />
   );

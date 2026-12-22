@@ -1,7 +1,7 @@
 import { Text, View, reduceMotion, windowSize, type JSX, type Signal, type ViewStyle } from "nsh";
 import { Dialog, Menu, MenuItem, MenuSeparator, Popover, TitleBar } from "nsh/base";
 import { border, dim, focusRingStyle, font, palette as c, row } from "../design/theme";
-import { DialogSurface, dialogAnimation, feedback } from "./motion";
+import { DialogSurface, dialogAnimation, feedback, popupTransition } from "./motion";
 import { SectionHeading } from "./feedback";
 import { Icon } from "./icons";
 
@@ -23,6 +23,7 @@ export function RowActionMenu(p: {
   items: (RowActionItem | null | undefined)[];
 }) {
   const activeItems = () => p.items.filter((item): item is RowActionItem => !!item);
+  const transition = popupTransition("top right");
   return (
     <>
       {activeItems().length === 0 ? null : (
@@ -31,6 +32,8 @@ export function RowActionMenu(p: {
           align="end"
           offset={4}
           margin={dim.overlayMargin}
+          popupStartingStyle={transition.startingStyle()}
+          popupEndingStyle={transition.endingStyle()}
           popupStyle={{
             ...border(dim.radiusOverlay),
             borderColor: c().lineStrong,
@@ -39,6 +42,7 @@ export function RowActionMenu(p: {
             padding: 4,
             minWidth: 140,
             gap: 2,
+            ...transition.baseStyle(),
           }}
           trigger={
             <View
@@ -58,9 +62,10 @@ export function RowActionMenu(p: {
                 borderCurve: "continuous",
                 cursor: "pointer",
                 flexShrink: 0,
-                ...feedback("button", "background-color"),
+                ...feedback("button", "background-color, transform"),
               }}
               hoverStyle={{ backgroundColor: c().hover }}
+              activeStyle={reduceMotion() ? undefined : { transform: "scale(0.94)" }}
               focusVisibleStyle={focusRingStyle()}
             >
               <Icon name="more" size={14} color={c().ink3} />
@@ -182,25 +187,15 @@ export function Flyout(p: {
 }) {
   const viewportWidth = () => Math.max(0, windowSize().width - dim.overlayMargin * 2);
   const viewportHeight = () => Math.max(0, windowSize().height - dim.overlayMargin * 2);
-  const enterFrom = () =>
-    reduceMotion()
-      ? {}
-      : {
-          opacity: 0,
-          clipPath: p.above
-            ? `inset(12% 0 0 0 round ${dim.radiusOverlay}px)`
-            : `inset(0 0 12% 0 round ${dim.radiusOverlay}px)`,
-        };
-  const exitTo = () =>
-    reduceMotion()
-      ? {}
-      : {
-          opacity: 0,
-          clipPath: p.above
-            ? `inset(10% 0 0 0 round ${dim.radiusOverlay}px)`
-            : `inset(0 0 10% 0 round ${dim.radiusOverlay}px)`,
-          ...feedback("popupExit", "opacity, clip-path"),
-        };
+  const origin = () =>
+    (p.above
+      ? p.end
+        ? "bottom right"
+        : "bottom left"
+      : p.end
+        ? "top right"
+        : "top left") as "top left" | "top right" | "bottom left" | "bottom right";
+  const transition = () => popupTransition(origin());
   return (
     <Popover
       open={p.open() === p.id}
@@ -213,8 +208,8 @@ export function Flyout(p: {
       align={p.end ? "end" : "start"}
       offset={8}
       margin={dim.overlayMargin}
-      popupStartingStyle={enterFrom()}
-      popupEndingStyle={exitTo()}
+      popupStartingStyle={transition().startingStyle()}
+      popupEndingStyle={transition().endingStyle()}
       popupStyle={{
         ...border(dim.radiusOverlay),
         borderColor: c().lineStrong,
@@ -226,9 +221,7 @@ export function Flyout(p: {
         boxShadow: c().overlayShadow,
         padding: 10,
         gap: 8,
-        opacity: 1,
-        clipPath: `inset(0 0 0 0 round ${dim.radiusOverlay}px)`,
-        ...feedback("popup", "opacity, clip-path"),
+        ...transition().baseStyle(),
       }}
     >
       {p.children}

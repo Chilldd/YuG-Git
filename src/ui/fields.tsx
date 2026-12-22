@@ -1,7 +1,7 @@
-import { Text, View, computed, reduceMotion, signal, windowSize, type JSX, type Signal, type ViewRef, type ViewStyle } from "nsh";
+import { Text, View, computed, signal, windowSize, type JSX, type Signal, type ViewRef, type ViewStyle } from "nsh";
 import { Input, Select as BaseSelect, type SelectItem } from "nsh/base";
 import { border, controlSize, dim, fill, focusRingStyle, font, monoFont, palette as c, row, scalePx, scaledControlHeight } from "../design/theme";
-import { feedback } from "./motion";
+import { feedback, popupTransition } from "./motion";
 import { Icon } from "./icons";
 
 export function FormField(p: {
@@ -190,21 +190,7 @@ export function Select(p: {
   const density = () => controlSize[p.density ?? "md"];
   const selectedItem = computed(() => p.items.find((item) => item.value === p.value));
   const label = () => selectedItem()?.title ?? p.placeholder ?? "请选择";
-  const enterFrom = () =>
-    reduceMotion()
-      ? {}
-      : {
-          opacity: 0,
-          clipPath: `inset(0 0 10% 0 round ${dim.radiusOverlay}px)`,
-        };
-  const exitTo = () =>
-    reduceMotion()
-      ? {}
-      : {
-          opacity: 0,
-          clipPath: `inset(0 0 8% 0 round ${dim.radiusOverlay}px)`,
-          ...feedback("popupExit", "opacity, clip-path"),
-        };
+  const transition = popupTransition("top left");
   return (
     <BaseSelect
       testID={p.id}
@@ -221,8 +207,8 @@ export function Select(p: {
       offset={6}
       margin={dim.overlayMargin}
       cover={false}
-      popupStartingStyle={enterFrom()}
-      popupEndingStyle={exitTo()}
+      popupStartingStyle={transition.startingStyle()}
+      popupEndingStyle={transition.endingStyle()}
       popupStyle={{
         ...border(dim.radiusOverlay),
         borderColor: c().lineStrong,
@@ -232,9 +218,7 @@ export function Select(p: {
         minWidth: p.width ?? 140,
         maxWidth: Math.max(220, windowSize().width - dim.overlayMargin * 2),
         overflow: "hidden",
-        opacity: 1,
-        clipPath: `inset(0 0 0 0 round ${dim.radiusOverlay}px)`,
-        ...feedback("popup", "opacity, clip-path"),
+        ...transition.baseStyle(),
       }}
       listStyle={{
         maxHeight: Math.min(280, Math.max(120, windowSize().height - dim.overlayMargin * 2 - 120)),

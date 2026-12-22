@@ -256,5 +256,21 @@ test("折叠区域、弹层与确认对话框在开关动画期间快速往返�
     await app.press("取消");
     await clock.runFor(250);
     expect(app.shows("id:commitPreview")).toBe(false);
+
+    // 文件行操作菜单与历史范围下拉框开合动画期间保持可操作与最终状态一致
+    await app.press("id:overviewFileMenu-src/Application/Services/TenderSubmissionService.cs");
+    await clock.runFor(220);
+    expect(app.shows("复制路径")).toBe(true);
+    await app.press("复制路径");
+    await clock.runFor(200);
+    expect(app.shows("复制路径")).toBe(false);
+
+    await app.press("id:tabHistory");
+    await clock.runFor(350);
+    await app.press("id:historyScopeSelect");
+    await clock.runFor(220);
+    await app.press("全部分支");
+    await clock.runFor(250);
+    expect(app.texts()).toContain("全部分支");
   }
 });
