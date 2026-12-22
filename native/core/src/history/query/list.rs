@@ -1,10 +1,14 @@
+use std::sync::Arc;
+
 use crate::error::CoreError;
 use crate::git::branches;
 use crate::git::history;
 use crate::git::worktree::WorktreeContext;
 use crate::git::GitCli;
 
-use super::super::cache::{HistoryCache, TopoCacheKey, MAX_TOPO_OIDS_PER_ENTRY};
+use super::super::cache::{
+    CachedSearchOids, HistoryCache, SearchCacheKey, TopoCacheKey, MAX_TOPO_OIDS_PER_ENTRY,
+};
 use super::super::model::HistoryPage;
 use super::shared::{
     map_summary, read_all_branches_window_commits_and_refs, read_page_commits_and_refs,
@@ -21,20 +25,51 @@ fn search_history_page(
     start_commit: Option<String>,
     scope_args: &[&str],
     query: &str,
+    cache_key: Option<SearchCacheKey>,
     offset: usize,
     limit: usize,
     next_offset: usize,
 ) -> Result<HistoryPage, CoreError> {
-    let (page_oids, has_more, scan_truncated) = history::search_history_oids(
-        git,
-        &ctx.root,
-        scope_args,
-        query,
-        offset,
-        limit,
-        MAX_HISTORY_SEARCH_SCAN,
-        OPERATION_HISTORY,
-    )?;
+    let result = match cache_key
+        .as_ref()
+        .and_then(|key| cache.get_search_oids(&ctx.root, &ctx.git_common_dir, key))
+    {
+        Some(cached) => cached,
+        None => {
+            let (oids, scan_truncated) = history::search_history_oids(
+                git,
+                &ctx.root,
+                scope_args,
+                query,
+                MAX_HISTORY_SEARCH_SCAN,
+                OPERATION_HISTORY,
+            )?;
+            let oids = Arc::new(oids);
+            if let Some(key) = cache_key {
+                cache.put_search_oids(
+                    &ctx.root,
+                    &ctx.git_common_dir,
+                    key,
+                    Arc::clone(&oids),
+                    scan_truncated,
+                );
+            }
+            CachedSearchOids {
+                oids,
+                scan_truncated,
+            }
+        }
+    };
+
+    let total = result.oids.len();
+    let end = offset.saturating_add(limit).min(total);
+    let has_more = end < total;
+    let scan_truncated = result.scan_truncated && !has_more;
+    let page_oids = if offset >= total {
+        Vec::new()
+    } else {
+        result.oids[offset..end].to_vec()
+    };
     if page_oids.is_empty() {
         return Ok(empty_page(start_commit, scan_truncated));
     }
@@ -73,6 +108,12 @@ pub(super) fn read_all_branches_history(
         if let Some(head_oid) = head.as_deref() {
             scope_args.push(head_oid);
         }
+        let cache_key =
+            cache
+                .capture_refs_fingerprint(&ctx.git_common_dir)
+                .map(|refs_fingerprint| {
+                    SearchCacheKey::all_branches(refs_fingerprint, head.clone(), search_query)
+                });
         return search_history_page(
             git,
             cache,
@@ -80,6 +121,7 @@ pub(super) fn read_all_branches_history(
             head.clone(),
             &scope_args,
             search_query,
+            cache_key,
             offset,
             limit,
             next_offset,
@@ -148,6 +190,10 @@ pub(super) fn read_single_start_history(
         if caller_supplied_start {
             history::ensure_commit(git, &ctx.root, &start_commit, OPERATION_HISTORY)?;
         }
+        let cache_key = Some(SearchCacheKey::single_commit(
+            start_commit.clone(),
+            search_query,
+        ));
         return search_history_page(
             git,
             cache,
@@ -155,6 +201,7 @@ pub(super) fn read_single_start_history(
             Some(start_commit.clone()),
             &[start_commit.as_str()],
             search_query,
+            cache_key,
             offset,
             limit,
             next_offset,

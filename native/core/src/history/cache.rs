@@ -12,6 +12,8 @@ use crate::paths::path_key;
 const MAX_TOPO_CACHE_ENTRIES: usize = 16;
 pub(crate) const MAX_TOPO_OIDS_PER_ENTRY: usize = 100_000;
 const MAX_TOTAL_CACHED_OIDS: usize = 500_000;
+const MAX_SEARCH_CACHE_ENTRIES: usize = 16;
+const MAX_TOTAL_CACHED_SEARCH_OIDS: usize = 500_000;
 const MAX_REFS_CACHE_ENTRIES: usize = 16;
 const MAX_COMMIT_FILES_CACHE_ENTRIES: usize = 32;
 const MAX_TOTAL_CACHED_COMMIT_FILES: usize = 50_000;
@@ -30,6 +32,8 @@ pub(crate) struct HistoryCache {
 struct HistoryCacheInner {
     topo_entries: VecDeque<TopoCacheEntry>,
     total_cached_oids: usize,
+    search_entries: VecDeque<SearchCacheEntry>,
+    total_cached_search_oids: usize,
     refs_entries: VecDeque<RefsCacheEntry>,
     commit_files_entries: VecDeque<CommitFilesCacheEntry>,
     total_cached_commit_files: usize,
@@ -94,6 +98,61 @@ struct TopoCacheEntry {
     git_common_dir_key: String,
     oids: Arc<Vec<String>>,
     complete: bool,
+}
+
+/// 搜索缓存键：单一起点的历史不可变，全分支历史随 refs 指纹与 HEAD 变化而失效。
+/// `query` 已规范化为 `trim().to_lowercase()`。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SearchCacheKey {
+    SingleCommit {
+        start_commit: String,
+        query: String,
+    },
+    AllBranches {
+        refs_fingerprint: RefsFingerprint,
+        head_commit: Option<String>,
+        query: String,
+    },
+}
+
+impl SearchCacheKey {
+    pub(crate) fn single_commit(start_commit: String, query: &str) -> Self {
+        Self::SingleCommit {
+            start_commit,
+            query: normalize_search_query(query),
+        }
+    }
+
+    pub(crate) fn all_branches(
+        refs_fingerprint: RefsFingerprint,
+        head_commit: Option<String>,
+        query: &str,
+    ) -> Self {
+        Self::AllBranches {
+            refs_fingerprint,
+            head_commit,
+            query: normalize_search_query(query),
+        }
+    }
+}
+
+fn normalize_search_query(query: &str) -> String {
+    query.trim().to_lowercase()
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct CachedSearchOids {
+    pub(crate) oids: Arc<Vec<String>>,
+    pub(crate) scan_truncated: bool,
+}
+
+#[derive(Debug)]
+struct SearchCacheEntry {
+    worktree_key: String,
+    key: SearchCacheKey,
+    git_common_dir_key: String,
+    oids: Arc<Vec<String>>,
+    scan_truncated: bool,
 }
 
 #[derive(Debug)]
@@ -246,6 +305,78 @@ impl HistoryCache {
                     inner.total_cached_oids.saturating_sub(removed.oids.len());
             }
         }
+    }
+
+    pub(crate) fn get_search_oids(
+        &self,
+        root: &Path,
+        git_common_dir: &Path,
+        key: &SearchCacheKey,
+    ) -> Option<CachedSearchOids> {
+        let worktree_key = path_key(root);
+        let common_key = path_key(git_common_dir);
+        let mut inner = self.lock();
+        let pos = inner.search_entries.iter().position(|entry| {
+            entry.worktree_key == worktree_key
+                && entry.key == *key
+                && entry.git_common_dir_key == common_key
+        })?;
+        let entry = inner.search_entries.remove(pos)?;
+        let result = CachedSearchOids {
+            oids: Arc::clone(&entry.oids),
+            scan_truncated: entry.scan_truncated,
+        };
+        inner.search_entries.push_back(entry);
+        Some(result)
+    }
+
+    pub(crate) fn put_search_oids(
+        &self,
+        root: &Path,
+        git_common_dir: &Path,
+        key: SearchCacheKey,
+        oids: Arc<Vec<String>>,
+        scan_truncated: bool,
+    ) {
+        if oids.len() > MAX_TOTAL_CACHED_SEARCH_OIDS {
+            return;
+        }
+        let worktree_key = path_key(root);
+        let common_key = path_key(git_common_dir);
+        let mut inner = self.lock();
+
+        if let Some(pos) = inner.search_entries.iter().position(|entry| {
+            entry.worktree_key == worktree_key
+                && entry.key == key
+                && entry.git_common_dir_key == common_key
+        }) {
+            if let Some(removed) = inner.search_entries.remove(pos) {
+                inner.total_cached_search_oids = inner
+                    .total_cached_search_oids
+                    .saturating_sub(removed.oids.len());
+            }
+        }
+
+        while inner.search_entries.len() >= MAX_SEARCH_CACHE_ENTRIES
+            || inner.total_cached_search_oids.saturating_add(oids.len())
+                > MAX_TOTAL_CACHED_SEARCH_OIDS
+        {
+            let Some(evicted) = inner.search_entries.pop_front() else {
+                break;
+            };
+            inner.total_cached_search_oids = inner
+                .total_cached_search_oids
+                .saturating_sub(evicted.oids.len());
+        }
+
+        inner.total_cached_search_oids = inner.total_cached_search_oids.saturating_add(oids.len());
+        inner.search_entries.push_back(SearchCacheEntry {
+            worktree_key,
+            key,
+            git_common_dir_key: common_key,
+            oids,
+            scan_truncated,
+        });
     }
 
     pub(crate) fn get_refs(
@@ -444,6 +575,18 @@ impl HistoryCache {
             }
         });
         inner.total_cached_oids = inner.total_cached_oids.saturating_sub(removed_oids);
+        let mut removed_search_oids = 0usize;
+        inner.search_entries.retain(|entry| {
+            if matches!(entry.key, SearchCacheKey::AllBranches { .. }) {
+                removed_search_oids = removed_search_oids.saturating_add(entry.oids.len());
+                false
+            } else {
+                true
+            }
+        });
+        inner.total_cached_search_oids = inner
+            .total_cached_search_oids
+            .saturating_sub(removed_search_oids);
         inner.next_refs_epoch = inner.next_refs_epoch.wrapping_add(1);
         let epoch = inner.next_refs_epoch;
         for state in inner.watch_states.values_mut() {
@@ -715,6 +858,42 @@ mod tests {
         let one = format!("{:040x}", 1);
         assert!(cache.get_commit_files(root, common, &zero, &base).is_some());
         assert!(cache.get_commit_files(root, common, &one, &base).is_none());
+    }
+
+    #[test]
+    fn search_cache_evicts_lru_and_invalidates_all_branches_entries() {
+        let cache = HistoryCache::default();
+        let root = Path::new("repo-search");
+        let common = Path::new("repo-search/.git");
+        let single_key = SearchCacheKey::single_commit("a".repeat(40), "  Needle  ");
+        let matched = Arc::new(vec!["b".repeat(40), "c".repeat(40)]);
+        cache.put_search_oids(root, common, single_key.clone(), Arc::clone(&matched), true);
+        let hit = cache
+            .get_search_oids(root, common, &single_key)
+            .expect("single search result should be cached");
+        assert_eq!(hit.oids.as_ref(), matched.as_ref());
+        assert!(hit.scan_truncated);
+
+        let fp = RefsFingerprint::Full {
+            hash_a: 1,
+            hash_b: 2,
+            loose_count: 0,
+        };
+        let all_key = SearchCacheKey::all_branches(fp, None, "needle");
+        assert_ne!(single_key, all_key);
+        cache.put_search_oids(root, common, all_key.clone(), Arc::new(Vec::new()), false);
+        cache.invalidate_refs();
+        assert!(cache.get_search_oids(root, common, &all_key).is_none());
+        assert!(cache.get_search_oids(root, common, &single_key).is_some());
+
+        for idx in 0..=MAX_SEARCH_CACHE_ENTRIES {
+            let key = SearchCacheKey::single_commit(format!("{idx:040x}"), "q");
+            cache.put_search_oids(root, common, key, Arc::new(Vec::new()), false);
+        }
+        let first = SearchCacheKey::single_commit(format!("{:040x}", 0), "q");
+        let second = SearchCacheKey::single_commit(format!("{:040x}", 1), "q");
+        assert!(cache.get_search_oids(root, common, &first).is_none());
+        assert!(cache.get_search_oids(root, common, &second).is_some());
     }
 
     #[test]

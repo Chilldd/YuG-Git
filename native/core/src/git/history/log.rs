@@ -63,25 +63,22 @@ pub(crate) fn read_all_branches_commits_window(
 
 /// 流式扫描提交历史并按大小写不敏感匹配 `id` 前缀 / `author_name` / `author_email` / `subject`。
 ///
-/// 命中满 `offset + limit + 1` 条或扫描满 `max_scan` 条时立即提前终止子进程；
-/// 返回 `(page_oids, has_more, scan_truncated)`。
-#[allow(clippy::too_many_arguments)]
+/// 最多扫描 `max_scan` 条提交；达到上限且仍有更多提交时立即终止子进程并标记截断。
+/// 返回 `(matched_oids, scan_truncated)`，由调用方按分页参数切片并可复用完整命中列表。
 pub(crate) fn search_history_oids(
     git: &GitCli,
     root: &Path,
     scope_args: &[&str],
     query: &str,
-    offset: usize,
-    limit: usize,
     max_scan: usize,
     operation: &'static str,
-) -> Result<(Vec<String>, bool, bool), CoreError> {
+) -> Result<(Vec<String>, bool), CoreError> {
     let target = root.display().to_string();
     let query_lower = query.trim().to_lowercase();
-    let needed = offset.saturating_add(limit).saturating_add(1);
 
     let format_arg = "--format=%H%x1f%an%x1f%ae%x1f%s";
-    let mut extra = vec!["--topo-order"];
+    let max_count_arg = format!("--max-count={}", max_scan.saturating_add(1));
+    let mut extra = vec!["--topo-order", max_count_arg.as_str()];
     extra.extend_from_slice(scope_args);
     extra.push("--");
     let args = log_args(format_arg, &extra);
@@ -94,6 +91,10 @@ pub(crate) fn search_history_oids(
     let stream = execute_stream_nul(git, root, &args, operation, &target, |record| {
         if record.is_empty() {
             return ControlFlow::Continue(());
+        }
+        if scanned >= max_scan {
+            scan_truncated = true;
+            return ControlFlow::Break(());
         }
         scanned += 1;
         let Ok(text) = std::str::from_utf8(record) else {
@@ -119,14 +120,6 @@ pub(crate) fn search_history_oids(
 
         if is_match {
             matched.push(id.to_ascii_lowercase());
-            if matched.len() >= needed {
-                return ControlFlow::Break(());
-            }
-        }
-
-        if scanned >= max_scan {
-            scan_truncated = true;
-            return ControlFlow::Break(());
         }
 
         ControlFlow::Continue(())
@@ -147,15 +140,7 @@ pub(crate) fn search_history_oids(
         .with_stderr(&stream.stderr));
     }
 
-    let has_more = matched.len() > offset.saturating_add(limit);
-    let page_oids = if offset >= matched.len() {
-        Vec::new()
-    } else {
-        let end = offset.saturating_add(limit).min(matched.len());
-        matched[offset..end].to_vec()
-    };
-
-    Ok((page_oids, has_more, scan_truncated && !has_more))
+    Ok((matched, scan_truncated))
 }
 
 /// 当分页偏移量超过有界拓扑前缀缓存上限时，按 `--topo-order --skip --max-count` 直接读取一页提交。
