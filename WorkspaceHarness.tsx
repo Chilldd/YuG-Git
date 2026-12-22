@@ -2006,6 +2006,24 @@ function createScenarioClient(): NativeGitClient {
           };
         }
       }
+      if (scenario === "branchOps" && id === "wt-branch" && snapshot) {
+        refreshCount++;
+        if (refreshCount >= 2) {
+          return {
+            ok: true,
+            overview: {
+              ...snapshot,
+              branches: snapshot.branches.map((branch) =>
+                branch.name === "main"
+                  ? { ...branch, upstream: { name: "origin/main", aheadBehind: { ahead: 0, behind: 2 } } }
+                  : branch,
+              ),
+            },
+            error: null,
+          };
+        }
+        return { ok: true, overview: { ...snapshot }, error: null };
+      }
       if (!snapshot) {
         return {
           ok: false,

@@ -192,7 +192,7 @@ function BranchRow(props: { s: State; b: LocalBranch; branchBlocked: () => boole
 
 export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
   const s = props.s;
-  const lifecycleKey = () => {
+  const lifecycleKey = computed(() => {
     const open = s.popup() === "branches";
     const repoId = s.repo();
     const current = s.overview()?.head;
@@ -203,7 +203,7 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
           ? `detached:${current.commit ?? ""}`
           : `${current.kind}:${current.branch ?? ""}`;
     return `${repoId}\u0000${headKey}\u0000${open ? "open" : "closed"}`;
-  };
+  });
   const q = linkedSignal(() => {
     void lifecycleKey();
     return "";

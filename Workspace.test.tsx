@@ -1215,6 +1215,30 @@ test("分支浮层悬停不移动行，关闭重开与切换分支后清空搜�
   expect(app.shows("id:newBranch")).toBe(false);
 });
 
+test("分支浮层打开期间同上下文刷新保留搜索词与新建表单状态", async () => {
+  const app = await openScenario("branchOps");
+  await app.waitFor("feature");
+  await app.press("id:branch");
+  await app.waitFor("id:branch-main");
+
+  await app.type("id:branchSearch", "main");
+  await app.waitFor("id:branch-main");
+  expect(app.shows("id:branch-feature")).toBe(false);
+
+  await app.press("新建");
+  await app.waitFor("id:newBranch");
+  await app.type("id:newBranch", "wip-refresh");
+
+  await app.keyboard.press("Tab");
+  await app.keyboard.press("Control+r");
+  await app.waitUntil(() => app.texts().join(" ").includes("origin/main ↑0 ↓2"));
+
+  expect(app.value("id:branchSearch")).toBe("main");
+  expect(app.shows("id:newBranch")).toBe(true);
+  expect(app.value("id:newBranch")).toBe("wip-refresh");
+  expect(app.shows("id:branch-feature")).toBe(false);
+});
+
 test("干净工作区展示最新提交摘要，窄窗历史隐藏辅助列且不压扁提交说明", async () => {
   const app = await openScenario("historySkeletonsAndErrors");
   await app.waitFor("main");
