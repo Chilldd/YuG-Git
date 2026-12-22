@@ -1,5 +1,6 @@
 import type { GitError, GitService, WorkspaceOverview } from "../contracts/git";
 import { errorMessage } from "../contracts/result";
+import type { CommitReportData } from "./commit";
 import type { RepositoryOperationRunner } from "./operations";
 import type { ConfirmDialog } from "./state";
 
@@ -26,13 +27,14 @@ export interface RemoteOpsDeps {
   ) => void;
   runRepoOperation: RepositoryOperationRunner;
   submission: {
-    report: () => { retryPush?: boolean; commitId?: string } | undefined;
+    report: () => CommitReportData | undefined;
     reportPushFailure: (
       id: string,
       commitId: string,
       error: GitError,
       refreshError?: GitError | null,
       needsRefresh?: boolean,
+      refreshDetails?: string,
     ) => void;
     reportPushSuccess: (
       id: string,
@@ -171,7 +173,14 @@ export function createRemoteOps(deps: RemoteOpsDeps) {
       },
       execute: (repoId) => service.push(repoId),
       onError: (error, repoId) => {
-        deps.submission.reportPushFailure(repoId, commitId, error);
+        deps.submission.reportPushFailure(
+          repoId,
+          commitId,
+          error,
+          null,
+          !!currentReport.refresh,
+          currentReport.refreshDetails,
+        );
         deps.setStatus(`本地提交已创建 (${commitId.slice(0, 7)})，推送仍失败 · ${error.reason}`);
       },
       onSuccess: (pushed, repoId) => {

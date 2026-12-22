@@ -541,6 +541,59 @@ test("提交后刷新失败再通过静默刷新或操作回写恢复时，不�
   }
 });
 
+test("提交后刷新失败且推送失败时，重试推送失败仍保留刷新保护和错误详情", async () => {
+  const repos: RepositoryEntry[] = [{ id: "repo-a", path: "/repos/a", pinned: true }];
+  const beforeCommit = makeOverview("main", "1".repeat(40), [makeFile("a.txt")]);
+  const refreshError = makeError("刷新工作树", "repo-a", "临时刷新失败");
+  let pushAttempts = 0;
+
+  const { state, dispose } = createTestHarness(repos, {
+    overview: async () => succeeded(beforeCommit),
+    commit: async () =>
+      succeeded({
+        commitId: "2".repeat(40),
+        branch: "main",
+        parentIds: ["1".repeat(40)],
+        verification: "matched",
+        differences: [],
+        verificationError: null,
+        overview: null,
+        refreshError,
+      }),
+    push: async () => {
+      pushAttempts++;
+      return failed(makeError("推送提交", "repo-a", "远端连接中断"));
+    },
+  });
+
+  try {
+    await flushMicrotasks();
+    expect(state.settledRepo()).toBe("repo-a");
+    state.submission.setSelection(["a.txt"]);
+    state.submission.setMessage("feat: push retry");
+    await state.submission.prepare("push");
+    await state.confirmCommit();
+    await flushMicrotasks();
+    expect(pushAttempts).toBe(1);
+    expect(state.submission.report()?.refresh).toBe(true);
+    expect(state.submission.report()?.refreshDetails).toContain("临时刷新失败");
+
+    await state.retryPushAfterCommit();
+    await flushMicrotasks();
+    expect(pushAttempts).toBe(2);
+    expect(state.submission.report()?.retryPush).toBe(true);
+    expect(state.submission.report()?.refresh).toBe(true);
+    expect(state.submission.report()?.refreshDetails).toContain("临时刷新失败");
+    expect(state.submission.blocked()).toBe(true);
+
+    // 刷新保护仍在，不能基于提交前的陈旧概览重新进入提交准备
+    await state.submission.prepare("commit");
+    expect(state.submission.preview()).toBeUndefined();
+  } finally {
+    dispose();
+  }
+});
+
 test("快速失败的仓库切换（activateRepository/overview/loadDraft）不得覆盖目标仓库已缓存草稿与选择", async () => {
   for (const mode of ["activateFail", "overviewFail", "loadDraftFail"] as const) {
     const repos: RepositoryEntry[] = [
