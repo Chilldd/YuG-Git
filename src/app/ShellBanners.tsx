@@ -32,8 +32,8 @@ function NoticeBanner(props: {
   const showRaw = createDiagnosticsToggle(() => props.error());
   return (
     <Banner reveal tone="danger" style={{ gap: 6 }}>
-      <View style={{ ...row, gap: 10 }}>
-        <View style={{ ...fill, gap: 2 }}>
+      <View style={{ ...row, flexWrap: "wrap", gap: 8 }}>
+        <View style={{ ...fill, minWidth: 180, gap: 2 }}>
           <Text style={{ ...font(12.5, c().dangerInk), fontWeight: 500 }}>
             {props.error()?.operation}失败 · {props.error()?.reason}
           </Text>
