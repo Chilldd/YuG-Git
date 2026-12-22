@@ -247,15 +247,7 @@ fn execute_merge(
 ) -> Result<MergeBranchResult, CoreError> {
     let output = branches::run_merge(git, &ctx.root, target_branch, operation)?;
     if output.success {
-        let combined = format!(
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        )
-        .to_ascii_lowercase();
-        let already_up_to_date =
-            combined.contains("already up to date") || combined.contains("already up-to-date");
-        let fast_forward = combined.contains("fast-forward");
+        let (already_up_to_date, fast_forward) = parse_merge_status(&output.stdout, &output.stderr);
         let refresh = refresh_overview(git, ctx, write_guard);
         return Ok(MergeBranchResult {
             target_branch: target_branch.to_owned(),
@@ -315,6 +307,24 @@ fn execute_merge(
     ))
 }
 
+fn parse_merge_status(stdout: &[u8], stderr: &[u8]) -> (bool, bool) {
+    let mut already_up_to_date = false;
+    let mut fast_forward = false;
+    for stream in [stdout, stderr] {
+        for line in String::from_utf8_lossy(stream).lines() {
+            let status = line.trim_end();
+            if status.eq_ignore_ascii_case("already up to date.")
+                || status.eq_ignore_ascii_case("already up-to-date.")
+            {
+                already_up_to_date = true;
+            } else if status.eq_ignore_ascii_case("fast-forward") {
+                fast_forward = true;
+            }
+        }
+    }
+    (already_up_to_date, fast_forward)
+}
+
 pub(crate) fn abort_merge(
     git: &GitCli,
     ctx: &WorktreeContext,
@@ -343,4 +353,34 @@ pub(crate) fn abort_merge(
     }
     let refresh = refresh_overview(git, ctx, write_guard);
     Ok(AbortMergeResult { refresh })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_merge_status;
+
+    #[test]
+    fn parses_merge_status_only_from_standalone_status_lines() {
+        let (up_to_date, fast_forward) = parse_merge_status(
+            b"Merge made by the 'ort' strategy.\n fast-forward.txt | 1 +\n already up to date.txt | 1 +\n 2 files changed, 2 insertions(+)\n",
+            b"",
+        );
+        assert!(!up_to_date);
+        assert!(!fast_forward);
+
+        let (up_to_date, fast_forward) = parse_merge_status(
+            b"Updating 1111111..2222222\nFast-forward\n a.txt | 1 +\n",
+            b"",
+        );
+        assert!(!up_to_date);
+        assert!(fast_forward);
+
+        let (up_to_date, fast_forward) = parse_merge_status(b"Already up to date.\r\n", b"");
+        assert!(up_to_date);
+        assert!(!fast_forward);
+
+        let (up_to_date, fast_forward) = parse_merge_status(b"Already up-to-date.\n", b"");
+        assert!(up_to_date);
+        assert!(!fast_forward);
+    }
 }

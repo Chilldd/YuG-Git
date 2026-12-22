@@ -320,6 +320,36 @@ fn merge_branch_handles_fast_forward_three_way_conflict_and_dirty_blocker() {
 }
 
 #[test]
+fn merge_branch_does_not_misread_file_paths_as_merge_status() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "base.txt", "line1\n", "初始提交");
+    sandbox.git_ok(&repo, &["switch", "-c", "topic"]);
+    sandbox.commit_file(&repo, "fast-forward.txt", "ff\n", "添加快进短语文件");
+    sandbox.commit_file(&repo, "already up to date.txt", "utd\n", "添加最新短语文件");
+    sandbox.git_ok(&repo, &["switch", "main"]);
+    sandbox.commit_file(&repo, "main.txt", "main\n", "主分支提交");
+
+    let mut service =
+        WorkspaceService::with_git(sandbox.path("settings.json"), sandbox.git_cli()).unwrap();
+    let wt = service.open_folder(&repo).unwrap();
+
+    let merged = service.merge_branch(&wt, "topic").unwrap();
+    assert!(!merged.conflicted);
+    assert!(!merged.fast_forward);
+    assert!(!merged.already_up_to_date);
+    assert!(repo.join("fast-forward.txt").exists());
+    assert!(repo.join("already up to date.txt").exists());
+    let parents = sandbox.git_ok(&repo, &["rev-list", "--parents", "-n", "1", "HEAD"]);
+    assert_eq!(
+        parents.split_whitespace().count(),
+        3,
+        "应生成双父合并提交: {parents}"
+    );
+}
+
+#[test]
 fn update_and_merge_branch_updates_target_without_switching_and_handles_conflict_and_errors() {
     let sandbox = TestSandbox::new();
     let (_bare, local, peer) = setup_bare_and_two_clones(&sandbox);
