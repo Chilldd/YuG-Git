@@ -79,27 +79,33 @@ export function createPatchReader(
   takePrefetched?: TakePrefetchedDiff,
   refreshSeq?: () => number,
 ) {
+  // 概览刷新会为所有文件重建状态对象；内容未变时沿用上一份引用，避免触发无意义的差异重读。
+  const currentFile = computed<FileStatus | undefined>((prev: FileStatus | undefined) => {
+    const next = file();
+    if (!next) return undefined;
+    return prev && fileStatusEquals(prev, next) ? prev : next;
+  });
   const selection = signal<{ path: string; comparison: Comparison }>();
   const fullContextSelection = signal<{ repoId: string; path: string; comparison: Comparison; full: boolean }>();
   const comparison = computed(() => {
     const selected = selection();
-    const current = file();
+    const current = currentFile();
     return selected && current && selected.path === current.path && isLayeredFile(current)
       ? selected.comparison
       : "headToWorktree";
   });
   const fullContext = computed(() => {
-    const current = file();
+    const current = currentFile();
     const id = repo();
     const mode = comparison();
     const sel = fullContextSelection();
     return !!sel && !!current && sel.repoId === id && sel.path === current.path && sel.comparison === mode && sel.full;
   });
   const status = computed<Change["status"]>(() => {
-    const current = file();
+    const current = currentFile();
     return current ? fileDiffStatus(current, comparison()) : "M";
   });
-  const layered = computed(() => isLayeredFile(file()));
+  const layered = computed(() => isLayeredFile(currentFile()));
   // 等待下一份差异时，文件、比较方式和正文必须来自同一次读取。
   const result = signal<{
     repoId: string;
@@ -112,7 +118,7 @@ export function createPatchReader(
   const retry = signal(0);
   let lastRetry = 0;
   effect(() => {
-    const target = file();
+    const target = currentFile();
     const id = repo();
     const mode = comparison();
     const full = fullContext();
@@ -189,17 +195,17 @@ export function createPatchReader(
     layered,
     fullContext,
     select(mode: Comparison) {
-      const target = file();
+      const target = currentFile();
       if (target) selection.set({ path: target.path, comparison: mode });
     },
     setFullContext(full: boolean) {
-      const target = file();
+      const target = currentFile();
       const id = repo();
       if (!target || !id) return;
       fullContextSelection.set({ repoId: id, path: target.path, comparison: comparison(), full });
     },
     toggleFullContext() {
-      const target = file();
+      const target = currentFile();
       const id = repo();
       if (!target || !id) return;
       fullContextSelection.set({
