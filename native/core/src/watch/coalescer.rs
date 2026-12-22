@@ -149,11 +149,24 @@ impl EventCoalescer {
             // 进程内写操作进行中：保留脏状态暂缓发射，待写锁释放时由唤醒钩子触发重判。
             PollDue::WriteActive => PollAction::Wait(ACTIVE_WRITE_RECHECK_INTERVAL),
             // 写操作已成功完成权威 overview 读取，且其开始前的事件水位已覆盖当前全部脏事件。
+            // overview 不含标签、远程引用等历史引用视图所需信息，引用变更标记必须保留并补发。
             PollDue::Consumed => {
-                self.dirty = None;
+                let refs_changed = self
+                    .dirty
+                    .take()
+                    .is_some_and(|batch| batch.event.git_refs_changed);
                 self.lock_retries = 0;
                 self.lock_wait_until = None;
-                PollAction::Idle
+                if refs_changed {
+                    let mut event = WatchEvent::empty(self.worktree_id.clone());
+                    event.git_state_changed = true;
+                    event.git_refs_changed = true;
+                    self.last_emit_at = Some(now);
+                    self.dir_hits.clear();
+                    PollAction::Emit(event)
+                } else {
+                    PollAction::Idle
+                }
             }
             PollDue::Wait(duration) => PollAction::Wait(duration),
             PollDue::CheckLock => match lock_exists {
@@ -357,7 +370,27 @@ mod tests {
     }
 
     #[test]
-    fn watermark_discards_dirty_batch_when_fully_covered_by_write_overview() {
+    fn watermark_discards_non_ref_events_when_fully_covered_by_write_overview() {
+        let id = RepositoryId::new("repo-1".to_owned());
+        let state = WorktreeWriteState::default();
+        let mut coalescer = EventCoalescer::new(id, WatchMode::Active, test_config());
+        let t0 = Instant::now();
+
+        assert!(state.begin_write());
+        let seq1 = state.next_event_seq();
+        coalescer.record_git_signal(t0, seq1, GitSignal::Index);
+        let snapshot = state.current_seq();
+        state.mark_consumed(snapshot);
+        state.finish_write();
+
+        assert_eq!(
+            coalescer.poll(t0 + Duration::from_millis(200), &state, Some(false)),
+            PollAction::Idle
+        );
+    }
+
+    #[test]
+    fn watermark_preserves_ref_signal_when_covered_by_write_overview() {
         let id = RepositoryId::new("repo-1".to_owned());
         let state = WorktreeWriteState::default();
         let mut coalescer = EventCoalescer::new(id, WatchMode::Active, test_config());
@@ -366,12 +399,23 @@ mod tests {
         assert!(state.begin_write());
         let seq1 = state.next_event_seq();
         coalescer.record_git_signal(t0, seq1, GitSignal::Refs);
+        let seq2 = state.next_event_seq();
+        coalescer.record_worktree_path(t0, seq2, "covered.txt".to_owned(), false);
         let snapshot = state.current_seq();
         state.mark_consumed(snapshot);
         state.finish_write();
 
+        match coalescer.poll(t0 + Duration::from_millis(200), &state, Some(false)) {
+            PollAction::Emit(event) => {
+                assert!(event.git_refs_changed);
+                assert!(event.git_state_changed);
+                assert!(!event.worktree_changed);
+                assert!(event.touched_paths.is_empty());
+            }
+            other => panic!("expected Emit for preserved refs signal, got {other:?}"),
+        }
         assert_eq!(
-            coalescer.poll(t0 + Duration::from_millis(200), &state, Some(false)),
+            coalescer.poll(t0 + Duration::from_millis(400), &state, Some(false)),
             PollAction::Idle
         );
     }
