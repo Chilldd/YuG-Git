@@ -1211,6 +1211,91 @@ test("分层改动把比较范围并入单一差异表头，窄面板隐藏提�
   expect(app.texts()).not.toContain("Ctrl + Enter");
 });
 
+test("冲突文件列表窄侧边栏头部控件换行不重叠，切换冲突时虚拟列表滚动定位激活文件", async () => {
+  const app = await openScenario("conflictOverflow", {
+    preferences: JSON.stringify({ tree: true }),
+  });
+  await app.waitFor("id:overviewFile-src/file-000.ts");
+  await app.waitFor("id:conflictsOnlyFilter");
+
+  const headerSelectors = [
+    "id:全选",
+    "text:改动文件",
+    "id:fileCounter",
+    "id:stashTrigger",
+    "id:conflictsOnlyFilter",
+    "id:切换目录树 / 扁平列表",
+    "id:按文件名过滤",
+  ];
+  function expectHeaderContained() {
+    const sidebar = app.layout("id:sidebar")!;
+    const boxes = headerSelectors.map((selector) => {
+      const box = app.layout(selector);
+      expect(box).not.toBeNull();
+      return box!;
+    });
+    for (const box of boxes) {
+      expect(box.x).toBeGreaterThanOrEqual(sidebar.x - 0.5);
+      expect(box.x + box.width).toBeLessThanOrEqual(sidebar.x + sidebar.width + 0.5);
+      expect(box.clipped).toBe(false);
+    }
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i]!;
+        const b = boxes[j]!;
+        const overlapX = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+        const overlapY = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+        expect(overlapX <= 0.5 || overlapY <= 0.5).toBe(true);
+      }
+    }
+  }
+  expectHeaderContained();
+  await app.drag("id:titleResize", { x: -30, y: 0 });
+  await app.waitUntil(() => app.layout("id:sidebar")!.width === 260);
+  expectHeaderContained();
+
+  expect(app.shows("id:overviewFile-src/file-120.ts")).toBe(false);
+  async function expectConflictVisible(path: string) {
+    const selector = "id:overviewFile-" + path;
+    await app.waitFor(selector);
+    const row = app.layout(selector)!;
+    const viewport = app.layout("id:fileListScroll")!;
+    expect(row.y).toBeGreaterThanOrEqual(viewport.y - 1);
+    expect(row.y + row.height).toBeLessThanOrEqual(viewport.y + viewport.height + 1);
+  }
+  await app.press("id:nextConflict");
+  await expectConflictVisible("src/file-120.ts");
+  await app.press("id:nextConflict");
+  await expectConflictVisible("src/file-450.ts");
+  await app.press("id:prevConflict");
+  await expectConflictVisible("src/file-120.ts");
+});
+
+test("手动滚动文件列表离开激活项后，静默刷新同路径数据不回弹滚动位置", async () => {
+  const app = await openScenario("conflictOverflow", {
+    preferences: JSON.stringify({ tree: true }),
+  });
+  await app.waitFor("id:overviewFile-src/file-000.ts");
+  await app.press("id:nextConflict");
+  await app.waitFor("id:overviewFile-src/file-120.ts");
+
+  await app.scroll("id:fileListScroll", 4000);
+  await app.waitFor("id:overviewFile-src/file-120.ts", { state: "gone" });
+  const visibleName = app.texts().find((text) => /^file-\d{3}\.ts$/.test(text));
+  expect(visibleName).toBeDefined();
+  const visibleSelector = "id:overviewFile-src/" + visibleName!;
+  const rowYBeforeRefresh = app.layout(visibleSelector)!.y;
+
+  await app.clock!.fastForward(1600);
+  await app.setLifecycle("inactive");
+  await app.setLifecycle("active");
+  await app.waitFor("121/601");
+  await app.wait(60);
+  expect(app.shows("id:overviewFile-src/file-120.ts")).toBe(false);
+  expect(app.shows(visibleSelector)).toBe(true);
+  expect(app.layout(visibleSelector)!.y).toBe(rowYBeforeRefresh);
+});
+
 test("大列表虚拟化限制提交预览、暂存详情与分支浮层挂载数量并支持滚动定位", async () => {
   const app = await openScenario("largeLists");
   await app.waitFor("id:submit");

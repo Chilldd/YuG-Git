@@ -65,6 +65,7 @@ function createScenarioClient(): NativeGitClient {
   let histDetailFailAttempts = 0;
   const drafts = new Map<string, { message: string; selectedPaths: string[] }>();
   let refreshCount = 0;
+  let conflictOverviewCalls = 0;
   let focusOverviewCalls = 0;
   let focusDiffCalls = 0;
   let watchStage = 0;
@@ -818,6 +819,33 @@ function createScenarioClient(): NativeGitClient {
         drafts.set("wt-large", {
           message: "批量提交",
           selectedPaths: files.map((file) => file.path),
+        });
+      } else if (scenario === "conflictOverflow") {
+        repos = [{ id: "wt-conflict-list", path: "D:/Repos/conflict-list", pinned: true }];
+        const files: WorkspaceOverviewDto["files"] = Array.from({ length: 600 }, (_, index) => {
+          const conflicted = index === 120 || index === 450;
+          return {
+            path: `src/file-${String(index).padStart(3, "0")}.ts`,
+            originalPath: null,
+            state: conflicted
+              ? { kind: "unmerged" as const, index: "unmerged" as const, worktree: "unmerged" as const }
+              : { kind: "changed" as const, index: "unchanged" as const, worktree: "modified" as const },
+            kind: "regular" as const,
+            eligibility: conflicted
+              ? {
+                  allowed: false,
+                  blockReason: "unresolvedConflict",
+                  reasonMessage: "该文件存在未解决冲突",
+                }
+              : { allowed: true, blockReason: null, reasonMessage: null },
+          };
+        });
+        overviews.set("wt-conflict-list", {
+          head: { kind: "branch", branch: "main", commit: "1".repeat(40), upstream: null },
+          branches: [{ name: "main", commit: "1".repeat(40), isCurrent: true, upstream: null }],
+          operation: "merge",
+          files,
+          isClean: false,
         });
       } else if (scenario === "historyAndDiffV02") {
         repos = [{ id: "wt-v02", path: "D:/Repos/v02-demo", pinned: true }];
@@ -1999,6 +2027,27 @@ function createScenarioClient(): NativeGitClient {
             error: null,
           };
         }
+      }
+      if (scenario === "conflictOverflow" && id === "wt-conflict-list" && snapshot) {
+        conflictOverviewCalls++;
+        if (conflictOverviewCalls === 1) {
+          const next: WorkspaceOverviewDto = {
+            ...snapshot,
+            files: [
+              ...snapshot.files,
+              {
+                path: "src/file-600.ts",
+                originalPath: null,
+                state: { kind: "changed", index: "unchanged", worktree: "modified" },
+                kind: "regular",
+                eligibility: { allowed: true, blockReason: null, reasonMessage: null },
+              },
+            ],
+          };
+          overviews.set(id, next);
+          return { ok: true, overview: next, error: null };
+        }
+        return { ok: true, overview: snapshot, error: null };
       }
       if (!snapshot) {
         return {
