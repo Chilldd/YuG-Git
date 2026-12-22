@@ -266,9 +266,9 @@ export function OperationStatusBanner(props: {
       label={props.label}
       busy={props.busy}
       reveal={props.reveal}
-      style={{ ...row, gap: 12 }}
+      style={{ ...row, flexWrap: "wrap", gap: 8 }}
     >
-      <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+      <View style={{ ...fill, minWidth: 180, gap: 4 }}>
         <Text style={{ ...font(13, c().ink), fontWeight: 600 }}>{props.title}</Text>
         {props.details ? (
           <Scroll style={{ maxHeight: 76 }} smoothWheel>
