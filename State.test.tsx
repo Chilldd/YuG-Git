@@ -1885,6 +1885,36 @@ test("移除最后一个仓库期间打开新仓库时，旧列表刷新不会�
   }
 });
 
+test("移除最后一个仓库后刷新仓库列表失败仍进入空仓库状态", async () => {
+  let listCall = 0;
+  const { state, dispose } = createTestHarness([{ id: "repo-a", path: "/repos/a", pinned: false }], {
+    repositories: async () => {
+      listCall++;
+      if (listCall === 1) return succeeded([{ id: "repo-a", path: "/repos/a", pinned: false }]);
+      return failed(makeError("读取仓库列表", "/repos", "列表不可用"));
+    },
+    removeRepository: async () => succeeded(undefined),
+  });
+  try {
+    await flushMicrotasks();
+    expect(state.settledRepo()).toBe("repo-a");
+
+    await state.removeRepository("repo-a");
+    await flushMicrotasks();
+
+    expect(state.repos()).toEqual([]);
+    expect(state.overview()).toBeUndefined();
+    expect(state.repo()).toBe("");
+    expect(state.settledRepo()).toBe("");
+    expect(state.loading()).toBe(false);
+    expect(state.skeleton()).toBe(false);
+    expect(state.refreshing()).toBe(false);
+    expect(state.status()).toBe("尚未打开仓库");
+  } finally {
+    dispose();
+  }
+});
+
 test("重新打开同一仓库后显式刷新暂存列表不会消费陈旧预取快照", async () => {
   const firstEntry = makeStashEntry("a".repeat(40));
   const secondEntry = makeStashEntry("b".repeat(40));
