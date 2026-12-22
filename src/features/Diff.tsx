@@ -519,7 +519,7 @@ export function Patch(p: {
   const asking = computed(() => !isReadOnly() && !!p.path && p.s.discardTarget() === p.path);
   const showPatchSkeleton = delayedLoading(() => !p.result);
   const previewState = (): DiffPreviewState => {
-    if (!p.result) return showPatchSkeleton() ? { kind: "loading" } : { kind: "empty", title: "" };
+    if (!p.result) return showPatchSkeleton() ? { kind: "loading" } : { kind: "idle" };
     if (!p.result.ok) {
       const error = p.result.error;
       return {

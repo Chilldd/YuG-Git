@@ -630,7 +630,7 @@ function createScenarioClient(): NativeGitClient {
           files: [],
           isClean: true,
         });
-      } else if (scenario === "worktreeManage") {
+      } else if (scenario === "worktreeManage" || scenario === "worktreeSlowLoad" || scenario === "worktreeFastLoad") {
         repos = [
           { id: "wt-main", path: "D:/Repos/demo", pinned: true },
           { id: "wt-merged", path: "D:/Repos/demo-merged", pinned: false },
@@ -1506,7 +1506,7 @@ function createScenarioClient(): NativeGitClient {
       }
       if (scenario === "historySkeletonsAndErrors") {
         if (repoId === "wt-hist-a") {
-          await delay(query?.trim() ? 900 : 120);
+          await delay(query?.trim() ? 900 : 300);
           return {
             ok: true,
             page: { startCommit: commits[0].id, nextOffset: null, commits, scanTruncated: false },
@@ -2141,6 +2141,8 @@ function createScenarioClient(): NativeGitClient {
     },
     async listWorktrees() {
       await ensureScenario();
+      if (scenario === "worktreeSlowLoad") await delay(260);
+      else if (scenario === "worktreeFastLoad") await delay(60);
       return { ok: true, worktrees: worktrees.map((w) => ({ ...w })), error: null };
     },
     async createWorktree(_id, branchName, _baseRef, targetPath) {
@@ -2255,6 +2257,7 @@ function createScenarioClient(): NativeGitClient {
     },
     async stashFileDiff(_id, commitId, path) {
       await ensureScenario();
+      if (scenario === "stashAndBlocked" && path === "notes.txt") await delay(260);
       const file = stashes.find((s) => s.entry.commitId === commitId)?.files.find((f) => f.path === path);
       if (!file) {
         return {

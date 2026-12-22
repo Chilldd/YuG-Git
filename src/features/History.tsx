@@ -1,4 +1,4 @@
-import { interactionTransition } from "../ui/motion";
+import { delayedLoading, interactionTransition } from "../ui/motion";
 import { computed, effect, fontScale, linkedSignal, Scroll, Text, View, signal, untracked, windowSize, type JSX } from "nsh";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
@@ -82,6 +82,7 @@ export function History(props: { s: State; h: State["logState"] }) {
   const viewport = createVirtualViewport();
   const { scrollTop, viewportHeight } = viewport;
   const graphLayout = createIncrementalGraphLayout(h.commits);
+  const showListSkeleton = delayedLoading(() => h.pending() && !h.commits().length);
   const rowHeight = computed(() => scaledDim.row());
   const paneWidth = signal(0);
   const listWidth = computed(() => paneWidth() || Math.max(0, windowSize().width - (s.measured() ?? s.left())));
@@ -164,7 +165,7 @@ export function History(props: { s: State; h: State["logState"] }) {
           <Search value={h.query} focus={focusSearch()} id="historySearch" hint="搜索提交说明、作者或 SHA" accessibilityLabel="搜索提交历史" />
         </View>
       </PanelHeader>
-      {h.pending() && !h.commits().length ? (
+      {showListSkeleton() ? (
         <View testID="historyListSkeleton" role="status" accessibilityLabel="正在读取历史" style={fill}>
           <Skeleton log />
         </View>

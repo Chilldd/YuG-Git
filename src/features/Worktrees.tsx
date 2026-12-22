@@ -1,4 +1,4 @@
-import { interactionTransition } from "../ui/motion";
+import { delayedLoading, interactionTransition } from "../ui/motion";
 import { computed, linkedSignal, signal, untracked, Scroll, Text, View } from "nsh";
 import { repoName, type LinkedWorktree } from "../contracts/git";
 import type { State } from "../app/state";
@@ -51,6 +51,7 @@ export function WorktreeList(props: { s: State }) {
   const s = props.s;
   const w = s.worktreeState;
   const showRawListError = createDiagnosticsToggle(() => w.error());
+  const showListSkeleton = delayedLoading(() => w.loading() && !w.items().length);
   const activeIndex = computed(() => {
     const selected = w.selected();
     if (!selected || w.creating()) return -1;
@@ -97,8 +98,10 @@ export function WorktreeList(props: { s: State }) {
           onPress={w.startCreate}
         />
       </PanelHeader>
-      {w.loading() && !w.items().length ? (
-        <Skeleton />
+      {showListSkeleton() ? (
+        <View testID="worktreeListSkeleton" style={fill}>
+          <Skeleton />
+        </View>
       ) : w.error() ? (
         <EmptyState
           testID="worktreeListError"
@@ -386,4 +389,3 @@ export function CreateWorktreeForm(props: { s: State }) {
     </View>
   );
 }
-
