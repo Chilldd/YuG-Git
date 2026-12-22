@@ -1,13 +1,12 @@
 import { interactionTransition } from "../ui/motion";
 import { cleanup, computed, effect, keymap, lifecycle, signal, wakeCount, Text, View } from "nsh";
-import { ResizablePanelGroup, ResizablePanel, type ResizeHandleContext } from "nsh/base";
 import { Window } from "nsh/desktop";
 import {
   pathOf,
   type GitService,
 } from "../contracts/git";
 import { dim, fill, font, palette as c, scaledDim, tabular } from "../design/theme";
-import { Btn, Skeleton } from "../ui/controls";
+import { Btn, ResizablePanel, ResizablePanelGroup, Skeleton, type ResizeHandleContext } from "../ui/controls";
 import { Files, OverviewFiles } from "../features/Files";
 import { OverviewDetail, HistoryDetail } from "./DiffViews";
 import { TopBar } from "../features/Navigation";
@@ -50,7 +49,7 @@ function SplitHandle(ctx: ResizeHandleContext) {
           position: "absolute",
           width: vertical ? 4 : 24,
           height: vertical ? 24 : 4,
-          borderRadius: 2,
+          borderRadius: dim.radiusPill,
           backgroundColor: active ? c().accent : c().accentBorder,
           opacity: gripVisible ? 0.85 : 0,
           pointerEvents: "none",

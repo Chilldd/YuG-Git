@@ -223,11 +223,13 @@ export function Select(p: {
       listStyle={{
         maxHeight: Math.min(280, Math.max(120, windowSize().height - dim.overlayMargin * 2 - 120)),
       }}
-      itemClass="group rounded-[6px] focus:bg-muted selected:bg-muted/70 disabled:opacity-45"
+      itemClass="group focus:bg-muted selected:bg-muted/70 disabled:opacity-45"
       itemStyle={{
         ...row,
         height: scalePx(30),
         paddingHorizontal: 10,
+        borderRadius: dim.radiusXs,
+        borderCurve: "continuous",
         ...font(12.5, c().ink),
         lineHeight: scalePx(16),
       }}

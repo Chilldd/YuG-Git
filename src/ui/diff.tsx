@@ -1,6 +1,6 @@
 import { computed, Text, View, type JSX, type ViewStyle } from "nsh";
 import { DiffView, type DiffSeparator, type DiffStats } from "nsh/base";
-import { dim, fill, font, mono, palette as c, row } from "../design/theme";
+import { dim, fill, font, mono, monoFont, palette as c, row } from "../design/theme";
 import { Banner, Skeleton } from "./feedback";
 
 export function CodeDiffView(p: {
@@ -28,14 +28,14 @@ export function CodeDiffView(p: {
       styles={{
         side: { color: c().ink, backgroundColor: c().canvas },
         gutter: { backgroundColor: c().chrome, borderRightWidth: 1, borderColor: c().lineSoft },
-        lineNumber: { color: c().ink3, fontSize: 11.5 },
+        lineNumber: { ...monoFont(11.5, c().ink3), lineHeight: dim.line },
         lineNumberAdded: { color: c().addInk },
         lineNumberDeleted: { color: c().delInk },
         content: { paddingHorizontal: 10 },
         lineAdded: { backgroundColor: c().addBg },
         lineDeleted: { backgroundColor: c().delBg },
-        wordAdded: { backgroundColor: c().addHi, borderRadius: 3 },
-        wordDeleted: { backgroundColor: c().delHi, borderRadius: 3 },
+        wordAdded: { backgroundColor: c().addHi, borderRadius: dim.radiusSm },
+        wordDeleted: { backgroundColor: c().delHi, borderRadius: dim.radiusSm },
         indicatorAdded: { color: c().addInk },
         indicatorDeleted: { color: c().delInk },
         separator: { color: c().ink3, backgroundColor: c().surface },

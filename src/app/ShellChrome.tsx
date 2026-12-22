@@ -44,7 +44,7 @@ export function Footer(props: { s: State }) {
         style={{
           width: 6,
           height: 6,
-          borderRadius: 3,
+          borderRadius: dim.radiusPill,
           backgroundColor: s.busy() || s.refreshing() || s.loading() ? c().accent : c().dotAccent,
           ...interactionTransition("status", "background-color, opacity"),
           ...(s.busy() || s.refreshing() || s.loading() ? pulse("status") : {}),

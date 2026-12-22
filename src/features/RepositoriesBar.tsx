@@ -30,6 +30,9 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
   const canScrollRight = computed(
     () => totalWidth() > 0 && viewportWidth() > 0 && scrollX() + viewportWidth() + 2 < totalWidth(),
   );
+  const canScrollLeft = computed(
+    () => totalWidth() > 0 && viewportWidth() > 0 && totalWidth() > viewportWidth() + 2 && scrollX() > 2,
+  );
   const activeRect = computed(() => rects()[s.repo()]);
   effect(() => {
     const rect = activeRect();
@@ -84,7 +87,7 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                   },
                   thumbStyle: {
                     height: 2,
-                    borderRadius: 1,
+                    borderRadius: dim.radiusPill,
                     backgroundColor: c().lineStrong,
                   },
                 },
@@ -155,8 +158,23 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                 <SlidingUnderline activeKey={s.repo()} rect={activeRect()} inset={9} bottom={5} animate={selection.animate()} />
               </View>
             </Scroll>
+            {canScrollLeft() ? (
+              <View
+                testID="repoScrollLeftFade"
+                style={{
+                  position: "absolute",
+                  left: 0,
+                  top: 0,
+                  bottom: 3,
+                  width: 24,
+                  backgroundImage: `linear-gradient(to left, transparent, ${c().chrome})`,
+                  pointerEvents: "none",
+                }}
+              />
+            ) : null}
             {canScrollRight() ? (
               <View
+                testID="repoScrollRightFade"
                 style={{
                   position: "absolute",
                   right: 0,
@@ -271,7 +289,6 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                         style={{
                           ...fill,
                           gap: 2,
-                          cursor: !active() && s.activeOperation()?.blocksRepoSwitch ? "not-allowed" : "pointer",
                           opacity: !active() && s.activeOperation()?.blocksRepoSwitch ? 0.5 : 1,
                           justifyContent: "center",
                         }}

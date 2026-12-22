@@ -194,7 +194,6 @@ export function History(props: { s: State; h: State["logState"] }) {
                       borderRadius: dim.radius,
                       borderCurve: "continuous",
                       backgroundColor: active() ? c().selected : "transparent",
-                      cursor: "pointer",
                       ...interactionTransition("selection", "background-color"),
                     }}
                     hoverStyle={{ backgroundColor: active() ? c().selected : c().hover }}
@@ -372,7 +371,6 @@ export function SidebarCommitCard(props: { s: State }) {
                 paddingVertical: 2,
                 borderRadius: dim.radiusSm,
                 borderCurve: "continuous",
-                cursor: "pointer",
                 ...interactionTransition("hover", "background-color"),
               }}
               hoverStyle={{ backgroundColor: c().hover }}

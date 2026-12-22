@@ -77,7 +77,7 @@ export function RemoteSyncControls(props: { s: State; stripWidth?: () => number 
               height: dim.control - 2,
               width: compact() ? 30 : undefined,
               paddingHorizontal: compact() ? 0 : 9,
-              borderRadius: 0,
+              borderRadius: dim.radiusNone,
               borderWidth: 0,
               boxShadow: undefined,
               borderLeftWidth: kind === "fetch" ? 0 : 1,
@@ -103,7 +103,7 @@ export function RemoteSyncControls(props: { s: State; stripWidth?: () => number 
                       right: -2,
                       width: 5,
                       height: 5,
-                      borderRadius: 2.5,
+                      borderRadius: dim.radiusPill,
                       backgroundColor: c().dotAccent,
                       opacity: highlight() ? 1 : 0,
                       transform: highlight() ? "scale(1)" : "scale(0.25)",
@@ -125,9 +125,9 @@ export function RemoteSyncControls(props: { s: State; stripWidth?: () => number 
                   {kind !== "fetch" ? (
                     <Text
                       style={{
-                        fontSize: 12,
+                        ...font(12, highlight() ? c().dotAccent : c().ink2),
+                        lineHeight: 15,
                         fontWeight: 600,
-                        color: highlight() ? c().dotAccent : c().ink2,
                         visibility: showCount() ? "visible" : "hidden",
                         ...tabular,
                       }}

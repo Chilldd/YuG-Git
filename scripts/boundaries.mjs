@@ -100,6 +100,9 @@ export function checkFileBoundaries(rawPath, source, options = {}) {
     if (layer === "features" && (target === "app/state" || target === "app/state.ts") && !typeOnly) {
       assert.fail(path + " 只能以 import type 引用应用状态");
     }
+    if ((layer === "app" || layer === "features") && specifier === "nsh/base") {
+      assert.fail(path + " 不能直接依赖 nsh/base，请通过 ui 层封装");
+    }
     const nativeTypes = path.startsWith("services/native/") && specifier === "yug-git-native" && typeOnly;
     const ok = specifier.startsWith(".")
       ? target.startsWith(layer + "/") ||

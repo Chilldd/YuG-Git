@@ -65,7 +65,6 @@ function PathButton(p: { s: State; path: string; maxShrink?: boolean }) {
         gap: 6,
         borderRadius: dim.radiusSm,
         borderCurve: "continuous",
-        cursor: p.path ? "pointer" : "default",
         flexShrink: 1,
         minWidth: p.path ? Math.round(120 * textScale()) : 0,
         ...interactionTransition("hover", "background-color"),
@@ -74,7 +73,7 @@ function PathButton(p: { s: State; path: string; maxShrink?: boolean }) {
     >
       <Text style={{ ...monoFont(12, c().ink3), lineHeight: scalePx(17), numberOfLines: 1, textOverflow: "ellipsis-middle", flexShrink: 1 }}>
         {parts().dir ? parts().dir + "/" : ""}
-        <Text style={{ fontSize: 13, lineHeight: scalePx(17), color: c().ink, fontWeight: 600 }}>{parts().name}</Text>
+        <Text style={{ ...monoFont(13, c().ink), lineHeight: scalePx(17), fontWeight: 600 }}>{parts().name}</Text>
       </Text>
       {copyFeedback.copied() ? (
         <View style={{ ...row, gap: 3, flexShrink: 0 }}>
@@ -427,7 +426,7 @@ export function Diff(p: {
                       style={{
                         width: 5,
                         height: 5,
-                        borderRadius: 3,
+                        borderRadius: dim.radiusPill,
                         backgroundColor: idx === 0 ? c().delBar : c().addBar,
                       }}
                     />
@@ -452,7 +451,7 @@ export function Diff(p: {
                 style={{
                   width: 6,
                   height: 6,
-                  borderRadius: 3,
+                  borderRadius: dim.radiusPill,
                   backgroundColor: statusBannerInk(p.file.status),
                 }}
               />
