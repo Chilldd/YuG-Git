@@ -13,7 +13,11 @@ import {
   TextField,
 } from "./controls";
 import { DiffPreview, type DiffPreviewState } from "./diff";
-import { createVirtualViewport, createVirtualWindow } from "./virtualWindow";
+import { createVirtualViewport, createVirtualWindow, VIRTUALIZE_MIN_ITEMS } from "./virtualWindow";
+
+const STASH_ENTRY_ROW_STEP = 130;
+const STASH_ENTRY_CARD_HEIGHT = STASH_ENTRY_ROW_STEP - 4;
+const STASH_ENTRY_LIST_FALLBACK_HEIGHT = 360;
 
 export interface StashEntryView {
   index: number;
@@ -185,6 +189,32 @@ export function StashEntryList(p: {
 }) {
   const active = (entry: StashEntryView) => p.selectedEntryCommitId() === entry.commitId;
   const actionDisabled = () => p.busy() || p.blocked();
+  const viewport = createVirtualViewport();
+  const { scrollTop, viewportHeight } = viewport;
+  const win = createVirtualWindow(
+    () => p.entries().length,
+    () => STASH_ENTRY_ROW_STEP,
+    scrollTop,
+    () => viewportHeight() || STASH_ENTRY_LIST_FALLBACK_HEIGHT,
+  );
+  const visibleEntries = computed(() => {
+    const { start, end } = win();
+    return p.entries().slice(start, end);
+  });
+  const virtualized = () => p.entries().length > VIRTUALIZE_MIN_ITEMS;
+  effect(() => {
+    void p.entries();
+    let active = true;
+    cleanup(() => {
+      active = false;
+    });
+    queueMicrotask(() => {
+      if (!active) return;
+      untracked(() => {
+        if (scrollTop() !== 0) scrollTop.set(0);
+      });
+    });
+  });
   return (
     <View
       style={{
@@ -207,12 +237,20 @@ export function StashEntryList(p: {
       ) : !p.entries().length ? (
         <EmptyState label="当前没有暂存记录" style={fill} />
       ) : (
-        <Scroll style={{ ...fill, padding: 8 }} smoothWheel>
-          {p.entries().map((entry) => (
+        <Scroll
+          testID="stashEntryList"
+          style={{ ...fill, padding: 8 }}
+          smoothWheel
+          onLayout={viewport.onLayout}
+          onScroll={viewport.onScroll}
+        >
+          {win().topSpacer > 0 ? <View style={{ height: win().topSpacer }} /> : null}
+          {visibleEntries().map((entry) => (
             <View
               testID={"stashItem-" + entry.index}
               style={{
                 padding: 10,
+                height: virtualized() ? STASH_ENTRY_CARD_HEIGHT : undefined,
                 marginBottom: 4,
                 borderRadius: dim.radiusMd,
                 borderCurve: "continuous",
@@ -287,6 +325,7 @@ export function StashEntryList(p: {
               </View>
             </View>
           ))}
+          {win().bottomSpacer > 0 ? <View style={{ height: win().bottomSpacer }} /> : null}
         </Scroll>
       )}
     </View>

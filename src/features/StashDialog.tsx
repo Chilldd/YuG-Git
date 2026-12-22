@@ -47,13 +47,14 @@ export function StashDialog(props: { s: State }) {
     });
   }
 
-  const entryViews = () =>
+  const entryViews = computed(() =>
     st.entries().map((entry) => ({
       ...entry,
       createdLabel: formatLocalDateTime(entry.createdAt),
-    }));
+    })),
+  );
 
-  const fileViews = () =>
+  const fileViews = computed(() =>
     st.detailFiles().map((file) => ({
       key: stashFileKey(file),
       name: splitGitPath(file.path).name,
@@ -61,7 +62,8 @@ export function StashDialog(props: { s: State }) {
       originalPath: file.originalPath,
       status: file.status,
       source: file.source,
-    }));
+    })),
+  );
 
   const previewState = (): DiffPreviewState => {
     if (st.fileDiffLoading()) return { kind: "loading" };
