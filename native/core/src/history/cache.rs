@@ -91,7 +91,7 @@ pub(crate) struct CachedTopoOids {
 pub(crate) enum TopoCacheKey {
     SingleCommit {
         start_commit: String,
-        shallow: ShallowStamp,
+        stamp: CommitMetadataStamp,
     },
     AllBranches {
         refs_fingerprint: RefsFingerprint,
@@ -100,10 +100,10 @@ pub(crate) enum TopoCacheKey {
 }
 
 impl TopoCacheKey {
-    pub(crate) fn single_commit(start_commit: String, shallow: ShallowStamp) -> Self {
+    pub(crate) fn single_commit(start_commit: String, stamp: CommitMetadataStamp) -> Self {
         Self::SingleCommit {
             start_commit,
-            shallow,
+            stamp,
         }
     }
 }
@@ -117,7 +117,7 @@ struct TopoCacheEntry {
     complete: bool,
 }
 
-/// 搜索缓存键：单一起点的历史随浅克隆边界（`.git/shallow`）变化而失效，
+/// 搜索缓存键：单一起点的历史随浅克隆边界（`.git/shallow`）与替换引用（`refs/replace/*`）变化而失效，
 /// 全分支历史随 refs 指纹与 HEAD 变化而失效。
 /// `query` 已规范化为 `trim().to_lowercase()`。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,7 +125,7 @@ pub(crate) enum SearchCacheKey {
     SingleCommit {
         start_commit: String,
         query: String,
-        shallow: ShallowStamp,
+        stamp: CommitMetadataStamp,
     },
     AllBranches {
         refs_fingerprint: RefsFingerprint,
@@ -135,11 +135,15 @@ pub(crate) enum SearchCacheKey {
 }
 
 impl SearchCacheKey {
-    pub(crate) fn single_commit(start_commit: String, query: &str, shallow: ShallowStamp) -> Self {
+    pub(crate) fn single_commit(
+        start_commit: String,
+        query: &str,
+        stamp: CommitMetadataStamp,
+    ) -> Self {
         Self::SingleCommit {
             start_commit,
             query: normalize_search_query(query),
-            shallow,
+            stamp,
         }
     }
 
@@ -1040,13 +1044,21 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
+    fn metadata_stamp() -> CommitMetadataStamp {
+        CommitMetadataStamp {
+            shallow: ShallowStamp::Absent,
+            replace_hash_a: 0,
+            replace_hash_b: 0,
+        }
+    }
+
     #[test]
     fn topo_cache_preserves_complete_flag_for_bounded_prefix() {
         let cache = HistoryCache::default();
         let root = Path::new("repo-a");
         let common = Path::new("repo-a/.git");
         let oids = Arc::new(vec!["a".repeat(40), "b".repeat(40)]);
-        let key = TopoCacheKey::single_commit("a".repeat(40), ShallowStamp::Absent);
+        let key = TopoCacheKey::single_commit("a".repeat(40), metadata_stamp());
         cache.put_topo_oids(root, common, key.clone(), Arc::clone(&oids), false);
 
         let hit = cache
@@ -1131,7 +1143,7 @@ mod tests {
         let root = Path::new("repo-search");
         let common = Path::new("repo-search/.git");
         let single_key =
-            SearchCacheKey::single_commit("a".repeat(40), "  Needle  ", ShallowStamp::Absent);
+            SearchCacheKey::single_commit("a".repeat(40), "  Needle  ", metadata_stamp());
         let matched = Arc::new(vec!["b".repeat(40), "c".repeat(40)]);
         cache.put_search_oids(root, common, single_key.clone(), Arc::clone(&matched), true);
         let hit = cache
@@ -1153,13 +1165,11 @@ mod tests {
         assert!(cache.get_search_oids(root, common, &single_key).is_some());
 
         for idx in 0..=MAX_SEARCH_CACHE_ENTRIES {
-            let key =
-                SearchCacheKey::single_commit(format!("{idx:040x}"), "q", ShallowStamp::Absent);
+            let key = SearchCacheKey::single_commit(format!("{idx:040x}"), "q", metadata_stamp());
             cache.put_search_oids(root, common, key, Arc::new(Vec::new()), false);
         }
-        let first = SearchCacheKey::single_commit(format!("{:040x}", 0), "q", ShallowStamp::Absent);
-        let second =
-            SearchCacheKey::single_commit(format!("{:040x}", 1), "q", ShallowStamp::Absent);
+        let first = SearchCacheKey::single_commit(format!("{:040x}", 0), "q", metadata_stamp());
+        let second = SearchCacheKey::single_commit(format!("{:040x}", 1), "q", metadata_stamp());
         assert!(cache.get_search_oids(root, common, &first).is_none());
         assert!(cache.get_search_oids(root, common, &second).is_some());
     }
