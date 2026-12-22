@@ -107,9 +107,9 @@ function prepareToolchain() {
   if (version(source) !== version(dest)) throw new Error("验证区与当前项目的 NSH 版本不一致，请更新验证区工具链");
 }
 
-function run(args) {
+function run(args, executable = process.execPath) {
   const start = performance.now();
-  const result = spawnSync(process.execPath, args, {
+  const result = spawnSync(executable, args, {
     cwd: shared ? worker : project, env, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, windowsHide: true,
   });
   if (result.error) throw result.error;
@@ -118,7 +118,7 @@ function run(args) {
     process.stderr.write(output);
     throw new Error("验证失败，退出状态 " + (result.signal ?? result.status));
   }
-  console.log(args.join(" "), seconds(start) + " 秒");
+  console.log(executable === process.execPath ? "node" : executable, args.join(" "), seconds(start) + " 秒");
   return output;
 }
 
@@ -131,11 +131,56 @@ export function confirmTests(output, tests) {
   return summary[0];
 }
 
-async function verify(args) {
-  const all = args.length === 1 && args[0] === "--all";
-  if (!all && args.some(name => !/^[\w.-]+\.test\.tsx$/.test(name))) {
-    throw new Error("请指定根目录测试文件名，或单独传入 --all");
+export function parseTargets(args) {
+  const rust = [];
+  const tests = new Set();
+  let all = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--all") {
+      all = true;
+    } else if (["--core", "--core-test", "--native"].includes(arg)) {
+      const target = args[++i];
+      const integration = arg === "--core-test";
+      const pattern = integration ? /^\w+$/ : /^\w+(?:::\w+)*$/;
+      if (!pattern.test(target ?? "")) {
+        throw new Error(arg + " 需要指定" + (integration ? "集成测试文件名（不含 .rs）" : "单元测试名称或模块"));
+      }
+      const manifest = arg === "--native" ? "ext/yug-git-native/Cargo.toml" : "native/core/Cargo.toml";
+      rust.push(["test", "--locked", "--manifest-path", manifest, integration ? "--test" : "--lib", target]);
+    } else if (/^[\w.-]+\.test\.tsx$/.test(arg)) {
+      tests.add(arg);
+    } else {
+      throw new Error("未知验证目标 " + arg);
+    }
   }
+  if (all && tests.size) throw new Error("--all 不能与定向测试文件混用");
+  return { rust, tests: [...tests], all };
+}
+
+export function runTargets({ rust, tests, all }, execute = run, frontend = runFrontend) {
+  for (const command of rust) {
+    const output = execute(command, "cargo");
+    const summary = output.match(/^test result: ok\. [1-9]\d* passed; 0 failed.*$/m);
+    if (!summary) throw new Error("未执行任何 Rust 测试，请核对目标 " + command.at(-1));
+    console.log(summary[0]);
+  }
+  if (!rust.length || all || tests.length) frontend(tests, all);
+}
+
+function runFrontend(tests, all) {
+  if (shared) prepareToolchain();
+  run(["--test", "scripts/boundaries.test.mjs", "scripts/contrast.test.mjs"]);
+  run(["scripts/boundaries.mjs"]);
+  run(["scripts/nsh.mjs", "check"]);
+  for (const name of all ? [""] : tests) {
+    const output = run(["scripts/nsh.mjs", "test", ...(name ? [name] : [])]);
+    console.log(confirmTests(output, all ? tests : [name]));
+  }
+}
+
+async function verify(args) {
+  const targets = parseTargets(args);
   let nextLog = 0;
   const start = performance.now();
   const release = shared ? await acquire(pipe, elapsed => {
@@ -146,20 +191,13 @@ async function verify(args) {
   }) : null;
   try {
     const files = snapshot(project);
-    const tests = all ? [...files.keys()].filter(n => /^[^/]+\.test\.tsx$/.test(n)) : [...new Set(args)];
-    for (const name of tests) if (!files.has(name)) throw new Error("测试文件不存在 " + name);
+    if (targets.all) targets.tests = [...files.keys()].filter(n => /^[^/]+\.test\.tsx$/.test(n));
+    for (const name of targets.tests) if (!files.has(name)) throw new Error("测试文件不存在 " + name);
     if (shared) {
       const changes = sync(worker, files);
-      prepareToolchain();
       console.log(worker, "同步变化", changes, "个文件，含排队耗时", seconds(start), "秒");
     }
-    run(["--test", "scripts/boundaries.test.mjs", "scripts/contrast.test.mjs"]);
-    run(["scripts/boundaries.mjs"]);
-    run(["scripts/nsh.mjs", "check"]);
-    for (const name of all ? [""] : tests) {
-      const output = run(["scripts/nsh.mjs", "test", ...(name ? [name] : [])]);
-      console.log(confirmTests(output, all ? tests : [name]));
-    }
+    runTargets(targets);
     const current = snapshot(project);
     if (files.size !== current.size || [...files].some(([n, data]) => !current.get(n)?.equals(data))) {
       throw new Error("验证期间源文件已变化，请重新验证当前版本");

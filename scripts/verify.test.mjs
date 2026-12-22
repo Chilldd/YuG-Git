@@ -3,7 +3,38 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { acquire, confirmTests, sync } from "./verify.mjs";
+import { acquire, confirmTests, parseTargets, runTargets, sync } from "./verify.mjs";
+
+const passed = "test result: ok. 1 passed; 0 failed; 0 ignored";
+
+test("混合验证先执行核心单测、集成测试和原生扩展单测，最后执行前端", () => {
+  const calls = [];
+  const targets = parseTargets(["App.test.tsx", "--core", "watch", "--core-test", "watch_worktree", "--native", "git_version"]);
+  runTargets(targets, (args, executable) => {
+    assert.equal(executable, "cargo");
+    calls.push(args.slice(-3));
+    return passed;
+  }, files => calls.push(files));
+  assert.deepEqual(calls, [
+    ["native/core/Cargo.toml", "--lib", "watch"],
+    ["native/core/Cargo.toml", "--test", "watch_worktree"],
+    ["ext/yug-git-native/Cargo.toml", "--lib", "git_version"],
+    ["App.test.tsx"],
+  ]);
+});
+
+test("纯 Rust 不启动前端，Rust 失败或未命中用例时终止混合验证", () => {
+  runTargets(parseTargets(["--core", "watch"]), () => passed, assert.fail);
+  const mixed = parseTargets(["--core", "watch", "App.test.tsx"]);
+  assert.throws(() => runTargets(mixed, () => "test result: ok. 0 passed; 0 failed", assert.fail), /未执行/);
+  assert.throws(() => runTargets(mixed, () => { throw new Error("编译失败"); }, assert.fail), /编译失败/);
+});
+
+test("缺失 Rust 目标或误传前端文件时拒绝执行", () => {
+  assert.throws(() => parseTargets(["--native"]), /单元测试/);
+  assert.throws(() => parseTargets(["--core", "App.test.tsx"]), /单元测试/);
+  assert.throws(() => parseTargets(["--core-test", "--all"]), /集成测试/);
+});
 
 function workspace(t) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "yug-verify-")));
