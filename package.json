@@ -4,10 +4,9 @@
   "type": "module",
   "scripts": {
     "dev": "node scripts/nsh.mjs run",
+    "verify": "node scripts/verify.mjs",
     "build": "node scripts/nsh.mjs build",
     "package:windows": "node scripts/nsh.mjs package --target windows",
-    "check": "node --test scripts/boundaries.test.mjs scripts/contrast.test.mjs && node scripts/boundaries.mjs && node scripts/nsh.mjs check",
-    "test": "node scripts/nsh.mjs test",
     "test:integration": "node scripts/integration.mjs",
     "test:windows": "node scripts/nsh.mjs test --target windows"
   }
