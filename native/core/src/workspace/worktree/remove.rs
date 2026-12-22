@@ -237,7 +237,7 @@ pub(crate) fn resolve_base_ref(
     requested: &str,
 ) -> Result<String, CoreError> {
     if requested.is_empty() {
-        let status = status::read_status_with_operation(git, &ctx.root, OP_CREATE)?;
+        let status = status::read_status_for_preflight(git, &ctx.root, OP_CREATE)?;
         return match status.head {
             ParsedHead::Branch { name, .. } => Ok(name),
             ParsedHead::Detached { commit } => Ok(commit),

@@ -199,23 +199,72 @@ pub(crate) fn check_branch_name(
     Ok(output.success)
 }
 
-pub(crate) fn read_branch_config(
+/// 一次读取目标分支的上游远端与上游引用配置，避免两次串行调用 `git config`。
+pub(crate) fn read_branch_tracking_config(
     git: &GitCli,
     root: &Path,
-    key: &str,
+    branch: &str,
+    operation: &'static str,
+) -> Result<(Option<String>, Option<String>), CoreError> {
+    let target = root.display().to_string();
+    let remote_key = format!("branch.{branch}.remote");
+    let merge_key = format!("branch.{branch}.merge");
+    let output = execute(
+        git,
+        root,
+        &["--no-optional-locks", "config", "--list", "-z"],
+        operation,
+        &target,
+    )?;
+    if !output.success {
+        return Err(crate::error::CoreError::new(
+            crate::error::ErrorKind::GitCommandFailed,
+            operation,
+            target,
+            format!("读取分支配置失败（{}）", output.exit_description()),
+            "确认仓库配置正常后重试",
+        )
+        .with_stderr(&output.stderr));
+    }
+
+    let mut configured_remote = None;
+    let mut configured_merge = None;
+    for entry in output.stdout.split(|byte| *byte == 0) {
+        let Some(separator) = entry.iter().position(|byte| *byte == b'\n') else {
+            continue;
+        };
+        let key = &entry[..separator];
+        let value = String::from_utf8_lossy(&entry[separator + 1..])
+            .trim()
+            .to_owned();
+        let value = if value.is_empty() { None } else { Some(value) };
+        if key == remote_key.as_bytes() {
+            configured_remote = value;
+        } else if key == merge_key.as_bytes() {
+            configured_merge = value;
+        }
+    }
+    Ok((configured_remote, configured_merge))
+}
+
+/// 解析两个提交的合并基；无共同祖先时返回 `None`，用于单次判定快进、超前或分叉关系。
+pub(crate) fn resolve_merge_base_commit(
+    git: &GitCli,
+    root: &Path,
+    first: &str,
+    second: &str,
     operation: &'static str,
 ) -> Result<Option<String>, CoreError> {
     let target = root.display().to_string();
     let output = execute(
         git,
         root,
-        &["--no-optional-locks", "config", "--get", key],
+        &["--no-optional-locks", "merge-base", first, second],
         operation,
         &target,
     )?;
     if output.success {
-        let value = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-        return Ok(if value.is_empty() { None } else { Some(value) });
+        return decode_commit_oid(&output, operation, &target, "合并基提交 ID").map(Some);
     }
     if output.exit_code == Some(1) {
         return Ok(None);
@@ -224,8 +273,8 @@ pub(crate) fn read_branch_config(
         crate::error::ErrorKind::GitCommandFailed,
         operation,
         target,
-        format!("读取分支配置 {key} 失败（{}）", output.exit_description()),
-        "确认仓库配置正常后重试",
+        format!("计算合并基失败（{}）", output.exit_description()),
+        "确认仓库对象完整后重试",
     )
     .with_stderr(&output.stderr))
 }

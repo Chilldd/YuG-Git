@@ -106,6 +106,30 @@ pub(crate) fn read_status_with_operation(
         .map_err(|error| invalid_output(operation, &target, error.message))
 }
 
+/// 写操作预检只需读取 HEAD 与冲突条目，跳过未跟踪文件的递归扫描以避免大仓库延迟。
+pub(crate) fn read_status_for_preflight(
+    git: &GitCli,
+    root: &Path,
+    operation: &'static str,
+) -> Result<ParsedStatus, CoreError> {
+    let target = root.display().to_string();
+    let output = run_in_worktree(
+        git,
+        root,
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain=v2",
+            "-z",
+            "--branch",
+            "--untracked-files=no",
+        ],
+        operation,
+    )?;
+    super::status_parse::parse_status_output(&output.stdout)
+        .map_err(|error| invalid_output(operation, &target, error.message))
+}
+
 /// 仅查询单个目标路径的状态（字面 pathspec），避免大仓库单文件读取触发全工作树扫描。
 pub(crate) fn read_status_for_path(
     git: &GitCli,

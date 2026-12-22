@@ -699,3 +699,92 @@ fn update_and_merge_branch_rejects_option_like_remote_name() {
         "injected --upload-pack must never execute"
     );
 }
+
+#[test]
+fn write_preflight_skips_untracked_scan_and_update_merge_avoids_serial_checks() {
+    let sandbox = TestSandbox::new();
+    let (bare, local, peer) = setup_bare_and_two_clones(&sandbox);
+    sandbox.git_ok(&local, &["branch", "merged", "HEAD"]);
+    sandbox.git_ok(&local, &["checkout", "-b", "work"]);
+    for index in 0..20 {
+        fs::write(local.join(format!("untracked-{index}.txt")), b"untracked").unwrap();
+    }
+
+    let log_file = sandbox.path("branch-git-spawns.log");
+    let wrapper = if cfg!(windows) {
+        let path = sandbox.path("branch-git-wrapper.cmd");
+        let lock_dir = sandbox.path("branch-git-log.lock");
+        let script = format!(
+            "@echo off\r\n:lock\r\nmkdir \"{}\" 2>nul\r\nif errorlevel 1 goto lock\r\necho %*>>\"{}\"\r\nrmdir \"{}\"\r\ngit %*\r\n",
+            lock_dir.display(),
+            log_file.display(),
+            lock_dir.display()
+        );
+        fs::write(&path, script).unwrap();
+        path
+    } else {
+        let path = sandbox.path("branch-git-wrapper.sh");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"{}\"\nexec git \"$@\"\n",
+            log_file.display()
+        );
+        fs::write(&path, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = fs::metadata(&path).unwrap().permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(&path, perms).unwrap();
+        }
+        path
+    };
+    let service = WorkspaceService::with_git(
+        sandbox.path("settings.json"),
+        sandbox.git_cli_with_program(&wrapper),
+    )
+    .unwrap();
+    let wt = service.open_folder(&local).unwrap();
+
+    fs::write(&log_file, b"").unwrap();
+    service.delete_branch(&wt, "merged", false).unwrap();
+    let delete_log = fs::read_to_string(&log_file).unwrap();
+    assert!(
+        delete_log.lines().any(|line| line.contains("--untracked-files=no")),
+        "写前预检应跳过未跟踪扫描: {delete_log}"
+    );
+    assert_eq!(
+        delete_log
+            .lines()
+            .filter(|line| line.contains("--untracked-files=all"))
+            .count(),
+        1,
+        "删除分支只应在写后概览刷新时全量扫描一次: {delete_log}"
+    );
+
+    let bare_url = bare.to_string_lossy().replace('\\', "/");
+    sandbox.git_ok(&peer, &["remote", "set-url", "origin", &bare_url]);
+    sandbox.commit_file(&peer, "remote.txt", "remote\n", "远端新提交");
+    sandbox.git_ok(&peer, &["push", "origin", "main"]);
+    fs::write(&log_file, b"").unwrap();
+    service.update_and_merge_branch(&wt, "main").unwrap();
+    let update_log = fs::read_to_string(&log_file).unwrap();
+    let lines: Vec<&str> = update_log.lines().filter(|line| !line.trim().is_empty()).collect();
+    assert!(
+        lines.len() <= 12,
+        "update_and_merge 不应继续使用 14 个串行子进程: {}\n{}",
+        lines.len(),
+        update_log
+    );
+    assert!(
+        !update_log.contains("config --get"),
+        "上游配置应一次读取: {update_log}"
+    );
+    assert_eq!(
+        update_log
+            .lines()
+            .filter(|line| line.contains("merge-base --is-ancestor"))
+            .count(),
+        0,
+        "祖先关系应通过单次合并基计算完成: {update_log}"
+    );
+}

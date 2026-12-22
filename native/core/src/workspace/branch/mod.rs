@@ -218,7 +218,7 @@ pub(super) fn preflight_with_context(
     ctx: &WorktreeContext,
     operation: &'static str,
 ) -> Result<ParsedStatus, CoreError> {
-    let status = status::read_status_with_operation(git, &ctx.root, operation)?;
+    let status = status::read_status_for_preflight(git, &ctx.root, operation)?;
     failure::ensure_no_conflicts(
         &status.files,
         ctx,
