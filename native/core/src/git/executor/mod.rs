@@ -3,6 +3,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::ops::ControlFlow;
 use std::path::Path;
 use std::process::{Child, ChildStderr, Command, Stdio};
+use std::sync::Arc;
 
 mod output;
 mod safe_config;
@@ -90,6 +91,7 @@ fn wait_and_collect_stderr(
 pub struct GitCli {
     program: OsString,
     env: Vec<(OsString, OsString)>,
+    local_config_cache: Arc<safe_config::LocalOverrideConfigCache>,
     #[cfg(test)]
     inject_safe_config: bool,
 }
@@ -106,6 +108,7 @@ impl GitCli {
         Self {
             program: OsString::from("git"),
             env: Vec::new(),
+            local_config_cache: Arc::new(safe_config::LocalOverrideConfigCache::default()),
             #[cfg(test)]
             inject_safe_config: true,
         }
@@ -116,6 +119,7 @@ impl GitCli {
         Self {
             program: program.into(),
             env: Vec::new(),
+            local_config_cache: Arc::new(safe_config::LocalOverrideConfigCache::default()),
             #[cfg(test)]
             inject_safe_config: true,
         }
@@ -126,6 +130,7 @@ impl GitCli {
         Self {
             program: program.into(),
             env: Vec::new(),
+            local_config_cache: Arc::new(safe_config::LocalOverrideConfigCache::default()),
             inject_safe_config: false,
         }
     }
@@ -177,9 +182,10 @@ impl GitCli {
         let mut env_config_overrides: Vec<(String, String)> = Vec::new();
         if apply_safe_config {
             command.args(safe_config::STATIC_SAFE_GIT_CONFIG_ARGS);
-            for (key, value) in safe_config::collect_local_override_configs(cwd) {
+            let local_overrides = self.local_config_cache.collect(cwd);
+            for (key, value) in local_overrides.iter() {
                 if key.contains('=') {
-                    env_config_overrides.push((key, value));
+                    env_config_overrides.push((key.clone(), value.clone()));
                 } else {
                     command.arg("-c").arg(format!("{key}={value}"));
                 }
