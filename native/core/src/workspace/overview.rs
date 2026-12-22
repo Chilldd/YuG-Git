@@ -252,7 +252,7 @@ mod tests {
 
         // 防抖窗口结束后，挂起的外部编辑事件必须照常发射
         let after_debounce = start + Duration::from_secs(1);
-        match coalescer.poll(after_debounce, &write_state, false) {
+        match coalescer.poll(after_debounce, &write_state, Some(false)) {
             PollAction::Emit(event) => {
                 assert!(event.worktree_changed);
                 assert!(event.touched_paths.iter().any(|p| p == "external_edit.txt"));
@@ -277,7 +277,7 @@ mod tests {
             coalescer.poll(
                 after_debounce + Duration::from_secs(5),
                 &write_state,
-                false
+                Some(false)
             ),
             PollAction::Idle
         ));
