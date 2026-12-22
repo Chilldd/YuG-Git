@@ -1,15 +1,15 @@
 import { formatLocalDateTime } from "../contracts/history";
-import { computed, signal, View } from "nsh";
+import { computed, signal, View, windowSize } from "nsh";
 import { hasTextPatch } from "../contracts/diff";
 import { splitGitPath, stashFileKey } from "../contracts/git";
 import type { State } from "../app/state";
 import { controlSize, dim, fill, font, palette as c, row } from "../design/theme";
+import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import { Badge, Btn, Icon, ModalDialog, SectionHeading } from "../ui/controls";
 import type { DiffPreviewState } from "../ui/diff";
 import {
   StashCreateBar,
   StashDetailPanel,
-  StashDropConfirmBar,
   StashEntryList,
   StashFeedbackBar,
 } from "../ui/stash";
@@ -19,6 +19,9 @@ export function StashDialog(props: { s: State }) {
   const st = s.stashState;
   const message = signal("");
   const includeUntracked = signal(true);
+  const diffLayout = signal<"split" | "unified">("unified");
+  const diffStats = signal({ added: 0, deleted: 0 });
+  const showRawDiffError = createDiagnosticsToggle(() => st.fileDiff());
 
   const detailError = computed(() => {
     const res = st.detail();
@@ -39,6 +42,17 @@ export function StashDialog(props: { s: State }) {
     const res = st.fileDiff();
     return res?.ok && !hasTextPatch(res.value) ? res.value : undefined;
   });
+
+  const dialogWidth = () =>
+    Math.min(920, Math.max(560, windowSize().width - dim.overlayMargin * 2 - 40));
+  const dialogHeight = () =>
+    Math.min(640, Math.max(420, windowSize().height - dim.overlayMargin * 2 - 40));
+  const listWidth = () => (dialogWidth() < 760 ? 236 : 288);
+  const canSplit = () => {
+    const file = st.selectedFile();
+    return !!file && file.status !== "A" && file.status !== "D" && dialogWidth() - listWidth() >= 480;
+  };
+  const fileListMaxHeight = () => Math.min(180, Math.max(108, Math.round(dialogHeight() * 0.28)));
 
   function create() {
     if (st.blocked()) return;
@@ -65,10 +79,47 @@ export function StashDialog(props: { s: State }) {
     })),
   );
 
+  const confirmTargetView = computed(() => {
+    const target = st.confirmTarget();
+    if (!target) return undefined;
+    const entry = entryViews().find((item) => item.commitId === target.entry.commitId);
+    return entry ? { kind: target.kind, entry } : undefined;
+  });
+
   const previewState = (): DiffPreviewState => {
     if (st.fileDiffLoading()) return { kind: "loading" };
     if (diffError()) {
-      return { kind: "error", title: diffError()!.reason || "差异读取失败" };
+      const err = diffError()!;
+      return {
+        kind: "error",
+        title: err.reason || "差异读取失败",
+        detail: err.nextStep,
+        action: (
+          <View style={{ alignItems: "center", gap: 8, width: "100%", maxWidth: 460, paddingTop: 4 }}>
+            <View style={{ ...row, gap: 8 }}>
+              <Btn
+                id="retryStashDiff"
+                label="重新读取差异"
+                framed
+                density="sm"
+                style={{ backgroundColor: c().surface }}
+                onPress={st.retryFileDiff}
+              />
+              {err.diagnostics ? (
+                <Btn
+                  id="toggleStashDiffDiagnostics"
+                  label={showRawDiffError() ? "收起原始输出" : "查看原始输出"}
+                  framed
+                  density="sm"
+                  style={{ backgroundColor: c().surface }}
+                  onPress={() => showRawDiffError.set(!showRawDiffError())}
+                />
+              ) : null}
+            </View>
+            <DiagnosticsBox open={showRawDiffError()} text={err.diagnostics} style={{ width: "100%" }} />
+          </View>
+        ),
+      };
     }
     if (nonTextContent()) {
       return { kind: "nonText", text: nonTextContent()!.text || "无文本差异可预览" };
@@ -100,8 +151,8 @@ export function StashDialog(props: { s: State }) {
         if (!e.open) st.closeDialog();
       }}
       surfaceStyle={{
-        width: 820,
-        height: 560,
+        width: dialogWidth(),
+        height: dialogHeight(),
         padding: 0,
         gap: 0,
       }}
@@ -145,18 +196,12 @@ export function StashDialog(props: { s: State }) {
         <StashCreateBar
           message={message}
           includeUntracked={includeUntracked}
+          creating={st.creating}
           busy={st.busy}
           blocked={st.blocked}
           onCreate={create}
         />
         <StashFeedbackBar feedback={st.feedback} onDismiss={() => st.feedback.set(undefined)} />
-        <StashDropConfirmBar
-          target={st.dropTarget}
-          busy={st.busy}
-          blocked={st.blocked}
-          onConfirm={() => void st.confirmDrop()}
-          onCancel={st.cancelDrop}
-        />
 
         <View style={{ ...fill, flexDirection: "row" }}>
           <StashEntryList
@@ -164,18 +209,26 @@ export function StashDialog(props: { s: State }) {
             loading={st.loading}
             errorReason={() => st.error()?.reason}
             selectedEntryCommitId={() => st.selectedEntry()?.commitId}
+            pendingAction={st.pendingAction}
+            confirmTarget={confirmTargetView}
             busy={st.busy}
             blocked={st.blocked}
+            width={listWidth()}
             onRetry={() => void st.refreshList(false)}
             onSelect={st.selectEntry}
             onApply={(entry) => void st.apply(entry)}
-            onPop={(entry) => void st.pop(entry)}
+            onRequestPop={(entry) => st.requestPop(entry)}
             onRequestDrop={(entry) => st.requestDrop(entry)}
+            onConfirmAction={() => void st.confirmAction()}
+            onCancelConfirm={st.cancelConfirm}
           />
           <StashDetailPanel
+            scope={s.settledRepo()}
+            selectedCommitId={() => st.selectedEntry()?.commitId ?? ""}
             hasSelection={() => !!st.selectedEntry()}
             detailLoading={st.detailLoading}
-            detailErrorReason={() => detailError()?.reason}
+            detailError={detailError}
+            onRetryDetail={st.retryDetail}
             files={fileViews}
             selectedFileKey={() => {
               const file = st.selectedFile();
@@ -185,6 +238,12 @@ export function StashDialog(props: { s: State }) {
             onSelectFile={selectFileByKey}
             preview={previewState}
             softWrap={() => s.pref().wrap}
+            layout={diffLayout}
+            onLayoutChange={(next) => diffLayout.set(next)}
+            canSplit={canSplit}
+            diffStats={diffStats}
+            onStatsChange={(stats) => diffStats.set(stats)}
+            fileListMaxHeight={fileListMaxHeight()}
           />
         </View>
       </View>

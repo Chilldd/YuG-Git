@@ -2,7 +2,8 @@ import { Collapse, Motion, feedback } from "../ui/motion";
 import { cleanup, computed, effect, linkedSignal, signal, Scroll, untracked, View, Text, windowSize } from "nsh";
 import { formatHeadSummary, shortSha, type LocalBranch, type UpstreamTracking } from "../contracts/git";
 import { Badge, Btn, EmptyState, Flyout, FocusableRow, FormField, Icon, Search } from "../ui/controls";
-import { palette as c, row, fill, font, monoFont, controlSize, dim } from "../design/theme";
+import { palette as c, row, fill, font, monoFont, controlSize, dim, textScale } from "../design/theme";
+import { shortcutLabel } from "../design/shortcuts";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import { createVirtualViewport, createVirtualWindow } from "../ui/virtualWindow";
@@ -169,7 +170,7 @@ function BranchRow(props: { s: State; b: LocalBranch; branchBlocked: () => boole
   );
 }
 
-export function BranchesFlyout(props: { s: State }) {
+export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
   const s = props.s;
   const q = signal("");
   const name = signal("");
@@ -228,6 +229,15 @@ export function BranchesFlyout(props: { s: State }) {
     });
   }
   const branchBlocked = () => !!s.activeOperation()?.blocksBranchOps;
+  const triggerWidth = () => {
+    const strip = props.stripWidth?.() ?? 0;
+    const minW = Math.round(116 * textScale());
+    const maxW = Math.round(148 * textScale());
+    if (strip > 0) {
+      return Math.max(minW, Math.min(maxW, Math.round(strip * 0.34)));
+    }
+    return Math.max(minW, Math.min(maxW, windowSize().width - s.left() - 500));
+  };
   return (
     <Flyout
       open={s.popup}
@@ -238,7 +248,11 @@ export function BranchesFlyout(props: { s: State }) {
           id="branch"
           accessibilityLabel={branchLabel()}
           accessibilityHint={branchBlocked() ? s.activeOperation()!.label : "切换或管理分支"}
-          tip={branchBlocked() ? s.activeOperation()!.label : branchLabel()}
+          tip={
+            branchBlocked()
+              ? s.activeOperation()!.label
+              : `${branchLabel()}（${shortcutLabel("branches")}）`
+          }
           hasPopup
           expanded={s.popup() === "branches"}
           busy={s.isBranchBusy()}
@@ -249,7 +263,8 @@ export function BranchesFlyout(props: { s: State }) {
             borderColor: c().controlBorder,
             paddingHorizontal: 10,
             justifyContent: "flex-start",
-            width: Math.max(92, Math.min(148, windowSize().width - s.left() - 500)),
+            width: triggerWidth(),
+            flexShrink: 0,
           }}
         >
           <Icon name={s.isBranchBusy() ? "refresh" : "branch"} color={c().ink} busy={s.isBranchBusy()} />

@@ -34,7 +34,7 @@ test("浅深色和窗口缩放下保留分栏对齐及主要操作", async () =>
     [1920, 1080],
   ]) {
     await app.setViewport(width, height);
-    await app.press("切换浅/深色");
+    await app.press("id:themeTrigger");
     const theme = width < 1400 ? "浅色" : "深色";
     await app.waitFor(theme);
     await app.press(theme);
@@ -49,4 +49,31 @@ test("浅深色和窗口缩放下保留分栏对齐及主要操作", async () =>
   await app.waitFor("当前分支");
   expect(app.layout("id:log")!.height).toBe(248);
   expect(app.shows("撤销改动")).toBe(false);
+});
+
+test("900x540 窄窗下标题栏与差异标题栏保留关键控件且不裁切路径", async () => {
+  const app = await open("./MockApp.tsx", { width: 900, height: 540, platform: "windows" });
+  await app.waitFor("id:overviewFile-src/Application/Services/TenderSubmissionService.cs");
+
+  const branchBox = app.layout("id:branch")!;
+  const reposBox = app.layout("id:repos")!;
+  expect(branchBox.width).toBeGreaterThanOrEqual(116);
+  expect(reposBox.x + reposBox.width).toBeLessThan(900 - 120);
+
+  const pathBox = app.layout("id:diffPath")!;
+  expect(pathBox.width).toBeGreaterThanOrEqual(120);
+  expect(pathBox.clipped).toBe(false);
+
+  // 拉宽侧边栏至窄分栏（< 580px），确认次要操作与撤销改动收纳进溢出菜单
+  for (let i = 0; i < 4; i++) {
+    await app.keyboard.press("Alt+Shift+]");
+  }
+  await app.waitFor("id:diffHeaderOverflow");
+  expect(app.layout("id:diffPath")!.width).toBeGreaterThanOrEqual(120);
+  expect(app.layout("id:diffPath")!.clipped).toBe(false);
+
+  await app.press("id:diffHeaderOverflow");
+  await app.waitFor("id:toggleWrapMenuItem");
+  await app.waitFor("id:discardFileMenuItem");
+  await app.keyboard.press("Escape");
 });

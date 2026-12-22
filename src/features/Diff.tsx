@@ -1,24 +1,29 @@
 import { Collapse, Motion, delayedLoading, feedback } from "../ui/motion";
 import { hasTextPatch, type DiffContent } from "../contracts/diff";
 import { formatHeadSummary, pathOf, splitGitPath, type Change, type FileStatus, type ServiceResult } from "../contracts/git";
-import { computed, Text, View, signal, type JSX } from "nsh";
+import { cleanup, computed, keymap, Text, View, signal, windowSize, type JSX } from "nsh";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
-import { palette as c, border, controlSize, font, monoFont, dim, row, fill } from "../design/theme";
+import { palette as c, controlSize, font, monoFont, dim, row, fill, scalePx, textScale } from "../design/theme";
+import { shortcutBinding, shortcutLabel } from "../design/shortcuts";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import {
+  Badge,
   Banner,
   Btn,
   CodeDiffView,
+  createCopyFeedback,
   DiffPreview,
   DiffStat,
   DiffTruncatedNotice,
   FocusableRow,
   Icon,
   PanelHeader,
+  RowActionMenu,
   SectionHeading,
   Segmented,
   type DiffPreviewState,
+  type RowActionItem,
 } from "../ui/controls";
 
 const willDeleteOnDiscard = (file?: FileStatus) =>
@@ -26,18 +31,19 @@ const willDeleteOnDiscard = (file?: FileStatus) =>
 
 function DiscardConfirmBanner(p: { s: State; path: string; willDelete?: boolean }) {
   return (
-    <Banner style={{ ...row, gap: 8 }}>
-      <Text style={{ ...font(12.5, c().warnInk), fontWeight: 500, ...fill }}>
+    <Banner tone="danger" reveal style={{ ...row, flexWrap: "wrap", gap: 8 }}>
+      <Text style={{ ...font(12.5, c().dangerInk), fontWeight: 500, ...fill, minWidth: 180 }}>
         {p.willDelete ? "将永久删除该新增文件，此操作无法恢复。" : "将丢弃该文件的全部未提交改动（含已暂存部分），此操作无法恢复。"}
       </Text>
-      <Btn label={t("cancel")} size={12} framed disabled={!!p.s.busy()} density="sm" onPress={() => p.s.cancelDiscard()} />
-      <Btn id="confirmDiscard" label="确认撤销" size={12} main disabled={!!p.s.busy()} density="sm" onPress={() => void p.s.discardFile(p.path)} />
+      <Btn label={t("cancel")} size={12} framed disabled={!!p.s.busy()} density="sm" style={{ backgroundColor: c().surface }} onPress={() => p.s.cancelDiscard()} />
+      <Btn id="confirmDiscard" label="确认撤销" size={12} danger disabled={!!p.s.busy()} density="sm" onPress={() => void p.s.discardFile(p.path)} />
     </Banner>
   );
 }
 
-function PathButton(p: { s: State; path: string }) {
+function PathButton(p: { s: State; path: string; maxShrink?: boolean }) {
   const parts = () => splitGitPath(p.path);
+  const copyFeedback = createCopyFeedback();
   return (
     <FocusableRow
       id="diffPath"
@@ -45,19 +51,37 @@ function PathButton(p: { s: State; path: string }) {
       focusable={!!p.path}
       accessibilityLabel={"复制路径 " + p.path}
       tooltip={p.path || undefined}
-      onPress={() => { if (p.path) void p.s.copy(p.path); }}
+      onPress={() => {
+        if (!p.path) return;
+        void p.s.copy(p.path);
+        copyFeedback.mark();
+      }}
       style={{
-        ...row, minHeight: dim.minTarget, paddingHorizontal: 5, paddingVertical: 3, marginLeft: -5,
-        borderRadius: dim.radiusSm, borderCurve: "continuous",
-        cursor: p.path ? "pointer" : "default", flexShrink: 1, minWidth: 0,
+        ...row,
+        minHeight: dim.minTarget,
+        paddingHorizontal: 5,
+        paddingVertical: 3,
+        marginLeft: -5,
+        gap: 6,
+        borderRadius: dim.radiusSm,
+        borderCurve: "continuous",
+        cursor: p.path ? "pointer" : "default",
+        flexShrink: 1,
+        minWidth: p.path ? Math.round(120 * textScale()) : 0,
         ...feedback("row", "background-color"),
       }}
       hoverStyle={p.path ? { backgroundColor: c().hover } : undefined}
     >
-      <Text style={{ ...monoFont(12, c().ink3), lineHeight: 17, numberOfLines: 1, textOverflow: "ellipsis-middle", flexShrink: 1 }}>
+      <Text style={{ ...monoFont(12, c().ink3), lineHeight: scalePx(17), numberOfLines: 1, textOverflow: "ellipsis-middle", flexShrink: 1 }}>
         {parts().dir ? parts().dir + "/" : ""}
-        <Text style={{ fontSize: 13, lineHeight: 17, color: c().ink, fontWeight: 600 }}>{parts().name}</Text>
+        <Text style={{ fontSize: 13, lineHeight: scalePx(17), color: c().ink, fontWeight: 600 }}>{parts().name}</Text>
       </Text>
+      {copyFeedback.copied() ? (
+        <View style={{ ...row, gap: 3, flexShrink: 0 }}>
+          <Icon name="check" size={10} color={c().addInk} />
+          <Text style={{ ...font(11, c().addInk), fontWeight: 500, numberOfLines: 1 }}>已复制</Text>
+        </View>
+      ) : null}
     </FocusableRow>
   );
 }
@@ -79,51 +103,118 @@ const statusBannerBg = (status: Change["status"]) => (status === "A" ? c().addBg
 const statusBannerInk = (status: Change["status"]) => (status === "A" ? c().addInk : status === "D" ? c().delInk : c().warnInk);
 
 function DiffChrome(p: {
-  s: State; path: string; fileStatus?: FileStatus; readOnly?: boolean;
-  asking: boolean; switching?: boolean; showHeader?: boolean;
-  headerExtra?: () => JSX.Element | null; children: JSX.Element | (JSX.Element | null)[];
+  s: State;
+  path: string;
+  fileStatus?: FileStatus;
+  readOnly?: boolean;
+  asking: boolean;
+  switching?: boolean;
+  showHeader?: boolean;
+  comparisonTabs?: ComparisonTabs;
+  isNonText?: boolean;
+  headerExtra?: (paneWidth: () => number) => JSX.Element | null;
+  overflowItems?: (paneWidth: () => number) => (RowActionItem | null | undefined)[];
+  children: JSX.Element | (JSX.Element | null)[];
 }) {
   const s = p.s;
+  const measuredPaneWidth = signal(0);
+  const paneWidth = computed(
+    () => measuredPaneWidth() || Math.max(0, windowSize().width - (s.measured() ?? s.left())),
+  );
+  const scale = () => textScale();
+  const hasTabs = () => !!p.comparisonTabs;
+  const tabsInSecondaryBar = () =>
+    hasTabs() && paneWidth() < (p.isNonText ? 560 : 780) * scale();
+  const discardInMenu = () => !p.readOnly && paneWidth() < 560 * scale();
   const discardBlocked = computed(() => s.discardBlockReason(p.fileStatus));
-  const showConflict = () => !p.readOnly && p.fileStatus?.state.kind === "unmerged";
+  const showConflictBadge = () => !p.readOnly && p.fileStatus?.state.kind === "unmerged";
+  const allOverflowItems = computed<(RowActionItem | null | undefined)[]>(() => {
+    const base = p.overflowItems ? p.overflowItems(paneWidth) : [];
+    const items: (RowActionItem | null | undefined)[] = [...base];
+    if (discardInMenu()) {
+      if (items.some(Boolean)) items.push({ type: "separator" });
+      items.push({
+        id: "discardFileMenuItem",
+        label: t("discard"),
+        destructive: true,
+        disabled: !!p.switching || !s.capabilities.discard || !!s.busy() || !!discardBlocked(),
+        tip: discardBlocked() ?? undefined,
+        onSelect: () => s.requestDiscard(p.path),
+      });
+    }
+    return items;
+  });
   return (
-    <View style={{ ...fill, backgroundColor: c().canvas }}>
+    <View
+      style={{ ...fill, backgroundColor: c().canvas }}
+      onLayout={(e) => {
+        const next = e.bounds.size.width;
+        if (next > 0 && Math.abs(next - measuredPaneWidth()) > 0.5) {
+          measuredPaneWidth.set(next);
+        }
+      }}
+    >
       {p.showHeader === false ? null : (
-        <PanelHeader>
-          <PathButton s={s} path={p.path} />
-          {p.headerExtra?.() ?? null}
-          {!p.readOnly ? (
-            <Btn
-              id="discardFile"
-              label={t("discard")}
-              tip={discardBlocked() ?? undefined}
-              disabled={!!p.switching || !s.capabilities.discard || !!s.busy() || !!discardBlocked()}
-              size={12}
-              color={c().delInk}
-              density="sm" style={{ paddingHorizontal: 9 }}
-              onPress={() => s.requestDiscard(p.path)}
+        <>
+          <PanelHeader style={{ overflow: "hidden" }}>
+            <PathButton s={s} path={p.path} />
+            {showConflictBadge() ? (
+              <Badge label="冲突" tone="del" size={10.5} style={{ flexShrink: 0 }} />
+            ) : null}
+            {p.headerExtra?.(paneWidth) ?? null}
+            {hasTabs() && !tabsInSecondaryBar() ? (
+              <Segmented
+                accessibilityLabel="差异比较范围"
+                options={p.comparisonTabs!.options}
+                active={p.comparisonTabs!.active}
+                onSelect={p.comparisonTabs!.onSelect}
+              />
+            ) : null}
+            {!p.readOnly && !discardInMenu() ? (
+              <Btn
+                id="discardFile"
+                label={t("discard")}
+                tip={discardBlocked() ?? undefined}
+                disabled={!!p.switching || !s.capabilities.discard || !!s.busy() || !!discardBlocked()}
+                size={12}
+                color={c().delInk}
+                density="sm"
+                style={{ paddingHorizontal: 9, flexShrink: 0 }}
+                onPress={() => s.requestDiscard(p.path)}
+              />
+            ) : null}
+            <RowActionMenu
+              id="diffHeaderOverflow"
+              accessibilityLabel="更多差异视图操作"
+              items={allOverflowItems()}
             />
+          </PanelHeader>
+          {tabsInSecondaryBar() ? (
+            <View
+              testID="diffComparisonSubbar"
+              style={{
+                ...row,
+                height: scalePx(34),
+                paddingHorizontal: dim.pad,
+                gap: 8,
+                backgroundColor: c().chrome,
+                borderBottomWidth: 1,
+                borderColor: c().line,
+              }}
+            >
+              <Segmented
+                accessibilityLabel="差异比较范围"
+                options={p.comparisonTabs!.options}
+                active={p.comparisonTabs!.active}
+                onSelect={p.comparisonTabs!.onSelect}
+              />
+            </View>
           ) : null}
-        </PanelHeader>
+        </>
       )}
       <Collapse open={p.asking}>
         <DiscardConfirmBanner s={s} path={p.path} willDelete={willDeleteOnDiscard(p.fileStatus)} />
       </Collapse>
-      {showConflict() ? (
-        <Banner tone="danger" style={{ ...row, gap: 10 }}>
-          <Text style={{ ...fill, ...font(12.5, c().dangerInk), fontWeight: 500 }}>
-            此文件存在合并冲突，请在编辑器中解决。
-          </Text>
-          <Btn
-            id="copyConflictPath"
-            label={t("copy")}
-            size={12}
-            framed
-            density="sm" style={{ backgroundColor: c().surface }}
-            onPress={() => void s.copy(p.path)}
-          />
-        </Banner>
-      ) : null}
       {p.children}
     </View>
   );
@@ -147,6 +238,16 @@ export function Diff(p: {
   function toggleExpand() {
     p.onToggleFullContext?.();
   }
+  cleanup(
+    keymap.bind(
+      {
+        [shortcutBinding("diffContext")]: () => {
+          if (canExpand()) toggleExpand();
+        },
+      },
+      { when: "notEditing" },
+    ),
+  );
   const diffBodyKey = computed(
     () =>
       `${fileKey()}:${split() ? "s" : "u"}:${p.labels?.join("|") ?? ""}:${isExpanded() ? "e" : "c"}`,
@@ -205,21 +306,102 @@ export function Diff(p: {
         readOnly={p.readOnly}
         asking={asking()}
         switching={p.switching}
-        headerExtra={() => (
-          <>
-            <DiffStat added={stats().added} deleted={stats().deleted} />
-            {showLoading() ? (
-              <Text role="status" accessibilityLiveRegion="polite" style={font(12, c().ink2)}>
-                正在读取差异…
-              </Text>
-            ) : null}
-            <View style={fill} />
-            {p.comparisonTabs ? <Segmented accessibilityLabel="差异比较范围" options={p.comparisonTabs.options} active={p.comparisonTabs.active} onSelect={p.comparisonTabs.onSelect} /> : null}
-            {supportsSplit() ? <Segmented accessibilityLabel="差异视图布局" options={[t("split"), t("unified")]} active={split() ? 0 : 1} onSelect={(i) => s.save({ split: i === 0 })} /> : null}
-            {canExpand() ? <Btn id="toggleFullContext" icon="expand" label={isExpanded() ? "默认上下文" : "完整上下文"} size={12} selected={isExpanded()} pressed={isExpanded()} density="sm" style={{ paddingHorizontal: 9 }} onPress={toggleExpand} /> : null}
-            <Btn label={t("wrap")} size={12} selected={s.pref().wrap} pressed={s.pref().wrap} density="sm" style={{ paddingHorizontal: 9 }} onPress={() => s.save({ wrap: !s.pref().wrap })} />
-          </>
-        )}
+        comparisonTabs={p.comparisonTabs}
+        headerExtra={(paneWidth) => {
+          const compactToggles = () =>
+            paneWidth() < (p.comparisonTabs ? 780 : 580) * textScale();
+          const compactLayout = () => paneWidth() < 420 * textScale();
+          return (
+            <>
+              {showLoading() && paneWidth() < 560 * textScale() ? (
+                <Text role="status" accessibilityLiveRegion="polite" style={{ ...font(11.5, c().ink2), flexShrink: 0 }}>
+                  读取中…
+                </Text>
+              ) : (
+                <>
+                  <DiffStat added={stats().added} deleted={stats().deleted} />
+                  {showLoading() ? (
+                    <Text role="status" accessibilityLiveRegion="polite" style={{ ...font(12, c().ink2), flexShrink: 0 }}>
+                      正在读取差异…
+                    </Text>
+                  ) : null}
+                </>
+              )}
+              <View style={fill} />
+              {supportsSplit() && !compactLayout() ? (
+                <Segmented
+                  accessibilityLabel="差异视图布局"
+                  options={[t("split"), t("unified")]}
+                  active={split() ? 0 : 1}
+                  onSelect={(i) => s.save({ split: i === 0 })}
+                />
+              ) : null}
+              {canExpand() && !compactToggles() ? (
+                <Btn
+                  id="toggleFullContext"
+                  icon="expand"
+                  label={isExpanded() ? "默认上下文" : "完整上下文"}
+                  tip={`切换上下文行数（${shortcutLabel("diffContext")}）`}
+                  size={12}
+                  selected={isExpanded()}
+                  pressed={isExpanded()}
+                  density="sm"
+                  style={{ paddingHorizontal: 9, flexShrink: 0 }}
+                  onPress={toggleExpand}
+                />
+              ) : null}
+              {!compactToggles() ? (
+                <Btn
+                  label={t("wrap")}
+                  tip={`切换自动换行（${shortcutLabel("diffWrap")}）`}
+                  size={12}
+                  selected={s.pref().wrap}
+                  pressed={s.pref().wrap}
+                  density="sm"
+                  style={{ paddingHorizontal: 9, flexShrink: 0 }}
+                  onPress={() => s.save({ wrap: !s.pref().wrap })}
+                />
+              ) : null}
+            </>
+          );
+        }}
+        overflowItems={(paneWidth) => {
+          const compactToggles = paneWidth() < (p.comparisonTabs ? 780 : 580) * textScale();
+          const compactLayout = paneWidth() < 420 * textScale();
+          const items: (RowActionItem | null | undefined)[] = [];
+          if (supportsSplit() && compactLayout) {
+            items.push({
+              id: "diffSplitMenuItem",
+              label: t("split"),
+              checked: split(),
+              onSelect: () => s.save({ split: true }),
+            });
+            items.push({
+              id: "diffUnifiedMenuItem",
+              label: t("unified"),
+              checked: !split(),
+              onSelect: () => s.save({ split: false }),
+            });
+            items.push({ type: "separator" });
+          }
+          if (canExpand() && compactToggles) {
+            items.push({
+              id: "toggleFullContextMenuItem",
+              label: isExpanded() ? "默认上下文" : "完整上下文",
+              checked: isExpanded(),
+              onSelect: toggleExpand,
+            });
+          }
+          if (compactToggles) {
+            items.push({
+              id: "toggleWrapMenuItem",
+              label: t("wrap"),
+              checked: s.pref().wrap,
+              onSelect: () => s.save({ wrap: !s.pref().wrap }),
+            });
+          }
+          return items;
+        }}
       >
 <Motion scene="diff" value={diffBodyKey()} style={fill}>
           <View style={fill}>
@@ -341,8 +523,9 @@ export function Patch(p: {
   });
   const hasPatch = computed(() => !!patch());
   const asking = computed(() => !isReadOnly() && !!p.path && p.s.discardTarget() === p.path);
+  const showPatchSkeleton = delayedLoading(() => !p.result);
   const previewState = (): DiffPreviewState => {
-    if (!p.result) return { kind: "empty", title: "正在读取差异…" };
+    if (!p.result) return showPatchSkeleton() ? { kind: "loading" } : { kind: "empty", title: "" };
     if (!p.result.ok) {
       const error = p.result.error;
       return {
@@ -433,20 +616,10 @@ export function Patch(p: {
           fileStatus={p.fileStatus}
           readOnly={isReadOnly()}
           asking={asking()}
+          isNonText
+          comparisonTabs={p.comparisonTabs}
           showHeader={!isReadOnly() && !!p.path}
-          headerExtra={() => (
-            <>
-              <View style={fill} />
-              {p.comparisonTabs ? (
-                <Segmented
-                  accessibilityLabel="差异比较范围"
-                  options={p.comparisonTabs.options}
-                  active={p.comparisonTabs.active}
-                  onSelect={p.comparisonTabs.onSelect}
-                />
-              ) : null}
-            </>
-          )}
+          headerExtra={() => <View style={fill} />}
         >
           <DiffPreview state={previewState} header={stateHeader} />
         </DiffChrome>

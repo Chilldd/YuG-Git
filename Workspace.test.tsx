@@ -86,7 +86,7 @@ test("分离 HEAD 与上游数量未知、已知为零、领先落后分别清�
   const app = await openScenario("detachedAndUpstream");
   await app.waitFor("分离 HEAD · a1b2c3d");
   expect(app.texts()).toContain("当前处于分离 HEAD 状态（a1b2c3d），提交功能只读");
-  expect(app.texts()).toContain("当前处于分离 HEAD 状态，暂不允许提交");
+  expect(app.texts()).not.toContain("暂不可按文件提交");
 
   await app.press("id:repoTab-wt-unknown");
   await app.waitFor("dev");
@@ -655,10 +655,11 @@ test("更新并合入、合并冲突横幅复制路径与未合并分支显式�
   await app.waitFor("id:confirmAction");
   await app.press("id:confirmAction");
   await app.waitUntil(() =>
-    app.texts().some((t) => t.includes("合并 (Merge)产生冲突 · 共 1 个冲突文件")),
+    app.texts().some((t) => t.includes("合并 (Merge)产生冲突 · 第 1/1 个冲突")),
   );
-  await app.waitFor("此文件存在合并冲突，请在编辑器中解决。");
-  await app.press("id:copyConflictPath");
+  await app.waitFor("冲突");
+  expect(app.texts()).not.toContain("此文件存在合并冲突，请在编辑器中解决。");
+  await app.press("id:diffPath");
   await app.waitFor("已复制 · src/conflict.ts");
   await app.waitFor("id:abortMerge");
   await app.press("id:abortMerge");

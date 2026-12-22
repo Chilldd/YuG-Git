@@ -1,9 +1,9 @@
 import { Motion, feedback } from "../ui/motion";
-import { computed, platform, signal, View, Text, type JSX } from "nsh";
+import { computed, platform, signal, View, Text, windowSize, type JSX, type Signal } from "nsh";
 import { titleBar } from "nsh/desktop";
-import { formatHeadSummary } from "../contracts/git";
 import { BrandLogo, Btn, Icon, SlidingUnderline, TitleBarSurface, indicatorSelection } from "../ui/controls";
-import { palette as c, row, fill, focusRingStyle, font, border, dim, tabular } from "../design/theme";
+import { palette as c, row, fill, focusRingStyle, font, dim, scaledDim, tabular, textScale } from "../design/theme";
+import { shortcutLabel } from "../design/shortcuts";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 
@@ -19,12 +19,23 @@ function titleBarInsets() {
 }
 
 
-export function TopBar(props: { s: State; branches: JSX.Element; repositories: JSX.Element; remoteSync: JSX.Element }) {
+export function TopBar(props: {
+  s: State;
+  stripWidth?: Signal<number>;
+  branches: JSX.Element;
+  repositories: JSX.Element;
+  remoteSync: JSX.Element;
+}) {
   const s = props.s;
   const tabGap = 4;
   const brandWidth = 33;
   const tabRects = signal<Record<string, { x: number; width: number }>>({});
   const tabSelection = indicatorSelection(s.tab, s.setTab);
+  const localStripWidth = props.stripWidth ?? signal(0);
+  const resizeHovered = signal(false);
+  const effectiveStripWidth = () =>
+    localStripWidth() || Math.max(0, windowSize().width - s.left() - dim.barInset * 2 - titleBarInsets().rightControls);
+  const compactStrip = () => effectiveStripWidth() < 520 * textScale();
   const changesCount = () => {
     if (s.workspaceError() || !s.repo()) return "0";
     return String(s.overviewFiles().length);
@@ -36,7 +47,7 @@ export function TopBar(props: { s: State; branches: JSX.Element; repositories: J
   ];
   const activeTabRect = computed(() => tabRects()[s.tab()]);
   return (
-    <TitleBarSurface>
+    <TitleBarSurface style={{ height: scaledDim.bar() }}>
       <View
         testID="tabs"
         style={{
@@ -87,7 +98,11 @@ export function TopBar(props: { s: State; branches: JSX.Element; repositories: J
                 ? "暂不支持查看历史"
                 : item.key === "worktrees" && !s.capabilities.worktreeManage
                   ? "暂不支持工作树管理"
-                  : undefined;
+                  : item.key === "changes"
+                    ? `${item.label}（${shortcutLabel("tabChanges")}）`
+                    : item.key === "history"
+                      ? `${item.label}（${shortcutLabel("tabHistory")}）`
+                      : `${item.label}（${shortcutLabel("tabWorktrees")}）`;
             return (
               <View
                 style={{ flexShrink: 0, height: "100%", justifyContent: "center" }}
@@ -156,8 +171,10 @@ export function TopBar(props: { s: State; branches: JSX.Element; repositories: J
             now: s.left(),
             text: `${s.left()} 像素`,
           }}
-          style={{ position: "absolute", right: -4, width: 8, height: "100%", cursor: "col-resize" }}
+          style={{ position: "absolute", right: -4, width: 8, height: "100%", cursor: "col-resize", alignItems: "center", justifyContent: "center" }}
           focusVisibleStyle={focusRingStyle(0)}
+          onMouseEnter={() => resizeHovered.set(true)}
+          onMouseLeave={() => resizeHovered.set(false)}
           onKeyDown={(e) => {
             const step = e.modifiers.shift ? 40 : 16;
             if (e.key === "ArrowLeft") {
@@ -182,22 +199,44 @@ export function TopBar(props: { s: State; branches: JSX.Element; repositories: J
           onPress={(e) => {
             if (e.clickCount === 2) s.save({ left: dim.left });
           }}
-        />
+        >
+          <View
+            style={{
+              width: s.dragged() !== undefined ? 2 : 1,
+              height: "100%",
+              backgroundColor:
+                s.dragged() !== undefined
+                  ? c().accent
+                  : resizeHovered()
+                    ? c().accentBorder
+                    : "transparent",
+              pointerEvents: "none",
+              ...feedback("field", "background-color"),
+            }}
+          />
+        </View>
       </View>
       <View
+        onLayout={(e) => {
+          const inset = dim.barInset * 2 + titleBarInsets().rightControls;
+          const next = Math.max(0, e.bounds.size.width - inset);
+          if (next > 0 && Math.abs(next - localStripWidth()) > 0.5) {
+            localStripWidth.set(next);
+          }
+        }}
         style={{
           ...row,
           ...fill,
           paddingLeft: dim.barInset,
           paddingRight: dim.barInset + titleBarInsets().rightControls,
-          gap: 8,
+          gap: compactStrip() ? 6 : 8,
         }}
       >
         {props.branches}
         <Btn
           id="refresh"
           icon="refresh"
-          tip="刷新当前工作树"
+          tip={`刷新当前工作树（${shortcutLabel("refresh")}）`}
           busy={s.refreshing()}
           disabled={!s.repo() || !!s.busy() || s.loading() || s.refreshing()}
           style={{

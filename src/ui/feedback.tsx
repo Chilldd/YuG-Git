@@ -1,5 +1,5 @@
 import { Text, View, type JSX, type TextStyle, type ViewStyle } from "nsh";
-import { dim, fill, font, palette as c, row } from "../design/theme";
+import { dim, fill, font, palette as c, row, scaledDim } from "../design/theme";
 import { Motion, pulse } from "./motion";
 import { Icon } from "./icons";
 import { Btn } from "./inputs";
@@ -198,7 +198,7 @@ export function PanelHeader(p: { style?: ViewStyle; children: JSX.Element | (JSX
     <View
       style={{
         ...row,
-        minHeight: dim.subbar,
+        minHeight: scaledDim.subbar(),
         paddingHorizontal: dim.pad,
         paddingVertical: 6,
         gap: 8,
@@ -212,7 +212,52 @@ export function PanelHeader(p: { style?: ViewStyle; children: JSX.Element | (JSX
   );
 }
 
-export function Skeleton(p: { code?: boolean; log?: boolean }) {
+export function Skeleton(p: { code?: boolean; log?: boolean; worktree?: boolean }) {
+  if (p.worktree) {
+    return (
+      <View
+        testID="worktreeSkeleton"
+        style={{ ...fill, padding: 24, gap: 16, overflow: "hidden", ...pulse("skeleton") }}
+      >
+        <View style={{ ...row, gap: 10 }}>
+          <View style={{ width: 16, height: 16, borderRadius: 4, backgroundColor: c().pillBg }} />
+          <View style={{ width: 180, height: 16, borderRadius: 4, backgroundColor: c().pillBg }} />
+          <View style={fill} />
+          <View style={{ width: 92, height: 26, borderRadius: dim.radius, backgroundColor: c().surface }} />
+          <View style={{ width: 76, height: 26, borderRadius: dim.radius, backgroundColor: c().surface }} />
+        </View>
+        <View style={{ ...row, gap: 6 }}>
+          <View style={{ width: 52, height: 18, borderRadius: dim.radiusSm, backgroundColor: c().surface }} />
+          <View style={{ width: 72, height: 18, borderRadius: dim.radiusSm, backgroundColor: c().surface }} />
+        </View>
+        <View
+          style={{
+            maxWidth: 640,
+            padding: 16,
+            gap: 14,
+            borderRadius: dim.radiusLg,
+            borderWidth: 1,
+            borderColor: c().line,
+            backgroundColor: c().chrome,
+          }}
+        >
+          <View style={{ gap: 6 }}>
+            <View style={{ width: 64, height: 10, borderRadius: 4, backgroundColor: c().pillBg }} />
+            <View style={{ width: "78%", height: 13, borderRadius: 4, backgroundColor: c().pillBg }} />
+          </View>
+          <View style={{ height: 1, backgroundColor: c().lineSoft }} />
+          <View style={{ ...row, gap: 24 }}>
+            {[96, 72, 84].map((w) => (
+              <View style={{ gap: 6 }}>
+                <View style={{ width: 48, height: 10, borderRadius: 4, backgroundColor: c().pillBg }} />
+                <View style={{ width: w, height: 13, borderRadius: 4, backgroundColor: c().surface }} />
+              </View>
+            ))}
+          </View>
+        </View>
+      </View>
+    );
+  }
   return (
     <View style={{ ...fill, padding: dim.pad, overflow: "hidden", gap: p.code ? 11 : 18, ...pulse("skeleton") }}>
       {Array.from({ length: p.code ? 22 : 6 }, (_, i) => (

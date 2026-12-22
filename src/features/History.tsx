@@ -1,9 +1,9 @@
 import { feedback } from "../ui/motion";
-import { computed, fontScale, linkedSignal, Scroll, Text, View, signal, windowSize, type JSX } from "nsh";
+import { computed, effect, fontScale, linkedSignal, Scroll, Text, View, signal, untracked, windowSize, type JSX } from "nsh";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import { shortSha, splitCommitMessage, type GitError } from "../contracts/git";
-import { border, controlSize, dim, fill, font, monoFont, palette as c, row, tabular } from "../design/theme";
+import { border, dim, fill, font, monoFont, palette as c, row, scaledDim, tabular, textScale } from "../design/theme";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import { createIncrementalGraphLayout, HistoryGraph } from "../ui/historyGraph";
 import { createVirtualViewport, createVirtualWindow } from "../ui/virtualWindow";
@@ -11,9 +11,11 @@ import {
   Badge,
   Banner,
   Btn,
+  createCopyFeedback,
   EmptyState,
   Flyout,
   FocusableRow,
+  Icon,
   PanelHeader,
   Search,
   SectionHeading,
@@ -30,10 +32,22 @@ export function History(props: { s: State; h: State["logState"] }) {
   const viewport = createVirtualViewport();
   const { scrollTop, viewportHeight } = viewport;
   const graphLayout = createIncrementalGraphLayout(h.commits);
-  const rowHeight = computed(() => Math.round(dim.row * Math.max(1, fontScale())));
+  const rowHeight = computed(() => scaledDim.row());
   const paneWidth = signal(0);
   const listWidth = computed(() => paneWidth() || Math.max(0, windowSize().width - (s.measured() ?? s.left())));
-  const columnScale = () => Math.max(1, fontScale());
+  const columnScale = () => textScale();
+  const focusSearch = signal(false);
+  let lastSearchSeq = untracked(() => s.searchRequestSeq());
+  effect(() => {
+    const seq = s.searchRequestSeq();
+    if (seq !== lastSearchSeq) {
+      lastSearchSeq = seq;
+      if (s.tab() === "history") {
+        focusSearch.set(false);
+        queueMicrotask(() => focusSearch.set(true));
+      }
+    }
+  });
   // 窄窗优先隐藏作者、日期、SHA 等辅助列，把空间留给提交说明；文本缩放按比例提前收起。
   const showAuthor = () => listWidth() >= 620 * columnScale();
   const showDate = () => listWidth() >= 520 * columnScale();
@@ -91,7 +105,7 @@ export function History(props: { s: State; h: State["logState"] }) {
           }}
         />
         <View style={{ ...fill, maxWidth: 340 }}>
-          <Search value={h.query} id="historySearch" hint="搜索提交说明、作者或 SHA" accessibilityLabel="搜索提交历史" />
+          <Search value={h.query} focus={focusSearch()} id="historySearch" hint="搜索提交说明、作者或 SHA" accessibilityLabel="搜索提交历史" />
         </View>
       </PanelHeader>
       {h.pending() && !h.commits().length && !h.query() ? (
@@ -314,6 +328,10 @@ export function History(props: { s: State; h: State["logState"] }) {
 
 export function SidebarCommitCard(props: { s: State }) {
   const h = props.s.logState;
+  const shaCopy = createCopyFeedback();
+  const msgCopy = createCopyFeedback();
+  const metaMaxHeight = () =>
+    Math.min(360, Math.max(120, windowSize().height - dim.overlayMargin * 2 - 140));
   const fullMessage = computed(() => {
     const current = h.current();
     if (!current) return "";
@@ -345,7 +363,10 @@ export function SidebarCommitCard(props: { s: State }) {
               focusable
               accessibilityLabel={`复制提交说明：${fullMessage() || "(无提交说明)"}`}
               tooltip="点击复制提交说明"
-              onPress={() => void props.s.copy(fullMessage())}
+              onPress={() => {
+                void props.s.copy(fullMessage());
+                msgCopy.mark();
+              }}
               style={{
                 gap: 5,
                 paddingVertical: 2,
@@ -356,9 +377,17 @@ export function SidebarCommitCard(props: { s: State }) {
               }}
               hoverStyle={{ backgroundColor: c().hover }}
             >
-              <Text style={{ ...font(13.5, c().ink), fontWeight: 600, lineHeight: 19 }}>
-                {message().subject || "(无提交说明)"}
-              </Text>
+              <View style={{ ...row, gap: 6, justifyContent: "space-between" }}>
+                <Text style={{ ...fill, ...font(13.5, c().ink), fontWeight: 600, lineHeight: 19 }}>
+                  {message().subject || "(无提交说明)"}
+                </Text>
+                {msgCopy.copied() ? (
+                  <View style={{ ...row, gap: 3, flexShrink: 0 }}>
+                    <Icon name="check" size={10} color={c().addInk} />
+                    <Text style={{ ...font(11, c().addInk), fontWeight: 500 }}>已复制</Text>
+                  </View>
+                ) : null}
+              </View>
               {message().body ? <Text style={{ ...font(12, c().ink2), lineHeight: 18 }}>{message().body}</Text> : null}
             </FocusableRow>
           </Scroll>
@@ -399,27 +428,43 @@ export function SidebarCommitCard(props: { s: State }) {
                   <SectionHeading level={3} style={{ ...font(13, c().ink), fontWeight: 600 }}>
                     提交元数据
                   </SectionHeading>
-                  <Text style={{ ...font(12.5, c().ink), lineHeight: 18 }}>{message().subject || "(无提交说明)"}</Text>
-                  {message().body ? (
-                    <Text style={{ ...font(12, c().ink2), lineHeight: 18 }}>{message().body}</Text>
-                  ) : null}
-                  <Text style={{ ...font(11.5, c().ink2) }}>作者：{h.current()!.author}</Text>
-                  <Text style={{ ...monoFont(11.5, c().ink2) }}>时间：{h.current()!.date}</Text>
-                  <Text style={{ ...monoFont(11.5, c().ink2), userSelect: "text" }}>
-                    SHA：{h.current()!.fullSha}
-                  </Text>
-                  {h.current()!.refs.length ? (
-                    <Text style={{ ...monoFont(11.5, c().ink2) }}>
-                      引用：{h.current()!.refs.join("、")}
-                    </Text>
-                  ) : null}
-                  <View style={{ ...row, justifyContent: "flex-end", gap: 6 }}>
+                  <Scroll style={{ maxHeight: metaMaxHeight() }} smoothWheel>
+                    <View style={{ gap: 8, paddingRight: 4 }}>
+                      <Text style={{ ...font(12.5, c().ink), lineHeight: 18 }}>{message().subject || "(无提交说明)"}</Text>
+                      {message().body ? (
+                        <Text style={{ ...font(12, c().ink2), lineHeight: 18 }}>{message().body}</Text>
+                      ) : null}
+                      <Text style={{ ...font(11.5, c().ink2) }}>作者：{h.current()!.author}</Text>
+                      <Text style={{ ...monoFont(11.5, c().ink2) }}>时间：{h.current()!.date}</Text>
+                      <Text style={{ ...monoFont(11.5, c().ink2), userSelect: "text" }}>
+                        SHA：{h.current()!.fullSha}
+                      </Text>
+                      {h.current()!.refs.length ? (
+                        <Text style={{ ...monoFont(11.5, c().ink2) }}>
+                          引用：{h.current()!.refs.join("、")}
+                        </Text>
+                      ) : null}
+                    </View>
+                  </Scroll>
+                  <View
+                    style={{
+                      ...row,
+                      justifyContent: "flex-end",
+                      gap: 6,
+                      paddingTop: 8,
+                      borderTopWidth: 1,
+                      borderColor: c().line,
+                    }}
+                  >
                     <Btn
-                      label="复制 SHA"
+                      icon={shaCopy.copied() ? "check" : "copy"}
+                      label={shaCopy.copied() ? "已复制" : "复制 SHA"}
+                      color={shaCopy.copied() ? c().addInk : undefined}
                       framed
                       density="xs"
                       onPress={() => {
                         void props.s.copy(h.current()!.fullSha);
+                        shaCopy.mark();
                         props.s.popup.set("");
                       }}
                     />
@@ -433,13 +478,20 @@ export function SidebarCommitCard(props: { s: State }) {
                 density="xs"
                 style={{
                   paddingHorizontal: 5,
+                  gap: 4,
                   flexShrink: 0,
                 }}
-                onPress={() => void props.s.copy(h.current()!.fullSha)}
+                onPress={() => {
+                  void props.s.copy(h.current()!.fullSha);
+                  shaCopy.mark();
+                }}
               >
-                <Text style={{ ...monoFont(11, c().ink3), fontWeight: 400, numberOfLines: 1 }}>
-                  {h.current()!.sha}
-                </Text>
+                <View style={{ ...row, gap: 3 }}>
+                  {shaCopy.copied() ? <Icon name="check" size={9.5} color={c().addInk} /> : null}
+                  <Text style={{ ...monoFont(11, shaCopy.copied() ? c().addInk : c().ink3), fontWeight: shaCopy.copied() ? 500 : 400, numberOfLines: 1 }}>
+                    {shaCopy.copied() ? "已复制" : h.current()!.sha}
+                  </Text>
+                </View>
               </Btn>
             </View>
           </View>

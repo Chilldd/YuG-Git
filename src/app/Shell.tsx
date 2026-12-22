@@ -1,13 +1,13 @@
-import { Motion } from "../ui/motion";
+import { Motion, feedback } from "../ui/motion";
 import { cleanup, computed, effect, keymap, lifecycle, signal, wakeCount, Text, View } from "nsh";
-import { ResizablePanelGroup, ResizablePanel } from "nsh/base";
+import { ResizablePanelGroup, ResizablePanel, type ResizeHandleContext } from "nsh/base";
 import { Window } from "nsh/desktop";
 import {
   pathOf,
   type GitService,
 } from "../contracts/git";
-import { dim, fill, font, palette as c, tabular } from "../design/theme";
-import { Btn, EmptyState, Skeleton } from "../ui/controls";
+import { dim, fill, font, palette as c, scaledDim, tabular } from "../design/theme";
+import { Btn, Skeleton } from "../ui/controls";
 import { Files, OverviewFiles } from "../features/Files";
 import { OverviewDetail, HistoryDetail } from "./DiffViews";
 import { TopBar } from "../features/Navigation";
@@ -20,10 +20,46 @@ import { History, SidebarCommitCard, SidebarHistoryDetailError } from "../featur
 import { WorkspaceBannerSlot } from "./ShellBanners";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { EmptyRepoPanel, ErrorPanel, Footer } from "./ShellChrome";
+import { ShortcutsDialog } from "./ShortcutsDialog";
+import { shortcutBinding, shortcutLabel } from "../design/shortcuts";
 import { StashDialog } from "../features/StashDialog";
 import { WorktreeList } from "../features/Worktrees";
 import { WorktreeDetail } from "./WorktreeViews";
 import { createState, type State } from "./state";
+
+function SplitHandle(ctx: ResizeHandleContext) {
+  const active = ctx.state === "pressed" || ctx.state === "dragging";
+  const hovered = ctx.state === "hovered";
+  const vertical = ctx.axis === "horizontal";
+  const seamColor = active ? c().accent : hovered ? c().accentBorder : c().line;
+  const gripVisible = active || hovered;
+  return (
+    <View
+      style={{
+        position: "relative",
+        width: vertical ? (active ? 2 : 1) : "100%",
+        height: vertical ? "100%" : (active ? 2 : 1),
+        backgroundColor: seamColor,
+        alignItems: "center",
+        justifyContent: "center",
+        ...feedback("field", "background-color"),
+      }}
+    >
+      <View
+        style={{
+          position: "absolute",
+          width: vertical ? 4 : 24,
+          height: vertical ? 24 : 4,
+          borderRadius: 2,
+          backgroundColor: active ? c().accent : c().accentBorder,
+          opacity: gripVisible ? 0.85 : 0,
+          pointerEvents: "none",
+          ...feedback("field", "opacity, background-color"),
+        }}
+      />
+    </View>
+  );
+}
 
 function Workspace(props: { s: State }) {
   const s = props.s;
@@ -39,7 +75,7 @@ function Workspace(props: { s: State }) {
       id="stashTrigger"
       icon="stash"
       accessibilityLabel={s.stashState.count() > 0 ? `暂存箱 ${s.stashState.count()}` : "打开暂存箱"}
-      tip="打开暂存箱 (Stash)"
+      tip={`打开暂存箱（${shortcutLabel("stash")}）`}
       density="sm"
       style={{ paddingHorizontal: 6, gap: 4 }}
       onPress={s.stashState.openDialog}
@@ -69,13 +105,44 @@ function Workspace(props: { s: State }) {
   const rightPaneKey = computed(() => `${s.settledRepo()}:${view()}:${paneStatus()}`);
   const listScope = computed(() => `${s.settledRepo()}:${view()}:${hasFiles() ? "1" : "0"}`);
   const historyCommit = () => h.info()?.commit.id;
-  const handle = () => ({ backgroundColor: c().line });
+  const fullCanvasState = computed(() => hasInitError() || !hasRepo() || hasWorkspaceError());
   cleanup(
     keymap.bind(
       {
-        "alt+shift+[": () => s.save({ left: Math.max(s.minLeft(), s.left() - 24) }),
-        "alt+shift+]": () => s.save({ left: Math.min(s.maxLeft(), s.left() + 24) }),
-        "alt+shift+0": () => s.save(s.history() ? { left: dim.left, log: dim.log } : { left: dim.left }),
+        [shortcutBinding("narrowSidebar")]: () => s.save({ left: Math.max(s.minLeft(), s.left() - 24) }),
+        [shortcutBinding("widenSidebar")]: () => s.save({ left: Math.min(s.maxLeft(), s.left() + 24) }),
+        [shortcutBinding("resetSidebar")]: () => s.save(s.history() ? { left: dim.left, log: dim.log } : { left: dim.left }),
+        [shortcutBinding("tabChanges")]: () => s.setTab("changes"),
+        [shortcutBinding("tabHistory")]: () => {
+          if (s.capabilities.history) s.setTab("history");
+        },
+        [shortcutBinding("tabWorktrees")]: () => {
+          if (s.capabilities.worktreeManage) s.setTab("worktrees");
+        },
+        [shortcutBinding("refresh")]: () => {
+          if (s.repo() && !s.busy() && !s.loading() && !s.refreshing()) void s.refresh();
+        },
+        [shortcutBinding("branches")]: () => {
+          if (s.repo() && !s.activeOperation()?.blocksBranchOps) {
+            s.popup.set(s.popup() === "branches" ? "" : "branches");
+          }
+        },
+        [shortcutBinding("stash")]: () => {
+          if (s.capabilities.stash && s.repo() && !s.activeOperation()) s.stashState.openDialog();
+        },
+        [shortcutBinding("search")]: () => {
+          if (!fullCanvasState() && (s.tab() === "changes" || s.tab() === "history")) {
+            s.searchRequestSeq.update((n) => n + 1);
+          }
+        },
+        [shortcutBinding("diffSplit")]: () => {
+          if (!fullCanvasState()) s.save({ split: !s.pref().split });
+        },
+        [shortcutBinding("diffWrap")]: () => {
+          if (!fullCanvasState()) s.save({ wrap: !s.pref().wrap });
+        },
+        [shortcutBinding("shortcuts")]: () => s.shortcutsOpen.set(!s.shortcutsOpen()),
+        "shift+/": () => s.shortcutsOpen.set(true),
       },
       { when: "notEditing" },
     ),
@@ -88,6 +155,7 @@ function Workspace(props: { s: State }) {
       testID="workspace"
       style={fill}
       onTouchStartCapture={(e) => {
+        if (fullCanvasState()) return;
         const axis =
           Math.abs(e.locationX - s.left()) < 5
             ? "left"
@@ -103,11 +171,39 @@ function Workspace(props: { s: State }) {
         }
       }}
     >
+      {fullCanvasState() ? (
+        <Motion scene="pane" surface="canvas" value={rightPaneKey()} direction={s.transitionDirection()} style={fill}>
+          {hasInitError() ? (
+            <ErrorPanel
+              error={s.initError()!}
+              retryLabel="重试初始化"
+              onRetry={() => void s.bootstrap()}
+            />
+          ) : !hasRepo() ? (
+            <EmptyRepoPanel s={s} />
+          ) : (
+            <ErrorPanel
+              error={s.workspaceError()!}
+              retryLabel="重新读取"
+              onRetry={() => void s.load(s.repo())}
+              onRelocate={
+                s.workspaceError()!.kind === "repositoryUnavailable"
+                  ? () => void s.pickAndRelocate(s.repo())
+                  : undefined
+              }
+              onRemove={
+                s.workspaceError()!.kind === "repositoryUnavailable"
+                  ? () => s.requestRemoveRepository(s.repo())
+                  : undefined
+              }
+            />
+          )}
+        </Motion>
+      ) : (
       <ResizablePanelGroup
         axis="horizontal"
         style={fill}
-        handleStyle={handle()}
-        handleThumbStyle={{ opacity: 0 }}
+        renderHandle={SplitHandle}
         handleAccessibilityLabel="调整侧边栏宽度"
       >
         <ResizablePanel
@@ -122,18 +218,6 @@ function Workspace(props: { s: State }) {
           <Motion scene="pane" surface="chrome" value={leftModeKey()} direction={s.transitionDirection()} style={fill}>
             {s.skeleton() ? (
               <Skeleton />
-            ) : hasInitError() || !hasRepo() || hasWorkspaceError() ? (
-              <EmptyState
-                divider={false}
-                label={
-                  hasInitError()
-                    ? "设置初始化未完成"
-                    : !hasRepo()
-                      ? "尚未打开仓库"
-                      : "工作树读取失败"
-                }
-                style={{ ...fill, padding: 24 }}
-              />
             ) : s.tab() === "worktrees" ? (
               <WorktreeList s={s} />
             ) : s.history() ? (
@@ -176,7 +260,9 @@ function Workspace(props: { s: State }) {
         <ResizablePanel minSize={340}>
           <Motion scene="pane" surface="canvas" value={rightPaneKey()} direction={s.transitionDirection()} style={fill}>
             {s.skeleton() ? (
-              s.history() ? (
+              s.tab() === "worktrees" ? (
+                <Skeleton worktree />
+              ) : s.history() ? (
                 <View testID="historyPaneSkeleton" style={fill}>
                   <View
                     style={{
@@ -199,38 +285,13 @@ function Workspace(props: { s: State }) {
                   {s.pref().split ? <Skeleton code /> : null}
                 </View>
               )
-            ) : hasInitError() ? (
-              <ErrorPanel
-                error={s.initError()!}
-                retryLabel="重试初始化"
-                onRetry={() => void s.bootstrap()}
-              />
-            ) : !hasRepo() ? (
-              <EmptyRepoPanel s={s} />
-            ) : hasWorkspaceError() ? (
-              <ErrorPanel
-                error={s.workspaceError()!}
-                retryLabel="重新读取"
-                onRetry={() => void s.load(s.repo())}
-                onRelocate={
-                  s.workspaceError()!.kind === "repositoryUnavailable"
-                    ? () => void s.pickAndRelocate(s.repo())
-                    : undefined
-                }
-                onRemove={
-                  s.workspaceError()!.kind === "repositoryUnavailable"
-                    ? () => s.requestRemoveRepository(s.repo())
-                    : undefined
-                }
-              />
             ) : s.tab() === "worktrees" ? (
               <WorktreeDetail s={s} />
             ) : s.history() ? (
               <ResizablePanelGroup
                   axis="vertical"
                   style={fill}
-                  handleStyle={handle()}
-                  handleThumbStyle={{ opacity: 0 }}
+                  renderHandle={SplitHandle}
                   handleAccessibilityLabel="调整历史列表高度"
                 >
                   <ResizablePanel
@@ -252,6 +313,7 @@ function Workspace(props: { s: State }) {
           </Motion>
         </ResizablePanel>
       </ResizablePanelGroup>
+      )}
     </View>
   );
 }
@@ -261,6 +323,7 @@ export function Shell(props: { service: GitService }) {
   const s = createState(service);
   const focused = signal(true);
   const minimized = signal(false);
+  const stripWidth = signal(0);
   const currentWindowMode = computed(() => {
     const appState = lifecycle();
     return minimized() || appState === "background"
@@ -292,7 +355,7 @@ export function Shell(props: { service: GitService }) {
     <Window
       id="main"
       title="yug-git"
-      titleBar={{ style: "hidden", height: dim.bar }}
+      titleBar={{ style: "hidden", height: scaledDim.bar() }}
       defaultSize={{ width: 1280, height: 800 }}
       minSize={{ width: 900, height: 540 }}
       restoreBounds
@@ -307,15 +370,17 @@ export function Shell(props: { service: GitService }) {
       <View style={{ ...fill, backgroundColor: c().canvas }}>
         <TopBar
           s={s}
-          branches={<BranchesFlyout s={s} />}
-          repositories={<RepositoriesBar s={s} />}
-          remoteSync={<RemoteSyncControls s={s} />}
+          stripWidth={stripWidth}
+          branches={<BranchesFlyout s={s} stripWidth={stripWidth} />}
+          repositories={<RepositoriesBar s={s} stripWidth={stripWidth} />}
+          remoteSync={<RemoteSyncControls s={s} stripWidth={stripWidth} />}
         />
         <WorkspaceBannerSlot s={s} />
         <Workspace s={s} />
         <Footer s={s} />
         <PreviewDialog s={s} />
         <StashDialog s={s} />
+        <ShortcutsDialog s={s} />
         <ConfirmDialog s={s} />
       </View>
     </Window>

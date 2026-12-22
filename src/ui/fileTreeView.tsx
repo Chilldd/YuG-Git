@@ -2,7 +2,7 @@ import { feedback } from "./motion";
 import { Text, View } from "nsh";
 import { dim, monoFont, palette as c, row } from "../design/theme";
 import { FocusableRow, Icon } from "./controls";
-import { TREE_BASE_PAD, TREE_INDENT_STEP, treeRow } from "./fileTree";
+import { TREE_BASE_PAD, TREE_INDENT_STEP, scaledTreeRow } from "./fileTree";
 
 export function TreeGuides(p: { depth: number }) {
   if (p.depth <= 0) return null;
@@ -49,7 +49,7 @@ export function TreeDirRow(p: {
       onPress={p.onToggle}
       style={{
         ...row,
-        height: treeRow.height,
+        height: scaledTreeRow().height,
         marginHorizontal: 8,
         paddingLeft: TREE_BASE_PAD + p.depth * TREE_INDENT_STEP,
         paddingRight: 10,

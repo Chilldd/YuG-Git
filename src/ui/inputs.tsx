@@ -1,4 +1,6 @@
 import {
+  cleanup,
+  signal,
   Text,
   View,
   reduceMotion,
@@ -21,10 +23,32 @@ import {
   monoFont,
   palette as c,
   row,
+  scalePx,
+  scaledControlHeight,
+  scaledDim,
   tabular,
 } from "../design/theme";
 import { feedback, springMotion } from "./motion";
 import { Icon, type IconName } from "./icons";
+
+export function createCopyFeedback(durationMs = 1500) {
+  const copied = signal(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+  return {
+    copied,
+    mark() {
+      copied.set(true);
+      if (timer !== undefined) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = undefined;
+        copied.set(false);
+      }, durationMs);
+    },
+  };
+}
 
 export function Btn(p: {
   id?: string;
@@ -44,6 +68,7 @@ export function Btn(p: {
   busy?: boolean;
   selected?: boolean;
   main?: boolean;
+  danger?: boolean;
   framed?: boolean;
   disabled?: boolean;
   onPress?: () => void;
@@ -53,7 +78,8 @@ export function Btn(p: {
   density?: keyof typeof controlSize;
   children?: JSX.Element;
 }) {
-  const ink = () => p.color ?? (p.main ? c().ctaInk : p.selected ? c().ink : c().ink2);
+  const ink = () =>
+    p.color ?? (p.danger ? c().delInk : p.main ? c().ctaInk : p.selected ? c().ink : c().ink2);
   const density = () => (p.density ? controlSize[p.density] : undefined);
   // 显式无障碍名称优先于可见 label，仅纯图标按钮回退到 tip，避免提示语覆盖可见文字。
   const resolvedLabel = () => p.accessibilityLabel ?? p.label ?? p.tip;
@@ -87,17 +113,29 @@ export function Btn(p: {
         ...row,
         justifyContent: "center",
         gap: 6,
-        height: density()?.height ?? dim.control,
+        height: p.density ? scaledControlHeight(p.density) : scaledDim.control(),
         minWidth: dim.minTarget,
         minHeight: dim.minTarget,
         paddingHorizontal: density()?.paddingHorizontal ?? (p.label ? 10 : 7),
         paddingVertical: 0,
         borderRadius: density()?.radius ?? dim.radius,
         borderCurve: "continuous",
-        borderWidth: p.framed || p.main ? 1 : 0,
-        borderColor: p.main ? c().ctaBorder : p.framed ? c().controlBorder : "transparent",
-        backgroundColor: p.main ? c().ctaBg : p.selected ? c().selected : "transparent",
-        boxShadow: p.main ? c().ctaShadow : undefined,
+        borderWidth: p.framed || p.main || p.danger ? 1 : 0,
+        borderColor: p.danger
+          ? c().delBar
+          : p.main
+            ? c().ctaBorder
+            : p.framed
+              ? c().controlBorder
+              : "transparent",
+        backgroundColor: p.danger
+          ? c().delBg
+          : p.main
+            ? c().ctaBg
+            : p.selected
+              ? c().selected
+              : "transparent",
+        boxShadow: p.main && !p.danger ? c().ctaShadow : undefined,
         cursor: p.disabled ? "not-allowed" : "pointer",
         opacity: p.disabled ? 0.52 : 1,
         ...feedback("button"),
@@ -107,16 +145,36 @@ export function Btn(p: {
         p.disabled
           ? undefined
           : {
-              backgroundColor: p.main ? c().ctaHover : p.selected ? c().selected : c().hover,
-              borderColor: p.main ? c().ctaBorder : p.framed ? c().ink2 : "transparent",
+              backgroundColor: p.danger
+                ? c().delHi
+                : p.main
+                  ? c().ctaHover
+                  : p.selected
+                    ? c().selected
+                    : c().hover,
+              borderColor: p.danger
+                ? c().delInk
+                : p.main
+                  ? c().ctaBorder
+                  : p.framed
+                    ? c().ink2
+                    : "transparent",
             }
       }
       activeStyle={
         p.disabled
           ? undefined
           : {
-              backgroundColor: p.main ? c().ctaActive : c().softActHover,
-              boxShadow: p.main ? c().ctaActiveShadow : p.framed ? c().controlActiveShadow : undefined,
+              backgroundColor: p.danger
+                ? c().delBadgeBg
+                : p.main
+                  ? c().ctaActive
+                  : c().softActHover,
+              boxShadow: p.main && !p.danger
+                ? c().ctaActiveShadow
+                : p.framed || p.danger
+                  ? c().controlActiveShadow
+                  : undefined,
               opacity: 0.94,
               transform: reduceMotion() ? undefined : p.label ? "scale(0.975)" : "scale(0.94)",
             }
@@ -196,7 +254,7 @@ export function Search(p: {
       style={{
         ...row,
         ...border(dim.radiusMd),
-        height: controlSize.lg.height,
+        height: scaledControlHeight("lg"),
         borderColor: p.invalid ? c().delInk : c().controlBorder,
         paddingHorizontal: 10,
         gap: 8,
@@ -224,7 +282,7 @@ export function Search(p: {
         style={{
           ...fill,
           ...font(12.5, c().ink),
-          lineHeight: 16,
+          lineHeight: scalePx(16),
           textAlignVertical: "center",
           placeholderColor: c().ink3,
           caretColor: c().accent,
@@ -262,8 +320,10 @@ export function Check(p: {
   tip?: string;
   toggle: () => void;
   label: string;
+  caption?: string;
 }) {
   const checked = () => p.on || p.partial;
+  const hasCaption = () => !!p.caption;
   return (
     <Checkbox
       testID={p.label}
@@ -274,21 +334,35 @@ export function Check(p: {
       disabled={p.disabled}
       onChange={p.disabled ? undefined : p.toggle}
       style={{
-        width: dim.minTarget,
-        height: dim.minTarget,
-        minWidth: dim.minTarget,
-        minHeight: dim.minTarget,
-        alignItems: "center",
-        justifyContent: "center",
+        ...(hasCaption()
+          ? {
+              ...row,
+              minHeight: dim.minTarget,
+              paddingHorizontal: 4,
+              paddingVertical: 2,
+              gap: 6,
+            }
+          : {
+              width: dim.minTarget,
+              height: dim.minTarget,
+              minWidth: dim.minTarget,
+              minHeight: dim.minTarget,
+              alignItems: "center",
+              justifyContent: "center",
+            }),
         borderRadius: dim.radiusSm,
         borderCurve: "continuous",
         opacity: p.disabled ? 0.42 : 1,
         cursor: p.disabled ? "not-allowed" : "pointer",
-        flexShrink: 0,
+        flexShrink: hasCaption() ? 1 : 0,
         ...feedback("field", "background-color, transform"),
       }}
       hoverStyle={p.disabled ? undefined : { backgroundColor: c().hover }}
-      activeStyle={p.disabled || reduceMotion() ? undefined : { transform: "scale(0.9)" }}
+      activeStyle={
+        p.disabled || reduceMotion()
+          ? undefined
+          : { transform: hasCaption() ? "scale(0.985)" : "scale(0.9)" }
+      }
       focusVisibleStyle={focusRingStyle()}
       indicatorStyle={{
         width: 14,
@@ -300,6 +374,7 @@ export function Check(p: {
         borderWidth: 1,
         borderColor: checked() ? c().cbBg : c().cbBorder,
         backgroundColor: checked() ? c().cbBg : "transparent",
+        flexShrink: 0,
         ...feedback("field", "background-color, border-color"),
       }}
       indicator={
@@ -322,7 +397,19 @@ export function Check(p: {
           )}
         </View>
       }
-    />
+    >
+      {p.caption ? (
+        <Text
+          style={{
+            ...font(12, c().ink2),
+            lineHeight: scalePx(16),
+            flexShrink: 1,
+          }}
+        >
+          {p.caption}
+        </Text>
+      ) : null}
+    </Checkbox>
   );
 }
 

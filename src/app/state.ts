@@ -242,6 +242,14 @@ export function createState(service: GitService) {
   const activeOverviewFile = computed(
     () => overviewFiles().find((f) => f.path === selected()) ?? overviewFiles()[0],
   );
+  const activeConflictIndex = computed(() => {
+    const conflicts = conflictFiles();
+    const active = activeOverviewFile();
+    if (!conflicts.length || !active) return -1;
+    return conflicts.findIndex((f) => f.path === active.path);
+  });
+  const searchRequestSeq = signal(0);
+  const shortcutsOpen = signal(false);
   const currentRepo = computed(() => repos().find((entry) => entry.id === repo()));
   const settledRepoEntry = computed(() => repos().find((entry) => entry.id === settledRepo()) ?? currentRepo());
   const pinnedRepos = computed(() => {
@@ -262,7 +270,21 @@ export function createState(service: GitService) {
       const base = repoName(entry.path);
       names.set(entry.id, (counts.get(base) ?? 0) > 1 ? parentTail(entry.path) : base);
     }
-    return { counts, names };
+    function selectConflict(step: 1 | -1) {
+    const conflicts = conflictFiles();
+    if (!conflicts.length) return;
+    const currentIdx = activeConflictIndex();
+    const nextIdx =
+      currentIdx < 0
+        ? step === 1
+          ? 0
+          : conflicts.length - 1
+        : (currentIdx + step + conflicts.length) % conflicts.length;
+    setTab("changes");
+    selected.set(conflicts[nextIdx]!.path);
+  }
+
+  return { counts, names };
   });
 
   function displayName(entry: RepositoryEntry): string {
@@ -1251,6 +1273,20 @@ export function createState(service: GitService) {
     return picked.value;
   }
 
+  function selectConflict(step: 1 | -1) {
+    const conflicts = conflictFiles();
+    if (!conflicts.length) return;
+    const currentIdx = activeConflictIndex();
+    const nextIdx =
+      currentIdx < 0
+        ? step === 1
+          ? 0
+          : conflicts.length - 1
+        : (currentIdx + step + conflicts.length) % conflicts.length;
+    setTab("changes");
+    selected.set(conflicts[nextIdx]!.path);
+  }
+
   return {
     capabilities,
     minLeft,
@@ -1271,6 +1307,10 @@ export function createState(service: GitService) {
     overviewFiles,
     committableCount,
     conflictFiles,
+    activeConflictIndex,
+    selectConflict,
+    searchRequestSeq,
+    shortcutsOpen,
     activeOverviewFile,
     createPatchReader: () =>
       createPatchReader(service, settledRepo, activeOverviewFile, takePrefetchedDiff, diffRefreshSeq),

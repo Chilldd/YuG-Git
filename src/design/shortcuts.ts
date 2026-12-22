@@ -1,0 +1,72 @@
+import { platform } from "nsh";
+
+export type ShortcutId =
+  | "tabChanges"
+  | "tabHistory"
+  | "tabWorktrees"
+  | "refresh"
+  | "branches"
+  | "stash"
+  | "search"
+  | "diffSplit"
+  | "diffWrap"
+  | "diffContext"
+  | "commit"
+  | "commitPush"
+  | "narrowSidebar"
+  | "widenSidebar"
+  | "resetSidebar"
+  | "shortcuts";
+
+interface ShortcutSpec {
+  id: ShortcutId;
+  group: string;
+  title: string;
+  win: string;
+  mac: string;
+  winLabel: string;
+  macLabel: string;
+}
+
+const specs: readonly ShortcutSpec[] = [
+  { id: "tabChanges", group: "导航与视图", title: "切换到改动视图", win: "ctrl+1", mac: "meta+1", winLabel: "Ctrl+1", macLabel: "⌘1" },
+  { id: "tabHistory", group: "导航与视图", title: "切换到历史视图", win: "ctrl+2", mac: "meta+2", winLabel: "Ctrl+2", macLabel: "⌘2" },
+  { id: "tabWorktrees", group: "导航与视图", title: "切换到工作树视图", win: "ctrl+3", mac: "meta+3", winLabel: "Ctrl+3", macLabel: "⌘3" },
+  { id: "search", group: "导航与视图", title: "聚焦当前列表搜索", win: "ctrl+f", mac: "meta+f", winLabel: "Ctrl+F", macLabel: "⌘F" },
+  { id: "refresh", group: "仓库与分支", title: "刷新当前工作树", win: "ctrl+r", mac: "meta+r", winLabel: "Ctrl+R", macLabel: "⌘R" },
+  { id: "branches", group: "仓库与分支", title: "打开分支切换面板", win: "ctrl+b", mac: "meta+b", winLabel: "Ctrl+B", macLabel: "⌘B" },
+  { id: "stash", group: "仓库与分支", title: "打开暂存箱", win: "ctrl+shift+s", mac: "meta+shift+s", winLabel: "Ctrl+Shift+S", macLabel: "⌘⇧S" },
+  { id: "diffSplit", group: "差异与提交", title: "切换并排 / 统一视图", win: "ctrl+shift+v", mac: "meta+shift+v", winLabel: "Ctrl+Shift+V", macLabel: "⌘⇧V" },
+  { id: "diffWrap", group: "差异与提交", title: "切换自动换行", win: "ctrl+shift+w", mac: "meta+shift+w", winLabel: "Ctrl+Shift+W", macLabel: "⌘⇧W" },
+  { id: "diffContext", group: "差异与提交", title: "切换完整 / 默认上下文", win: "ctrl+shift+e", mac: "meta+shift+e", winLabel: "Ctrl+Shift+E", macLabel: "⌘⇧E" },
+  { id: "commit", group: "差异与提交", title: "预览提交（提交区内）", win: "ctrl+enter", mac: "meta+enter", winLabel: "Ctrl + Enter", macLabel: "⌘ ↩" },
+  { id: "commitPush", group: "差异与提交", title: "预览提交并推送（提交区内）", win: "ctrl+shift+enter", mac: "meta+shift+enter", winLabel: "Ctrl + Shift + Enter", macLabel: "⌘ ⇧ ↩" },
+  { id: "narrowSidebar", group: "布局与帮助", title: "收窄侧边栏", win: "alt+shift+[", mac: "alt+shift+[", winLabel: "Alt+Shift+[", macLabel: "⌥⇧[" },
+  { id: "widenSidebar", group: "布局与帮助", title: "加宽侧边栏", win: "alt+shift+]", mac: "alt+shift+]", winLabel: "Alt+Shift+]", macLabel: "⌥⇧]" },
+  { id: "resetSidebar", group: "布局与帮助", title: "重置分栏尺寸", win: "alt+shift+0", mac: "alt+shift+0", winLabel: "Alt+Shift+0", macLabel: "⌥⇧0" },
+  { id: "shortcuts", group: "布局与帮助", title: "打开快捷键参考", win: "ctrl+/", mac: "meta+/", winLabel: "Ctrl+/", macLabel: "⌘/" },
+];
+
+const specMap = new Map<ShortcutId, ShortcutSpec>(specs.map((item) => [item.id, item]));
+
+const isMac = () => platform.os === "macos";
+
+export function shortcutBinding(id: ShortcutId): string {
+  const spec = specMap.get(id)!;
+  return isMac() ? spec.mac : spec.win;
+}
+
+export function shortcutLabel(id: ShortcutId): string {
+  const spec = specMap.get(id)!;
+  return isMac() ? spec.macLabel : spec.winLabel;
+}
+
+export function shortcutGroups(): { group: string; items: { id: ShortcutId; title: string; label: string }[] }[] {
+  const groups = new Map<string, { id: ShortcutId; title: string; label: string }[]>();
+  for (const spec of specs) {
+    const list = groups.get(spec.group) ?? [];
+    list.push({ id: spec.id, title: spec.title, label: isMac() ? spec.macLabel : spec.winLabel });
+    groups.set(spec.group, list);
+  }
+  return [...groups.entries()].map(([group, items]) => ({ group, items }));
+}

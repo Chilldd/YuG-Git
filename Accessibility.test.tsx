@@ -51,7 +51,7 @@ test("交互控件与复选框满足 24px 最小点击热区", async () => {
     "id:overviewFileMenu-" + TENDER,
     "id:diffPath",
     "id:layoutTrigger",
-    "role:button[切换浅/深色]",
+    "id:themeTrigger",
     "role:radio[并排]",
     "role:radio[统一]",
   ];
@@ -217,4 +217,19 @@ test("200% 文本缩放下历史元数据可自适应行高并可通过详情浮
   await app.waitFor("提交元数据");
   expect(app.texts().some((line) => line.startsWith("SHA："))).toBe(true);
   await app.keyboard.press("Escape");
+});
+
+test("底部快捷键参考与主题触发器显示当前状态并支持键盘打开关闭", async () => {
+  const app = await start();
+
+  await app.press("id:themeTrigger");
+  await app.waitFor("深色");
+  await app.press("深色");
+  await app.waitUntil(() => app.accessibility("id:themeTrigger")?.name.includes("深色") === true);
+
+  await app.press("id:shortcutsTrigger");
+  await app.waitFor("id:shortcutsDialog");
+  expect(app.texts()).toContain("快捷键参考");
+  await app.keyboard.press("Escape");
+  await app.waitFor("id:shortcutsDialog", { state: "gone" });
 });

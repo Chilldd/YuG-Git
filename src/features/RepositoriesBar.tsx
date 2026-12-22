@@ -1,11 +1,15 @@
 import { feedback } from "../ui/motion";
 import { computed, effect, reduceMotion, signal, Scroll, View, Text, windowSize, type ScrollRef } from "nsh";
 import { ActiveBar, Btn, EmptyState, Flyout, FocusableRow, Icon, Search, SectionHeading, SlidingUnderline, indicatorSelection } from "../ui/controls";
-import { palette as c, row, fill, font, monoFont, controlSize, dim } from "../design/theme";
+import { palette as c, row, fill, font, monoFont, controlSize, dim, scaledDim, textScale } from "../design/theme";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
-export function RepositoriesBar(props: { s: State }) {
+export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) {
   const s = props.s;
+  const collapseTabs = () => {
+    const w = props.stripWidth?.() ?? 0;
+    return w > 0 && w < 420 * textScale();
+  };
   const q = signal(""); const rects = signal<Record<string, { x: number; width: number }>>({});
   const viewportWidth = signal(0);
   const scrollX = signal(0);
@@ -45,124 +49,128 @@ export function RepositoriesBar(props: { s: State }) {
     }),
   );
   return (
-    <View style={{ ...row, ...fill, gap: 4 }}>
-      <Icon name="folder" size={13} color={c().ink3} />
-      <View
-        style={{
-          width: totalWidth() ? totalWidth() + 4 : undefined,
-          maxWidth: 480,
-          height: dim.bar,
-          flexShrink: 1,
-          minWidth: 0,
-        }}
-      >
-        <Scroll
-          testID="pinnedRepos"
-          ref={(el) => {
-            scroller = el;
-          }}
-          onLayout={(e) => viewportWidth.set(e.bounds.size.width)}
-          onScroll={(e) => scrollX.set(e.offset.x)}
-          horizontal
-          smoothWheel
-          scrollbar={{
-            mode: "always",
-            horizontal: {
-              style: {
-                position: "absolute",
-                left: 0,
-                right: 0,
-                bottom: 2,
-                height: 2,
-                backgroundColor: "transparent",
-              },
-              thumbStyle: {
-                height: 2,
-                borderRadius: 1,
-                backgroundColor: c().lineStrong,
-              },
-            },
-          }}
-          style={{
-            width: "100%",
-            height: dim.bar,
-          }}
-        >
-          <View
-            role="tablist"
-            accessibilityLabel="已置顶仓库"
-            onKeyDown={(e) => {
-              if (s.activeOperation()?.blocksRepoSwitch) return;
-              const list = visible();
-              const pos = list.findIndex((entry) => entry.id === s.repo());
-              if (pos < 0 || list.length <= 1) return;
-              if (e.key === "ArrowRight") {
-                selection.select(list[(pos + 1) % list.length]!.id);
-              } else if (e.key === "ArrowLeft") {
-                selection.select(list[(pos - 1 + list.length) % list.length]!.id);
-              }
-            }}
-            style={{ ...row, gap: 2, height: dim.bar }}
-          >
-            {visible().map((item) => {
-              const active = () => s.repo() === item.id;
-              return (
-                <View
-                  style={{ flexShrink: 0, height: "100%", justifyContent: "center" }}
-                  onLayout={(e) => {
-                    const { x } = e.bounds.origin;
-                    const { width } = e.bounds.size;
-                    const prev = rects()[item.id];
-                    if (!prev || Math.abs(prev.x - x) > 0.5 || Math.abs(prev.width - width) > 0.5) {
-                      rects.set({ ...rects(), [item.id]: { x, width } });
-                    }
-                  }}
-                >
-                  <Btn
-                    id={"repoTab-" + item.id}
-                    role="tab"
-                    selected={active()}
-                    label={s.displayName(item)}
-                    labelLineHeight={18}
-                    weight={500}
-                    size={12.5}
-                    color={active() ? c().ink : c().ink3}
-                    disabled={!active() && !!s.activeOperation()?.blocksRepoSwitch}
-                    tip={
-                      !active() && s.activeOperation()?.blocksRepoSwitch
-                        ? s.activeOperation()!.label
-                        : undefined
-                    }
-                    style={{
-                      height: dim.control,
-                      paddingHorizontal: 9,
-                      borderRadius: dim.radiusXs,
-                      borderWidth: 0,
-                      backgroundColor: "transparent",
-                      boxShadow: undefined,
-                    }}
-                    onPress={() => selection.select(item.id)}
-                  />
-                </View>
-              );
-            })}
-            <SlidingUnderline rect={activeRect()} inset={9} bottom={5} animate={selection.animate()} />
-          </View>
-        </Scroll>
-        {canScrollRight() ? (
+    <View style={{ ...row, ...fill, gap: 4, justifyContent: collapseTabs() ? "flex-end" : "flex-start" }}>
+      {collapseTabs() ? null : (
+        <>
+          <Icon name="folder" size={13} color={c().ink3} />
           <View
             style={{
-              position: "absolute",
-              right: 0,
-              top: 0,
-              bottom: 3,
-              width: 24,
-              backgroundImage: `linear-gradient(to right, transparent, ${c().chrome})`,
-              pointerEvents: "none",
+              width: totalWidth() ? totalWidth() + 4 : undefined,
+              maxWidth: 480,
+              height: scaledDim.bar(),
+              flexShrink: 1,
+              minWidth: 0,
             }}
-          />
-        ) : null}
-      </View>
+          >
+            <Scroll
+              testID="pinnedRepos"
+              ref={(el) => {
+                scroller = el;
+              }}
+              onLayout={(e) => viewportWidth.set(e.bounds.size.width)}
+              onScroll={(e) => scrollX.set(e.offset.x)}
+              horizontal
+              smoothWheel
+              scrollbar={{
+                mode: "always",
+                horizontal: {
+                  style: {
+                    position: "absolute",
+                    left: 0,
+                    right: 0,
+                    bottom: 2,
+                    height: 2,
+                    backgroundColor: "transparent",
+                  },
+                  thumbStyle: {
+                    height: 2,
+                    borderRadius: 1,
+                    backgroundColor: c().lineStrong,
+                  },
+                },
+              }}
+              style={{
+                width: "100%",
+                height: scaledDim.bar(),
+              }}
+            >
+              <View
+                role="tablist"
+                accessibilityLabel="已置顶仓库"
+                onKeyDown={(e) => {
+                  if (s.activeOperation()?.blocksRepoSwitch) return;
+                  const list = visible();
+                  const pos = list.findIndex((entry) => entry.id === s.repo());
+                  if (pos < 0 || list.length <= 1) return;
+                  if (e.key === "ArrowRight") {
+                    selection.select(list[(pos + 1) % list.length]!.id);
+                  } else if (e.key === "ArrowLeft") {
+                    selection.select(list[(pos - 1 + list.length) % list.length]!.id);
+                  }
+                }}
+                style={{ ...row, gap: 2, height: scaledDim.bar() }}
+              >
+                {visible().map((item) => {
+                  const active = () => s.repo() === item.id;
+                  return (
+                    <View
+                      style={{ flexShrink: 0, height: "100%", justifyContent: "center" }}
+                      onLayout={(e) => {
+                        const { x } = e.bounds.origin;
+                        const { width } = e.bounds.size;
+                        const prev = rects()[item.id];
+                        if (!prev || Math.abs(prev.x - x) > 0.5 || Math.abs(prev.width - width) > 0.5) {
+                          rects.set({ ...rects(), [item.id]: { x, width } });
+                        }
+                      }}
+                    >
+                      <Btn
+                        id={"repoTab-" + item.id}
+                        role="tab"
+                        selected={active()}
+                        label={s.displayName(item)}
+                        labelLineHeight={18}
+                        weight={500}
+                        size={12.5}
+                        color={active() ? c().ink : c().ink3}
+                        disabled={!active() && !!s.activeOperation()?.blocksRepoSwitch}
+                        tip={
+                          !active() && s.activeOperation()?.blocksRepoSwitch
+                            ? s.activeOperation()!.label
+                            : undefined
+                        }
+                        style={{
+                          height: scaledDim.control(),
+                          paddingHorizontal: 9,
+                          borderRadius: dim.radiusXs,
+                          borderWidth: 0,
+                          backgroundColor: "transparent",
+                          boxShadow: undefined,
+                        }}
+                        onPress={() => selection.select(item.id)}
+                      />
+                    </View>
+                  );
+                })}
+                <SlidingUnderline rect={activeRect()} inset={9} bottom={5} animate={selection.animate()} />
+              </View>
+            </Scroll>
+            {canScrollRight() ? (
+              <View
+                style={{
+                  position: "absolute",
+                  right: 0,
+                  top: 0,
+                  bottom: 3,
+                  width: 24,
+                  backgroundImage: `linear-gradient(to right, transparent, ${c().chrome})`,
+                  pointerEvents: "none",
+                }}
+              />
+            ) : null}
+          </View>
+        </>
+      )}
       <Flyout
         id="repos"
         open={s.popup}
@@ -171,13 +179,14 @@ export function RepositoriesBar(props: { s: State }) {
         trigger={
           <Btn
             id="repos"
+            icon={collapseTabs() ? "folder" : undefined}
             label={"全部 " + s.repos().length}
             accessibilityHint="切换或管理仓库"
             hasPopup
             expanded={s.popup() === "repos"}
             size={12}
             density="sm"
-            style={{ paddingHorizontal: 8 }}
+            style={{ paddingHorizontal: 8, flexShrink: 0 }}
           >
             <Icon name="down" size={11.5} color={c().ink3} />
           </Btn>

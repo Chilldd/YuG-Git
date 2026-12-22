@@ -10,6 +10,7 @@ export type RowActionItem =
   | {
       id?: string;
       label: string;
+      checked?: boolean;
       destructive?: boolean;
       disabled?: boolean;
       tip?: string;
@@ -23,85 +24,95 @@ export function RowActionMenu(p: {
 }) {
   const activeItems = () => p.items.filter((item): item is RowActionItem => !!item);
   return (
-    <Menu
-      placement="bottom"
-      align="end"
-      offset={4}
-      margin={dim.overlayMargin}
-      popupStyle={{
-        ...border(dim.radiusOverlay),
-        borderColor: c().lineStrong,
-        backgroundColor: c().overlayBg,
-        boxShadow: c().overlayShadow,
-        padding: 4,
-        minWidth: 140,
-        gap: 2,
-      }}
-      trigger={
-        <View
-          testID={p.id}
-          role="button"
-          focusable
-          accessibilityLabel={p.accessibilityLabel}
-          tooltip="更多操作"
-          style={{
-            width: dim.minTarget,
-            height: dim.minTarget,
-            minWidth: dim.minTarget,
-            minHeight: dim.minTarget,
-            alignItems: "center",
-            justifyContent: "center",
-            borderRadius: dim.radiusSm,
-            borderCurve: "continuous",
-            cursor: "pointer",
-            flexShrink: 0,
-            ...feedback("button", "background-color"),
+    <>
+      {activeItems().length === 0 ? null : (
+        <Menu
+          placement="bottom"
+          align="end"
+          offset={4}
+          margin={dim.overlayMargin}
+          popupStyle={{
+            ...border(dim.radiusOverlay),
+            borderColor: c().lineStrong,
+            backgroundColor: c().overlayBg,
+            boxShadow: c().overlayShadow,
+            padding: 4,
+            minWidth: 140,
+            gap: 2,
           }}
-          hoverStyle={{ backgroundColor: c().hover }}
-          focusVisibleStyle={focusRingStyle()}
-        >
-          <Icon name="more" size={14} color={c().ink3} />
-        </View>
-      }
-    >
-      <>
-        {activeItems().map((item) =>
-          "type" in item ? (
-            <MenuSeparator style={{ height: 1, marginVertical: 3, backgroundColor: c().line }} />
-          ) : (
-            <MenuItem
-              testID={item.id}
-              destructive={item.destructive}
-              disabled={item.disabled}
-              tooltip={item.tip}
-              onSelect={item.onSelect}
+          trigger={
+            <View
+              testID={p.id}
+              role="button"
+              focusable
+              accessibilityLabel={p.accessibilityLabel}
+              tooltip="更多操作"
               style={{
-                ...row,
-                minHeight: 28,
-                paddingHorizontal: 10,
-                paddingVertical: 4,
+                width: dim.minTarget,
+                height: dim.minTarget,
+                minWidth: dim.minTarget,
+                minHeight: dim.minTarget,
+                alignItems: "center",
+                justifyContent: "center",
                 borderRadius: dim.radiusSm,
                 borderCurve: "continuous",
-                opacity: item.disabled ? 0.45 : 1,
-                cursor: item.disabled ? "not-allowed" : "pointer",
-                ...feedback("row", "background-color"),
+                cursor: "pointer",
+                flexShrink: 0,
+                ...feedback("button", "background-color"),
               }}
-              hoverStyle={item.disabled ? undefined : { backgroundColor: c().hover }}
-              focusStyle={item.disabled ? undefined : { backgroundColor: c().selected }}
+              hoverStyle={{ backgroundColor: c().hover }}
+              focusVisibleStyle={focusRingStyle()}
             >
-              <Text
-                style={{
-                  ...font(12.5, item.destructive ? c().delInk : c().ink),
-                  fontWeight: item.destructive ? 500 : 400,
-                }}
-              >
-                {item.label}
-              </Text>
-            </MenuItem>
-          ),
-        )}
-      </>
-    </Menu>
+              <Icon name="more" size={14} color={c().ink3} />
+            </View>
+          }
+        >
+          <>
+            {activeItems().map((item) =>
+              "type" in item ? (
+                <MenuSeparator style={{ height: 1, marginVertical: 3, backgroundColor: c().line }} />
+              ) : (
+                <MenuItem
+                  testID={item.id}
+                  destructive={item.destructive}
+                  disabled={item.disabled}
+                  tooltip={item.tip}
+                  onSelect={item.onSelect}
+                  style={{
+                    ...row,
+                    minHeight: 28,
+                    paddingHorizontal: 10,
+                    paddingVertical: 4,
+                    gap: 6,
+                    borderRadius: dim.radiusSm,
+                    borderCurve: "continuous",
+                    opacity: item.disabled ? 0.45 : 1,
+                    cursor: item.disabled ? "not-allowed" : "pointer",
+                    ...feedback("row", "background-color"),
+                  }}
+                  hoverStyle={item.disabled ? undefined : { backgroundColor: c().hover }}
+                  focusStyle={item.disabled ? undefined : { backgroundColor: c().selected }}
+                >
+                  {item.checked !== undefined ? (
+                    <View style={{ width: 12, alignItems: "center", justifyContent: "center" }}>
+                      {item.checked ? <Icon name="check" size={10} color={c().accent} /> : null}
+                    </View>
+                  ) : null}
+                  <Text
+                    style={{
+                      ...font(12.5, item.destructive ? c().delInk : c().ink),
+                      fontWeight: item.destructive ? 500 : 400,
+                    }}
+                  >
+                    {item.label}
+                  </Text>
+                </MenuItem>
+              ),
+            )}
+          </>
+        </Menu>
+      )}
+    </>
   );
 }
 

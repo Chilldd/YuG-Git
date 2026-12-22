@@ -1,9 +1,11 @@
 import { Motion, feedback, pulse } from "../ui/motion";
-import { Text, View } from "nsh";
+import { colorScheme, Text, View } from "nsh";
 import { formatHeadSummary, type GitError } from "../contracts/git";
-import { dim, fill, font, monoFont, palette as c, row, border, tabular } from "../design/theme";
-import { BrandLogo, Btn, Flyout, SectionHeading } from "../ui/controls";
+import { dim, fill, font, monoFont, palette as c, row, border, scaledDim, tabular } from "../design/theme";
+import { BrandLogo, Btn, Flyout, Icon, SectionHeading } from "../ui/controls";
+import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import { t } from "nsh/i18n";
+import { shortcutLabel } from "../design/shortcuts";
 import type { State } from "./state";
 
 function footerHeadLabel(s: State): string {
@@ -16,11 +18,21 @@ function footerHeadLabel(s: State): string {
 
 export function Footer(props: { s: State }) {
   const s = props.s;
+  const resolvedSchemeLabel = () => (colorScheme() === "dark" ? t("dark") : t("light"));
+  const themeMode = () => s.pref().theme;
+  const themeIcon = () => (themeMode() === "light" ? "sun" : themeMode() === "dark" ? "moon" : "monitor");
+  const themeLabel = () =>
+    themeMode() === "light" ? t("light") : themeMode() === "dark" ? t("dark") : t("system");
+  const themeTooltip = () =>
+    themeMode() === "system"
+      ? `${t("theme")} · 当前${t("system")}（${resolvedSchemeLabel()}）`
+      : `${t("theme")} · 当前${themeLabel()}`;
+  const layoutDisabled = () => !!s.initError() || !s.repo() || !!s.workspaceError();
   return (
     <View
       style={{
         ...row,
-        height: dim.foot,
+        height: scaledDim.foot(),
         paddingHorizontal: dim.barInset,
         gap: 8,
         backgroundColor: c().chrome,
@@ -43,11 +55,16 @@ export function Footer(props: { s: State }) {
           scene="label"
           value={footerHeadLabel(s)}
           direction={s.repoDirection()}
-          style={{ flexShrink: 0 }}
+          style={{ flexShrink: 1, minWidth: 0, maxWidth: "42%" }}
         >
-          <Text style={{ ...font(11.5, c().ink3), fontWeight: 500, numberOfLines: 1 }}>{footerHeadLabel(s)}</Text>
+          <Text
+            tooltip={footerHeadLabel(s)}
+            style={{ ...font(11.5, c().ink3), fontWeight: 500, numberOfLines: 1 }}
+          >
+            {footerHeadLabel(s)}
+          </Text>
         </Motion>
-        <View style={{ width: 1, height: 12, backgroundColor: c().line }} />
+        <View style={{ width: 1, height: 12, backgroundColor: c().line, flexShrink: 0 }} />
         <Text
           accessibilityLiveRegion="polite"
           style={{ ...fill, ...font(11.5, c().ink2), numberOfLines: 1, ...tabular }}
@@ -55,7 +72,16 @@ export function Footer(props: { s: State }) {
           {s.status()}
         </Text>
       </View>
-      <View style={{ width: 1, height: 12, backgroundColor: c().line }} />
+      <View style={{ width: 1, height: 12, backgroundColor: c().line, flexShrink: 0 }} />
+      <Btn
+        id="shortcutsTrigger"
+        label="快捷键"
+        tip={`打开快捷键参考（${shortcutLabel("shortcuts")}）`}
+        size={11}
+        density="xs"
+        onPress={() => s.shortcutsOpen.set(true)}
+      />
+      <View style={{ width: 1, height: 12, backgroundColor: c().line, flexShrink: 0 }} />
       <Flyout
         open={s.popup}
         id="layout"
@@ -66,7 +92,8 @@ export function Footer(props: { s: State }) {
           <Btn
             id="layoutTrigger"
             label="布局"
-            tip="调整分栏尺寸（支持键盘与单击操作）"
+            tip={layoutDisabled() ? "打开仓库后可调整分栏尺寸" : "调整分栏尺寸（支持键盘与单击操作）"}
+            disabled={layoutDisabled()}
             hasPopup
             expanded={s.popup() === "layout"}
             size={11}
@@ -82,7 +109,7 @@ export function Footer(props: { s: State }) {
             <Btn
               id="narrowSidebar"
               label="收窄"
-              tip="减小侧边栏宽度（Alt+Shift+[）"
+              tip={`减小侧边栏宽度（${shortcutLabel("narrowSidebar")}）`}
               framed
               size={11.5}
               density="dense"
@@ -93,7 +120,7 @@ export function Footer(props: { s: State }) {
             <Btn
               id="widenSidebar"
               label="加宽"
-              tip="增大侧边栏宽度（Alt+Shift+]）"
+              tip={`增大侧边栏宽度（${shortcutLabel("widenSidebar")}）`}
               framed
               size={11.5}
               density="dense"
@@ -104,7 +131,7 @@ export function Footer(props: { s: State }) {
             <Btn
               id="resetSidebar"
               label="重置"
-              tip="重置侧边栏默认宽度（Alt+Shift+0）"
+              tip={`重置侧边栏默认宽度（${shortcutLabel("resetSidebar")}）`}
               framed
               size={11.5}
               density="dense"
@@ -156,18 +183,36 @@ export function Footer(props: { s: State }) {
           ) : null}
         </View>
       </Flyout>
-      <View style={{ width: 1, height: 12, backgroundColor: c().line }} />
+      <View style={{ width: 1, height: 12, backgroundColor: c().line, flexShrink: 0 }} />
       <Flyout
         open={s.popup}
         id="theme"
-        width={148}
+        width={176}
         end
         above
-        trigger={<Btn label={t("theme")} hasPopup expanded={s.popup() === "theme"} size={11} density="xs" />}
+        trigger={
+          <Btn
+            id="themeTrigger"
+            icon={themeIcon()}
+            label={themeLabel()}
+            tip={themeTooltip()}
+            accessibilityLabel={themeTooltip()}
+            hasPopup
+            expanded={s.popup() === "theme"}
+            size={11}
+            density="xs"
+            style={{ gap: 4 }}
+          />
+        }
       >
         {(["system", "light", "dark"] as const).map((theme, i) => (
           <Btn
-            label={[t("system"), t("light"), t("dark")][i]}
+            icon={(["monitor", "sun", "moon"] as const)[i]}
+            label={
+              theme === "system"
+                ? `${t("system")}（${resolvedSchemeLabel()}）`
+                : [t("system"), t("light"), t("dark")][i]
+            }
             selected={s.pref().theme === theme}
             density="item"
             style={{ justifyContent: "flex-start" }}
@@ -189,13 +234,14 @@ export function ErrorPanel(props: {
   onRelocate?: () => void;
   onRemove?: () => void;
 }) {
+  const showRaw = createDiagnosticsToggle(() => props.error);
   return (
     <View style={{ ...fill, alignItems: "center", justifyContent: "center", padding: 32 }}>
       <View
         role="alert"
         accessibilityLiveRegion="assertive"
         style={{
-          width: 460,
+          width: 480,
           maxWidth: "100%",
           padding: 22,
           gap: 12,
@@ -214,7 +260,7 @@ export function ErrorPanel(props: {
         {props.error.nextStep ? (
           <Text style={{ ...font(12, c().ink3), lineHeight: 18 }}>{props.error.nextStep}</Text>
         ) : null}
-        <View style={{ ...row, gap: 8, paddingTop: 4 }}>
+        <View style={{ ...row, flexWrap: "wrap", gap: 8, paddingTop: 4 }}>
           <Btn id="retryAction" main label={props.retryLabel} onPress={props.onRetry} />
           {props.onRelocate ? (
             <Btn
@@ -223,6 +269,15 @@ export function ErrorPanel(props: {
               label="重新定位…"
               style={{ backgroundColor: c().canvas }}
               onPress={props.onRelocate}
+            />
+          ) : null}
+          {props.error.diagnostics ? (
+            <Btn
+              id="toggleErrorDiagnostics"
+              framed
+              label={showRaw() ? "收起原始输出" : "查看原始输出"}
+              style={{ backgroundColor: c().canvas }}
+              onPress={() => showRaw.set(!showRaw())}
             />
           ) : null}
           {props.onRemove ? (
@@ -236,6 +291,7 @@ export function ErrorPanel(props: {
             />
           ) : null}
         </View>
+        <DiagnosticsBox open={showRaw()} text={props.error.diagnostics} />
       </View>
     </View>
   );

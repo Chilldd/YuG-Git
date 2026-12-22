@@ -1,7 +1,11 @@
+import { scalePx } from "../design/theme";
+
 export const TREE_BASE_PAD = 8;
 export const TREE_INDENT_STEP = 14;
 export const treeRow = { height: 28, marginBottom: 0 };
 export const flatRow = { height: 52, marginBottom: 2 };
+export const scaledTreeRow = () => ({ height: scalePx(treeRow.height), marginBottom: treeRow.marginBottom });
+export const scaledFlatRow = () => ({ height: scalePx(flatRow.height), marginBottom: flatRow.marginBottom });
 
 export type TreeDirNode<T> = {
   key: string;

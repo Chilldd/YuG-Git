@@ -1,7 +1,8 @@
 import { feedback } from "../ui/motion";
 import { cleanup, keymap, signal, Text, View, type JSX, type ViewRef } from "nsh";
-import { palette as c, border, row, fill, font, monoFont, dim, controlSize, tabular } from "../design/theme";
-import { Badge, Btn, Flyout, FocusableRow, Kbd, TextArea } from "../ui/controls";
+import { palette as c, border, row, fill, font, monoFont, dim, controlSize, tabular, textScale } from "../design/theme";
+import { shortcutBinding, shortcutLabel } from "../design/shortcuts";
+import { Badge, Btn, createCopyFeedback, Flyout, FocusableRow, Icon, Kbd, TextArea } from "../ui/controls";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 
@@ -47,15 +48,16 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
   const mode = () => s.commitMode(),
     composing = signal(false),
     panelFocused = signal(false),
-    blockReasonRef = signal<ViewRef | null>(null);
+    blockReasonRef = signal<ViewRef | null>(null),
+    latestCopy = createCopyFeedback();
   let focusToken = 0;
   cleanup(
     keymap.bind(
       {
-        "ctrl+enter": () => {
+        [shortcutBinding("commit")]: () => {
           if (panelFocused() && !composing()) s.submit();
         },
-        "ctrl+shift+enter": () => {
+        [shortcutBinding("commitPush")]: () => {
           if (panelFocused() && !composing() && s.capabilities.commit && s.capabilities.remoteSync) {
             s.submit("push");
           }
@@ -67,7 +69,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
   const totalCount = () => s.overviewFiles().length;
   const panelWidth = () => s.measured() ?? s.left();
   const showShortcut = () =>
-    panelWidth() >= (mode() === "push" ? PUSH_SHORTCUT_MIN_PANEL : SHORTCUT_MIN_PANEL);
+    panelWidth() >= (mode() === "push" ? PUSH_SHORTCUT_MIN_PANEL : SHORTCUT_MIN_PANEL) * textScale();
   const committableCount = s.committableCount;
   const chosenCount = () => s.chosen().length;
   const selectionSummary = () => {
@@ -139,7 +141,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
         >
           <View style={{ ...row, gap: 8 }}>
             <Text style={{ ...font(12.5, c().ink2), fontWeight: 500 }}>工作区干净</Text>
-            {panelWidth() >= SHORTCUT_MIN_PANEL ? (
+            {panelWidth() >= SHORTCUT_MIN_PANEL * textScale() ? (
               <Text style={{ ...font(11.5, c().ink3), numberOfLines: 1, flexShrink: 1 }}>
                 暂无未提交改动
               </Text>
@@ -170,7 +172,10 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
               focusable
               accessibilityLabel={"复制最新提交 SHA " + latest()!.fullSha}
               tooltip={"点击复制完整提交 SHA · " + latest()!.fullSha}
-              onPress={() => void s.copy(latest()!.fullSha)}
+              onPress={() => {
+                void s.copy(latest()!.fullSha);
+                latestCopy.mark();
+              }}
               style={{
                 gap: 4,
                 padding: 8,
@@ -182,9 +187,17 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
               }}
               hoverStyle={{ backgroundColor: c().hover }}
             >
-              <View style={{ ...row, gap: 6 }}>
-                <Text style={{ ...font(11.5, c().ink3), fontWeight: 500 }}>最新提交</Text>
-                <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 1 }}>{latest()!.sha}</Text>
+              <View style={{ ...row, gap: 6, justifyContent: "space-between" }}>
+                <View style={{ ...row, gap: 6 }}>
+                  <Text style={{ ...font(11.5, c().ink3), fontWeight: 500 }}>最新提交</Text>
+                  <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 1 }}>{latest()!.sha}</Text>
+                </View>
+                {latestCopy.copied() ? (
+                  <View style={{ ...row, gap: 3 }}>
+                    <Icon name="check" size={9.5} color={c().addInk} />
+                    <Text style={{ ...font(10.5, c().addInk), fontWeight: 500 }}>已复制</Text>
+                  </View>
+                ) : null}
               </View>
               {latest()!.subject ? (
                 <Text style={{ ...font(12.5, c().ink), fontWeight: 500, numberOfLines: 2 }}>
@@ -251,7 +264,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
         <View style={{ ...row, justifyContent: "space-between", gap: 8 }}>
           <View style={{ ...row, ...fill }}>
             {showShortcut() ? (
-              <Kbd label={mode() === "push" ? "Ctrl + Shift + Enter" : "Ctrl + Enter"} />
+              <Kbd label={shortcutLabel(mode() === "push" ? "commitPush" : "commit")} />
             ) : null}
           </View>
           <View

@@ -55,12 +55,22 @@ export function createStash(options: StashStateOptions) {
   const fileDiffTarget = signal("");
   const fileDiffLoading = signal(false);
   const feedback = signal<StashFeedback | undefined>(undefined);
-  const dropTarget = signal<StashEntry | undefined>(undefined);
+  const confirmTarget = signal<{ kind: "pop" | "drop"; entry: StashEntry } | undefined>(undefined);
+  const dropTarget = computed(() => {
+    const t = confirmTarget();
+    return t?.kind === "drop" ? t.entry : undefined;
+  });
+  const pendingAction = signal<
+    { kind: "create" | "apply" | "pop" | "drop"; commitId?: string } | undefined
+  >(undefined);
+  const detailReloadSeq = signal(0);
+  const diffReloadSeq = signal(0);
   const detailCache = new BoundedLru<StashDetail>(64);
   const diffCache = new BoundedLru<DiffContent>(64);
 
   const operation = computed(() => options.coordinator.activeOperation());
   const busy = computed(() => operation()?.kind === "stash");
+  const creating = computed(() => busy() && pendingAction()?.kind === "create");
   const blocked = computed(() => !!operation());
 
   let listSeq = 0;
@@ -118,6 +128,7 @@ export function createStash(options: StashStateOptions) {
     const id = repo();
     const epoch = currentEpoch();
     const commitId = selectedCommitId();
+    void detailReloadSeq();
     if (!id || !commitId) return undefined;
     return detailRepo() === id && detailEpoch() === epoch && detailCommit() === commitId
       ? detail()
@@ -140,6 +151,7 @@ export function createStash(options: StashStateOptions) {
     const id = repo();
     const epoch = currentEpoch();
     const commitId = selectedCommitId();
+    void detailReloadSeq();
     if (!id || !commitId) return "";
     if (detailRepo() !== id || detailEpoch() !== epoch || detailCommit() !== commitId) return "";
     const res = detail();
@@ -186,9 +198,9 @@ export function createStash(options: StashStateOptions) {
       if (!result.value.some((item) => item.commitId === picked)) {
         selectedCommitId.set(result.value[0]?.commitId ?? "");
       }
-      const pendingDrop = dropTarget();
-      if (pendingDrop && !result.value.some((item) => item.commitId === pendingDrop.commitId)) {
-        dropTarget.set(undefined);
+      const pendingConfirm = confirmTarget();
+      if (pendingConfirm && !result.value.some((item) => item.commitId === pendingConfirm.entry.commitId)) {
+        confirmTarget.set(undefined);
       }
     });
   }
@@ -227,7 +239,8 @@ export function createStash(options: StashStateOptions) {
         fileDiffCommit.set("");
         fileDiffTarget.set("");
         fileDiffLoading.set(false);
-        dropTarget.set(undefined);
+        confirmTarget.set(undefined);
+        pendingAction.set(undefined);
         feedback.set(undefined);
       });
     };
@@ -255,6 +268,7 @@ export function createStash(options: StashStateOptions) {
     const id = repo();
     const epoch = currentEpoch();
     const commitId = selectedCommitId();
+    void detailReloadSeq();
     let active = true;
     cleanup(() => {
       active = false;
@@ -385,8 +399,10 @@ export function createStash(options: StashStateOptions) {
     const id = repo();
     const epoch = currentEpoch();
     const commitId = selectedCommitId();
+    void detailReloadSeq();
     const matched = matchedDetailCommit();
     const fileKey = resolvedFileKey();
+    void diffReloadSeq();
     let active = true;
     cleanup(() => {
       active = false;
@@ -486,7 +502,7 @@ export function createStash(options: StashStateOptions) {
     if (!service.capabilities.stash || !repo()) return;
     batch(() => {
       feedback.set(undefined);
-      dropTarget.set(undefined);
+      confirmTarget.set(undefined);
       open.set(true);
     });
     void refreshList(false);
@@ -495,7 +511,7 @@ export function createStash(options: StashStateOptions) {
   function closeDialog() {
     batch(() => {
       open.set(false);
-      dropTarget.set(undefined);
+      confirmTarget.set(undefined);
       detailLoading.set(false);
       fileDiffLoading.set(false);
     });
@@ -504,7 +520,37 @@ export function createStash(options: StashStateOptions) {
   function selectEntry(commitId: string) {
     batch(() => {
       selectedCommitId.set(commitId);
-      dropTarget.set(undefined);
+      confirmTarget.set(undefined);
+    });
+  }
+
+  function retryDetail() {
+    const id = repo();
+    const epoch = currentEpoch();
+    const commitId = selectedCommitId();
+    if (!id || !commitId) return;
+    batch(() => {
+      detail.set(undefined);
+      detailRepo.set("");
+      detailEpoch.set(-1);
+      detailCommit.set("");
+      detailReloadSeq.update((n) => n + 1);
+    });
+  }
+
+  function retryFileDiff() {
+    const id = repo();
+    const epoch = currentEpoch();
+    const commitId = selectedCommitId();
+    const fileKey = resolvedFileKey();
+    if (!id || !commitId || !fileKey) return;
+    batch(() => {
+      fileDiff.set(undefined);
+      fileDiffRepo.set("");
+      fileDiffEpoch.set(-1);
+      fileDiffCommit.set("");
+      fileDiffTarget.set("");
+      diffReloadSeq.update((n) => n + 1);
     });
   }
 
@@ -517,12 +563,18 @@ export function createStash(options: StashStateOptions) {
     if (!id || blocked() || !service.capabilities.stash) return false;
     const epoch = currentEpoch();
     feedback.set(undefined);
-    const result = await options.coordinator.runWrite(
-      "stash",
-      "正在创建暂存…",
-      (repoId) => service.createStash(repoId, message.trim() || null, includeUntracked),
-      message.trim() || undefined,
-    );
+    pendingAction.set({ kind: "create" });
+    let result: ServiceResult<Awaited<ReturnType<typeof service.createStash>> extends ServiceResult<infer U> ? U : never> | undefined;
+    try {
+      result = await options.coordinator.runWrite(
+        "stash",
+        "正在创建暂存…",
+        (repoId) => service.createStash(repoId, message.trim() || null, includeUntracked),
+        message.trim() || undefined,
+      );
+    } finally {
+      pendingAction.set(undefined);
+    }
     if (!result) return false;
     if (repo() !== id || currentEpoch() !== epoch) return false;
     if (!result.ok) {
@@ -555,16 +607,22 @@ export function createStash(options: StashStateOptions) {
     if (!id || blocked() || !service.capabilities.stash) return false;
     const epoch = currentEpoch();
     feedback.set(undefined);
-    dropTarget.set(undefined);
-    const result = await options.coordinator.runWrite(
-      "stash",
-      kind === "apply" ? "正在应用暂存…" : "正在弹出暂存…",
-      (repoId) =>
-        kind === "apply"
-          ? service.applyStash(repoId, entry.reference, entry.commitId)
-          : service.popStash(repoId, entry.reference, entry.commitId),
-      entry.reference,
-    );
+    pendingAction.set({ kind, commitId: entry.commitId });
+    let result: ServiceResult<Awaited<ReturnType<typeof service.applyStash>> extends ServiceResult<infer U> ? U : never> | undefined;
+    try {
+      result = await options.coordinator.runWrite(
+        "stash",
+        kind === "apply" ? "正在应用暂存…" : "正在弹出暂存…",
+        (repoId) =>
+          kind === "apply"
+            ? service.applyStash(repoId, entry.reference, entry.commitId)
+            : service.popStash(repoId, entry.reference, entry.commitId),
+        entry.reference,
+      );
+    } finally {
+      pendingAction.set(undefined);
+      if (kind === "pop") confirmTarget.set(undefined);
+    }
     if (!result) return false;
     if (repo() !== id || currentEpoch() !== epoch) return false;
     if (!result.ok) {
@@ -617,15 +675,21 @@ export function createStash(options: StashStateOptions) {
     if (!target || !id || blocked() || !service.capabilities.stash) return false;
     const epoch = currentEpoch();
     feedback.set(undefined);
-    const result = await options.coordinator.runWrite(
-      "stash",
-      "正在删除暂存…",
-      (repoId) => service.dropStash(repoId, target.reference, target.commitId),
-      target.reference,
-    );
+    pendingAction.set({ kind: "drop", commitId: target.commitId });
+    let result: ServiceResult<Awaited<ReturnType<typeof service.dropStash>> extends ServiceResult<infer U> ? U : never> | undefined;
+    try {
+      result = await options.coordinator.runWrite(
+        "stash",
+        "正在删除暂存…",
+        (repoId) => service.dropStash(repoId, target.reference, target.commitId),
+        target.reference,
+      );
+    } finally {
+      pendingAction.set(undefined);
+      confirmTarget.set(undefined);
+    }
     if (!result) return false;
     if (repo() !== id || currentEpoch() !== epoch) return false;
-    dropTarget.set(undefined);
     if (!result.ok) {
       feedback.set({
         tone: "danger",
@@ -668,8 +732,11 @@ export function createStash(options: StashStateOptions) {
     fileDiff,
     fileDiffLoading,
     busy,
+    creating,
+    pendingAction,
     blocked,
     feedback,
+    confirmTarget,
     dropTarget,
     openDialog,
     closeDialog,
@@ -678,11 +745,20 @@ export function createStash(options: StashStateOptions) {
     clearListPrefetch,
     selectEntry,
     selectFile,
+    retryDetail,
+    retryFileDiff,
     create,
     apply: (entry: StashEntry) => applyOrPop("apply", entry),
     pop: (entry: StashEntry) => applyOrPop("pop", entry),
-    requestDrop: (entry: StashEntry) => dropTarget.set(entry),
-    cancelDrop: () => dropTarget.set(undefined),
+    requestPop: (entry: StashEntry) => confirmTarget.set({ kind: "pop", entry }),
+    requestDrop: (entry: StashEntry) => confirmTarget.set({ kind: "drop", entry }),
+    cancelDrop: () => confirmTarget.set(undefined),
+    cancelConfirm: () => confirmTarget.set(undefined),
+    confirmAction: () => {
+      const target = confirmTarget();
+      if (!target) return Promise.resolve(false);
+      return target.kind === "drop" ? confirmDrop() : applyOrPop("pop", target.entry);
+    },
     confirmDrop,
   };
 }

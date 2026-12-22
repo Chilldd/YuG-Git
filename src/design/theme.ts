@@ -1,4 +1,4 @@
-import { setTheme, colorScheme } from "nsh";
+import { setTheme, colorScheme, fontScale } from "nsh";
 import { Scrollbar } from "nsh/base";
 import { obsidian, paper, themes, type Palette } from "./palettes";
 
@@ -93,6 +93,20 @@ export const controlSize = {
   lg: { height: 32, paddingHorizontal: 12, radius: dim.radiusMd },
   item: { height: 32, paddingHorizontal: 10, radius: dim.radius },
 } as const;
+
+export const textScale = () => Math.max(1, fontScale());
+export const scalePx = (px: number) => Math.round(px * textScale());
+export const scaledDim = {
+  bar: () => scalePx(dim.bar),
+  subbar: () => scalePx(dim.subbar),
+  foot: () => scalePx(dim.foot),
+  line: () => scalePx(dim.line),
+  row: () => scalePx(dim.row),
+  control: () => scalePx(dim.control),
+  minTarget: () => scalePx(dim.minTarget),
+};
+export const scaledControlHeight = (key: keyof typeof controlSize) =>
+  scalePx(controlSize[key].height);
 
 export const sans = '"Segoe UI Variable Text", "Microsoft YaHei UI", "PingFang SC", sans-serif';
 export const display = '"Segoe UI Variable Display", "Segoe UI Variable Text", "Microsoft YaHei UI", sans-serif';

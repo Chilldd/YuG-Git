@@ -1,6 +1,6 @@
 import { Text, View, computed, reduceMotion, signal, windowSize, type JSX, type Signal, type ViewRef, type ViewStyle } from "nsh";
 import { Input, Select as BaseSelect, type SelectItem } from "nsh/base";
-import { border, controlSize, dim, fill, focusRingStyle, font, monoFont, palette as c, row } from "../design/theme";
+import { border, controlSize, dim, fill, focusRingStyle, font, monoFont, palette as c, row, scalePx, scaledControlHeight } from "../design/theme";
 import { feedback } from "./motion";
 import { Icon } from "./icons";
 
@@ -20,14 +20,22 @@ export function FormField(p: {
   const descriptionRef = signal<ViewRef | null>(null);
   const label = () => p.accessibilityLabel ?? p.label ?? "";
   const invalid = () => !!p.error;
+  // Call children once with reactive getters so hint/error changes never remount inputs while typing.
+  const fieldContent = p.children({
+    get accessibilityLabel() {
+      return label();
+    },
+    get accessibilityDescribedBy() {
+      return p.error || p.hint ? descriptionRef() : null;
+    },
+    get invalid() {
+      return invalid();
+    },
+  });
   return (
     <View style={{ gap: 6, ...p.style }}>
       {p.label ? <Text style={{ ...font(12, c().ink2), fontWeight: 500 }}>{p.label}</Text> : null}
-      {p.children({
-        accessibilityLabel: label(),
-        accessibilityDescribedBy: p.error || p.hint ? descriptionRef() : null,
-        invalid: invalid(),
-      })}
+      {fieldContent}
       {p.error ? (
         <Text
           testID={p.errorTestID}
@@ -56,6 +64,7 @@ export function FormField(p: {
 
 export function TextField(p: {
   value: Signal<string>;
+  onChange?: (value: string) => void;
   hint?: string;
   id?: string;
   accessibilityLabel?: string;
@@ -72,7 +81,7 @@ export function TextField(p: {
       style={{
         ...row,
         ...border(dim.radiusMd),
-        height: controlSize.lg.height,
+        height: scaledControlHeight("lg"),
         borderColor: p.invalid ? c().delInk : c().controlBorder,
         paddingHorizontal: 10,
         backgroundColor: p.disabled ? c().surface : c().canvas,
@@ -101,11 +110,14 @@ export function TextField(p: {
         autoFocus={p.focus}
         placeholder={p.hint}
         onSubmit={p.submit}
-        onChange={(e) => p.value.set(e.value)}
+        onChange={(e) => {
+          p.value.set(e.value);
+          p.onChange?.(e.value);
+        }}
         style={{
           ...fill,
           ...(p.mono ? monoFont(12.5, c().ink) : font(12.5, c().ink)),
-          lineHeight: 16,
+          lineHeight: scalePx(16),
           textAlignVertical: "center",
           placeholderColor: c().ink3,
           caretColor: c().accent,
@@ -147,12 +159,12 @@ export function TextArea(p: {
       onCompositionChange={(e) => p.onCompositionChange?.(e.composing)}
       style={{
         ...font(13, c().ink),
-        lineHeight: 20,
+        lineHeight: scalePx(20),
         placeholderColor: c().ink3,
         caretColor: c().accent,
         padding: 2,
         backgroundColor: "transparent",
-        height: 60,
+        height: scalePx(60),
         textAlignVertical: "top",
         borderWidth: 0,
         outlineWidth: 0,
@@ -230,10 +242,10 @@ export function Select(p: {
       itemClass="group rounded-[6px] focus:bg-muted selected:bg-muted/70 disabled:opacity-45"
       itemStyle={{
         ...row,
-        height: 30,
+        height: scalePx(30),
         paddingHorizontal: 10,
         ...font(12.5, c().ink),
-        lineHeight: 16,
+        lineHeight: scalePx(16),
       }}
       groupStyle={{
         paddingHorizontal: 10,
@@ -245,7 +257,7 @@ export function Select(p: {
           style={{
             ...row,
             ...border(density().radius),
-            height: density().height,
+            height: scaledControlHeight(p.density ?? "md"),
             paddingHorizontal: density().paddingHorizontal,
             gap: 6,
             borderColor: c().controlBorder,
@@ -263,7 +275,7 @@ export function Select(p: {
             style={{
               ...fill,
               ...font(12.5, selectedItem() ? c().ink : c().ink3),
-              lineHeight: 16,
+              lineHeight: scalePx(16),
               fontWeight: 500,
               numberOfLines: 1,
             }}

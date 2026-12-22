@@ -14,6 +14,13 @@ const operationLabel: Record<OngoingOperation, string> = {
   revert: "回退提交 (Revert)",
 };
 
+const operationNextStep: Record<OngoingOperation, string> = {
+  merge: "请在终端完成提交，或点击中止合并",
+  rebase: "请在终端执行 git rebase --continue 或 --abort，完成后刷新状态",
+  cherryPick: "请在终端执行 git cherry-pick --continue 或 --abort，完成后刷新状态",
+  revert: "请在终端执行 git revert --continue 或 --abort，完成后刷新状态",
+};
+
 function NoticeBanner(props: {
   error: () => GitError | undefined;
   retry?: () => NoticeRetry | undefined;
@@ -149,26 +156,52 @@ export function WorkspaceBannerSlot(props: { s: State }) {
     const conflicts = s.conflictFiles();
     if (conflicts.length > 0) {
       const ongoing = s.overview()?.operation;
+      const activeIdx = s.activeConflictIndex();
+      const progressText =
+        activeIdx >= 0
+          ? `第 ${activeIdx + 1}/${conflicts.length} 个冲突`
+          : `共 ${conflicts.length} 个冲突文件`;
       list.push({
         key: "conflict",
         render: (overflow) => (
-          <Banner reveal tone="danger" style={{ ...row, gap: 10 }}>
-            <Text style={{ ...fill, ...font(12.5, c().dangerInk), fontWeight: 500, ...tabular }}>
+          <Banner reveal tone="danger" style={{ ...row, flexWrap: "wrap", gap: 8 }}>
+            <Text style={{ ...fill, minWidth: 180, ...font(12.5, c().dangerInk), fontWeight: 500, ...tabular }}>
               {ongoing
                 ? `${operationLabel[ongoing]}产生冲突`
                 : "工作树存在合并冲突"}
-              {" · "}共 {conflicts.length} 个冲突文件，请在编辑器中解决后点击刷新
+              {" · "}
+              {progressText}，请在编辑器中解决后点击刷新
             </Text>
+            {conflicts.length > 1 ? (
+              <View style={{ ...row, gap: 4, flexShrink: 0 }}>
+                <Btn
+                  id="prevConflict"
+                  label="上一个冲突"
+                  size={11.5}
+                  framed
+                  density="xs"
+                  style={{ backgroundColor: c().surface }}
+                  onPress={() => s.selectConflict(-1)}
+                />
+                <Btn
+                  id="nextConflict"
+                  label="下一个冲突"
+                  size={11.5}
+                  framed
+                  density="xs"
+                  style={{ backgroundColor: c().surface }}
+                  onPress={() => s.selectConflict(1)}
+                />
+              </View>
+            ) : null}
             {ongoing === "merge" && s.capabilities.branchWrite ? (
               <Btn
                 id="abortMerge"
                 label="中止合并"
                 size={12}
-                framed
-                color={c().delInk}
+                danger
                 disabled={!!s.busy() || s.refreshing()}
                 density="sm"
-                style={{ backgroundColor: c().delBg, borderColor: c().delBar }}
                 onPress={() => s.requestAbortMerge()}
               />
             ) : null}
@@ -217,23 +250,36 @@ export function WorkspaceBannerSlot(props: { s: State }) {
       list.push({
         key: "ongoingOp",
         render: (overflow) => (
-          <Banner tone="warn" style={{ ...row, gap: 10 }}>
-            <Text style={{ ...fill, ...font(12.5, c().warnInk), fontWeight: 500 }}>
-              正在进行 {operationLabel[ongoing]}，当前工作树只读
-            </Text>
+          <Banner tone="warn" style={{ ...row, flexWrap: "wrap", gap: 8 }}>
+            <View style={{ ...fill, minWidth: 180, gap: 2 }}>
+              <Text style={{ ...font(12.5, c().warnInk), fontWeight: 500 }}>
+                正在进行 {operationLabel[ongoing]}，当前工作树只读
+              </Text>
+              <Text style={{ ...font(11.5, c().ink2), lineHeight: 16 }}>
+                {operationNextStep[ongoing]}
+              </Text>
+            </View>
             {ongoing === "merge" && s.capabilities.branchWrite ? (
               <Btn
                 id="abortMerge"
                 label="中止合并"
                 size={12}
-                framed
-                color={c().delInk}
+                danger
                 disabled={!!s.busy() || s.refreshing()}
                 density="sm"
-                style={{ backgroundColor: c().delBg, borderColor: c().delBar }}
                 onPress={() => s.requestAbortMerge()}
               />
             ) : null}
+            <Btn
+              id="refreshConflict"
+              label="刷新状态"
+              size={12}
+              framed
+              disabled={!!s.busy() || s.refreshing()}
+              density="sm"
+              style={{ backgroundColor: c().surface }}
+              onPress={() => void s.refresh()}
+            />
             {overflow}
           </Banner>
         ),

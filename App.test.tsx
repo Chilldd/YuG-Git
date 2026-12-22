@@ -117,7 +117,7 @@ test("快速切换以最后选择为准，远程失败保留状态", async () =>
 
 test("持久化主题，未选文件禁止提交", async () => {
   const app = await start();
-  await app.press("切换浅/深色");
+  await app.press("id:themeTrigger");
   await app.waitFor("浅色");
   await app.press("浅色");
   await app.waitUntil(() => !!app.storage().preferences);

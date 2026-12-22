@@ -2,14 +2,15 @@ import { Motion, feedback } from "../ui/motion";
 import { computed, linkedSignal, signal, untracked, Scroll, Text, View } from "nsh";
 import { repoName, type LinkedWorktree } from "../contracts/git";
 import type { State } from "../app/state";
-import { border, controlSize, dim, fill, font, monoFont, palette as c, row, tabular } from "../design/theme";
+import { controlSize, dim, fill, font, monoFont, palette as c, row, scalePx, tabular } from "../design/theme";
+import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import {
   Badge,
   Banner,
   Btn,
-  Check,
   EmptyState,
   FocusableRow,
+  FormField,
   Icon,
   PanelHeader,
   SectionHeading,
@@ -20,7 +21,8 @@ import {
   type SelectItem,
 } from "../ui/controls";
 
-const WORKTREE_ROW = { height: 58, marginBottom: 4 };
+const WORKTREE_ROW_BASE = { height: 58, marginBottom: 4 };
+const worktreeRow = () => ({ height: scalePx(WORKTREE_ROW_BASE.height), marginBottom: WORKTREE_ROW_BASE.marginBottom });
 
 function suggestWorktreePath(repoRoot: string, branchName: string): string {
   const normalized = repoRoot.replaceAll("\\", "/").replace(/\/+$/, "");
@@ -36,18 +38,19 @@ function suggestWorktreePath(repoRoot: string, branchName: string): string {
 
 export function worktreeStatusBadges(wt: LinkedWorktree): { label: string; tone: "neutral" | "accent" | "add" | "del" }[] {
   const badges: { label: string; tone: "neutral" | "accent" | "add" | "del" }[] = [];
-  if (wt.isCurrent) badges.push({ label: "当前", tone: "accent" });
-  if (wt.isMain) badges.push({ label: "主工作树", tone: "neutral" });
   if (wt.locked) badges.push({ label: "已锁定", tone: "del" });
   if (wt.prunable) badges.push({ label: "目录缺失", tone: "del" });
   if (!wt.prunable && wt.dirty === true) badges.push({ label: "有改动", tone: "accent" });
   if (wt.mergedIntoBase === true) badges.push({ label: "已合并 · 可清理", tone: "add" });
+  if (wt.isCurrent) badges.push({ label: "当前", tone: "accent" });
+  if (wt.isMain) badges.push({ label: "主工作树", tone: "neutral" });
   return badges;
 }
 
 export function WorktreeList(props: { s: State }) {
   const s = props.s;
   const w = s.worktreeState;
+  const showRawListError = createDiagnosticsToggle(() => w.error());
   const activeIndex = computed(() => {
     const selected = w.selected();
     if (!selected || w.creating()) return -1;
@@ -105,7 +108,25 @@ export function WorktreeList(props: { s: State }) {
           actionLabel="重新读取"
           onAction={() => void w.refresh()}
           style={fill}
-        />
+        >
+          {w.error()!.diagnostics ? (
+            <>
+              <Btn
+                id="toggleWorktreeListDiagnostics"
+                label={showRawListError() ? "收起原始输出" : "查看原始输出"}
+                framed
+                density="sm"
+                style={{ backgroundColor: c().surface }}
+                onPress={() => showRawListError.set(!showRawListError())}
+              />
+              <DiagnosticsBox
+                open={showRawListError()}
+                text={w.error()!.diagnostics}
+                style={{ width: "100%" }}
+              />
+            </>
+          ) : null}
+        </EmptyState>
       ) : !w.items().length ? (
         <EmptyState
           label="暂无关联工作树"
@@ -129,8 +150,8 @@ export function WorktreeList(props: { s: State }) {
                   accessibilityLabel={`${title()}，${repoName(wt.path)}${badges().length ? "，" + badges().map((b) => b.label).join("、") : ""}`}
                   onPress={() => w.select(wt.path)}
                   style={{
-                    height: WORKTREE_ROW.height,
-                    marginBottom: WORKTREE_ROW.marginBottom,
+                    height: worktreeRow().height,
+                    marginBottom: worktreeRow().marginBottom,
                     marginHorizontal: 8,
                     paddingHorizontal: 10,
                     paddingVertical: 7,
@@ -166,11 +187,20 @@ export function WorktreeList(props: { s: State }) {
                       .map((badge) => (
                         <Badge label={badge.label} tone={badge.tone} size={10} />
                       ))}
+                    {badges().length > 2 ? (
+                      <Badge
+                        label={`+${badges().length - 2}`}
+                        tone="neutral"
+                        mono
+                        size={10}
+                        tooltip={badges().map((b) => b.label).join(" · ")}
+                      />
+                    ) : null}
                   </View>
                 </FocusableRow>
               );
             })}
-            <SlidingActiveBar index={activeIndex()} row={WORKTREE_ROW} inset={10} />
+            <SlidingActiveBar index={activeIndex()} row={worktreeRow()} inset={10} />
           </View>
         </Scroll>
       )}
@@ -183,6 +213,7 @@ export function CreateWorktreeForm(props: { s: State }) {
   const w = s.worktreeState;
   const branchName = signal("");
   const pathTouched = signal(false);
+  const showRawFormError = createDiagnosticsToggle(() => w.actionError());
 
   const branchNames = computed(() => {
     return s.overview()?.branches.map((b) => b.name) ?? [];
@@ -202,6 +233,13 @@ export function CreateWorktreeForm(props: { s: State }) {
     branchNames().map((name) => ({ value: name, title: name })),
   );
 
+  function resetSuggestedPath() {
+    pathTouched.set(false);
+    const root = s.settledRepoEntry()?.path ?? "";
+    const b = branchName().trim();
+    targetPath.set(root && b ? suggestWorktreePath(root, b) : "");
+  }
+
   async function pickTargetDir() {
     const folder = await s.pickDirectory();
     if (folder) {
@@ -209,6 +247,12 @@ export function CreateWorktreeForm(props: { s: State }) {
       targetPath.set(folder);
     }
   }
+
+  const branchHint = () =>
+    !branchName().trim() ? "请输入新分支名（例如 feat/worktree-ui）" : undefined;
+  const baseHint = () => (!baseRef().trim() ? "请选择一个基分支" : undefined);
+  const pathHint = () =>
+    !targetPath().trim() ? "请选择或输入不存在的新目录路径" : pathTouched() ? "已使用自定义目录" : undefined;
 
   function submit() {
     if (!branchName().trim() || !targetPath().trim() || !baseRef().trim() || w.busy() || w.blocked()) return;
@@ -220,8 +264,6 @@ export function CreateWorktreeForm(props: { s: State }) {
       <PanelHeader>
         <Icon name="worktree" size={14} color={c().ink} />
         <SectionHeading level={2} style={{ ...font(13.5, c().ink), fontWeight: 600 }}>新建关联工作树</SectionHeading>
-        <View style={fill} />
-        <Btn label="取消" framed density="sm" disabled={(w.busy() || w.blocked())} onPress={w.cancelCreate} />
       </PanelHeader>
       <Scroll style={{ ...fill, padding: 24 }} smoothWheel>
         <View style={{ maxWidth: 520, gap: 16 }}>
@@ -229,71 +271,109 @@ export function CreateWorktreeForm(props: { s: State }) {
             基于现有分支在独立目录中创建关联工作树，适合并行处理多条分支任务而不打断当前工作区。
           </Text>
           {w.actionError() ? (
-            <Banner tone="danger" style={{ gap: 4 }}>
-              <Text style={{ ...font(12.5, c().dangerInk), fontWeight: 500 }}>
-                {w.actionError()!.reason}
-              </Text>
-              {w.actionError()!.nextStep ? (
-                <Text style={{ ...font(12, c().ink2) }}>{w.actionError()!.nextStep}</Text>
-              ) : null}
+            <Banner tone="danger" style={{ gap: 6 }}>
+              <View style={{ ...row, gap: 8 }}>
+                <View style={{ ...fill, gap: 2 }}>
+                  <Text style={{ ...font(12.5, c().dangerInk), fontWeight: 500 }}>
+                    {w.actionError()!.reason}
+                  </Text>
+                  {w.actionError()!.nextStep ? (
+                    <Text style={{ ...font(12, c().ink2) }}>{w.actionError()!.nextStep}</Text>
+                  ) : null}
+                </View>
+                {w.actionError()!.diagnostics ? (
+                  <Btn
+                    id="toggleCreateWorktreeDiagnostics"
+                    label={showRawFormError() ? "收起原始输出" : "查看原始输出"}
+                    framed
+                    density="sm"
+                    style={{ backgroundColor: c().surface }}
+                    onPress={() => showRawFormError.set(!showRawFormError())}
+                  />
+                ) : null}
+              </View>
+              <DiagnosticsBox open={showRawFormError()} text={w.actionError()!.diagnostics} />
             </Banner>
           ) : null}
-          <View style={{ gap: 6 }}>
-            <Text style={{ ...font(12, c().ink2), fontWeight: 500 }}>基分支</Text>
-            <Select
-              id="worktreeBaseSelect"
-              accessibilityLabel="选择基分支"
-              items={baseItems()}
-              value={baseRef() || null}
-              placeholder="选择基分支"
-              density="lg"
-              disabled={(w.busy() || w.blocked()) || !baseItems().length}
-              onChange={(v) => baseRef.set(v)}
-            />
-          </View>
-          <View style={{ gap: 6 }}>
-            <Text style={{ ...font(12, c().ink2), fontWeight: 500 }}>新分支名</Text>
-            <TextField
-              id="worktreeBranchInput"
-              accessibilityLabel="新分支名"
-              value={branchName}
-              hint="例如 feat/worktree-ui"
-              mono
-              focus
-              disabled={(w.busy() || w.blocked())}
-              submit={submit}
-            />
-          </View>
-          <View style={{ gap: 6 }}>
-            <Text style={{ ...font(12, c().ink2), fontWeight: 500 }}>目标目录</Text>
-            <View style={{ ...row, gap: 8 }}>
-              <View style={fill}>
-                <TextField
-                  id="worktreePathInput"
-                  accessibilityLabel="目标目录"
-                  value={targetPath}
-                  hint="选择或输入不存在的新目录路径"
-                  mono
+          <FormField label="基分支" hint={baseHint()}>
+            {(field) => (
+              <Select
+                id="worktreeBaseSelect"
+                accessibilityLabel={field.accessibilityLabel}
+                items={baseItems()}
+                value={baseRef() || null}
+                placeholder="选择基分支"
+                density="lg"
+                disabled={(w.busy() || w.blocked()) || !baseItems().length}
+                onChange={(v) => baseRef.set(v)}
+              />
+            )}
+          </FormField>
+          <FormField label="新分支名" hint={branchHint()}>
+            {(field) => (
+              <TextField
+                id="worktreeBranchInput"
+                accessibilityLabel={field.accessibilityLabel}
+                accessibilityDescribedBy={field.accessibilityDescribedBy}
+                invalid={field.invalid}
+                value={branchName}
+                hint="例如 feat/worktree-ui"
+                mono
+                focus
+                disabled={(w.busy() || w.blocked())}
+                submit={submit}
+              />
+            )}
+          </FormField>
+          <FormField label="目标目录" hint={pathHint()}>
+            {(field) => (
+              <View style={{ ...row, gap: 8 }}>
+                <View style={fill}>
+                  <TextField
+                    id="worktreePathInput"
+                    accessibilityLabel={field.accessibilityLabel}
+                    accessibilityDescribedBy={field.accessibilityDescribedBy}
+                    invalid={field.invalid}
+                    value={targetPath}
+                    onChange={() => {
+                      if (!pathTouched()) pathTouched.set(true);
+                    }}
+                    hint="选择或输入不存在的新目录路径"
+                    mono
+                    disabled={(w.busy() || w.blocked())}
+                    submit={submit}
+                  />
+                </View>
+                {pathTouched() ? (
+                  <Btn
+                    id="worktreeResetPath"
+                    label="恢复默认"
+                    framed
+                    density="lg"
+                    disabled={(w.busy() || w.blocked())}
+                    style={{ backgroundColor: c().surface }}
+                    onPress={resetSuggestedPath}
+                  />
+                ) : null}
+                <Btn
+                  id="worktreePickFolder"
+                  icon="folder"
+                  label="选择目录…"
+                  framed
+                  density="lg"
                   disabled={(w.busy() || w.blocked())}
-                  submit={submit}
+                  style={{ backgroundColor: c().surface }}
+                  onPress={() => void pickTargetDir()}
                 />
               </View>
-              <Btn
-                id="worktreePickFolder"
-                icon="folder"
-                label="选择目录…"
-                framed
-                density="lg"
-                disabled={(w.busy() || w.blocked())}
-                style={{ backgroundColor: c().surface }}
-                onPress={() => void pickTargetDir()}
-              />
-            </View>
-          </View>
+            )}
+          </FormField>
           <View style={{ ...row, gap: 8, paddingTop: 4 }}>
             <Btn
               id="createWorktreeSubmit"
               main
+              icon={w.busy() ? "refresh" : undefined}
+              busy={w.busy()}
               label={w.busy() ? "正在创建…" : "创建并打开"}
               density="lg"
               disabled={(w.busy() || w.blocked()) || !branchName().trim() || !targetPath().trim() || !baseRef().trim()}

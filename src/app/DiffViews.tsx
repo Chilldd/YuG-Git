@@ -1,10 +1,13 @@
 import { computed, Text, View } from "nsh";
 import { pathOf, shortSha, type Change, type FileStatus } from "../contracts/git";
 import { palette as c, dim, fill, font, row } from "../design/theme";
+import { delayedLoading } from "../ui/motion";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
-import { Badge, Banner, Btn } from "../ui/controls";
+import { Badge, Banner, Btn, EmptyState, Skeleton } from "../ui/controls";
 import { Diff, Patch } from "../features/Diff";
 import type { State } from "./state";
+
+const globalBlockReasons = new Set(["unresolvedConflict", "ongoingOperation", "detachedHead"]);
 
 type EmptyPatchHint = { title: string; detail?: string };
 
@@ -52,7 +55,9 @@ export function OverviewDetail(p: { s: State; file?: FileStatus }) {
     <View style={{ ...fill, backgroundColor: c().canvas }}>
       {hasFile() ? (
         <View style={fill}>
-          {displayedFile() && !displayedFile()!.eligibility.allowed ? (
+          {displayedFile() &&
+          !displayedFile()!.eligibility.allowed &&
+          !globalBlockReasons.has(displayedFile()!.eligibility.blockReason ?? "") ? (
             <Banner style={{ ...row, gap: 8 }}>
               <Badge label="暂不可按文件提交" tone="del" />
               <Text style={{ ...fill, ...font(12, c().warnInk) }}>{displayedFile()!.eligibility.reasonMessage}</Text>
@@ -102,6 +107,7 @@ export function HistoryDetail(p: { s: State }) {
   const showRaw = createDiagnosticsToggle(() => failure());
   const hasCurrent = computed(() => !!h.current());
   const hasInfo = computed(() => !!h.info());
+  const showDetailSkeleton = delayedLoading(() => hasCurrent() && !failure() && !hasInfo());
   const hasFile = computed(() => !!h.file());
   const displayedFile = computed(() => h.patch()?.file ?? h.file());
   const base = computed(() => h.info()?.parentId ? "父提交 " + shortSha(h.info()!.parentId) : "空目录");
@@ -138,9 +144,14 @@ export function HistoryDetail(p: { s: State }) {
           <DiagnosticsBox open={showRaw()} text={failure()!.diagnostics} />
         </Banner>
       ) : !hasInfo() ? (
-        <Text role="status" accessibilityLiveRegion="polite" style={{ ...font(12, c().ink3), padding: 16 }}>
-          正在读取提交详情…
-        </Text>
+        showDetailSkeleton() ? (
+          <View testID="historyDetailSkeleton" style={{ ...fill, flexDirection: "row" }}>
+            <Skeleton code />
+            {p.s.pref().split ? <Skeleton code /> : null}
+          </View>
+        ) : (
+          <View style={fill} />
+        )
       ) : (
         <View style={fill}>
           {(h.info()?.commit.parentIds.length ?? 0) > 1 ? (
@@ -197,7 +208,7 @@ export function HistoryDetail(p: { s: State }) {
               emptyHint={displayedFile() ? historyEmptyHint(displayedFile()!) : undefined}
             />
           ) : (
-            <Text style={{ ...font(12.5, c().ink3), padding: 20 }}>此提交没有文件改动</Text>
+            <EmptyState label="此提交没有文件改动" style={fill} />
           )}
         </View>
       )}

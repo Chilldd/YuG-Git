@@ -76,6 +76,7 @@ export function DiffPreview(p: {
   language?: () => string | undefined;
   layout?: () => "split" | "unified";
   softWrap?: () => boolean;
+  onStatsChange?: (stats: DiffStats) => void;
   header?: () => JSX.Element | null;
   style?: ViewStyle;
 }) {
@@ -126,6 +127,7 @@ export function DiffPreview(p: {
             language={p.language?.()}
             layout={p.layout?.() ?? "unified"}
             softWrap={p.softWrap?.() ?? false}
+            onStatsChange={p.onStatsChange}
           />
         </View>
       ) : (

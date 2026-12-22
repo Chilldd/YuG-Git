@@ -51,16 +51,10 @@ export function ConfirmDialog(props: { s: State }) {
             <Btn
               id="confirmAction"
               main={!destructive}
-              framed={destructive}
-              color={destructive ? c().delInk : undefined}
+              danger={destructive}
               label={label}
               density="lg"
-              style={{
-                paddingHorizontal: 16,
-                ...(destructive
-                  ? { backgroundColor: c().delBg, borderColor: c().delBar }
-                  : {}),
-              }}
+              style={{ paddingHorizontal: 16 }}
               onPress={() => s.confirmDialogAction()}
             />
           );

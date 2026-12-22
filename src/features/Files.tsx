@@ -5,9 +5,10 @@ import { pathOf, splitGitPath, type Change, type FileStatus } from "../contracts
 import { fileStatusDisplay } from "../contracts/fileStatus";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
-import { palette as c, font, monoFont, row, fill, dim, tabular, controlSize } from "../design/theme";
+import { palette as c, font, monoFont, row, fill, dim, tabular, controlSize, scaledControlHeight } from "../design/theme";
+import { shortcutLabel } from "../design/shortcuts";
 import { createVirtualViewport, createVirtualWindow } from "../ui/virtualWindow";
-import { buildFileTree, flattenFileTree, TREE_BASE_PAD, TREE_INDENT_STEP, treeRow, flatRow, type TreeRow } from "../ui/fileTree";
+import { buildFileTree, flattenFileTree, TREE_BASE_PAD, TREE_INDENT_STEP, scaledTreeRow, scaledFlatRow, type TreeRow } from "../ui/fileTree";
 import { formatVisibleCounter, TreeDirRow, TreeGuides } from "../ui/fileTreeView";
 import {
   Check,
@@ -41,6 +42,8 @@ type FileListProps<T> = {
 function FileList<T>(p: {
   model: FileListProps<T>;
   tree: boolean;
+  searchActive?: boolean;
+  toolbarExtra?: JSX.Element | null;
   path: (file: T) => string;
   filter: (query: string) => T[];
   isActive: (file: T) => boolean;
@@ -56,6 +59,14 @@ function FileList<T>(p: {
   const collapsed = signal<ReadonlySet<string>>(new Set());
   const viewport = createVirtualViewport();
   const { scrollTop, viewportHeight } = viewport;
+  let lastSearchSeq = untracked(() => model.s.searchRequestSeq());
+  effect(() => {
+    const seq = model.s.searchRequestSeq();
+    if (seq !== lastSearchSeq) {
+      lastSearchSeq = seq;
+      if (p.searchActive) search.set(true);
+    }
+  });
   // 筛选输入防抖，避免每次击键同步重建目录树；清空输入时立即恢复完整列表。
   effect(() => {
     const raw = q();
@@ -79,7 +90,7 @@ function FileList<T>(p: {
     const root = fileTree();
     return root ? flattenFileTree(root, collapsed()) : [];
   });
-  const rowSpec = computed(() => (tree() ? treeRow : flatRow));
+  const rowSpec = computed(() => (tree() ? scaledTreeRow() : scaledFlatRow()));
   const rowStep = computed(() => rowSpec().height + rowSpec().marginBottom);
   const totalRowCount = computed(() => (tree() ? treeRows().length : filtered().length));
   const win = createVirtualWindow(totalRowCount, rowStep, scrollTop, viewportHeight);
@@ -151,20 +162,22 @@ function FileList<T>(p: {
         </View>
         <View style={{ ...row, gap: 2 }}>
           {!model.readOnly ? (model.headerExtra ?? null) : null}
+          {p.toolbarExtra ?? null}
           <Btn
             tip="切换目录树 / 扁平列表"
             icon="tree"
             selected={tree()}
             pressed={tree()}
-            style={{ width: controlSize.sm.height, height: controlSize.sm.height, paddingHorizontal: 0 }}
+            style={{ width: scaledControlHeight("sm"), height: scaledControlHeight("sm"), paddingHorizontal: 0 }}
             onPress={() => model.s.save(model.readOnly ? { historyTree: !tree() } : { tree: !tree() })}
           />
           <Btn
-            tip="按文件名过滤"
+            id="按文件名过滤"
+            tip={`按文件名过滤（${shortcutLabel("search")}）`}
             icon="search"
             selected={search()}
             pressed={search()}
-            style={{ width: controlSize.sm.height, height: controlSize.sm.height, paddingHorizontal: 0 }}
+            style={{ width: scaledControlHeight("sm"), height: scaledControlHeight("sm"), paddingHorizontal: 0 }}
             onPress={() => {
               search.set(!search());
               q.set("");
@@ -247,7 +260,7 @@ export function Files(p: FileListProps<Change>) {
       <View
         style={{
           ...row,
-          ...(tree() ? treeRow : flatRow),
+          ...(tree() ? scaledTreeRow() : scaledFlatRow()),
           marginHorizontal: 8,
           paddingLeft: tree() ? TREE_BASE_PAD + depth * TREE_INDENT_STEP + 6 : 10,
           paddingRight: 10,
@@ -321,13 +334,33 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
   const tree = computed(() => s.pref().tree);
   const isActive = (file: FileStatus) => p.active?.path === file.path;
   const committable = computed(() => p.items.filter((f) => f.eligibility.allowed));
+  const conflictsCount = computed(() => s.conflictFiles().length);
+  const conflictsOnly = signal(false);
+  effect(() => {
+    if (conflictsCount() === 0 && untracked(conflictsOnly)) {
+      queueMicrotask(() => conflictsOnly.set(false));
+    }
+  });
 
   function filter(input: string) {
     const query = input.trim();
-    if (!query) return p.items;
-    return p.items.filter(
-      (f) => f.path.toLowerCase().includes(query) || (f.originalPath?.toLowerCase().includes(query) ?? false),
-    );
+    let list = p.items;
+    if (conflictsOnly() && conflictsCount() > 0) {
+      list = list.filter((f) => f.state.kind === "unmerged");
+    }
+    if (query) {
+      list = list.filter(
+        (f) => f.path.toLowerCase().includes(query) || (f.originalPath?.toLowerCase().includes(query) ?? false),
+      );
+    }
+    if (!tree() && conflictsCount() > 0) {
+      return [...list].sort((a, b) => {
+        const ac = a.state.kind === "unmerged" ? 0 : 1;
+        const bc = b.state.kind === "unmerged" ? 0 : 1;
+        return ac - bc;
+      });
+    }
+    return list;
   }
 
   function entry(f: FileStatus, depth = 0) {
@@ -352,7 +385,7 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
       <View
         style={{
           ...row,
-          ...(tree() ? treeRow : flatRow),
+          ...(tree() ? scaledTreeRow() : scaledFlatRow()),
           marginHorizontal: 8,
           paddingLeft: tree() ? TREE_BASE_PAD + depth * TREE_INDENT_STEP : 6,
           paddingRight: 10,
@@ -452,11 +485,33 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
     <FileList
       model={p}
       tree={tree()}
+      searchActive={s.tab() === "changes"}
       path={(f) => f.path}
       filter={filter}
       isActive={isActive}
       entry={entry}
       empty={s.overview()?.isClean ? "工作区干净" : "暂无改动数据"}
+      toolbarExtra={
+        conflictsCount() > 0 ? (
+          <Btn
+            id="conflictsOnlyFilter"
+            label={`仅看冲突 ${conflictsCount()}`}
+            tip="只显示存在合并冲突的文件"
+            size={11}
+            density="xs"
+            selected={conflictsOnly()}
+            pressed={conflictsOnly()}
+            color={conflictsOnly() ? c().delInk : c().ink2}
+            style={{
+              paddingHorizontal: 6,
+              backgroundColor: conflictsOnly() ? c().delBadgeBg : "transparent",
+              borderWidth: conflictsOnly() ? 1 : 0,
+              borderColor: c().delBar,
+            }}
+            onPress={() => conflictsOnly.set(!conflictsOnly())}
+          />
+        ) : null
+      }
       selectAll={
         <Check
           label="全选"
