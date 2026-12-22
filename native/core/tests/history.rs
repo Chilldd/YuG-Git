@@ -1286,3 +1286,90 @@ fn history_search_reuses_cached_pages_and_invalidates_all_branches_on_ref_change
     assert_eq!(after_commit.commits[0].id, new_head);
     assert_eq!(after_commit.commits[1].id, c4);
 }
+
+#[test]
+fn shallow_deepen_and_unshallow_invalidate_single_commit_history_and_search_caches() {
+    let sandbox = TestSandbox::new();
+    let origin = sandbox.path("shallow-origin");
+    sandbox.init_repo(&origin);
+    let c1 = sandbox.commit_file(&origin, "a.txt", "1\n", "ancient needle first");
+    let c2 = sandbox.commit_file(&origin, "a.txt", "2\n", "middle needle second");
+    let c3 = sandbox.commit_file(&origin, "a.txt", "3\n", "latest tip");
+
+    let shallow_repo = sandbox.path("shallow-clone");
+    let origin_url = format!("file:///{}", origin.to_string_lossy().replace('\\', "/"));
+    sandbox.git_ok(
+        &origin,
+        &[
+            "clone",
+            "--depth=1",
+            &origin_url,
+            &shallow_repo.to_string_lossy(),
+        ],
+    );
+
+    let service =
+        WorkspaceService::with_git(sandbox.path("settings.json"), sandbox.git_cli()).unwrap();
+    let wt = service.open_folder(&shallow_repo).expect("open shallow");
+
+    let list_head = || {
+        service
+            .history(
+                &wt,
+                HistoryRequest {
+                    start_commit: None,
+                    scope: yug_git_core::HistoryScope::CurrentHead,
+                    query: None,
+                    offset: 0,
+                    limit: 10,
+                },
+            )
+            .expect("list current head")
+    };
+    let search_head = || {
+        service
+            .history(
+                &wt,
+                HistoryRequest {
+                    start_commit: None,
+                    scope: yug_git_core::HistoryScope::CurrentHead,
+                    query: Some("needle".to_owned()),
+                    offset: 0,
+                    limit: 10,
+                },
+            )
+            .expect("search current head")
+    };
+
+    // depth=1 时仅能看到尖端 c3，搜不到更早的 needle 提交。
+    let initial_list = list_head();
+    let initial_ids: Vec<&str> = initial_list.commits.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(initial_ids, vec![c3.as_str()]);
+    assert!(search_head().commits.is_empty());
+
+    // deepen=1 仅改写 .git/shallow（等长替换边界 OID），HEAD OID 保持 c3 不变。
+    sandbox.git_ok(&shallow_repo, &["fetch", "--deepen=1"]);
+    let deepened_list = list_head();
+    let deepened_ids: Vec<&str> = deepened_list
+        .commits
+        .iter()
+        .map(|c| c.id.as_str())
+        .collect();
+    assert_eq!(deepened_ids, vec![c3.as_str(), c2.as_str()]);
+    let deepened_search = search_head();
+    let deepened_search_ids: Vec<&str> = deepened_search
+        .commits
+        .iter()
+        .map(|c| c.id.as_str())
+        .collect();
+    assert_eq!(deepened_search_ids, vec![c2.as_str()]);
+
+    // unshallow 删除 .git/shallow，HEAD OID 仍保持 c3 不变，应立即返回全部历史与搜索命中。
+    sandbox.git_ok(&shallow_repo, &["fetch", "--unshallow"]);
+    let full_list = list_head();
+    let full_ids: Vec<&str> = full_list.commits.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(full_ids, vec![c3.as_str(), c2.as_str(), c1.as_str()]);
+    let full_search = search_head();
+    let full_search_ids: Vec<&str> = full_search.commits.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(full_search_ids, vec![c2.as_str(), c1.as_str()]);
+}

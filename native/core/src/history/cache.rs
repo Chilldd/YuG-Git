@@ -84,11 +84,23 @@ pub(crate) struct CachedTopoOids {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TopoCacheKey {
-    SingleCommit(String),
+    SingleCommit {
+        start_commit: String,
+        shallow: ShallowStamp,
+    },
     AllBranches {
         refs_fingerprint: RefsFingerprint,
         head_commit: Option<String>,
     },
+}
+
+impl TopoCacheKey {
+    pub(crate) fn single_commit(start_commit: String, shallow: ShallowStamp) -> Self {
+        Self::SingleCommit {
+            start_commit,
+            shallow,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -100,13 +112,15 @@ struct TopoCacheEntry {
     complete: bool,
 }
 
-/// 搜索缓存键：单一起点的历史不可变，全分支历史随 refs 指纹与 HEAD 变化而失效。
+/// 搜索缓存键：单一起点的历史随浅克隆边界（`.git/shallow`）变化而失效，
+/// 全分支历史随 refs 指纹与 HEAD 变化而失效。
 /// `query` 已规范化为 `trim().to_lowercase()`。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SearchCacheKey {
     SingleCommit {
         start_commit: String,
         query: String,
+        shallow: ShallowStamp,
     },
     AllBranches {
         refs_fingerprint: RefsFingerprint,
@@ -116,10 +130,11 @@ pub(crate) enum SearchCacheKey {
 }
 
 impl SearchCacheKey {
-    pub(crate) fn single_commit(start_commit: String, query: &str) -> Self {
+    pub(crate) fn single_commit(start_commit: String, query: &str, shallow: ShallowStamp) -> Self {
         Self::SingleCommit {
             start_commit,
             query: normalize_search_query(query),
+            shallow,
         }
     }
 
@@ -196,6 +211,66 @@ impl FileMetaStamp {
     }
 }
 
+/// 浅克隆边界文件（`git_common_dir/shallow`）的轻量指纹。
+///
+/// 非浅克隆仓库仅需一次 `stat` 返回 `Absent`；浅克隆仓库读取内容计算双哈希，
+/// 确保 `git fetch --unshallow` 或等长改写（`--deepen` 替换边界 OID）均立即使历史缓存失效。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShallowStamp {
+    Absent,
+    Present {
+        len: u64,
+        modified_nanos: u64,
+        content_hash: Option<(u64, u64)>,
+    },
+}
+
+impl ShallowStamp {
+    pub(crate) fn capture(git_common_dir: &Path) -> Option<Self> {
+        let path = git_common_dir.join("shallow");
+        match fs::metadata(&path) {
+            Ok(meta) => {
+                let len = meta.len();
+                let modified_nanos = modified_nanos(meta.modified().ok());
+                let content_hash = if len <= PACKED_REFS_HASH_LIMIT_BYTES {
+                    let bytes = fs::read(&path).ok()?;
+                    let mut hasher = DualHasher::new();
+                    hasher.write_bytes(&bytes);
+                    Some(hasher.finish())
+                } else {
+                    None
+                };
+                Some(Self::Present {
+                    len,
+                    modified_nanos,
+                    content_hash,
+                })
+            }
+            Err(err) if err.kind() == IoErrorKind::NotFound => Some(Self::Absent),
+            Err(_) => None,
+        }
+    }
+
+    fn write_to_hasher(self, hasher: &mut DualHasher) {
+        match self {
+            Self::Absent => hasher.write_bytes(b"no-shallow\0"),
+            Self::Present {
+                len,
+                modified_nanos,
+                content_hash,
+            } => {
+                hasher.write_bytes(b"shallow\0");
+                hasher.write_u64(len);
+                hasher.write_u64(modified_nanos);
+                if let Some((a, b)) = content_hash {
+                    hasher.write_u64(a);
+                    hasher.write_u64(b);
+                }
+            }
+        }
+    }
+}
+
 /// 共享元数据目录中 `refs/heads` / `refs/tags` / `packed-refs` 的轻量指纹，用于检测内外引用变更。
 /// - 无健康监听或监听已降级时使用 `Full`（递归检查松散引用与 packed-refs/reftable）；
 /// - 健康监听期间使用 `Watched`（监听纪元 + O(1) HEAD / packed-refs / reftable / refs 根目录元数据），
@@ -212,6 +287,7 @@ pub(crate) enum RefsFingerprint {
         packed_refs: FileMetaStamp,
         reftable_list: FileMetaStamp,
         head: FileMetaStamp,
+        shallow: ShallowStamp,
         loose_heads_dir: FileMetaStamp,
         loose_tags_dir: FileMetaStamp,
     },
@@ -602,6 +678,7 @@ impl RefsFingerprint {
         let reftable_list =
             FileMetaStamp::capture(&git_common_dir.join("reftable").join("tables.list"))?;
         let head = FileMetaStamp::capture(&git_common_dir.join("HEAD"))?;
+        let shallow = ShallowStamp::capture(git_common_dir)?;
         let loose_heads_dir =
             FileMetaStamp::capture(&git_common_dir.join("refs").join("heads"))?;
         let loose_tags_dir = FileMetaStamp::capture(&git_common_dir.join("refs").join("tags"))?;
@@ -610,6 +687,7 @@ impl RefsFingerprint {
             packed_refs,
             reftable_list,
             head,
+            shallow,
             loose_heads_dir,
             loose_tags_dir,
         })
@@ -619,6 +697,7 @@ impl RefsFingerprint {
     /// 遇到无法读取的异常 IO 时返回 `None`（调用方直接跳过缓存读取权威数据）。
     pub(crate) fn capture(git_common_dir: &Path) -> Option<Self> {
         let mut hasher = DualHasher::new();
+        ShallowStamp::capture(git_common_dir)?.write_to_hasher(&mut hasher);
 
         let packed_path = git_common_dir.join("packed-refs");
         match fs::metadata(&packed_path) {
@@ -781,7 +860,7 @@ mod tests {
         let root = Path::new("repo-a");
         let common = Path::new("repo-a/.git");
         let oids = Arc::new(vec!["a".repeat(40), "b".repeat(40)]);
-        let key = TopoCacheKey::SingleCommit("a".repeat(40));
+        let key = TopoCacheKey::single_commit("a".repeat(40), ShallowStamp::Absent);
         cache.put_topo_oids(root, common, key.clone(), Arc::clone(&oids), false);
 
         let hit = cache
@@ -865,7 +944,8 @@ mod tests {
         let cache = HistoryCache::default();
         let root = Path::new("repo-search");
         let common = Path::new("repo-search/.git");
-        let single_key = SearchCacheKey::single_commit("a".repeat(40), "  Needle  ");
+        let single_key =
+            SearchCacheKey::single_commit("a".repeat(40), "  Needle  ", ShallowStamp::Absent);
         let matched = Arc::new(vec!["b".repeat(40), "c".repeat(40)]);
         cache.put_search_oids(root, common, single_key.clone(), Arc::clone(&matched), true);
         let hit = cache
@@ -887,13 +967,46 @@ mod tests {
         assert!(cache.get_search_oids(root, common, &single_key).is_some());
 
         for idx in 0..=MAX_SEARCH_CACHE_ENTRIES {
-            let key = SearchCacheKey::single_commit(format!("{idx:040x}"), "q");
+            let key =
+                SearchCacheKey::single_commit(format!("{idx:040x}"), "q", ShallowStamp::Absent);
             cache.put_search_oids(root, common, key, Arc::new(Vec::new()), false);
         }
-        let first = SearchCacheKey::single_commit(format!("{:040x}", 0), "q");
-        let second = SearchCacheKey::single_commit(format!("{:040x}", 1), "q");
+        let first = SearchCacheKey::single_commit(format!("{:040x}", 0), "q", ShallowStamp::Absent);
+        let second =
+            SearchCacheKey::single_commit(format!("{:040x}", 1), "q", ShallowStamp::Absent);
         assert!(cache.get_search_oids(root, common, &first).is_none());
         assert!(cache.get_search_oids(root, common, &second).is_some());
+    }
+
+    #[test]
+    fn shallow_stamp_detects_boundary_updates_and_unshallow() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let common_dir = dir.path().join(".git");
+        fs::create_dir_all(&common_dir).unwrap();
+
+        let absent = ShallowStamp::capture(&common_dir).expect("absent");
+        assert_eq!(absent, ShallowStamp::Absent);
+
+        let shallow_file = common_dir.join("shallow");
+        fs::write(&shallow_file, format!("{}\n", "1".repeat(40))).unwrap();
+        let shallow_v1 = ShallowStamp::capture(&common_dir).expect("shallow v1");
+        assert_ne!(absent, shallow_v1);
+
+        // 等长替换边界提交并恢复原 mtime 时仍能识别变化。
+        let orig_mtime = fs::metadata(&shallow_file).unwrap().modified().unwrap();
+        fs::write(&shallow_file, format!("{}\n", "2".repeat(40))).unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&shallow_file)
+            .unwrap()
+            .set_modified(orig_mtime)
+            .expect("restore shallow mtime");
+        let shallow_v2 = ShallowStamp::capture(&common_dir).expect("shallow v2");
+        assert_ne!(shallow_v1, shallow_v2);
+
+        fs::remove_file(&shallow_file).unwrap();
+        let after_unshallow = ShallowStamp::capture(&common_dir).expect("after unshallow");
+        assert_eq!(after_unshallow, ShallowStamp::Absent);
     }
 
     #[test]
