@@ -1,4 +1,4 @@
-import { Text, View, windowSize, type JSX, type Signal, type ViewStyle } from "nsh";
+import { computed, Text, View, windowSize, type JSX, type Signal, type ViewStyle } from "nsh";
 import { Dialog, Menu, MenuItem, MenuSeparator, Popover, TitleBar } from "nsh/base";
 import { border, dim, focusRingStyle, font, palette as c, row } from "../design/theme";
 import {
@@ -28,11 +28,11 @@ export function RowActionMenu(p: {
   accessibilityLabel: string;
   items: (RowActionItem | null | undefined)[];
 }) {
-  const activeItems = () => p.items.filter((item): item is RowActionItem => !!item);
+  const activeItems = computed(() => p.items.filter((item): item is RowActionItem => !!item));
+  const hasItems = computed(() => activeItems().length > 0);
   const transition = popupTransition("top right");
   return (
-    <>
-      {activeItems().length === 0 ? null : (
+    <If when={hasItems()}>
         <Menu
           placement="bottom"
           align="end"
@@ -122,8 +122,7 @@ export function RowActionMenu(p: {
             )}
           </>
         </Menu>
-      )}
-    </>
+    </If>
   );
 }
 

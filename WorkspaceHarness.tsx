@@ -1479,7 +1479,38 @@ function createScenarioClient(): NativeGitClient {
       overviews.set(id, nextOverview);
       return { ok: true, branch, forced: force, overview: nextOverview, refreshError: null, error: null };
     },
-    async history(repoId, start, offset, _limit, scope, branch, query) {
+    async history(repoId, start, offset, limit, scope, branch, query) {
+      if (scenario === "largeLists") {
+        const prefix = scope === "allBranches" ? "all" : "cur";
+        const padChar = scope === "allBranches" ? "b" : "a";
+        const total = 160;
+        const pageSize = Math.max(1, limit || 50);
+        const allItems = Array.from({ length: total }, (_, index) => {
+          const id = (index + 1).toString(16).padStart(40, padChar);
+          const parentId = index + 1 < total ? (index + 2).toString(16).padStart(40, padChar) : null;
+          return {
+            id,
+            parentIds: parentId ? [parentId] : [],
+            message: `${prefix}-commit-${String(index).padStart(3, "0")} 批量历史提交`,
+            authorName: "张三",
+            authorEmail: "a@example.com",
+            authorTime: 1700000100 - index * 3600,
+            branches: index === 0 ? ["main"] : [],
+            tags: [],
+          };
+        });
+        const pageCommits = allItems.slice(offset, offset + pageSize);
+        return {
+          ok: true,
+          page: {
+            startCommit: allItems[0]?.id ?? null,
+            nextOffset: offset + pageSize < total ? offset + pageSize : null,
+            commits: pageCommits,
+            scanTruncated: false,
+          },
+          error: null,
+        };
+      }
       if (scenario === "firstLaunch") {
         return { ok: true, page: { commits: [], scanTruncated: false }, error: null };
       }
@@ -1644,6 +1675,23 @@ function createScenarioClient(): NativeGitClient {
       };
     },
     async commitDetail(repoId, id, parent) {
+      if (scenario === "largeLists") {
+        const commit = {
+          id,
+          parentIds: [],
+          message: "批量历史提交详情",
+          authorName: "张三",
+          authorEmail: "a@example.com",
+          authorTime: 1700000100,
+          branches: [],
+          tags: [],
+        };
+        return {
+          ok: true,
+          detail: { commit, parentId: null, files: [{ path: "src/dir00/file-000.ts", status: "M" }] },
+          error: null,
+        };
+      }
       if (scenario === "historyAndDiffV02" && id === commits[0].id) {
         const chosenParent = parent ?? commits[0].parentIds[0];
         const files =

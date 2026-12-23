@@ -1,27 +1,28 @@
 import { interactionTransition } from "./motion";
-import { Text, View } from "nsh";
+import { computed, Text, View } from "nsh";
 import { dim, monoFont, palette as c, row } from "../design/theme";
 import { FocusableRow, Icon } from "./controls";
 import { TREE_BASE_PAD, TREE_INDENT_STEP, scaledTreeRow } from "./fileTree";
 
 export function TreeGuides(p: { depth: number }) {
-  if (p.depth <= 0) return null;
-  const levels = Array.from({ length: p.depth }, (_, i) => i);
+  const levels = computed(() =>
+    p.depth > 0 ? Array.from({ length: p.depth }, (_, i) => i) : [],
+  );
   return (
-    <>
-      {levels.map((level) => (
+    <Each of={levels()} key="index">
+      {(level) => (
         <View
           style={{
             position: "absolute",
             top: 0,
             bottom: 0,
-            left: TREE_BASE_PAD + level * TREE_INDENT_STEP + 5,
+            left: TREE_BASE_PAD + level() * TREE_INDENT_STEP + 5,
             width: 1,
             backgroundColor: c().line,
           }}
         />
-      ))}
-    </>
+      )}
+    </Each>
   );
 }
 

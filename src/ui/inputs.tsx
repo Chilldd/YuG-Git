@@ -1,5 +1,6 @@
 import {
   cleanup,
+  computed,
   signal,
   Text,
   View,
@@ -89,6 +90,9 @@ export function Btn(p: {
   density?: keyof typeof controlSize;
   children?: JSX.Element;
 }) {
+  const hasDot = computed(() => !!p.dot);
+  const hasIcon = computed(() => !!p.icon);
+  const hasLabel = computed(() => !!p.label);
   const ink = () =>
     p.color ?? (p.danger ? c().delInk : p.main ? c().ctaInk : p.selected ? c().ink : c().ink2);
   const density = () => (p.density ? controlSize[p.density] : undefined);
@@ -196,7 +200,7 @@ export function Btn(p: {
       }
       focusVisibleStyle={focusRingStyle()}
     >
-      {p.dot ? (
+      <If when={hasDot()}>
         <View
           style={{
             width: 6,
@@ -205,9 +209,11 @@ export function Btn(p: {
             backgroundColor: p.dot,
           }}
         />
-      ) : null}
-      {p.icon ? <Icon name={p.icon} color={ink()} busy={p.busy} /> : null}
-      {p.label ? (
+      </If>
+      <If when={hasIcon()}>
+        <Icon name={p.icon!} color={ink()} busy={p.busy} />
+      </If>
+      <If when={hasLabel()}>
         <Text
           style={{
             numberOfLines: 1,
@@ -221,7 +227,7 @@ export function Btn(p: {
         >
           {p.label}
         </Text>
-      ) : null}
+      </If>
       {p.children}
     </Button>
   );
@@ -338,7 +344,8 @@ export function Check(p: {
   caption?: string;
 }) {
   const checked = () => p.on || p.partial;
-  const hasCaption = () => !!p.caption;
+  const isPartial = computed(() => !!p.partial);
+  const hasCaption = computed(() => !!p.caption);
   return (
     <Checkbox
       testID={p.label}
@@ -399,17 +406,15 @@ export function Check(p: {
             ...springTransition("snappy", "transform, opacity"),
           }}
         >
-          {p.partial ? (
+          <If when={isPartial()} else={<Icon name="check" size={9} color={c().cbInk} />}>
             <View
               style={{ width: 6.5, height: 1.5, borderRadius: 1, backgroundColor: c().cbInk, pointerEvents: "none" }}
             />
-          ) : (
-            <Icon name="check" size={9} color={c().cbInk} />
-          )}
+          </If>
         </View>
       }
     >
-      {p.caption ? (
+      <If when={hasCaption()}>
         <Text
           style={{
             ...font(12, c().ink2),
@@ -419,7 +424,7 @@ export function Check(p: {
         >
           {p.caption}
         </Text>
-      ) : null}
+      </If>
     </Checkbox>
   );
 }

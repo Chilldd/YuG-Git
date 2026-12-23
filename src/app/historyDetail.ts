@@ -21,6 +21,20 @@ export interface HistoryDetailOptions {
   path: Signal<string>;
 }
 
+interface FirstPreview {
+  repoId: string;
+  epoch: number;
+  commit: string;
+  detail: Promise<ServiceResult<Detail>>;
+  detailResult?: ServiceResult<Detail>;
+  diff?: {
+    source: Detail;
+    file: Change;
+    request: Promise<ServiceResult<DiffContent>>;
+    result?: ServiceResult<DiffContent>;
+  };
+}
+
 export function createHistoryDetail(options: HistoryDetailOptions) {
   const { service, repo, headKey, visible, currentEpoch, selectedId, activeParent, pending, path } = options;
   const detailCache = new BoundedLru<Detail>(COMMIT_DETAIL_CACHE_MAX);
@@ -38,6 +52,143 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
   const retryPatch = signal(0);
   let lastDetailRetry = 0;
   let resetSeq = 0;
+
+  // 只保留本次切仓的首条提交与首个文件请求，正常读取接手后不再继续预读。
+  let firstPreview: FirstPreview | undefined;
+
+  async function prefetchPreview(repoId: string, epoch: number, commit: string) {
+    const detailKey = `${repoId}\0${epoch}\0${commit}\0`;
+    const cachedDetail = detailCache.get(detailKey);
+    const detailPromise = cachedDetail
+      ? Promise.resolve<ServiceResult<Detail>>({ ok: true, value: cachedDetail })
+      : service.commitDetail(repoId, commit, null);
+    const preview: FirstPreview = {
+      repoId,
+      epoch,
+      commit,
+      detail: detailPromise,
+      detailResult: cachedDetail ? { ok: true, value: cachedDetail } : undefined,
+    };
+    firstPreview = preview;
+    const result = await detailPromise;
+    if (result.ok) detailCache.set(detailKey, result.value);
+    if (firstPreview !== preview) return;
+    preview.detailResult = result;
+    if (!result.ok || !visible()) return;
+    const first = result.value.files[0];
+    if (!first) return;
+    const parentId = result.value.parentId ?? null;
+    const fileRow = historyFileRow(first);
+    const diffKey = `${repoId}\0${epoch}\0${commit}\0${parentId ?? ""}\0${first.path}\x000`;
+    const cachedDiff = diffCache.get(diffKey);
+    const request = cachedDiff
+      ? Promise.resolve<ServiceResult<DiffContent>>({ ok: true, value: cachedDiff })
+      : service.commitFileDiff(repoId, commit, parentId, first.path, false);
+    const diffEntry: NonNullable<FirstPreview["diff"]> = {
+      source: result.value,
+      file: fileRow,
+      request,
+      result: cachedDiff ? { ok: true, value: cachedDiff } : undefined,
+    };
+    preview.diff = diffEntry;
+    const diffResult = await request;
+    if (diffResult.ok) diffCache.set(diffKey, diffResult.value);
+    if (firstPreview === preview && preview.diff === diffEntry) {
+      diffEntry.result = diffResult;
+    }
+  }
+
+  // 在同一次切仓 batch() 内同步落盘已就绪的首条提交详情与首份差异，消除空态闪烁与二次拆建。
+  function commitPrefetchedDetail(repoId: string, epoch: number, commit: string) {
+    resetSeq++;
+    const preview = firstPreview;
+    const matchesPreview = !!preview && preview.repoId === repoId && preview.epoch === epoch && preview.commit === commit;
+    if (!commit) {
+      if (preview?.repoId === repoId) firstPreview = undefined;
+      hasDetail = false;
+      loadedDetailEpoch = -1;
+      loadedPatchEpoch = -1;
+      path.set("");
+      detail.set(undefined);
+      detailRepo.set("");
+      detailEpoch.set(-1);
+      detailCommit.set("");
+      detailParent.set("");
+      patch.set(undefined);
+      return;
+    }
+
+    const detailKey = `${repoId}\0${epoch}\0${commit}\0`;
+    const cachedDetail = detailCache.get(detailKey);
+    const readyDetail: ServiceResult<Detail> | undefined = matchesPreview && preview.detailResult
+      ? preview.detailResult
+      : cachedDetail
+        ? { ok: true, value: cachedDetail }
+        : undefined;
+
+    if (!readyDetail) {
+      hasDetail = false;
+      loadedDetailEpoch = -1;
+      loadedPatchEpoch = -1;
+      path.set("");
+      detail.set(undefined);
+      detailRepo.set("");
+      detailEpoch.set(-1);
+      detailCommit.set("");
+      detailParent.set("");
+      patch.set(undefined);
+      return;
+    }
+
+    if (readyDetail.ok) detailCache.set(detailKey, readyDetail.value);
+    hasDetail = readyDetail.ok;
+    loadedDetailEpoch = epoch;
+    path.set("");
+    detailRepo.set(repoId);
+    detailEpoch.set(epoch);
+    detailCommit.set(commit);
+    detailParent.set("");
+    detail.set(readyDetail);
+
+    if (!readyDetail.ok || !readyDetail.value.files.length) {
+      if (matchesPreview) firstPreview = undefined;
+      loadedPatchEpoch = -1;
+      patch.set(undefined);
+      return;
+    }
+
+    const first = readyDetail.value.files[0]!;
+    const parentId = readyDetail.value.parentId ?? null;
+    const diffKey = `${repoId}\0${epoch}\0${commit}\0${parentId ?? ""}\0${first.path}\x000`;
+    const previewDiff =
+      matchesPreview && preview.diff?.source === readyDetail.value && preview.diff.result
+        ? preview.diff
+        : undefined;
+    const cachedDiff = diffCache.get(diffKey);
+    const readyDiff: ServiceResult<DiffContent> | undefined = previewDiff?.result
+      ? previewDiff.result
+      : cachedDiff
+        ? { ok: true, value: cachedDiff }
+        : undefined;
+
+    if (readyDiff) {
+      if (readyDiff.ok) diffCache.set(diffKey, readyDiff.value);
+      if (matchesPreview) firstPreview = undefined;
+      loadedPatchEpoch = epoch;
+      patch.set({
+        repoId,
+        epoch,
+        commitId: commit,
+        parentId,
+        file: previewDiff?.file ?? historyFileRow(first),
+        fullContext: false,
+        response: readyDiff,
+      });
+    } else {
+      loadedPatchEpoch = -1;
+      patch.set(undefined);
+    }
+  }
 
   effect(() => {
     const commit = selectedId();
@@ -150,7 +301,12 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
       active = false;
       if (clearTimer !== undefined) clearTimeout(clearTimer);
     });
-    void service.commitDetail(id, commit, parent).then((result) => {
+    const preview = firstPreview;
+    const prefetched = preview?.repoId === id && preview.epoch === current &&
+      preview.commit === commit && !parent && !isRetry;
+    if (preview?.repoId === id && (!prefetched || !preview.diff)) firstPreview = undefined;
+    const request = prefetched ? preview.detail : service.commitDetail(id, commit, parent);
+    void request.then((result) => {
       if (clearTimer !== undefined) clearTimeout(clearTimer);
       if (active && untracked(repo) === id && untracked(currentEpoch) === current) {
         if (result.ok) detailCache.set(cacheKey, result.value);
@@ -191,6 +347,7 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
   const file = computed(() => files().find((f) => pathOf(f) === path()) ?? files()[0]);
 
   const fullContextSelection = signal<{
+    repoId: string;
     commitId: string;
     parentId: string;
     path: string;
@@ -202,6 +359,7 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
     const sel = fullContextSelection();
     if (!target || !entry || !sel) return false;
     return (
+      sel.repoId === repo() &&
       sel.commitId === target.commit.id &&
       sel.parentId === (target.parentId ?? "") &&
       sel.path === pathOf(entry) &&
@@ -303,26 +461,35 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
         }
       });
     }
-    void service
-      .commitFileDiff(id, target.commit.id, parentId, entryPath, full)
-      .then((result) => {
-        if (active && untracked(repo) === id && untracked(currentEpoch) === current) {
-          if (result.ok) diffCache.set(cacheKey, result.value);
-          loadedPatchEpoch = current;
-          patch.set({
-            repoId: id,
-            epoch: current,
-            commitId: target.commit.id,
-            parentId,
-            file: entry,
-            fullContext: full,
-            response: result,
-          });
-        }
-      });
+    // 用同一次详情结果匹配补丁，避免同名文件或合并提交的不同父版本串用。
+    const diff = firstPreview?.diff;
+    if (firstPreview?.repoId === id) firstPreview = undefined;
+    const request = diff?.source === target && target.files[0]?.path === entryPath && !full && !isRetry
+      ? diff.request
+      : service.commitFileDiff(id, target.commit.id, parentId, entryPath, full);
+    void request.then((result) => {
+      if (active && untracked(repo) === id && untracked(currentEpoch) === current) {
+        if (result.ok) diffCache.set(cacheKey, result.value);
+        loadedPatchEpoch = current;
+        patch.set({
+          repoId: id,
+          epoch: current,
+          commitId: target.commit.id,
+          parentId,
+          file: entry,
+          fullContext: full,
+          response: result,
+        });
+      }
+    });
   });
 
   return {
+    prefetchPreview,
+    commitPrefetchedDetail,
+    clearPreview() {
+      firstPreview = undefined;
+    },
     detail: activeDetail,
     detailError,
     detailLoading,
@@ -338,6 +505,7 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
       const entry = file();
       if (!target || !entry) return;
       fullContextSelection.set({
+        repoId: repo(),
         commitId: target.commit.id,
         parentId: target.parentId ?? "",
         path: pathOf(entry),
@@ -349,6 +517,7 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
       const entry = file();
       if (!target || !entry) return;
       fullContextSelection.set({
+        repoId: repo(),
         commitId: target.commit.id,
         parentId: target.parentId ?? "",
         path: pathOf(entry),
@@ -358,9 +527,11 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
     clearDetailCache() {
       detailCache.clear();
     },
-    resetForEpoch() {
-      detailCache.clear();
-      diffCache.clear();
+    resetForEpoch(clearCache = true) {
+      if (clearCache) {
+        detailCache.clear();
+        diffCache.clear();
+      }
       loadedDetailEpoch = -1;
       loadedPatchEpoch = -1;
       hasDetail = false;

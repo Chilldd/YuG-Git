@@ -20,6 +20,14 @@ test("置顶仓库名为下伸笔画留出行高，超过 480 像素时可横向
   expect(app.layout("text:yug-tender")!.height).toBeGreaterThanOrEqual(16);
   expect(app.layout("id:pinnedRepos")!.width).toBe(480);
   expect(app.layout("id:repoTab-doc-parser")!.clipped).toBe(true);
+  // 切换到完整可见的项目时，标签本身不应与下划线反向移动。
+  const target = "id:repoTab-expert-extract";
+  const initialX = app.layout(target)!.x;
+  await app.press(target);
+  await app.waitFor("expert-extract · Tender_2");
+  expect(app.layout(target)!.x).toBe(initialX);
+  expect(app.accessibility(target)?.selected).toBe(true);
+  expect(app.accessibility("id:repoTab-yug-tender")?.selected).toBe(false);
   await app.scroll("id:pinnedRepos", 480);
   await app.waitUntil(() => app.layout("id:repoTab-doc-parser")?.clipped === false);
 });

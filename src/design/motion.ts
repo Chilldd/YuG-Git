@@ -15,26 +15,26 @@ function formatCubicBezier([x1, y1, x2, y2]: CubicBezierCurve): `cubic-bezier(${
 
 export const motionDuration = {
   instant: 0,
-  press: 70,
-  hover: 100,
-  selection: 115,
-  release: 145,
-  content: 100,
-  label: 115,
-  tooltip: 120,
-  tooltipExit: 85,
-  popupEnter: 165,
-  popupExit: 105,
-  dialogEnter: 195,
-  dialogExit: 135,
-  layout: 200,
-  status: 160,
+  press: 100,
+  hover: 150,
+  selection: 180,
+  release: 180,
+  content: 200,
+  label: 200,
+  tooltip: 160,
+  tooltipExit: 110,
+  popupEnter: 240,
+  popupExit: 150,
+  dialogEnter: 280,
+  dialogExit: 180,
+  layout: 280,
+  status: 200,
 } as const;
 
 // 曲线数值元组为唯一源头，motionEasing 自动由此派生，避免 CSS 与原生驱动曲线漂移。
 export const motionCurve = {
-  standard: [0.2, 0, 0, 1] as CubicBezierCurve,
-  enter: [0.16, 1, 0.3, 1] as CubicBezierCurve,
+  standard: [0.3, 0, 0.2, 1] as CubicBezierCurve,
+  enter: [0.25, 0.4, 0.35, 1] as CubicBezierCurve,
   exit: [0.4, 0, 1, 1] as CubicBezierCurve,
 } as const;
 
@@ -47,10 +47,11 @@ export const motionEasing = {
 
 // 桌面生产力工具默认高阻尼收敛，避免明显弹跳与多次振荡。
 export const motionSpring = {
-  responsive: { stiffness: 760, damping: 50, mass: 1 } as SpringSpec,
-  snappy: { stiffness: 580, damping: 38, mass: 1 } as SpringSpec,
+  underline: { stiffness: 760, damping: 51, mass: 1 } as SpringSpec,
+  responsive: { stiffness: 480, damping: 42, mass: 1 } as SpringSpec,
+  snappy: { stiffness: 400, damping: 38, mass: 1 } as SpringSpec,
   gentle: { stiffness: 320, damping: 28, mass: 1 } as SpringSpec,
-  layout: { stiffness: 480, damping: 38, mass: 1 } as SpringSpec,
+  layout: { stiffness: 340, damping: 36, mass: 1 } as SpringSpec,
 } as const;
 
 export const motionDistance = {
@@ -72,8 +73,8 @@ export const motionScale = {
 
 export const motionOpacity = {
   hidden: 0,
-  contentStart: 0.5,
-  labelStart: 0.25,
+  contentStart: 0.85,
+  labelStart: 0.85,
   dialogStart: 0.01,
   visible: 1,
 } as const;

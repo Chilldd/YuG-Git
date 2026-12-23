@@ -81,3 +81,22 @@ test("bench-2: 高频切页签、历史提交、仓库与弹层开关", async ()
   await app.keyboard.press("Escape");
   await wait(250);
 });
+
+test("bench-3: 改动和历史视图连续切换仓库", async () => {
+  const app = await open("../MockApp.tsx", {
+    platform: "windows",
+    width: 1280,
+    height: 800,
+    reducedMotion: false,
+  });
+  await app.waitFor("id:repoTab-yug-tender");
+  for (const tab of ["tabChanges", "tabHistory"]) {
+    await app.press("id:" + tab);
+    await app.waitFor(tab === "tabHistory" ? "id:historyCommitCard" : "id:submit");
+    for (const id of ["yug-admin", "expert-extract", "yug-git", "yug-tender"]) {
+      await app.press("id:repoTab-" + id);
+      await wait(300);
+    }
+  }
+  await app.waitFor("id:historyCommitCard");
+});

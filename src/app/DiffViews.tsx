@@ -51,18 +51,22 @@ export function OverviewDetail(p: { s: State; file?: FileStatus }) {
       s.overview()?.head.kind === "unborn" ? "空目录" : "HEAD"),
     "修改后 · " + (displayedMode() === "headToIndex" ? "暂存区" : "工作区"),
   ]);
+  const showFileBlockedBanner = computed(
+    () =>
+      !!displayedFile() &&
+      !displayedFile()!.eligibility.allowed &&
+      !globalBlockReasons.has(displayedFile()!.eligibility.blockReason ?? ""),
+  );
   return (
     <View style={{ ...fill, backgroundColor: c().canvas }}>
-      {hasFile() ? (
+      <If when={hasFile()} else={<Diff s={s} />}>
         <View style={fill}>
-          {displayedFile() &&
-          !displayedFile()!.eligibility.allowed &&
-          !globalBlockReasons.has(displayedFile()!.eligibility.blockReason ?? "") ? (
+          <If when={showFileBlockedBanner()}>
             <Banner style={{ ...row, gap: 8 }}>
               <Badge label="暂不可按文件提交" tone="del" />
               <Text style={{ ...fill, ...font(12, c().warnInk) }}>{displayedFile()!.eligibility.reasonMessage}</Text>
             </Banner>
-          ) : null}
+          </If>
           <Patch
             s={s}
             path={displayedFile()?.path ?? ""}
@@ -93,7 +97,7 @@ export function OverviewDetail(p: { s: State; file?: FileStatus }) {
             emptyHint={displayedFile() ? overviewEmptyHint(displayedFile()!) : undefined}
           />
         </View>
-      ) : <Diff s={s} />}
+      </If>
     </View>
   );
 }
@@ -109,6 +113,7 @@ export function HistoryDetail(p: { s: State }) {
   const hasInfo = computed(() => !!h.info());
   const showDetailSkeleton = delayedLoading(() => hasCurrent() && !failure() && !hasInfo());
   const hasFile = computed(() => !!h.file());
+  const isMergeCommit = computed(() => (h.info()?.commit.parentIds.length ?? 0) > 1);
   const displayedFile = computed(() => h.patch()?.file ?? h.file());
   const base = computed(() => h.info()?.parentId ? "父提交 " + shortSha(h.info()!.parentId) : "空目录");
   return (
@@ -154,7 +159,7 @@ export function HistoryDetail(p: { s: State }) {
         )
       ) : (
         <View style={fill}>
-          {(h.info()?.commit.parentIds.length ?? 0) > 1 ? (
+          <If when={isMergeCommit()}>
             <View
               testID="mergeParentBar"
               style={{
@@ -173,25 +178,27 @@ export function HistoryDetail(p: { s: State }) {
                 合并提交对比基准
               </Text>
               <View style={{ ...row, flexWrap: "wrap", gap: 4, minWidth: 0, flexShrink: 1 }}>
-                {h.info()!.commit.parentIds.map((parentId, idx) => {
-                  const active = () => h.info()?.parentId === parentId;
-                  return (
-                    <Btn
-                      id={"mergeParent-" + idx}
-                      label={`父提交 #${idx + 1} (${shortSha(parentId)})`}
-                      size={11.5}
-                      density="xs"
-                      framed={!active()}
-                      selected={active()}
-                      style={{ flexShrink: 0, backgroundColor: active() ? c().selected : c().canvas }}
-                      onPress={() => h.selectParent(parentId)}
-                    />
-                  );
-                })}
+                <Each of={h.info()?.commit.parentIds ?? []} key="index">
+                  {(parentId, idx) => {
+                    const active = () => h.info()?.parentId === parentId();
+                    return (
+                      <Btn
+                        id={"mergeParent-" + idx()}
+                        label={`父提交 #${idx() + 1} (${shortSha(parentId())})`}
+                        size={11.5}
+                        density="xs"
+                        framed={!active()}
+                        selected={active()}
+                        style={{ flexShrink: 0, backgroundColor: active() ? c().selected : c().canvas }}
+                        onPress={() => h.selectParent(parentId())}
+                      />
+                    );
+                  }}
+                </Each>
               </View>
             </View>
-          ) : null}
-          {hasFile() ? (
+          </If>
+          <If when={hasFile()} else={<EmptyState label="此提交没有文件改动" style={fill} />}>
             <Patch
               s={p.s}
               path={displayedFile() ? pathOf(displayedFile()!) : ""}
@@ -209,9 +216,7 @@ export function HistoryDetail(p: { s: State }) {
               labels={["修改前 · " + base(), "修改后 · 当前提交"]}
               emptyHint={displayedFile() ? historyEmptyHint(displayedFile()!) : undefined}
             />
-          ) : (
-            <EmptyState label="此提交没有文件改动" style={fill} />
-          )}
+          </If>
         </View>
       )}
     </View>

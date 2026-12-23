@@ -67,7 +67,7 @@ function FileList<T>(p: {
   path: (file: T) => string;
   filter: (query: string) => T[];
   isActive: (file: T) => boolean;
-  entry: (file: T, depth: number) => JSX.Element;
+  entry: (file: () => T, depth: () => number) => JSX.Element;
   selectAll?: JSX.Element | null;
   empty: string;
 }) {
@@ -182,7 +182,9 @@ function FileList<T>(p: {
   );
   const counterDirection = indexDirection(visibleFiles, activeVisibleIndex);
   const emptyLabel = () => (model.items.length ? "未匹配到相关文件" : p.empty);
+  const showEmpty = computed(() => !filtered().length && !!emptyLabel());
   const filtering = () => model.items.length > 0 && !!q().trim();
+  const isTree = computed(() => tree());
 
   return (
     <View style={fill}>
@@ -259,44 +261,64 @@ function FileList<T>(p: {
             role={tree() ? "tree" : "list"}
             accessibilityLabel="改动文件列表"
           >
-            {!filtered().length && emptyLabel() ? (
+            <If when={showEmpty()}>
               <EmptyState
                 label={emptyLabel()}
                 actionLabel={filtering() ? "重置筛选" : undefined}
                 onAction={filtering() ? () => q.set("") : undefined}
               />
-            ) : null}
+            </If>
             {win().topSpacer > 0 ? <View style={{ height: win().topSpacer }} /> : null}
-            {tree()
-              ? visibleTreeRows().map((item) =>
-                  item.kind === "dir" ? (
-                    <TreeDirRow
-                      dirKey={item.key}
-                      name={item.name}
-                      depth={item.depth}
-                      collapsed={item.collapsed}
-                      onToggle={() => {
-                        const prevRows = treeRows().length;
-                        const next = new Set(collapsed());
-                        if (next.has(item.key)) next.delete(item.key);
-                        else next.add(item.key);
-                        const root = fileTree();
-                        const nextRows = root ? flattenFileTree(root, next).length : prevRows;
-                        if (Math.max(prevRows, nextRows) <= VIRTUALIZE_MIN_ITEMS) {
-                          animateNextLayout({
-                            target: treeContainer,
-                            itemDelta: nextRows - prevRows,
-                            mode: "spring",
-                          });
-                        }
-                        collapsed.set(next);
-                      }}
-                    />
-                  ) : (
-                    p.entry(item.item, item.depth)
-                  ),
-                )
-              : visibleFlatItems().map((f) => p.entry(f, 0))}
+            <If
+              when={isTree()}
+              else={
+                <Each of={visibleFlatItems()} key="index">
+                  {(f) => p.entry(f, () => 0)}
+                </Each>
+              }
+            >
+              <Each
+                of={visibleTreeRows()}
+                key={(item) => (item.kind === "dir" ? "d:" + item.key : "f:" + p.path(item.item))}
+              >
+                {(item) => {
+                  const isDir = computed(() => item().kind === "dir");
+                  return (
+                    <If
+                      when={isDir()}
+                      else={p.entry(
+                        () => (item() as Extract<TreeRow<T>, { kind: "file" }>).item,
+                        () => item().depth,
+                      )}
+                    >
+                      <TreeDirRow
+                        dirKey={(item() as Extract<TreeRow<T>, { kind: "dir" }>).key}
+                        name={(item() as Extract<TreeRow<T>, { kind: "dir" }>).name}
+                        depth={item().depth}
+                        collapsed={(item() as Extract<TreeRow<T>, { kind: "dir" }>).collapsed}
+                        onToggle={() => {
+                          const dirKey = (item() as Extract<TreeRow<T>, { kind: "dir" }>).key;
+                          const prevRows = treeRows().length;
+                          const next = new Set(collapsed());
+                          if (next.has(dirKey)) next.delete(dirKey);
+                          else next.add(dirKey);
+                          const root = fileTree();
+                          const nextRows = root ? flattenFileTree(root, next).length : prevRows;
+                          if (Math.max(prevRows, nextRows) <= VIRTUALIZE_MIN_ITEMS) {
+                            animateNextLayout({
+                              target: treeContainer,
+                              itemDelta: nextRows - prevRows,
+                              mode: "spring",
+                            });
+                          }
+                          collapsed.set(next);
+                        }}
+                      />
+                    </If>
+                  );
+                }}
+              </Each>
+            </If>
             {win().bottomSpacer > 0 ? <View style={{ height: win().bottomSpacer }} /> : null}
             <SlidingActiveBar index={activeRow()} row={rowSpec()} inset={tree() ? 6 : 11} />
           </View>
@@ -312,10 +334,11 @@ export function Files(p: FileListProps<Change>) {
   const tree = computed(() => s.pref().historyTree);
   const isActive = (file: Change) => p.active === file;
 
-  function entry(f: Change, depth = 0) {
-    const path = pathOf(f);
-    const active = () => isActive(f);
-    const badgeTone = () => (f.status === "D" ? "del" : f.status === "A" ? "add" : "accent");
+  function entry(f: () => Change, depth: () => number) {
+    const path = () => pathOf(f());
+    const active = () => isActive(f());
+    const badgeTone = () => (f().status === "D" ? "del" : f().status === "A" ? "add" : "accent");
+    const showSubtitle = computed(() => !tree() && !!(f().originalPath || f().dir));
 
     return (
       <View
@@ -323,7 +346,7 @@ export function Files(p: FileListProps<Change>) {
           ...row,
           ...(tree() ? scaledTreeRow() : scaledFlatRow()),
           marginHorizontal: 8,
-          paddingLeft: tree() ? TREE_BASE_PAD + depth * TREE_INDENT_STEP + 6 : 10,
+          paddingLeft: tree() ? TREE_BASE_PAD + depth() * TREE_INDENT_STEP + 6 : 10,
           paddingRight: 10,
           borderRadius: dim.radius,
           borderCurve: "continuous",
@@ -333,21 +356,23 @@ export function Files(p: FileListProps<Change>) {
         }}
         hoverStyle={{ backgroundColor: active() ? c().selected : c().hover }}
         onContextMenu={(e) =>
-          void Menu.popup([{ label: t("copy"), onSelect: () => void s.copy(path) }], e.pagePosition)
+          void Menu.popup([{ label: t("copy"), onSelect: () => void s.copy(path()) }], e.pagePosition)
         }
       >
-        {tree() ? <TreeGuides depth={depth} /> : null}
+        <If when={tree()}>
+          <TreeGuides depth={depth()} />
+        </If>
         <FocusableRow
-          id={"file-" + f.name}
+          id={"file-" + f().name}
           role={tree() ? "treeitem" : "button"}
           selected={active()}
-          accessibilityLabel={f.originalPath ? `${f.originalPath} 重命名为 ${path}` : path}
+          accessibilityLabel={f().originalPath ? `${f().originalPath} 重命名为 ${path()}` : path()}
           focusable
           onPress={() => {
             if (active()) return;
-            p.select(f);
+            p.select(f());
           }}
-          tooltip={f.originalPath ? f.originalPath + " → " + path : path}
+          tooltip={f().originalPath ? f().originalPath + " → " + path() : path()}
           style={{ ...row, ...fill, height: "100%", gap: 8, cursor: "pointer" }}
         >
           <View style={{ ...fill, gap: 2, justifyContent: "center" }}>
@@ -358,20 +383,20 @@ export function Files(p: FileListProps<Change>) {
                 numberOfLines: 1,
               }}
             >
-              {f.name}
+              {f().name}
             </Text>
-            {!tree() && (f.originalPath || f.dir) ? (
+            <If when={showSubtitle()}>
               <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 1 }}>
-                {f.originalPath ? f.originalPath + " → " + path : f.dir}
+                {f().originalPath ? f().originalPath + " → " + path() : f().dir}
               </Text>
-            ) : null}
+            </If>
           </View>
-          <StatusCodeMark label={f.status} tone={badgeTone()} />
+          <StatusCodeMark label={f().status} tone={badgeTone()} />
         </FocusableRow>
         <RowActionMenu
-          id={"fileMenu-" + f.name}
-          accessibilityLabel={"更多操作 · " + path}
-          items={[{ label: t("copy"), onSelect: () => void s.copy(path) }]}
+          id={"fileMenu-" + f().name}
+          accessibilityLabel={"更多操作 · " + path()}
+          items={[{ label: t("copy"), onSelect: () => void s.copy(path()) }]}
         />
       </View>
     );
@@ -424,23 +449,37 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
     return list;
   }
 
-  function entry(f: FileStatus, depth = 0) {
-    const display = splitGitPath(f.path);
-    const status = fileStatusDisplay(f);
-    const on = () => s.chosenSet().has(f.path);
-    const active = () => isActive(f);
-    const subtitle = f.originalPath ? `${f.originalPath} → ${f.path}` : display.dir || "根目录";
-    const restriction = !f.eligibility.allowed
-      ? f.eligibility.reasonMessage
-        ? `暂不可提交：${f.eligibility.reasonMessage}`
-        : "暂不可提交"
-      : undefined;
-    const tooltip = f.eligibility.reasonMessage
-      ? `${f.path} · ${status.summary} · ${f.eligibility.reasonMessage}`
-      : `${f.path} · ${status.summary}`;
-    const accessibilityLabel = restriction
-      ? `${f.path} · ${status.summary} · ${restriction}`
-      : `${f.path} · ${status.summary}`;
+  function entry(f: () => FileStatus, depth: () => number) {
+    const display = computed(() => splitGitPath(f().path));
+    const status = computed(() => fileStatusDisplay(f()));
+    const on = () => s.chosenSet().has(f().path);
+    const active = () => isActive(f());
+    const subtitle = () => {
+      const cur = f();
+      return cur.originalPath ? `${cur.originalPath} → ${cur.path}` : display().dir || "根目录";
+    };
+    const showSubtitle = computed(() => !tree() && !!subtitle());
+    const restriction = () => {
+      const cur = f();
+      return !cur.eligibility.allowed
+        ? cur.eligibility.reasonMessage
+          ? `暂不可提交：${cur.eligibility.reasonMessage}`
+          : "暂不可提交"
+        : undefined;
+    };
+    const tooltip = () => {
+      const cur = f();
+      const st = status();
+      return cur.eligibility.reasonMessage
+        ? `${cur.path} · ${st.summary} · ${cur.eligibility.reasonMessage}`
+        : `${cur.path} · ${st.summary}`;
+    };
+    const accessibilityLabel = () => {
+      const cur = f();
+      const st = status();
+      const rest = restriction();
+      return rest ? `${cur.path} · ${st.summary} · ${rest}` : `${cur.path} · ${st.summary}`;
+    };
 
     return (
       <View
@@ -448,7 +487,7 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
           ...row,
           ...(tree() ? scaledTreeRow() : scaledFlatRow()),
           marginHorizontal: 8,
-          paddingLeft: tree() ? TREE_BASE_PAD + depth * TREE_INDENT_STEP : 6,
+          paddingLeft: tree() ? TREE_BASE_PAD + depth() * TREE_INDENT_STEP : 6,
           paddingRight: 10,
           borderRadius: dim.radius,
           borderCurve: "continuous",
@@ -458,17 +497,18 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
         }}
         hoverStyle={{ backgroundColor: active() ? c().selected : c().hover }}
         onContextMenu={(e) => {
-          const blocked = s.discardBlockReason(f);
+          const cur = f();
+          const blocked = s.discardBlockReason(cur);
           void Menu.popup(
             [
-              { label: t("copy"), onSelect: () => void s.copy(f.path) },
+              { label: t("copy"), onSelect: () => void s.copy(cur.path) },
               s.capabilities.discard ? { type: "separator" as const } : null,
               s.capabilities.discard
                 ? {
                     label: "撤销改动",
                     destructive: true,
                     disabled: !!blocked || !!s.busy(),
-                    onSelect: () => s.requestDiscard(f.path),
+                    onSelect: () => s.requestDiscard(cur.path),
                   }
                 : null,
             ],
@@ -476,27 +516,30 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
           );
         }}
       >
-        {tree() ? <TreeGuides depth={depth} /> : null}
+        <If when={tree()}>
+          <TreeGuides depth={depth()} />
+        </If>
         <Check
-          label={"勾选 " + f.path}
+          label={"勾选 " + f().path}
           on={on()}
-          disabled={!f.eligibility.allowed || !!s.busy() || !!s.submission.report()?.refresh}
-          tip={f.eligibility.reasonMessage ?? undefined}
-          toggle={() =>
-            s.submission.setSelection(on() ? s.chosen().filter((v) => v !== f.path) : [...s.chosen(), f.path])
-          }
+          disabled={!f().eligibility.allowed || !!s.busy() || !!s.submission.report()?.refresh}
+          tip={f().eligibility.reasonMessage ?? undefined}
+          toggle={() => {
+            const path = f().path;
+            s.submission.setSelection(on() ? s.chosen().filter((v) => v !== path) : [...s.chosen(), path]);
+          }}
         />
         <FocusableRow
-          id={"overviewFile-" + f.path}
-          accessibilityLabel={accessibilityLabel}
+          id={"overviewFile-" + f().path}
+          accessibilityLabel={accessibilityLabel()}
           role={tree() ? "treeitem" : "button"}
           selected={active()}
           focusable
           onPress={() => {
             if (active()) return;
-            p.select(f);
+            p.select(f());
           }}
-          tooltip={tooltip}
+          tooltip={tooltip()}
           style={{ ...row, ...fill, height: "100%", gap: 8, cursor: "pointer" }}
         >
           <View style={{ ...fill, gap: 2, justifyContent: "center" }}>
@@ -507,33 +550,33 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
                 numberOfLines: 1,
               }}
             >
-              {display.name}
+              {display().name}
             </Text>
-            {!tree() && subtitle ? (
-              <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 1 }}>{subtitle}</Text>
-            ) : null}
+            <If when={showSubtitle()}>
+              <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 1 }}>{subtitle()}</Text>
+            </If>
           </View>
           <StatusCodeMark
-            label={status.label}
-            tone={status.tone}
-            emphasize={f.state.kind === "unmerged"}
-            blocked={!f.eligibility.allowed}
-            accessibilityLabel={restriction ? `${status.summary}，${restriction}` : status.summary}
+            label={status().label}
+            tone={status().tone}
+            emphasize={f().state.kind === "unmerged"}
+            blocked={!f().eligibility.allowed}
+            accessibilityLabel={restriction() ? `${status().summary}，${restriction()}` : status().summary}
           />
         </FocusableRow>
         <RowActionMenu
-          id={"overviewFileMenu-" + f.path}
-          accessibilityLabel={"更多操作 · " + f.path}
+          id={"overviewFileMenu-" + f().path}
+          accessibilityLabel={"更多操作 · " + f().path}
           items={[
-            { label: t("copy"), onSelect: () => void s.copy(f.path) },
+            { label: t("copy"), onSelect: () => void s.copy(f().path) },
             s.capabilities.discard ? { type: "separator" as const } : null,
             s.capabilities.discard
               ? {
                   label: "撤销改动",
                   destructive: true,
-                  disabled: !!s.discardBlockReason(f) || !!s.busy(),
-                  tip: s.discardBlockReason(f) ?? undefined,
-                  onSelect: () => s.requestDiscard(f.path),
+                  disabled: !!s.discardBlockReason(f()) || !!s.busy(),
+                  tip: s.discardBlockReason(f()) ?? undefined,
+                  onSelect: () => s.requestDiscard(f().path),
                 }
               : null,
           ]}

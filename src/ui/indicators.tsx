@@ -24,6 +24,7 @@ export function Badge(p: {
   accessibilityLabel?: string;
   style?: ViewStyle;
 }) {
+  const hasIcon = computed(() => !!p.icon);
   const tone = () => p.tone ?? "neutral";
   const bg = () =>
     ({
@@ -63,7 +64,9 @@ export function Badge(p: {
         ...p.style,
       }}
     >
-      {p.icon ? <Icon name={p.icon} size={Math.max(10, (p.size ?? 11) - 1)} color={fg()} /> : null}
+      <If when={hasIcon()}>
+        <Icon name={p.icon!} size={Math.max(10, (p.size ?? 11) - 1)} color={fg()} />
+      </If>
       <Text
         accessibilityElementsHidden={p.accessibilityLabel ? true : undefined}
         style={{
@@ -165,7 +168,9 @@ export function StatusCodeMark(p: {
         backgroundColor: p.emphasize || p.blocked ? c().delBadgeBg : "transparent",
       }}
     >
-      {p.blocked ? <Icon name="blocked" size={10} color={fg()} /> : null}
+      <If when={!!p.blocked}>
+        <Icon name="blocked" size={10} color={fg()} />
+      </If>
       <Text
         accessibilityElementsHidden
         style={{
@@ -199,7 +204,7 @@ export function SlidingUnderline(p: {
     inset: () => p.inset ?? 0,
     baseWidth: () => 100,
     animate: () => p.animate !== false,
-    spring: "responsive",
+    spring: "underline",
   });
   return (
     <View

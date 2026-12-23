@@ -21,12 +21,14 @@ function MotionHarnessApp() {
   const label = signal("1/6");
   const labelDir = signal(1);
   const fadeKey = signal("detail:a");
+  const fadeReady = signal(true);
   const dialogOpen = signal(false);
   const snapshot = signal("");
 
   const indicator = createSlidingIndicator({
     key: tabKey,
     rect: tabRect,
+    spring: "underline",
     baseWidth: () => 100,
     animate: () => true,
     reduced,
@@ -44,6 +46,7 @@ function MotionHarnessApp() {
   });
   const fadeMotion = createFadeMotion({
     value: fadeKey,
+    ready: fadeReady,
     reduced,
   });
   const dialogMotion = createDialogMotion({
@@ -92,6 +95,14 @@ function MotionHarnessApp() {
     <View style={{ flex: 1, padding: 12, gap: 8 }}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
         <Btn
+          id="tabPending"
+          label="pending"
+          onPress={() => {
+            tabRect.set(undefined);
+            tabKey.set("b");
+          }}
+        />
+        <Btn
           id="tabToB"
           label="tabB"
           onPress={() => {
@@ -133,6 +144,8 @@ function MotionHarnessApp() {
             label.set(`${cur + 1}/6`);
           }}
         />
+        <Btn id="fadeWait" label="wait" onPress={() => fadeReady.set(false)} />
+        <Btn id="fadeReady" label="ready" onPress={() => fadeReady.set(true)} />
         <Btn
           id="fadeNext"
           label="fadeNext"

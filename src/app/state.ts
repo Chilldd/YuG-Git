@@ -4,7 +4,7 @@ import { createHistory } from "./history";
 import { createPatchReader, type PrefetchedDiff } from "./changes";
 import { createPreferences, type UiPreferences } from "./preferences";
 import { createRemoteOps } from "./remoteOps";
-import { createRepositoryOps } from "./repositoryOps";
+import { createRepositoryOps, type RepositoryLoadOptions } from "./repositoryOps";
 import { createSilentRefresh } from "./silentRefresh";
 import { createSessionGuard } from "./session";
 import { createStash } from "./stash";
@@ -25,7 +25,7 @@ import {
   overviewEquals,
   type WindowVisibilityMode,
 } from "./refresh";
-import { batch, signal, computed, cleanup, effect, linkedSignal, Clipboard } from "nsh";
+import { batch, signal, computed, cleanup, effect, linkedSignal, untracked, Clipboard } from "nsh";
 import type { Comparison, DiffContent } from "../contracts/diff";
 import {
   repoName,
@@ -392,14 +392,27 @@ export function createState(service: GitService) {
 
   function setRepos(list: RepositoryEntry[]) {
     const pinnedIds = new Set(list.filter((entry) => entry.pinned).map((entry) => entry.id));
-    pinOrder.update((prev) => {
-      const kept = prev.filter((id) => pinnedIds.has(id));
-      for (const entry of list) {
-        if (entry.pinned && !kept.includes(entry.id)) kept.push(entry.id);
-      }
-      return kept;
+    const prevOrder = untracked(pinOrder);
+    const kept = prevOrder.filter((id) => pinnedIds.has(id));
+    for (const entry of list) {
+      if (entry.pinned && !kept.includes(entry.id)) kept.push(entry.id);
+    }
+    const orderChanged =
+      kept.length !== prevOrder.length || kept.some((id, i) => prevOrder[i] !== id);
+    const prevRepos = untracked(repos);
+    const reposChanged =
+      list.length !== prevRepos.length ||
+      list.some(
+        (entry, i) =>
+          entry.id !== prevRepos[i]?.id ||
+          entry.path !== prevRepos[i]?.path ||
+          entry.pinned !== prevRepos[i]?.pinned,
+      );
+    if (!orderChanged && !reposChanged) return;
+    batch(() => {
+      if (orderChanged) pinOrder.set(kept);
+      if (reposChanged) repos.set(list);
     });
-    repos.set(list);
   }
 
   async function refreshRepositories(): Promise<RepositoryEntry[] | undefined> {
@@ -430,6 +443,7 @@ export function createState(service: GitService) {
         record.entry = { ready: true, result };
       }
     });
+    return promise;
   }
 
   function takePrefetchedDiff(
@@ -462,11 +476,14 @@ export function createState(service: GitService) {
     selections.set(id, options.nextChosen);
   }
 
-  async function fetchWorkspaceState(id: string, ticket: number, epoch: number, isRefresh: boolean) {
+  async function fetchWorkspaceState(
+    id: string, ticket: number, epoch: number, isRefresh: boolean, reveal?: Promise<void>,
+  ) {
     const restoring = !selections.has(id);
+    let historyPreview: Promise<void> | undefined;
     if (!isRefresh) {
       stashState.prefetchList(id, epoch);
-      logState.prefetchHead(id, epoch);
+      historyPreview = logState.prefetchHead(id, epoch, id !== settledRepo());
     }
     const [ovResult, saved] = await Promise.all([
       service.overview(id), restoring ? submission.restore(id) : undefined,
@@ -516,11 +533,15 @@ export function createState(service: GitService) {
       });
       return;
     }
-    const firstFile = !isRefresh && !history() ? ovResult.value.files[0] : undefined;
-    if (firstFile) {
-      startPrefetchFirstDiff(id, firstFile.path, ticket, epoch);
-    } else {
-      prefetchedDiff = undefined;
+    const firstFile = !isRefresh && tab() === "changes" ? ovResult.value.files[0] : undefined;
+    prefetchedDiff = undefined;
+    const preview = firstFile
+      ? startPrefetchFirstDiff(id, firstFile.path, ticket, epoch)
+      : history() ? historyPreview : undefined;
+    if (reveal && preview) {
+      await Promise.race([preview, reveal]);
+      // 预读期间用户可能已改选其他仓库。
+      if (disposed || ticket !== version || epoch !== epochOf(id)) return;
     }
     const previous = restoring ? saved?.value?.selectedPaths : (isRefresh ? chosen() : selections.get(id));
     const previousSet = previous
@@ -533,9 +554,13 @@ export function createState(service: GitService) {
     clearSkeletonTimer();
     markSynced();
     const mustResetCommitMode = !canAmendWorkspace(ovResult.value);
+    const nextHeadKey = `${ovResult.value.head.kind}:${ovResult.value.head.branch ?? ""}:${ovResult.value.head.commit ?? ""}`;
     let cleared = false;
     batch(() => {
-      if (!isRefresh) selected.set("");
+      if (!isRefresh) {
+        selected.set("");
+        logState.commitPrefetched(id, epoch, nextHeadKey);
+      }
       overview.set(ovResult.value);
       workspaceError.set(undefined);
       if (mustResetCommitMode && commitMode() !== "commit") {
@@ -556,7 +581,7 @@ export function createState(service: GitService) {
     syncSelectionAfterRefresh(id, cleared, { nextChosen: paths, persist: false });
   }
 
-  async function load(id: string, options?: { skipActivate?: boolean; skipRefreshRepos?: boolean }) {
+  async function load(id: string, options?: RepositoryLoadOptions) {
     if (!id || activeOperation()?.blocksRepoSwitch) return;
     submission.cancel();
     void submission.flush();
@@ -565,7 +590,6 @@ export function createState(service: GitService) {
     stashState.clearListPrefetch();
     logState.clearHeadPrefetch();
     watchController.stopImmediate();
-    watchDegraded.set(undefined);
     navigation++;
     const ticket = ++version;
     const epoch = epochOf(id);
@@ -584,20 +608,32 @@ export function createState(service: GitService) {
     const order = pinOrder().length ? pinOrder() : repos().map((r) => r.id);
     const prevIdx = order.indexOf(repo());
     const nextIdx = order.indexOf(id);
-    if (prevIdx >= 0 && nextIdx >= 0 && prevIdx !== nextIdx) {
-      repoDirection.set(nextIdx > prevIdx ? 1 : -1);
-    }
-    repo.set(id);
-    commitMode.set("commit");
-    clearAmendAutofill();
-    loading.set(true);
-    refreshing.set(false);
-    reset();
-    dismissNotice();
-
+    const nextDirection = prevIdx >= 0 && nextIdx >= 0 && prevIdx !== nextIdx ? (nextIdx > prevIdx ? 1 : -1) : undefined;
     const hasContent = !workspaceError() && !!overview();
+    clearAmendAutofill();
+    batch(() => {
+      watchDegraded.set(undefined);
+      if (nextDirection !== undefined) repoDirection.set(nextDirection);
+      repo.set(id);
+      commitMode.set("commit");
+      loading.set(true);
+      refreshing.set(false);
+      reset();
+      dismissNotice();
+      if (hasContent) {
+        skeleton.set(false);
+      } else {
+        prefetchedDiff = undefined;
+        selected.set("");
+        draft.set(drafts.get(id) ?? "");
+        chosen.set(selections.get(id) ?? []);
+        overview.set(undefined);
+        workspaceError.set(undefined);
+        skeleton.set(true);
+      }
+    });
+
     if (hasContent) {
-      skeleton.set(false);
       skeletonTimer = setTimeout(() => {
         if (disposed || ticket !== version || !loading()) return;
         batch(() => {
@@ -609,18 +645,9 @@ export function createState(service: GitService) {
           skeleton.set(true);
         });
       }, 480);
-    } else {
-      batch(() => {
-        prefetchedDiff = undefined;
-        selected.set("");
-        draft.set(drafts.get(id) ?? "");
-        chosen.set(selections.get(id) ?? []);
-        overview.set(undefined);
-        workspaceError.set(undefined);
-        skeleton.set(true);
-      });
     }
 
+    let shouldRefreshRepos = false;
     if (!options?.skipActivate) {
       const activated = await service.activateRepository(id);
       if (disposed || ticket !== version || epoch !== epochOf(id)) return;
@@ -643,13 +670,14 @@ export function createState(service: GitService) {
       const list = repos();
       const target = list.find((entry) => entry.id === id);
       const firstInGroup = target ? list.find((entry) => entry.pinned === target.pinned) : undefined;
-      if (!options?.skipRefreshRepos && (!target || firstInGroup?.id !== id)) {
-        void refreshRepositories();
-      }
+      shouldRefreshRepos = !options?.skipRefreshRepos && (!target || firstInGroup?.id !== id);
     }
     // 激活成功后先启动文件监听再读初始概览，覆盖首次读取期间的外部修改。
     watchController.ensureWatching(id, true);
-    await fetchWorkspaceState(id, ticket, epoch, false);
+    await fetchWorkspaceState(id, ticket, epoch, false, options?.reveal);
+    if (!disposed && ticket === version && epoch === epochOf(id) && shouldRefreshRepos) {
+      void refreshRepositories();
+    }
   }
 
   async function refresh() {

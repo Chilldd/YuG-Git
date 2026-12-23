@@ -144,6 +144,11 @@ function DiffChrome(p: {
     }
     return items;
   });
+  const showHeader = computed(() => p.showHeader !== false);
+  const showInlineTabs = computed(() => hasTabs() && !tabsInSecondaryBar());
+  const showSecondaryTabs = computed(() => tabsInSecondaryBar());
+  const showInlineDiscard = computed(() => !p.readOnly && !discardInMenu());
+  const showConflictBadgeComputed = computed(() => showConflictBadge());
   return (
     <View
       style={{ ...fill, backgroundColor: c().canvas }}
@@ -154,23 +159,23 @@ function DiffChrome(p: {
         }
       }}
     >
-      {p.showHeader === false ? null : (
+      <If when={showHeader()}>
         <>
           <PanelHeader style={{ overflow: "hidden" }}>
             <PathButton s={s} path={p.path} />
-            {showConflictBadge() ? (
+            <If when={showConflictBadgeComputed()}>
               <Badge label="冲突" tone="del" size={10.5} style={{ flexShrink: 0 }} />
-            ) : null}
+            </If>
             {p.headerExtra?.(paneWidth) ?? null}
-            {hasTabs() && !tabsInSecondaryBar() ? (
+            <If when={showInlineTabs()}>
               <Segmented
                 accessibilityLabel="差异比较范围"
                 options={p.comparisonTabs!.options}
                 active={p.comparisonTabs!.active}
                 onSelect={p.comparisonTabs!.onSelect}
               />
-            ) : null}
-            {!p.readOnly && !discardInMenu() ? (
+            </If>
+            <If when={showInlineDiscard()}>
               <Btn
                 id="discardFile"
                 label={t("discard")}
@@ -182,14 +187,14 @@ function DiffChrome(p: {
                 style={{ paddingHorizontal: 9, flexShrink: 0 }}
                 onPress={() => s.requestDiscard(p.path)}
               />
-            ) : null}
+            </If>
             <RowActionMenu
               id="diffHeaderOverflow"
               accessibilityLabel="更多差异视图操作"
               items={allOverflowItems()}
             />
           </PanelHeader>
-          {tabsInSecondaryBar() ? (
+          <If when={showSecondaryTabs()}>
             <View
               testID="diffComparisonSubbar"
               style={{
@@ -209,9 +214,9 @@ function DiffChrome(p: {
                 onSelect={p.comparisonTabs!.onSelect}
               />
             </View>
-          ) : null}
+          </If>
         </>
-      )}
+      </If>
       <Collapse open={p.asking}>
         <DiscardConfirmBanner s={s} path={p.path} willDelete={willDeleteOnDiscard(p.fileStatus)} />
       </Collapse>
@@ -304,35 +309,43 @@ export function Diff(p: {
         switching={p.switching}
         comparisonTabs={p.comparisonTabs}
         headerExtra={(paneWidth) => {
-          const compactToggles = () =>
-            paneWidth() < (p.comparisonTabs ? 780 : 580) * textScale();
-          const compactLayout = () => paneWidth() < 420 * textScale();
+          const compactToggles = computed(
+            () => paneWidth() < (p.comparisonTabs ? 780 : 580) * textScale(),
+          );
+          const compactLayout = computed(() => paneWidth() < 420 * textScale());
+          const compactLoading = computed(() => showLoading() && paneWidth() < 560 * textScale());
+          const showSplitSegmented = computed(() => supportsSplit() && !compactLayout());
+          const showExpandBtn = computed(() => canExpand() && !compactToggles());
+          const showWrapBtn = computed(() => !compactToggles());
           return (
             <>
-              {showLoading() && paneWidth() < 560 * textScale() ? (
+              <If
+                when={compactLoading()}
+                else={
+                  <>
+                    <DiffStat added={stats().added} deleted={stats().deleted} />
+                    <If when={showLoading()}>
+                      <Text role="status" accessibilityLiveRegion="polite" style={{ ...font(12, c().ink2), flexShrink: 0 }}>
+                        正在读取差异…
+                      </Text>
+                    </If>
+                  </>
+                }
+              >
                 <Text role="status" accessibilityLiveRegion="polite" style={{ ...font(11.5, c().ink2), flexShrink: 0 }}>
                   读取中…
                 </Text>
-              ) : (
-                <>
-                  <DiffStat added={stats().added} deleted={stats().deleted} />
-                  {showLoading() ? (
-                    <Text role="status" accessibilityLiveRegion="polite" style={{ ...font(12, c().ink2), flexShrink: 0 }}>
-                      正在读取差异…
-                    </Text>
-                  ) : null}
-                </>
-              )}
+              </If>
               <View style={fill} />
-              {supportsSplit() && !compactLayout() ? (
+              <If when={showSplitSegmented()}>
                 <Segmented
                   accessibilityLabel="差异视图布局"
                   options={[t("split"), t("unified")]}
                   active={split() ? 0 : 1}
                   onSelect={(i) => s.save({ split: i === 0 })}
                 />
-              ) : null}
-              {canExpand() && !compactToggles() ? (
+              </If>
+              <If when={showExpandBtn()}>
                 <Btn
                   id="toggleFullContext"
                   icon="expand"
@@ -345,8 +358,8 @@ export function Diff(p: {
                   style={{ paddingHorizontal: 9, flexShrink: 0 }}
                   onPress={toggleExpand}
                 />
-              ) : null}
-              {!compactToggles() ? (
+              </If>
+              <If when={showWrapBtn()}>
                 <Btn
                   label={t("wrap")}
                   tip={`切换自动换行（${shortcutLabel("diffWrap")}）`}
@@ -357,7 +370,7 @@ export function Diff(p: {
                   style={{ paddingHorizontal: 9, flexShrink: 0 }}
                   onPress={() => s.save({ wrap: !s.pref().wrap })}
                 />
-              ) : null}
+              </If>
             </>
           );
         }}
@@ -400,7 +413,36 @@ export function Diff(p: {
         }}
       >
         <View style={fill}>
-          {split() ? (
+          <If
+            when={split()}
+            else={
+              <If when={!!p.file && p.file.status !== "M"}>
+                <View
+                  style={{
+                    ...row,
+                    paddingHorizontal: 16,
+                    height: controlSize.lg.height,
+                    gap: 7,
+                    backgroundColor: statusBannerBg(p.file!.status),
+                    borderBottomWidth: 1,
+                    borderColor: c().lineSoft,
+                  }}
+                >
+                  <View
+                    style={{
+                      width: 6,
+                      height: 6,
+                      borderRadius: 3,
+                      backgroundColor: statusBannerInk(p.file!.status),
+                    }}
+                  />
+                  <Text style={{ ...font(12, statusBannerInk(p.file!.status)), fontWeight: 500 }}>
+                    {statusBannerLabel(p.file!.status)}
+                  </Text>
+                </View>
+              </If>
+            }
+          >
             <View
               style={{
                 ...row,
@@ -410,57 +452,33 @@ export function Diff(p: {
                 borderColor: c().line,
               }}
             >
-              {(p.labels ?? ["修改前 · HEAD", "修改后 · 工作区"]).map(
-                (label, idx) => (
+              {[0, 1].map((idx) => (
+                <View
+                  style={{
+                    ...row,
+                    ...fill,
+                    height: "100%",
+                    paddingLeft: 16,
+                    gap: 6,
+                    borderLeftWidth: idx === 1 ? 1 : 0,
+                    borderColor: c().line,
+                  }}
+                >
                   <View
                     style={{
-                      ...row,
-                      ...fill,
-                      height: "100%",
-                      paddingLeft: 16,
-                      gap: 6,
-                      borderLeftWidth: idx === 1 ? 1 : 0,
-                      borderColor: c().line,
+                      width: 5,
+                      height: 5,
+                      borderRadius: 3,
+                      backgroundColor: idx === 0 ? c().delBar : c().addBar,
                     }}
-                  >
-                    <View
-                      style={{
-                        width: 5,
-                        height: 5,
-                        borderRadius: 3,
-                        backgroundColor: idx === 0 ? c().delBar : c().addBar,
-                      }}
-                    />
-                    <Text style={{ ...font(11.5, c().ink3), fontWeight: 500 }}>{label}</Text>
-                  </View>
-                ),
-              )}
+                  />
+                  <Text style={{ ...font(11.5, c().ink3), fontWeight: 500 }}>
+                    {(p.labels ?? ["修改前 · HEAD", "修改后 · 工作区"])[idx] ?? ""}
+                  </Text>
+                </View>
+              ))}
             </View>
-          ) : p.file && p.file.status !== "M" ? (
-            <View
-              style={{
-                ...row,
-                paddingHorizontal: 16,
-                height: controlSize.lg.height,
-                gap: 7,
-                backgroundColor: statusBannerBg(p.file.status),
-                borderBottomWidth: 1,
-                borderColor: c().lineSoft,
-              }}
-            >
-              <View
-                style={{
-                  width: 6,
-                  height: 6,
-                  borderRadius: 3,
-                  backgroundColor: statusBannerInk(p.file.status),
-                }}
-              />
-              <Text style={{ ...font(12, statusBannerInk(p.file.status)), fontWeight: 500 }}>
-                {statusBannerLabel(p.file.status)}
-              </Text>
-            </View>
-          ) : null}
+          </If>
           {renderPatch(fileKey())}
         </View>
       </DiffChrome>
@@ -566,9 +584,10 @@ export function Patch(p: {
       <View style={{ width: 22, height: 1, backgroundColor: c().lineStrong, marginVertical: 1 }} />
     </>
   );
+  const isTruncated = computed(() => !!content()?.truncated);
   return (
     <View style={fill}>
-      {content()?.truncated ? (
+      <If when={isTruncated()}>
         <DiffTruncatedNotice
           message={
             p.fullContext && p.onToggleFullContext
@@ -589,7 +608,7 @@ export function Patch(p: {
             ) : undefined
           }
         />
-      ) : null}
+      </If>
       {hasPatch() ? (
         <Diff
           s={p.s}

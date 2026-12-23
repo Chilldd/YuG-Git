@@ -1,4 +1,4 @@
-import { DirectionalLabel, interactionTransition, pulse } from "../ui/motion";
+import { delayedLoading, DirectionalLabel, interactionTransition, pulse } from "../ui/motion";
 import { colorScheme, Text, View } from "nsh";
 import { formatHeadSummary, type GitError } from "../contracts/git";
 import { dim, fill, font, monoFont, palette as c, row, border, scaledDim, tabular } from "../design/theme";
@@ -28,6 +28,8 @@ export function Footer(props: { s: State }) {
       ? `${t("theme")} · 当前${t("system")}（${resolvedSchemeLabel()}）`
       : `${t("theme")} · 当前${themeLabel()}`;
   const layoutDisabled = () => !!s.initError() || !s.repo() || !!s.workspaceError();
+  const showLoadingDot = delayedLoading(() => s.loading());
+  const dotActive = () => !!s.busy() || s.refreshing() || showLoadingDot();
   return (
     <View
       style={{
@@ -45,9 +47,9 @@ export function Footer(props: { s: State }) {
           width: 6,
           height: 6,
           borderRadius: 3,
-          backgroundColor: s.busy() || s.refreshing() || s.loading() ? c().accent : c().dotAccent,
+          backgroundColor: dotActive() ? c().accent : c().dotAccent,
           ...interactionTransition("status", "background-color, opacity"),
-          ...(s.busy() || s.refreshing() || s.loading() ? pulse("status") : {}),
+          ...(dotActive() ? pulse("status") : {}),
         }}
       />
       <View style={{ ...row, ...fill, gap: 8 }}>

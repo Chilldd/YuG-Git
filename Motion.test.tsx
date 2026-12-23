@@ -214,6 +214,8 @@ test("快速连续切换仓库与改动历史页签无残影并保持最终状�
     // 连续切换仓库期间，旧工作区内容保持完整不提前闪空
     await app.press("id:repoTab-yug-admin");
     await clock.runFor(40);
+    expect(app.texts()).toContain("yug-admin · Tender_2");
+    expect(app.shows("id:diffPath")).toBe(true);
     await app.press("id:repoTab-yug-git");
     await clock.runFor(40);
     await app.press("id:repoTab-yug-admin");
@@ -230,6 +232,12 @@ test("快速连续切换仓库与改动历史页签无残影并保持最终状�
     await clock.runFor(350);
     expect(app.shows("id:log")).toBe(true);
     expect(app.shows("id:submit")).toBe(false);
+    await app.press("id:repoTab-yug-tender");
+    await clock.runFor(40);
+    expect(app.texts()).toContain("yug-tender · Tender_2");
+    expect(app.shows("id:historyCommitCard")).toBe(true);
+    expect(app.shows("id:diffPath")).toBe(true);
+    expect(app.shows("id:log")).toBe(true);
     await app.press("id:tabChanges");
     await clock.runFor(350);
     expect(app.shows("id:log")).toBe(false);
@@ -547,8 +555,8 @@ test("Motion V2 原语：参数规范、方向推导、浮层过渡与延迟加�
   expect(motionEasing.standard).toBe(`cubic-bezier(${motionCurve.standard.join(", ")})`);
   expect(motionEasing.enter).toBe(`cubic-bezier(${motionCurve.enter.join(", ")})`);
   expect(motionEasing.exit).toBe(`cubic-bezier(${motionCurve.exit.join(", ")})`);
-  expect(formatSpringTiming("responsive")).toBe("spring(760, 50)");
-  expect(formatSpringTiming("snappy")).toBe("spring(580, 38)");
+  expect(formatSpringTiming("responsive")).toBe("spring(480, 42)");
+  expect(formatSpringTiming("snappy")).toBe("spring(400, 38)");
 
   // 浮层与 Tooltip 方向语义
   const topPop = popupTransition("top left");
@@ -633,6 +641,9 @@ test("动画中途重新设置目标与重复布局测量：保持显示值连�
   expectNear((await readSnapshot(app)).indX, 0, 0.1);
 
   // 1. 启动向 120 的弹簧，中途进行重复布局测量（相同 key、相同/微抖动 rect），不得终止弹簧跳变到 120
+  // 新仓库标签要到下一帧才能量到位置。
+  await app.press("id:tabPending");
+  await clock.runFor(16);
   await app.press("id:tabToB");
   await clock.runFor(48);
   const midBeforeDup = (await readSnapshot(app)).indX;
@@ -655,6 +666,11 @@ test("动画中途重新设置目标与重复布局测量：保持显示值连�
   const resized = await readSnapshot(app);
   expectNear(resized.indX, 180, 0.1);
   expectNear(resized.indScaleX, 0.9, 0.01);
+
+  // 向左返回相邻标签时，主要位移应在一个选中反馈周期内完成，不能长时间拖尾。
+  await app.press("id:tabToB");
+  await clock.runFor(motionDuration.selection);
+  expectNear((await readSnapshot(app)).indX, 120, 2);
 });
 
 test("连续数字与内容更新：首次入场后连续更新不重置透明度与位移，避免视觉跳变", async () => {
@@ -671,12 +687,13 @@ test("连续数字与内容更新：首次入场后连续更新不重置透明�
 
   // 1. DirectionalLabel 首次更新进入方向入场
   await app.press("id:labelNext");
-  await clock.runFor(45);
+  await clock.runFor(motionDuration.label / 2);
   const first = await readSnapshot(app);
-  expect(first.labelOpacity).toBeGreaterThan(motionOpacity.labelStart + 0.1);
+  expect(first.labelOpacity).toBeGreaterThan((motionOpacity.labelStart + 1) / 2);
+  expect(first.labelOpacity).toBeLessThan(1);
   expect(first.labelY).toBeLessThan(motionDistance.small - 0.3);
 
-  // 动画进行中高频连续更新：不得回落至 labelStart (0.25) 或跳回 shift (4)
+  // 动画进行中连续更新时，透明度与位移不得跳回起点
   await app.press("id:labelNext");
   const second = await readSnapshot(app);
   expect(second.labelOpacity).toBeGreaterThanOrEqual(first.labelOpacity - 0.05);
@@ -692,15 +709,24 @@ test("连续数字与内容更新：首次入场后连续更新不重置透明�
   expectNear(settledLabel.labelOpacity, 1, 0.02);
   expectNear(settledLabel.labelY, 0, 0.1);
 
-  // 2. ContentFade 首次淡入后连续切换不压暗回 contentStart (0.5)
+  // 2. ContentFade 首次淡入后连续切换不压暗回起始值
+  await app.press("id:fadeWait");
   await app.press("id:fadeNext");
-  await clock.runFor(40);
+  await clock.runFor(motionDuration.content + 50);
+  expectNear((await readSnapshot(app)).fadeOpacity, 1, 0.02);
+  await app.press("id:fadeReady");
+  await clock.runFor(motionDuration.content / 2);
   const fadeFirst = (await readSnapshot(app)).fadeOpacity;
-  expect(fadeFirst).toBeGreaterThan(motionOpacity.contentStart + 0.08);
+  expect(fadeFirst).toBeGreaterThan((motionOpacity.contentStart + 1) / 2);
+  expect(fadeFirst).toBeLessThan(1);
   await app.press("id:fadeNext");
   const fadeSecond = (await readSnapshot(app)).fadeOpacity;
   expect(fadeSecond).toBeGreaterThanOrEqual(fadeFirst - 0.05);
   await clock.runFor(140);
+  expectNear((await readSnapshot(app)).fadeOpacity, 1, 0.02);
+  await app.press("id:fadeWait");
+  await app.press("id:fadeReady");
+  await clock.runFor(32);
   expectNear((await readSnapshot(app)).fadeOpacity, 1, 0.02);
 });
 

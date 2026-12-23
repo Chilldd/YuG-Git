@@ -4,6 +4,12 @@ import { errorMessage } from "../contracts/result";
 import type { ActiveOperation, OperationKind } from "./operations";
 import type { ConfirmDialog } from "./state";
 
+export interface RepositoryLoadOptions {
+  skipActivate?: boolean;
+  skipRefreshRepos?: boolean;
+  reveal?: Promise<void>;
+}
+
 export interface RepositoryOpsDeps {
   service: GitService;
   isDisposed: () => boolean;
@@ -41,7 +47,7 @@ export interface RepositoryOpsDeps {
   setRepos: (list: RepositoryEntry[]) => void;
   displayName: (entry: RepositoryEntry) => string;
   refreshRepositories: () => Promise<RepositoryEntry[] | undefined>;
-  load: (id: string, options?: { skipActivate?: boolean; skipRefreshRepos?: boolean }) => Promise<void>;
+  load: (id: string, options?: RepositoryLoadOptions) => Promise<void>;
   clearSkeletonTimer: () => void;
   clearPendingRefresh: () => void;
   clearPrefetchedDiff: () => void;
@@ -118,7 +124,7 @@ export function createRepositoryOps(deps: RepositoryOpsDeps) {
     await deps.load(listed.value[0].id, { skipRefreshRepos: true });
   }
 
-  function switchRepo(id: string) {
+  function switchRepo(id: string, reveal?: Promise<void>) {
     popup.set("");
     if (deps.activeOperation()?.blocksRepoSwitch) return;
     deps.counters.bumpNavigation();
@@ -126,7 +132,7 @@ export function createRepositoryOps(deps: RepositoryOpsDeps) {
       if (loading() || workspaceError()) void deps.load(id);
       return;
     }
-    void deps.load(id);
+    void deps.load(id, { reveal });
   }
 
   async function openFolder(folder: string, existingOp?: ActiveOperation) {

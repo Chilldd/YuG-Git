@@ -1,5 +1,5 @@
 import { interactionTransition } from "../ui/motion";
-import { cleanup, keymap, signal, Text, View, type JSX, type ViewRef } from "nsh";
+import { cleanup, computed, keymap, signal, Text, View, type JSX, type ViewRef } from "nsh";
 import { palette as c, border, row, fill, font, monoFont, dim, controlSize, tabular, textScale } from "../design/theme";
 import { shortcutBinding, shortcutLabel } from "../design/shortcuts";
 import { Badge, Btn, createCopyFeedback, Flyout, FocusableRow, Icon, Kbd, TextArea } from "../ui/controls";
@@ -68,8 +68,9 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
   );
   const totalCount = () => s.overviewFiles().length;
   const panelWidth = () => s.measured() ?? s.left();
-  const showShortcut = () =>
-    panelWidth() >= (mode() === "push" ? PUSH_SHORTCUT_MIN_PANEL : SHORTCUT_MIN_PANEL) * textScale();
+  const showShortcut = computed(
+    () => panelWidth() >= (mode() === "push" ? PUSH_SHORTCUT_MIN_PANEL : SHORTCUT_MIN_PANEL) * textScale(),
+  );
   const committableCount = s.committableCount;
   const chosenCount = () => s.chosen().length;
   const selectionSummary = () => {
@@ -80,7 +81,9 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
   };
   const cleanNative = () =>
     !!s.overview()?.isClean && s.overviewFiles().length === 0;
-  const showCleanSummary = () => cleanNative() && mode() !== "amend";
+  const showCleanSummary = computed(() => cleanNative() && mode() !== "amend");
+  const isAmendMode = computed(() => mode() === "amend");
+  const hasBlockReason = computed(() => !!s.commitGate.submitBlockReason());
   const latest = () => {
     const supplied = props.latestCommit;
     if (supplied) {
@@ -128,7 +131,147 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
       }}
       style={{ padding: 10, borderTopWidth: 1, borderColor: c().line }}
     >
-      {showCleanSummary() ? (
+      <If
+        when={showCleanSummary()}
+        else={
+          <View
+            style={{
+              ...border(dim.radiusLg),
+              borderColor: c().controlBorder,
+              padding: 10,
+              gap: 7,
+              backgroundColor: c().canvas,
+              boxShadow: c().cardShadow,
+              ...interactionTransition("field", "border-color"),
+            }}
+            focusWithinStyle={{
+              borderColor: c().focusRing,
+              outlineWidth: 1,
+              outlineColor: c().focusRing,
+              outlineOffset: 0,
+            }}
+          >
+            <View
+              style={{
+                ...row,
+                justifyContent: "space-between",
+                paddingBottom: 5,
+                borderBottomWidth: 1,
+                borderColor: c().lineSoft,
+              }}
+            >
+              <Text
+                testID="commitSelectionCount"
+                style={{
+                  ...monoFont(11, chosenCount() > 0 ? c().ink2 : c().ink3),
+                  fontWeight: 500,
+                  numberOfLines: 1,
+                }}
+              >
+                {selectionSummary()}
+              </Text>
+              <If when={isAmendMode()}>
+                <Badge label="Amend 模式" tone="accent" size={10.5} />
+              </If>
+            </View>
+            <TextArea
+              id="message"
+              accessibilityLabel="提交说明"
+              accessibilityDescribedBy={hasBlockReason() ? blockReasonRef() : null}
+              value={s.draft}
+              onChange={s.submission.setMessage}
+              onCompositionChange={(next) => composing.set(next)}
+              readonly={s.commitGate.commitBusy() || !!s.submission.report()?.refresh}
+              placeholder={t("message")}
+            />
+            <View style={{ ...row, justifyContent: "space-between", gap: 8 }}>
+              <View style={{ ...row, ...fill }}>
+                <If when={showShortcut()}>
+                  <Kbd label={shortcutLabel(mode() === "push" ? "commitPush" : "commit")} />
+                </If>
+              </View>
+              <View
+                style={{
+                  ...row,
+                  backgroundColor: c().ctaBg,
+                  borderRadius: dim.radius,
+                  borderCurve: "continuous",
+                  borderWidth: 1,
+                  borderColor: c().ctaBorder,
+                  boxShadow: c().ctaShadow,
+                  overflow: "hidden",
+                }}
+              >
+                <Btn
+                  main
+                  id="submit"
+                  tip={s.commitGate.submitBlockReason() || "先预览选中的文件"}
+                  icon={isSubmitting() || s.submission.preparing() ? "refresh" : undefined}
+                  busy={isSubmitting() || s.submission.preparing()}
+                  style={{
+                    borderWidth: 0,
+                    borderRadius: 0,
+                    boxShadow: undefined,
+                    height: controlSize.sm.height,
+                  }}
+                  label={s.commitGate.submitLabel()}
+                  disabled={s.commitGate.commitBusy() || !s.commitGate.canSubmit()}
+                  onPress={() => s.submit()}
+                />
+                <CommitModeMenu
+                  s={s}
+                  trigger={
+                    <Btn
+                      main
+                      icon="down"
+                      tip={s.capabilities.commit ? "更多提交方式" : "暂不支持其他提交方式"}
+                      hasPopup
+                      expanded={s.popup() === "commit"}
+                      disabled={!s.capabilities.commit || s.commitGate.commitBusy() || s.submission.preparing()}
+                      style={{
+                        height: controlSize.sm.height,
+                        width: controlSize.sm.height,
+                        paddingHorizontal: 0,
+                        borderWidth: 0,
+                        borderRadius: 0,
+                        boxShadow: undefined,
+                        borderLeftWidth: 1,
+                        borderColor: c().ctaHi,
+                      }}
+                    />
+                  }
+                />
+              </View>
+            </View>
+            <If when={hasBlockReason()}>
+              <View
+                ref={(el) => {
+                  if (blockReasonRef() !== (el ?? null)) blockReasonRef.set(el ?? null);
+                }}
+                role="status"
+                accessibilityLiveRegion="polite"
+                style={{ ...row, gap: 6 }}
+              >
+                <View
+                  style={{
+                    width: 5,
+                    height: 5,
+                    borderRadius: 2.5,
+                    backgroundColor: c().warnInk,
+                    flexShrink: 0,
+                  }}
+                />
+                <Text
+                  testID="commitBlockReason"
+                  style={{ ...font(11.5, c().ink2), lineHeight: 16, flexShrink: 1 }}
+                >
+                  {s.commitGate.submitBlockReason()}
+                </Text>
+              </View>
+            </If>
+          </View>
+        }
+      >
         <View
           style={{
             ...border(dim.radiusLg),
@@ -141,11 +284,11 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
         >
           <View style={{ ...row, gap: 8 }}>
             <Text style={{ ...font(12.5, c().ink2), fontWeight: 500 }}>工作区干净</Text>
-            {panelWidth() >= SHORTCUT_MIN_PANEL * textScale() ? (
+            <If when={panelWidth() >= SHORTCUT_MIN_PANEL * textScale()}>
               <Text style={{ ...font(11.5, c().ink3), numberOfLines: 1, flexShrink: 1 }}>
                 暂无未提交改动
               </Text>
-            ) : null}
+            </If>
             <View style={fill} />
             <CommitModeMenu
               s={s}
@@ -165,7 +308,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
               }
             />
           </View>
-          {latest() ? (
+          <If when={!!latest()}>
             <FocusableRow
               id="latestCommitCard"
               role="button"
@@ -192,162 +335,27 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                   <Text style={{ ...font(11.5, c().ink3), fontWeight: 500 }}>最新提交</Text>
                   <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 1 }}>{latest()!.sha}</Text>
                 </View>
-                {latestCopy.copied() ? (
+                <If when={latestCopy.copied()}>
                   <View style={{ ...row, gap: 3 }}>
                     <Icon name="check" size={9.5} color={c().addInk} />
                     <Text style={{ ...font(10.5, c().addInk), fontWeight: 500 }}>已复制</Text>
                   </View>
-                ) : null}
+                </If>
               </View>
-              {latest()!.subject ? (
+              <If when={!!latest()!.subject}>
                 <Text style={{ ...font(12.5, c().ink), fontWeight: 500, numberOfLines: 2 }}>
                   {latest()!.subject}
                 </Text>
-              ) : null}
-              {latest()!.author || latest()!.date ? (
+              </If>
+              <If when={!!(latest()!.author || latest()!.date)}>
                 <Text style={{ ...font(11.5, c().ink3), numberOfLines: 1, ...tabular }}>
                   {[latest()!.author, latest()!.date].filter(Boolean).join(" · ")}
                 </Text>
-              ) : null}
+              </If>
             </FocusableRow>
-          ) : null}
+          </If>
         </View>
-      ) : (
-      <View
-        style={{
-          ...border(dim.radiusLg),
-          borderColor: c().controlBorder,
-          padding: 10,
-          gap: 7,
-          backgroundColor: c().canvas,
-          boxShadow: c().cardShadow,
-          ...interactionTransition("field", "border-color"),
-        }}
-        focusWithinStyle={{
-          borderColor: c().focusRing,
-          outlineWidth: 1,
-          outlineColor: c().focusRing,
-          outlineOffset: 0,
-        }}
-      >
-        <View
-          style={{
-            ...row,
-            justifyContent: "space-between",
-            paddingBottom: 5,
-            borderBottomWidth: 1,
-            borderColor: c().lineSoft,
-          }}
-        >
-          <Text
-            testID="commitSelectionCount"
-            style={{
-              ...monoFont(11, chosenCount() > 0 ? c().ink2 : c().ink3),
-              fontWeight: 500,
-              numberOfLines: 1,
-            }}
-          >
-            {selectionSummary()}
-          </Text>
-          {mode() === "amend" ? <Badge label="Amend 模式" tone="accent" size={10.5} /> : null}
-        </View>
-        <TextArea
-          id="message"
-          accessibilityLabel="提交说明"
-          accessibilityDescribedBy={s.commitGate.submitBlockReason() ? blockReasonRef() : null}
-          value={s.draft}
-          onChange={s.submission.setMessage}
-          onCompositionChange={(next) => composing.set(next)}
-          readonly={s.commitGate.commitBusy() || !!s.submission.report()?.refresh}
-          placeholder={t("message")}
-        />
-        <View style={{ ...row, justifyContent: "space-between", gap: 8 }}>
-          <View style={{ ...row, ...fill }}>
-            {showShortcut() ? (
-              <Kbd label={shortcutLabel(mode() === "push" ? "commitPush" : "commit")} />
-            ) : null}
-          </View>
-          <View
-            style={{
-              ...row,
-              backgroundColor: c().ctaBg,
-              borderRadius: dim.radius,
-              borderCurve: "continuous",
-              borderWidth: 1,
-              borderColor: c().ctaBorder,
-              boxShadow: c().ctaShadow,
-              overflow: "hidden",
-            }}
-          >
-            <Btn
-              main
-              id="submit"
-              tip={s.commitGate.submitBlockReason() || "先预览选中的文件"}
-              icon={isSubmitting() || s.submission.preparing() ? "refresh" : undefined}
-              busy={isSubmitting() || s.submission.preparing()}
-              style={{
-                borderWidth: 0,
-                borderRadius: 0,
-                boxShadow: undefined,
-                height: controlSize.sm.height,
-              }}
-              label={s.commitGate.submitLabel()}
-              disabled={s.commitGate.commitBusy() || !s.commitGate.canSubmit()}
-              onPress={() => s.submit()}
-            />
-            <CommitModeMenu
-              s={s}
-              trigger={
-                <Btn
-                  main
-                  icon="down"
-                  tip={s.capabilities.commit ? "更多提交方式" : "暂不支持其他提交方式"}
-                  hasPopup
-                  expanded={s.popup() === "commit"}
-                  disabled={!s.capabilities.commit || s.commitGate.commitBusy() || s.submission.preparing()}
-                  style={{
-                    height: controlSize.sm.height,
-                    width: controlSize.sm.height,
-                    paddingHorizontal: 0,
-                    borderWidth: 0,
-                    borderRadius: 0,
-                    boxShadow: undefined,
-                    borderLeftWidth: 1,
-                    borderColor: c().ctaHi,
-                  }}
-                />
-              }
-            />
-          </View>
-        </View>
-        {s.commitGate.submitBlockReason() ? (
-          <View
-            ref={(el) => {
-              if (blockReasonRef() !== (el ?? null)) blockReasonRef.set(el ?? null);
-            }}
-            role="status"
-            accessibilityLiveRegion="polite"
-            style={{ ...row, gap: 6 }}
-          >
-            <View
-              style={{
-                width: 5,
-                height: 5,
-                borderRadius: 2.5,
-                backgroundColor: c().warnInk,
-                flexShrink: 0,
-              }}
-            />
-            <Text
-              testID="commitBlockReason"
-              style={{ ...font(11.5, c().ink2), lineHeight: 16, flexShrink: 1 }}
-            >
-              {s.commitGate.submitBlockReason()}
-            </Text>
-          </View>
-        ) : null}
-      </View>
-      )}
+      </If>
     </View>
   );
 }

@@ -50,7 +50,7 @@ export function numericDirection(value: () => number) {
 }
 
 // 局部单行数字/标签控制器：
-// - 空闲态首次变化：执行带方向的 4px / 115ms 轻幅入场；
+// - 空闲态首次变化：执行带方向的轻幅入场；
 // - 动画进行中再次更新（高频连按）：不通过 set() 重置透明度或位移回起点，从当前实际值短时收敛至终态，避免频闪与回跳；
 // - 始终订阅 reducedMotion：运行中途开启减少动态效果时立即停止动画并归位终态。
 export function createDirectionalMotion(options: {
@@ -151,6 +151,7 @@ export function DirectionalLabel(p: {
 // - 运行中途开启减少动态效果时立即停止并归位 opacity=1。
 export function createFadeMotion(options: {
   value: () => string;
+  ready?: () => boolean;
   reduced?: () => boolean;
 }) {
   const motion = createMotion();
@@ -169,6 +170,8 @@ export function createFadeMotion(options: {
     const reduced = isReduced();
     const next = options.value();
 
+    // 异步内容就绪前保留上次显示的标识，避免在占位期间播完淡入。
+    if (options.ready && !options.ready() && !reduced) return;
     if (reduced) {
       previous = next;
       if (animating || running) {

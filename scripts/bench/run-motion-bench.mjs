@@ -20,6 +20,7 @@ const sections = output.split("info platform_windows::dev loading build 1").slic
 const names = [
   "bench-1: 高频切文件与统一并排 Diff 布局切换",
   "bench-2: 高频切页签、历史提交、仓库与弹层开关",
+  "bench-3: 改动和历史视图连续切换仓库",
 ];
 
 function avg(arr) {

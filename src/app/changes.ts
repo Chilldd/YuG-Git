@@ -85,12 +85,12 @@ export function createPatchReader(
     if (!next) return undefined;
     return prev && fileStatusEquals(prev, next) ? prev : next;
   });
-  const selection = signal<{ path: string; comparison: Comparison }>();
+  const selection = signal<{ repoId: string; path: string; comparison: Comparison }>();
   const fullContextSelection = signal<{ repoId: string; path: string; comparison: Comparison; full: boolean }>();
   const comparison = computed(() => {
     const selected = selection();
     const current = currentFile();
-    return selected && current && selected.path === current.path && isLayeredFile(current)
+    return selected && current && selected.repoId === repo() && selected.path === current.path && isLayeredFile(current)
       ? selected.comparison
       : "headToWorktree";
   });
@@ -196,7 +196,7 @@ export function createPatchReader(
     fullContext,
     select(mode: Comparison) {
       const target = currentFile();
-      if (target) selection.set({ path: target.path, comparison: mode });
+      if (target) selection.set({ repoId: repo(), path: target.path, comparison: mode });
     },
     setFullContext(full: boolean) {
       const target = currentFile();

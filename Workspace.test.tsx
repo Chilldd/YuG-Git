@@ -1402,3 +1402,35 @@ test("暂存箱虚拟化条目列表并在滚动后定位到末尾记录", async
   await app.press("id:closeStashDialog");
   await app.waitFor("id:stashDialog", { state: "gone" });
 });
+
+test("历史列表滚动到底部触发翻页时保持当前滚动位置不空白，切换范围后回到顶部", async () => {
+  const curSha = (index: number) => (index + 1).toString(16).padStart(40, "a");
+  const allSha = (index: number) => (index + 1).toString(16).padStart(40, "b");
+  const app = await openScenario("largeLists");
+  await app.waitFor("id:submit");
+  await app.press("历史");
+  await app.waitFor("id:historyRow-" + curSha(0));
+
+  // 连续滚动到底部触发多页追加与虚拟窗口切换，每一页加载后都必须保持有可见行且不跳回顶部。
+  for (let page = 1; page <= 3; page++) {
+    await app.scroll("id:historyListScroll", 10000);
+    await app.waitUntil(() => {
+      for (let i = page * 50 - 10; i < Math.min(160, (page + 1) * 50); i++) {
+        const box = app.layout("id:historyRow-" + curSha(i));
+        if (box && !box.clipped) return true;
+      }
+      return false;
+    });
+    expect(app.layout("id:historyRow-" + curSha(0))).toBeNull();
+  }
+
+  await app.scroll("id:historyListScroll", 10000);
+  await app.waitUntil(() => app.layout("id:historyRow-" + curSha(159))?.clipped === false);
+
+  // 切换范围后应自动回到列表顶部，避免沿用旧分支滚动位置。
+  await app.press("id:historyScopeSelect");
+  await app.waitFor("全部分支");
+  await app.press("全部分支");
+  await app.waitFor("id:historyRow-" + allSha(0));
+  await app.waitUntil(() => app.layout("id:historyRow-" + allSha(0))?.clipped === false);
+});

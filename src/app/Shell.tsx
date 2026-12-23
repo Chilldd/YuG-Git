@@ -70,26 +70,28 @@ function Workspace(props: { s: State }) {
   const ready = computed(() => !!s.overview());
   const hasFiles = computed(() => s.overviewFiles().length > 0);
   const view = () => (s.tab() === "worktrees" ? "w" : s.tab() === "history" ? "h" : "c");
+  const hasStash = computed(() => s.stashState.count() > 0);
   const stashTrigger = s.capabilities.stash ? (
     <Btn
       id="stashTrigger"
       icon="stash"
-      accessibilityLabel={s.stashState.count() > 0 ? `暂存箱 ${s.stashState.count()}` : "打开暂存箱"}
+      accessibilityLabel={hasStash() ? `暂存箱 ${s.stashState.count()}` : "打开暂存箱"}
       tip={`打开暂存箱（${shortcutLabel("stash")}）`}
       density="sm"
       style={{ paddingHorizontal: 6, gap: 4 }}
       onPress={s.stashState.openDialog}
     >
-      {s.stashState.count() > 0 ? (
+      <If when={hasStash()}>
         <Text
           testID="stashCount"
           style={{ ...font(11, c().accent), ...tabular, lineHeight: 14, fontWeight: 600, numberOfLines: 1 }}
         >
           {String(s.stashState.count())}
         </Text>
-      ) : null}
+      </If>
     </Btn>
   ) : null;
+  const showCommitPanel = computed(() => ready() && (hasFiles() || s.commitGate.canAmend()));
   const listScope = computed(() => `${s.settledRepo()}:${view()}:${hasFiles() ? "1" : "0"}`);
   const historyCommit = () => h.info()?.commit.id;
   const fullCanvasState = computed(() => hasInitError() || !hasRepo() || hasWorkspaceError());
@@ -211,7 +213,11 @@ function Workspace(props: { s: State }) {
                 <SidebarHistoryDetailError
                   s={s}
                   error={h.detailError()!}
-                  footer={ready() ? <SidebarCommitCard s={s} /> : null}
+                  footer={
+                    <If when={ready()}>
+                      <SidebarCommitCard s={s} />
+                    </If>
+                  }
                 />
               ) : (
                 <Files
@@ -223,7 +229,11 @@ function Workspace(props: { s: State }) {
                   select={(f) => h.path.set(pathOf(f))}
                   scope={listScope()}
                   revision={historyCommit()}
-                  footer={ready() ? <SidebarCommitCard s={s} /> : null}
+                  footer={
+                    <If when={ready()}>
+                      <SidebarCommitCard s={s} />
+                    </If>
+                  }
                 />
               )
             ) : (
@@ -235,9 +245,9 @@ function Workspace(props: { s: State }) {
                 scope={listScope()}
                 headerExtra={stashTrigger}
                 footer={
-                  ready() && (hasFiles() || s.commitGate.canAmend())
-                    ? <CommitPanel s={s} />
-                    : null
+                  <If when={showCommitPanel()}>
+                    <CommitPanel s={s} />
+                  </If>
                 }
               />
             )}

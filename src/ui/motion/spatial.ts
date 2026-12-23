@@ -76,6 +76,8 @@ export function createSlidingIndicator(options: {
     const shouldAnimate = options.animate ? options.animate() : true;
 
     if (!rect || rect.width <= 0) {
+      // 仓库标签可能晚一帧才完成测量。保留上次落点和选择，等新位置到达再滑过去。
+      if (lastVisible && key !== "" && shouldAnimate && !reduced) return;
       opacity.set(motionOpacity.hidden);
       lastVisible = false;
       pendingKey = undefined;

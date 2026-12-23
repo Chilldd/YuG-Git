@@ -1,4 +1,4 @@
-import { mount, signal, Storage, View, type Signal } from "nsh";
+import { effect, mount, signal, Storage, View, type Signal } from "nsh";
 import { expect, test } from "nsh/test";
 import type { Draft, Preview } from "./src/contracts/commit";
 import type { DiffContent } from "./src/contracts/diff";
@@ -289,6 +289,185 @@ function createTestHarness(
   });
   return { state, dispose };
 }
+
+test("切仓并行读取概览和历史，首份差异就绪即切换，迟到的预读不覆盖新仓库", async () => {
+  const repos = ["a", "b", "c"].map((id) => ({ id, path: "/repos/" + id, pinned: true }));
+  const reads: string[] = [];
+  const slowPatch = deferred<void>();
+  const { state, dispose } = createTestHarness(repos, {
+    overview: async (id) => {
+      reads.push("overview:" + id);
+      return succeeded(makeOverview("main", id.repeat(40), [makeFile(id + ".txt")]));
+    },
+    history: async (id, _start, _offset, limit) => {
+      reads.push("history:" + id + ":" + limit);
+      const sha = id.repeat(40);
+      return succeeded({
+        startCommit: sha, commits: [makeSummary(sha, id)], nextOffset: null, scanTruncated: false,
+      });
+    },
+    commitDetail: async (id, commit) => {
+      reads.push("detail:" + id);
+      return succeeded<Detail>({
+        commit: makeSummary(commit, id), parentId: null, files: [{ path: "same.txt", status: "M" }],
+      });
+    },
+    commitFileDiff: async (id) => {
+      reads.push("diff:" + id);
+      if (id === "b") await slowPatch.promise;
+      return succeeded<DiffContent>({ kind: "text", text: id, truncated: false });
+    },
+  });
+  try {
+    await flushMicrotasks();
+    state.setTab("history");
+    await flushMicrotasks();
+    reads.length = 0;
+    const first = deferred<void>();
+    const last = deferred<void>();
+    state.switchRepo("b", first.promise);
+    await flushMicrotasks(24);
+    expect(state.repo()).toBe("b");
+    expect(state.settledRepo()).toBe("a");
+    expect(state.loading()).toBe(true);
+    expect(reads).toContain("overview:b");
+    expect(reads).toContain("history:b:50");
+    expect(reads).toContain("diff:b");
+    expect(state.logState.patch()?.repoId).toBe("a");
+    state.switchRepo("c", last.promise);
+    await flushMicrotasks(24);
+    expect(reads).toContain("history:c:50");
+    expect(state.settledRepo()).toBe("c");
+    expect(reads.filter((r) => r === "history:c:50")).toHaveLength(1);
+    expect(reads.filter((r) => r === "detail:c")).toHaveLength(1);
+    expect(reads.filter((r) => r === "diff:c")).toHaveLength(1);
+    expect(state.logState.patch()?.repoId).toBe("c");
+    last.resolve();
+    first.resolve();
+    slowPatch.resolve();
+    await flushMicrotasks();
+    expect(state.settledRepo()).toBe("c");
+    expect(state.logState.commits().map((c) => c.fullSha)).toEqual(["c".repeat(40)]);
+    expect(state.logState.patch()?.repoId).toBe("c");
+  } finally {
+    dispose();
+  }
+});
+
+test("历史页切仓原子落盘不经历空列表，往返切回复用详情与差异缓存", async () => {
+  const repos = ["a", "b"].map((id) => ({ id, path: "/repos/" + id, pinned: true }));
+  const detailReads: string[] = [];
+  const diffReads: string[] = [];
+  const { state, dispose } = createTestHarness(repos, {
+    overview: async (id) => succeeded(makeOverview("main", id.repeat(40), [makeFile(id + ".txt")])),
+    history: async (id) => {
+      const sha = id.repeat(40);
+      return succeeded({
+        startCommit: sha,
+        commits: [makeSummary(sha, "commit " + id)],
+        nextOffset: null,
+        scanTruncated: false,
+      });
+    },
+    commitDetail: async (id, commit) => {
+      detailReads.push(id);
+      return succeeded<Detail>({
+        commit: makeSummary(commit, "commit " + id),
+        parentId: null,
+        files: [{ path: id + ".txt", status: "M" }],
+      });
+    },
+    commitFileDiff: async (id) => {
+      diffReads.push(id);
+      return succeeded<DiffContent>({ kind: "text", text: "@@ -1 +1 @@\n-old\n+" + id, truncated: false });
+    },
+  });
+  try {
+    await flushMicrotasks();
+    state.setTab("history");
+    await flushMicrotasks();
+    expect(state.logState.commits().map((c) => c.fullSha)).toEqual(["a".repeat(40)]);
+    expect(state.logState.patch()?.repoId).toBe("a");
+
+    const observedLengths: number[] = [];
+    const unmount = mount(() => {
+      effect(() => {
+        observedLengths.push(state.logState.commits().length);
+      });
+      return <View />;
+    });
+    observedLengths.length = 0;
+
+    try {
+      state.switchRepo("b", new Promise(() => {}));
+      await flushMicrotasks(24);
+      expect(state.settledRepo()).toBe("b");
+      expect(state.logState.commits().map((c) => c.fullSha)).toEqual(["b".repeat(40)]);
+      expect(state.logState.info()?.commit.id).toBe("b".repeat(40));
+      expect(state.logState.patch()?.repoId).toBe("b");
+      // 整个切仓过程中历史列表不得出现 0 条的空态过渡帧
+      expect(observedLengths).not.toContain(0);
+
+      // 切回已访问仓库 a：复用按 repoId+epoch 隔离的详情与差异缓存，不再重复发 IPC
+      const detailCountBeforeReturn = detailReads.filter((id) => id === "a").length;
+      const diffCountBeforeReturn = diffReads.filter((id) => id === "a").length;
+      state.switchRepo("a", new Promise(() => {}));
+      await flushMicrotasks(24);
+      expect(state.settledRepo()).toBe("a");
+      expect(state.logState.patch()?.repoId).toBe("a");
+      expect(detailReads.filter((id) => id === "a").length).toBe(detailCountBeforeReturn);
+      expect(diffReads.filter((id) => id === "a").length).toBe(diffCountBeforeReturn);
+      expect(observedLengths).not.toContain(0);
+    } finally {
+      unmount();
+    }
+  } finally {
+    dispose();
+  }
+});
+
+test("跨仓同名文件不沿用已暂存视图，等待上限到达后复用未完成的差异请求", async () => {
+  const repos = ["a", "b"].map((id) => ({ id, path: "/repos/" + id, pinned: true }));
+  const file = makeFile("same.txt");
+  file.state = { kind: "changed", index: "modified", worktree: "modified" };
+  const slow = deferred<void>();
+  const deadline = deferred<void>();
+  const reads: string[] = [];
+  const { state, dispose } = createTestHarness(repos, {
+    overview: async (id) => succeeded(makeOverview("main", id.repeat(40), [file])),
+    fileDiff: async (id, _path, comparison) => {
+      reads.push(id + ":" + comparison);
+      if (id === "b") await slow.promise;
+      return succeeded<DiffContent>({ kind: "text", text: "@@ -1 +1 @@\n-old\n+" + id, truncated: false });
+    },
+  });
+  let reader!: ReturnType<State["createPatchReader"]>;
+  const unmount = mount(() => {
+    reader = state.createPatchReader();
+    return <View />;
+  });
+  try {
+    await flushMicrotasks();
+    reader.select("headToIndex");
+    await flushMicrotasks();
+    expect(reader.result()?.comparison).toBe("headToIndex");
+    state.switchRepo("b", deadline.promise);
+    await flushMicrotasks();
+    expect(reader.result()?.repoId).toBe("a");
+    deadline.resolve();
+    await flushMicrotasks();
+    expect(state.settledRepo()).toBe("b");
+    expect(reader.result()).toBeUndefined();
+    slow.resolve();
+    await flushMicrotasks();
+    expect(reader.result()?.repoId).toBe("b");
+    expect(reader.result()?.comparison).toBe("headToWorktree");
+    expect(reads.filter((r) => r.startsWith("b:"))).toEqual(["b:headToWorktree"]);
+  } finally {
+    unmount();
+    dispose();
+  }
+});
 
 test("切仓期间阻止暂存与工作树写入，且暂存/工作树/推送/获取会取消预览并完整同步概览", async () => {
   const repos: RepositoryEntry[] = [

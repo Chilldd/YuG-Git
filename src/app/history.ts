@@ -4,6 +4,8 @@ import type { Commit, HistoryPage, Summary } from "../contracts/history";
 import { createHistoryDetail } from "./historyDetail";
 import { CommitRowStore, SEARCH_DEBOUNCE_MS, commitRows } from "./historyModel";
 
+const PAGE_SIZE = 50;
+
 export function createHistory(
   service: GitService,
   repo: () => string,
@@ -53,25 +55,94 @@ export function createHistory(
     query: string | null;
   } | undefined;
 
-  let resetDetailForEpoch = () => {};
+  let resetDetailForEpoch: (clearCache?: boolean) => void = () => {};
   let clearDetailCache = () => {};
   let headPrefetch:
-    | { repoId: string; epoch: number; promise: Promise<ServiceResult<HistoryPage>> }
+    | {
+        repoId: string;
+        epoch: number;
+        limit: number;
+        promise: Promise<ServiceResult<HistoryPage>>;
+        result?: ServiceResult<HistoryPage>;
+      }
     | undefined;
 
-  function takeHeadPrefetch(id: string, epoch: number): Promise<ServiceResult<HistoryPage>> | undefined {
+  function takeHeadPrefetch(id: string, epoch: number, limit = 1): Promise<ServiceResult<HistoryPage>> | undefined {
     const record = headPrefetch;
     if (!record || record.repoId !== id || record.epoch !== epoch) return undefined;
     headPrefetch = undefined;
-    return record.promise;
+    return record.limit >= limit ? record.promise : undefined;
   }
 
-  // 仓库加载时与概览并行预取最近提交，避免干净工作区在概览就绪后再发一次只读 IPC。
-  function prefetchHead(id: string, epoch: number) {
-    if (!id || visible() || !service.capabilities.history) return;
-    const promise = service.history(id, null, 0, 1, "currentHead", null, null);
-    headPrefetch = { repoId: id, epoch, promise };
-    void promise.catch(() => undefined);
+  // 切仓时与概览并行读取历史首页，非历史页只取干净工作区所需的最近提交。
+  function prefetchHead(id: string, epoch: number, includeHistoryPage = false) {
+    if (!id || !service.capabilities.history || (visible() && !includeHistoryPage)) return;
+    const limit = visible() ? PAGE_SIZE : 1;
+    const promise = service.history(id, null, 0, limit, "currentHead", null, null);
+    const record: NonNullable<typeof headPrefetch> = { repoId: id, epoch, limit, promise };
+    headPrefetch = record;
+    void promise.then(
+      (page) => {
+        if (headPrefetch === record) record.result = page;
+      },
+      () => undefined,
+    );
+    if (limit === PAGE_SIZE) {
+      return promise.then((page) => {
+        if (headPrefetch === record) record.result = page;
+        const first = page.ok && page.value.commits[0];
+        if (headPrefetch === record && visible() && first) {
+          return detailState.prefetchPreview(id, epoch, first.id);
+        }
+      });
+    }
+  }
+
+  // 在同一次切仓 batch() 内同步落盘已预读的历史首页、首条提交详情与首份差异，避免拆建闪烁。
+  function commitPrefetched(id: string, reqEpoch: number, head: string): boolean {
+    if (!visible() || !id || !head) return false;
+    const record = headPrefetch;
+    if (
+      !record ||
+      record.repoId !== id ||
+      record.epoch !== reqEpoch ||
+      record.limit < PAGE_SIZE ||
+      !record.result?.ok
+    ) {
+      return false;
+    }
+    headPrefetch = undefined;
+    const page = record.result.value;
+    const queryKey = `${id}\0${reqEpoch}\0${head}\0currentHead\0\0`;
+    switchSeq++;
+    generation++;
+    lastRepo = id;
+    lastEpoch = reqEpoch;
+    lastHeadKey = head;
+    loadedQueryKey = queryKey;
+    lastFailedPage = undefined;
+    if (refsRefreshSeq) lastRefsSeq = untracked(refsRefreshSeq);
+
+    pending.set(false);
+    pageError.set(undefined);
+    errorOwner.set(undefined);
+    query.set("");
+    debouncedQuery.set("");
+    scope.set("currentHead");
+    branch.set(null);
+    start.set(page.startCommit ?? null);
+    next.set(page.nextOffset ?? null);
+    scanTruncated.set(!!page.scanTruncated);
+    summariesRepo.set(id);
+    summariesEpoch.set(reqEpoch);
+    sha.set("");
+    path.set("");
+    selectedParent.set(null);
+    commitList.set(rowStore.replace(page.commits));
+    const firstSha = page.commits[0]?.id ?? "";
+    lastSelectedCommit = firstSha;
+    detailState.commitPrefetchedDetail(id, reqEpoch, firstSha);
+    return true;
   }
 
   function discardHeadPrefetch(id: string, epoch: number) {
@@ -80,6 +151,7 @@ export function createHistory(
 
   function clearHeadPrefetch() {
     headPrefetch = undefined;
+    detailState.clearPreview();
   }
 
   const listOwned = computed(() => {
@@ -117,11 +189,11 @@ export function createHistory(
     cleanup(() => clearTimeout(timer));
   });
 
-  function scheduleStateClear(resetFilters: boolean) {
+  function scheduleStateClear(resetFilters: boolean, clearCache = true) {
     generation++;
     loadedQueryKey = "";
     lastFailedPage = undefined;
-    resetDetailForEpoch();
+    resetDetailForEpoch(clearCache);
     const seq = ++switchSeq;
     queueMicrotask(() => {
       if (seq !== switchSeq) return;
@@ -166,7 +238,7 @@ export function createHistory(
     lastEpoch = current;
     if (repoChanged || epochChanged) {
       lastHeadKey = head;
-      scheduleStateClear(repoChanged);
+      scheduleStateClear(repoChanged, epochChanged);
       return;
     }
     if (headChanged) {
@@ -211,15 +283,14 @@ export function createHistory(
     pending.set(true);
     pageError.set(undefined);
     errorOwner.set(undefined);
-    const response = await service.history(
-      id,
-      base,
-      offset,
-      50,
-      reqScope,
-      reqScope === "branch" ? reqBranch : null,
-      reqQuery,
-    );
+    // 切仓时预读的是当前分支未筛选的首页，翻页和搜索不能复用。
+    const firstPage = takeHeadPrefetch(id, reqEpoch, PAGE_SIZE);
+    const prefetched = base === null && offset === 0 && reqScope === "currentHead" && !reqQuery
+      ? firstPage
+      : undefined;
+    const response = await (prefetched ?? service.history(
+      id, base, offset, PAGE_SIZE, reqScope, reqScope === "branch" ? reqBranch : null, reqQuery,
+    ));
     if (clearTimer !== undefined) clearTimeout(clearTimer);
     if (ticket !== generation || untracked(repo) !== id || untracked(currentEpoch) !== reqEpoch) {
       return;
@@ -540,6 +611,7 @@ export function createHistory(
     const current = currentEpoch();
     const head = ov?.head.commit ?? "";
     const clean = !!ov && ov.isClean && ov.files.length === 0;
+    if (isVisible && headPrefetch?.limit === PAGE_SIZE) return;
     if (isVisible || !id || !head || !clean || !service.capabilities.history) {
       if (id) untracked(() => discardHeadPrefetch(id, current));
       return;
@@ -609,6 +681,7 @@ export function createHistory(
     pageError: activePageError,
     more,
     prefetchHead,
+    commitPrefetched,
     clearHeadPrefetch,
   };
 }
