@@ -136,3 +136,9 @@ test("远端同步、暂存创建弹出与新建切换分支真实闭环", async
   await app.press("id:createBranchSubmit");
   await app.waitUntil(() => app.texts().some((t) => t.includes("feat-e2e")));
 });
+
+test("桥接契约覆盖仓库读写、历史、监听与无效请求", async () => {
+  const app = await open("./BridgeContracts.tsx", { platform: "windows" });
+  await app.waitUntil(() => app.texts().some(text => text === "原生桥接契约通过" || text.startsWith("桥接失败")));
+  expect(app.texts()).toContain("原生桥接契约通过");
+});

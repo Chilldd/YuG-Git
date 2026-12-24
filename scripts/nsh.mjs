@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { dirname, delimiter, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 
 function buildEnv() {
@@ -26,8 +27,13 @@ function buildEnv() {
   return env;
 }
 
-const local = ".nsh/toolchain/nsh/bin/nsh.exe";
-const cli = existsSync(local) ? local : "nsh";
+const project = fileURLToPath(new URL("../", import.meta.url));
+const commonDir = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+  cwd: project, encoding: "utf8",
+});
+const roots = [project];
+if (commonDir.status === 0) roots.push(dirname(commonDir.stdout.trim()));
+const cli = roots.map(root => join(root, ".nsh/toolchain/nsh/bin/nsh.exe")).find(path => existsSync(path)) ?? "nsh";
 const result = spawnSync(cli, process.argv.slice(2), { stdio: "inherit", env: buildEnv() });
 if (result.error) {
   if (result.error.code !== "ENOENT") throw result.error;

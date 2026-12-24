@@ -104,6 +104,7 @@ function syncApp() {
   const config = JSON.parse(readFileSync(join(project, "nsh.json")));
   config.id = "dev.yug.git.integration";
   syncFile("nsh.json", Buffer.from(JSON.stringify(config)));
+  syncFile("BridgeContracts.tsx", readFileSync(join(project, "scripts/BridgeContracts.tsx")));
   syncFile("Integration.test.tsx", readFileSync(join(project, "scripts/integration.tsx")));
 }
 
@@ -173,9 +174,12 @@ try {
   const parent = git(main, "rev-parse", "HEAD");
   const staged = git(main, "ls-files", "--stage", "--", "A.txt");
   // 两次独立启动让第二次只能从磁盘恢复仓库和草稿。
-  const local = join(project, ".nsh/toolchain/nsh/bin/nsh.exe");
-  const run = filter => execFileSync(existsSync(local) ? local : "nsh",
-    ["test", "Integration.test.tsx", "--filter", filter], { cwd: app, env, stdio: "inherit" });
+  const run = filter => execFileSync(process.execPath,
+    [join(project, "scripts/nsh.mjs"), "test", "Integration.test.tsx", "--filter", filter],
+    { cwd: app, env, stdio: "inherit" });
+  run("桥接契约");
+  assert.deepEqual(git(main, "rev-parse", "HEAD"), parent);
+  assert.deepEqual(git(main, "ls-files", "--stage", "--", "A.txt"), staged);
   const lock = join(main, ".git", "index.lock");
   writeFileSync(lock, "occupied", { flag: "wx" });
   run("锁占用");
