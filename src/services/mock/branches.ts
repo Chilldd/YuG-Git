@@ -163,7 +163,18 @@ export function branchApi(store: MockStore): BranchApi {
     async abortMerge(id) {
       if (!store.ready) return notInitialized("中止合并", id);
       if (!repository(store, id)) return missingRepository("中止合并", id);
-      return succeeded({ overview: toOverview(workspace(store, id)), refreshError: null });
+      const w = workspace(store, id);
+      if (w.operation !== "merge") {
+        return mockError(
+          "invalidRequest",
+          "中止合并",
+          id,
+          "当前工作树没有进行中的合并操作",
+          "刷新状态后重试",
+        );
+      }
+      w.operation = null;
+      return succeeded({ overview: toOverview(w), refreshError: null });
     },
     async deleteBranch(id, branch, force) {
       if (!store.ready) return notInitialized("删除分支", branch);

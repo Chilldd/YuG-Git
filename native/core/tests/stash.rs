@@ -243,6 +243,11 @@ fn stash_pop_conflict_partial_warning_and_stash_lock_file() {
         .expect("partial pop should return warning");
     assert!(!partial.conflicted);
     assert!(partial.partial_warning.is_some());
+    // 磁盘上已有未跟踪文件的字节内容必须完好无损，不得被暂存恢复覆盖。
+    assert_eq!(
+        fs::read(repo.join("extra.txt")).expect("read existing untracked file"),
+        b"existing untracked\n"
+    );
     // stash 仍保留
     assert_eq!(service.list_stashes(&wt).unwrap().len(), 1);
 

@@ -14,6 +14,7 @@ import {
   motionScale,
   numericDirection,
   popupTransition,
+  retainSnapshot,
   tooltipTransition,
 } from "./src/ui/motion";
 
@@ -786,4 +787,64 @@ test("动画运行期间动态开启 reducedMotion：所有动画立即停止并
   expect(reopenRising).toBeGreaterThan(reopenStart);
   await clock.runFor(240);
   expectNear((await readSnapshot(app)).dialogOpacity, 1, 0.02);
+});
+
+test("ConfirmDialog 与 PreviewDialog 退场快照在退场期间保留内容不瞬间清空", async () => {
+  // 1. 验证 retainSnapshot 在源数据清空后保留上一份非空快照，再次打开时切换至新快照
+  const payload = signal<{ title: string; message: string; danger: boolean } | undefined>({
+    title: "强制删除分支",
+    message: "分支 feature/demo 尚未合并，确认强制删除？",
+    danger: true,
+  });
+  let verified = false;
+  const dispose = mount(() => {
+    const display = retainSnapshot(payload);
+    expect(display()?.title).toBe("强制删除分支");
+    payload.set(undefined);
+    expect(display()).toEqual({
+      title: "强制删除分支",
+      message: "分支 feature/demo 尚未合并，确认强制删除？",
+      danger: true,
+    });
+    payload.set({
+      title: "移除仓库",
+      message: "仅从列表移除，不删除磁盘文件。",
+      danger: false,
+    });
+    expect(display()).toEqual({
+      title: "移除仓库",
+      message: "仅从列表移除，不删除磁盘文件。",
+      danger: false,
+    });
+    verified = true;
+    return <View />;
+  });
+  try {
+    expect(verified).toBe(true);
+  } finally {
+    dispose();
+  }
+
+  // 2. 验证真实 MockApp 中 PreviewDialog 与 ConfirmDialog 开合完整无异常
+  const app = await open("./MockApp.tsx", {
+    clock: {},
+    platform: "windows",
+    width: 1280,
+    height: 800,
+    reducedMotion: false,
+  });
+  const clock = app.clock!;
+  clock.pause();
+  await clock.runFor(400);
+
+  await app.press("全选");
+  await app.type("id:message", "退场快照测试");
+  await clock.runFor(40);
+  await app.press("id:submit");
+  await clock.runFor(240);
+  expect(app.texts()).toContain("退场快照测试");
+  expect(app.shows("id:commitPreview")).toBe(true);
+  await app.press("取消");
+  await clock.runFor(260);
+  expect(app.shows("id:commitPreview")).toBe(false);
 });

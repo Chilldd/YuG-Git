@@ -126,6 +126,8 @@ export function repositoryApi(store: MockStore): RepositoryApi {
       return succeeded(toOverview(workspace(store, id)));
     },
     async fileDiff(id, path, _comparison, fullContext = false) {
+      if (!store.ready) return notInitialized("读取差异", path);
+      if (!repository(store, id)) return missingRepository("读取差异", id);
       const file = workspace(store, id).files.find((f) => pathOf(f) === path);
       if (!file) return mockError("invalidRequest", "读取差异", path, "文件不存在", "刷新列表");
       return succeeded({

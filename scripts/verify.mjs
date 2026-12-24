@@ -170,7 +170,7 @@ export function runTargets({ rust, tests, all }, execute = run, frontend = runFr
 
 function runFrontend(tests, all) {
   if (shared) prepareToolchain();
-  run(["--test", "scripts/boundaries.test.mjs", "scripts/contrast.test.mjs"]);
+  run(["--test", "scripts/boundaries.test.mjs", "scripts/contrast.test.mjs", "scripts/verify.test.mjs"]);
   run(["scripts/boundaries.mjs"]);
   run(["scripts/nsh.mjs", "check"]);
   for (const name of all ? [""] : tests) {

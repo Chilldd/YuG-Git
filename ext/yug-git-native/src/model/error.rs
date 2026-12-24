@@ -90,8 +90,8 @@ impl GitError {
         })
     }
 
-    pub(crate) fn from_core(error: &CoreError) -> Self {
-        let kind = match error.kind() {
+    pub(crate) fn map_error_kind(kind: ErrorKind) -> GitErrorKind {
+        match kind {
             ErrorKind::GitUnavailable => GitErrorKind::GitUnavailable,
             ErrorKind::RepositoryUnavailable => GitErrorKind::RepositoryUnavailable,
             ErrorKind::BareRepositoryUnsupported => GitErrorKind::BareRepositoryUnsupported,
@@ -113,9 +113,12 @@ impl GitError {
             ErrorKind::WorktreeLocked => GitErrorKind::WorktreeLocked,
             ErrorKind::LocalChangesBlocked => GitErrorKind::LocalChangesBlocked,
             _ => GitErrorKind::Unknown,
-        };
+        }
+    }
+
+    pub(crate) fn from_core(error: &CoreError) -> Self {
         Self {
-            kind,
+            kind: Self::map_error_kind(error.kind()),
             operation: error.operation().to_owned(),
             target: error.target().to_owned(),
             reason: error.reason().to_owned(),

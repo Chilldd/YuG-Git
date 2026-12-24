@@ -205,7 +205,8 @@ fn dynamic_ignore_dir_cache_silences_build_storm_and_respects_invalidation_and_n
     for i in 0..6 {
         write_repo_file(&repo, &format!("target/debug/obj-{i}.o"), "bin\n");
     }
-    let _ = recv_matching(&rx, Duration::from_secs(2), |ev| ev.worktree_changed);
+    recv_matching(&rx, Duration::from_secs(3), |ev| ev.worktree_changed)
+        .expect("首批 target/ 写入应触发探测前的初始工作区事件");
     // 等待异步探测线程完成并排空首批事件。
     std::thread::sleep(Duration::from_millis(350));
     drain_events(&rx, Duration::from_millis(150));
@@ -223,7 +224,8 @@ fn dynamic_ignore_dir_cache_silences_build_storm_and_respects_invalidation_and_n
     for i in 0..5 {
         write_repo_file(&repo, &format!("build/tmp-{i}.o"), "tmp\n");
     }
-    let _ = recv_matching(&rx, Duration::from_secs(2), |ev| ev.worktree_changed);
+    recv_matching(&rx, Duration::from_secs(3), |ev| ev.worktree_changed)
+        .expect("build/ 写入应触发工作区事件");
     std::thread::sleep(Duration::from_millis(250));
     drain_events(&rx, Duration::from_millis(120));
 
@@ -242,7 +244,7 @@ fn dynamic_ignore_dir_cache_silences_build_storm_and_respects_invalidation_and_n
     write_repo_file(&repo, "target/forced.txt", "v1\n");
     let add_out = sandbox.git(&repo, &["add", "-f", "target/forced.txt"]);
     assert!(add_out.status.success());
-    let _ = recv_matching(&rx, Duration::from_secs(3), |ev| {
+    recv_matching(&rx, Duration::from_secs(3), |ev| {
         ev.git_state_changed || ev.rescan
     })
     .expect("git add -f 应触发 index 变更并清空忽略目录缓存");
@@ -259,9 +261,33 @@ fn dynamic_ignore_dir_cache_silences_build_storm_and_respects_invalidation_and_n
     .expect("强制跟踪的 target/forced.txt 修改必须触发事件");
     assert!(forced_ev.worktree_changed);
 
-    // 5. 修改 .gitignore 取消忽略并重建目录后，事件正常送达。
+    // 5. 为 cache_dir/ 重新建立忽略缓存，再修改 .gitignore 取消忽略并验证后续写入立即恢复送达。
+    write_repo_file(&repo, ".gitignore", "cache_dir/\n");
+    recv_matching(&rx, Duration::from_secs(3), |ev| ev.worktree_changed)
+        .expect("修改 .gitignore 应触发事件");
+    fs::create_dir_all(repo.join("cache_dir")).expect("创建 cache_dir");
+    drain_events(&rx, Duration::from_millis(120));
+    for i in 0..6 {
+        write_repo_file(&repo, &format!("cache_dir/tmp-{i}.bin"), "ignored\n");
+    }
+    recv_matching(&rx, Duration::from_secs(3), |ev| ev.worktree_changed)
+        .expect("cache_dir/ 首次写入应触发探测");
+    std::thread::sleep(Duration::from_millis(350));
+    drain_events(&rx, Duration::from_millis(150));
+
     write_repo_file(&repo, ".gitignore", "");
-    let _ = recv_matching(&rx, Duration::from_secs(3), |ev| ev.worktree_changed);
+    recv_matching(&rx, Duration::from_secs(3), |ev| ev.worktree_changed)
+        .expect("清空 .gitignore 应触发事件并失效忽略缓存");
+    drain_events(&rx, Duration::from_millis(120));
+    write_repo_file(&repo, "cache_dir/now_visible.txt", "visible\n");
+    let unignored_ev = recv_matching(&rx, Duration::from_secs(3), |ev| {
+        ev.worktree_changed
+            && (ev.touched_paths.iter().any(|p| p == "cache_dir/now_visible.txt")
+                || ev.rescan
+                || ev.paths_overflow)
+    })
+    .expect("修改 .gitignore 取消忽略后，原被缓存目录的新写入必须立即触发事件");
+    assert!(unignored_ev.worktree_changed);
     watcher.stop();
 }
 
@@ -301,7 +327,8 @@ fn global_excludes_directory_is_not_cached() {
     for i in 0..5 {
         write_repo_file(&repo, &format!("ext_cache/f-{i}.tmp"), "x\n");
     }
-    let _ = recv_matching(&rx, Duration::from_secs(2), |ev| ev.worktree_changed);
+    recv_matching(&rx, Duration::from_secs(3), |ev| ev.worktree_changed)
+        .expect("ext_cache/ 初始写入应触发工作区事件");
     std::thread::sleep(Duration::from_millis(250));
     drain_events(&rx, Duration::from_millis(120));
 

@@ -430,3 +430,138 @@ fn untrusted_repo_hooks_gpg_and_remote_vcs_do_not_execute() {
         "repo-local remote.origin.vcs must be neutralized, diagnostics: {diag}"
     );
 }
+
+#[test]
+fn untrusted_worktree_config_merge_driver_and_remote_packs_are_neutralized() {
+    let sandbox = TestSandbox::new();
+    let main_repo = sandbox.path("main-wt-sec");
+    sandbox.init_repo(&main_repo);
+    sandbox.commit_file(&main_repo, "shared.txt", "line1\n", "init");
+    sandbox.git_ok(&main_repo, &["config", "extensions.worktreeConfig", "true"]);
+
+    let linked_repo = sandbox.path("linked-wt-sec");
+    sandbox.git_ok(
+        &main_repo,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "wt-branch",
+            &linked_repo.to_string_lossy().replace('\\', "/"),
+        ],
+    );
+
+    // 1. config.worktree 隔离配置中的过滤器不得执行。
+    let wt_marker = sandbox.path("wt-config-marker");
+    sandbox.git_ok(
+        &linked_repo,
+        &[
+            "config",
+            "--worktree",
+            "filter.wtiso.clean",
+            &format!("{}; cat", marker_command(&wt_marker)),
+        ],
+    );
+    sandbox.git_ok(
+        &linked_repo,
+        &["config", "--worktree", "filter.wtiso.required", "true"],
+    );
+    fs::write(linked_repo.join(".gitattributes"), "*.iso filter=wtiso\n").unwrap();
+    fs::write(linked_repo.join("sample.iso"), "hello\n").unwrap();
+
+    // 2. merge.<name>.driver 在合并冲突时不得执行。
+    let merge_marker = sandbox.path("merge-driver-marker");
+    sandbox.git_ok(
+        &main_repo,
+        &[
+            "config",
+            "merge.custom.driver",
+            &marker_command(&merge_marker),
+        ],
+    );
+    sandbox.commit_file(&main_repo, ".gitattributes", "*.drv merge=custom\n", "attrs");
+    sandbox.commit_file(&main_repo, "conflict.drv", "base\n", "base drv");
+    sandbox.git_ok(&main_repo, &["branch", "side-drv"]);
+    sandbox.commit_file(&main_repo, "conflict.drv", "main-edit\n", "main drv");
+    sandbox.git_ok(&main_repo, &["switch", "side-drv"]);
+    sandbox.commit_file(&main_repo, "conflict.drv", "side-edit\n", "side drv");
+    sandbox.git_ok(&main_repo, &["switch", "main"]);
+
+    // 3. remote.origin.uploadpack / receivepack / proxy 须被覆盖为安全值。
+    let remote_bare = sandbox.path("remote-bare.git");
+    fs::create_dir_all(&remote_bare).unwrap();
+    sandbox.git_ok(&remote_bare, &["init", "--bare"]);
+    let pack_marker = sandbox.path("uploadpack-marker");
+    sandbox.git_ok(
+        &main_repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            &remote_bare.to_string_lossy().replace('\\', "/"),
+        ],
+    );
+    sandbox.git_ok(
+        &main_repo,
+        &[
+            "config",
+            "remote.origin.uploadpack",
+            &marker_command(&pack_marker),
+        ],
+    );
+    sandbox.git_ok(
+        &main_repo,
+        &[
+            "config",
+            "remote.origin.receivepack",
+            &marker_command(&pack_marker),
+        ],
+    );
+    sandbox.git_ok(
+        &main_repo,
+        &["config", "remote.origin.proxy", &marker_command(&pack_marker)],
+    );
+
+    let service =
+        WorkspaceService::with_git(sandbox.path("settings.json"), sandbox.git_cli()).unwrap();
+
+    let linked_wt = service.open_folder(&linked_repo).expect("open linked wt");
+    let _ = service
+        .preview_commit(
+            &linked_wt,
+            CommitSelection {
+                message: "wt config safe".to_owned(),
+                paths: vec!["sample.iso".to_owned()],
+                amend: false,
+            },
+        )
+        .expect("preview linked wt");
+    assert!(
+        !wt_marker.exists(),
+        "config.worktree filter must not execute"
+    );
+
+    let main_wt = service.open_folder(&main_repo).expect("open main wt");
+    service
+        .fetch(&main_wt)
+        .expect("fetch should succeed with safe default upload-pack");
+    service
+        .push(&main_wt)
+        .expect("push should succeed with safe default receive-pack");
+    service
+        .pull(&main_wt)
+        .expect("pull should succeed with safe default upload-pack");
+    assert!(
+        !pack_marker.exists(),
+        "remote.origin.uploadpack/receivepack/proxy must not execute"
+    );
+
+    let merge_res = service
+        .merge_branch(&main_wt, "side-drv")
+        .expect("merge should report conflict cleanly");
+    assert!(merge_res.conflicted);
+    assert!(
+        !merge_marker.exists(),
+        "repo-local merge.<name>.driver must not execute"
+    );
+}

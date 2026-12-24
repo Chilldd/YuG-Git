@@ -462,7 +462,7 @@ fn concurrent_commit_on_same_worktree_is_rejected_while_first_runs() {
     sandbox.install_hook(
         std::path::Path::new(&hooks),
         "pre-commit",
-        "#!/bin/sh\n: > .git/hook-marker\nwhile [ ! -f .git/hook-release ]; do sleep 0.05; done\nexit 0\n",
+        "#!/bin/sh\n: > .git/hook-marker\nn=0\nwhile [ ! -f .git/hook-release ] && [ \"$n\" -lt 300 ]; do sleep 0.05; n=$((n+1)); done\nexit 0\n",
     );
     fs::write(repo.join("file.txt"), "v2\n").unwrap();
 

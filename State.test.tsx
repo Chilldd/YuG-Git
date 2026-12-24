@@ -2179,3 +2179,317 @@ test("重新打开同一仓库后显式刷新暂存列表不会消费陈旧预�
     dispose();
   }
 });
+
+test("监听启动期间窗口切档后启动完成会自动补发校准档位", async () => {
+  const startGate = deferred<ServiceResult<void>>();
+  const modeCalls: Array<{ id: string; mode: string }> = [];
+  const { state, dispose } = createTestHarness(
+    [{ id: "repo-a", path: "/repos/a", pinned: false }],
+    {
+      capabilities: {
+        fileWatch: true,
+        commit: true,
+        discard: true,
+        history: true,
+        historyFilter: true,
+        diffContextExpand: true,
+        branchWrite: true,
+        remoteSync: true,
+        worktreeManage: true,
+        stash: true,
+      },
+      startWatch: async () => startGate.promise,
+      setWatchMode: (id, mode) => {
+        modeCalls.push({ id, mode });
+      },
+      stopWatch: () => {},
+      stopWatchAndWait: async () => {},
+    },
+  );
+  try {
+    await flushMicrotasks();
+    // 启动尚未完成时窗口切换至 inactive
+    state.setWindowMode("inactive");
+    await flushMicrotasks();
+    const beforeResolve = modeCalls.length;
+    startGate.resolve(succeeded(undefined));
+    await flushMicrotasks();
+    // 启动完成后必须补发校准切档，确保原生监听不滞留在启动时的 active 档位
+    expect(modeCalls.length).toBeGreaterThan(beforeResolve);
+    expect(modeCalls.at(-1)).toEqual({ id: "repo-a", mode: "inactive" });
+  } finally {
+    dispose();
+  }
+});
+
+test("后台恢复与系统唤醒在弹层阻塞期间保留强制补刷并在解除后排空", async () => {
+  let overviewCalls = 0;
+  let files = [makeFile("a.txt")];
+  const { state, dispose } = createTestHarness(
+    [{ id: "repo-a", path: "/repos/a", pinned: false }],
+    {
+      overview: async () => {
+        overviewCalls++;
+        return succeeded(makeOverview("main", "1".repeat(40), files));
+      },
+    },
+  );
+  try {
+    await flushMicrotasks();
+    const callsBefore = overviewCalls;
+    state.setWindowMode("background");
+    await flushMicrotasks();
+    // 打开分支弹层制造瞬时阻塞，再切回 active 触发后台恢复补刷
+    state.popup.set("branches");
+    files = [makeFile("a.txt"), makeFile("b.txt")];
+    state.setWindowMode("active");
+    await flushMicrotasks();
+    expect(overviewCalls).toBe(callsBefore);
+
+    // 关闭弹层解除阻塞后，挂起的强制补刷必须排空并同步新文件
+    state.popup.set("");
+    await flushMicrotasks(20);
+    expect(overviewCalls).toBeGreaterThan(callsBefore);
+    expect(state.overview()?.files.map((f) => f.path)).toEqual(["a.txt", "b.txt"]);
+  } finally {
+    dispose();
+  }
+});
+
+test("切回历史仓库同步最新标签且手动刷新同步历史引用与暂存列表", async () => {
+  const repos: RepositoryEntry[] = [
+    { id: "a", path: "/repos/a", pinned: true },
+    { id: "b", path: "/repos/b", pinned: true },
+  ];
+  let tagsA: string[] = [];
+  let stashReads = 0;
+  const { state, dispose } = createTestHarness(repos, {
+    overview: async (id) => succeeded(makeOverview("main", id.repeat(40), [makeFile(id + ".txt")])),
+    history: async (id) =>
+      succeeded({
+        startCommit: id.repeat(40),
+        commits: [
+          {
+            ...makeSummary(id.repeat(40), "commit " + id),
+            tags: id === "a" ? [...tagsA] : [],
+          },
+        ],
+        nextOffset: null,
+        scanTruncated: false,
+      }),
+    commitDetail: async (id, commit) =>
+      succeeded<Detail>({
+        commit: { ...makeSummary(commit, "commit " + id), tags: id === "a" ? [...tagsA] : [] },
+        parentId: null,
+        files: [{ path: id + ".txt", status: "M" }],
+      }),
+    listStashes: async () => {
+      stashReads++;
+      return succeeded([]);
+    },
+  });
+  try {
+    await flushMicrotasks();
+    state.setTab("history");
+    await flushMicrotasks(16);
+    expect(state.logState.info()?.commit.tags).toEqual([]);
+
+    // 切到仓库 b，期间仓库 a 在外部新增标签 v2.0
+    state.switchRepo("b");
+    await flushMicrotasks(20);
+    tagsA = ["v2.0"];
+
+    // 切回仓库 a：详情视图同步显示最新标签 v2.0
+    state.switchRepo("a");
+    await flushMicrotasks(20);
+    expect(state.logState.info()?.commit.tags).toEqual(["v2.0"]);
+
+    // 手动刷新必须递增 refsRefreshSeq，带动历史引用与暂存列表重读
+    const stashesBefore = stashReads;
+    tagsA = ["v2.0", "v2.1"];
+    await state.refresh();
+    await flushMicrotasks(20);
+    expect(stashReads).toBeGreaterThan(stashesBefore);
+    expect(state.logState.info()?.commit.tags).toEqual(["v2.0", "v2.1"]);
+  } finally {
+    dispose();
+  }
+});
+
+test("选择性提交后清理消失文件的选中路径且追加自动填充草稿不泄漏到切仓后", async () => {
+  const repos: RepositoryEntry[] = [
+    { id: "a", path: "/repos/a", pinned: true },
+    { id: "b", path: "/repos/b", pinned: true },
+  ];
+  const { state, dispose } = createTestHarness(repos, {
+    overview: async (id) =>
+      succeeded(makeOverview("main", id.repeat(40), [makeFile("first.txt"), makeFile("second.txt")])),
+    commitDetail: async (_id, commit) =>
+      succeeded<Detail>({
+        commit: makeSummary(commit, "last amend subject"),
+        parentId: null,
+        files: [{ path: "first.txt", status: "M" }],
+      }),
+    previewCommit: async (id, draft) =>
+      succeeded({
+        token: "tok-1",
+        root: "/repos/" + id,
+        branch: "main",
+        head: id.repeat(40),
+        amend: false,
+        rewritePublishedWarning: false,
+        message: draft.message,
+        files: [{ path: "first.txt", originalPath: null, action: "M" }],
+      }),
+    commit: async () =>
+      succeeded({
+        commitId: "9".repeat(40),
+        branch: "main",
+        parentIds: ["a".repeat(40)],
+        verification: "matched" as const,
+        differences: [],
+        mismatch: null,
+        verificationError: null,
+        overview: makeOverview("main", "9".repeat(40), [makeFile("second.txt")]),
+        refreshError: null,
+      }),
+  });
+  try {
+    await flushMicrotasks();
+    // 1. 验证追加模式自动填充草稿切仓时不泄漏也不持久化为普通提交草稿
+    state.setCommitMode("amend");
+    await flushMicrotasks(12);
+    expect(state.draft()).toBe("last amend subject");
+    state.switchRepo("b");
+    await flushMicrotasks(16);
+    expect(state.commitMode()).toBe("commit");
+    expect(state.draft()).toBe("");
+    state.switchRepo("a");
+    await flushMicrotasks(16);
+    expect(state.commitMode()).toBe("commit");
+    expect(state.draft()).toBe("");
+
+    // 2. 验证选择性提交成功后，已消失的选中文件被立即清理
+    state.selected.set("first.txt");
+    state.submission.setSelection(["first.txt"]);
+    state.submission.setMessage("commit first");
+    await state.submit();
+    await flushMicrotasks();
+    await state.confirmCommit();
+    await flushMicrotasks();
+    expect(state.selected()).toBe("");
+  } finally {
+    dispose();
+  }
+});
+
+test("切仓预读历史首条哈希与概览 HEAD 不一致时拒绝落盘并重拉最新历史", async () => {
+  const repos: RepositoryEntry[] = [
+    { id: "a", path: "/repos/a", pinned: true },
+    { id: "b", path: "/repos/b", pinned: true },
+  ];
+  let bHistoryCall = 0;
+  const { state, dispose } = createTestHarness(repos, {
+    overview: async (id) =>
+      succeeded(makeOverview("main", id === "b" ? "2".repeat(40) : "1".repeat(40), [])),
+    history: async (id) => {
+      if (id === "b") {
+        bHistoryCall++;
+        const sha = bHistoryCall === 1 ? "0".repeat(40) : "2".repeat(40);
+        return succeeded({
+          startCommit: sha,
+          commits: [makeSummary(sha, bHistoryCall === 1 ? "stale b" : "fresh b")],
+          nextOffset: null,
+          scanTruncated: false,
+        });
+      }
+      return succeeded({
+        startCommit: "1".repeat(40),
+        commits: [makeSummary("1".repeat(40), "commit a")],
+        nextOffset: null,
+        scanTruncated: false,
+      });
+    },
+  });
+  try {
+    await flushMicrotasks();
+    state.setTab("history");
+    await flushMicrotasks(16);
+    state.switchRepo("b");
+    await flushMicrotasks(24);
+    expect(bHistoryCall).toBeGreaterThanOrEqual(2);
+    expect(state.logState.commits()[0]?.fullSha).toBe("2".repeat(40));
+  } finally {
+    dispose();
+  }
+});
+
+test("单文件撤销、提交版本漂移自动刷新与静默刷新从工作区错误恢复", async () => {
+  let overviewShouldFail = true;
+  let commitCalls = 0;
+  let overviewCalls = 0;
+  const { state, dispose } = createTestHarness(
+    [{ id: "repo-a", path: "/repos/a", pinned: false }],
+    {
+      overview: async () => {
+        overviewCalls++;
+        if (overviewShouldFail) {
+          return failed(makeError("刷新工作树概览", "repo-a", "临时不可用"));
+        }
+        return succeeded(makeOverview("main", "1".repeat(40), [makeFile("a.txt"), makeFile("b.txt")]));
+      },
+      discardFile: async (_id, path) =>
+        succeeded({
+          path,
+          overview: makeOverview("main", "1".repeat(40), [makeFile("b.txt")]),
+          refreshError: null,
+        }),
+      previewCommit: async (_id, draft) =>
+        succeeded({
+          token: "tok-vc",
+          root: "/repos/a",
+          branch: "main",
+          head: "1".repeat(40),
+          amend: false,
+          rewritePublishedWarning: false,
+          message: draft.message,
+          files: [{ path: "b.txt", originalPath: null, action: "M" }],
+        }),
+      commit: async () => {
+        commitCalls++;
+        return failed({ ...makeError("提交", "repo-a", "版本已变化"), kind: "versionChanged" });
+      },
+    },
+  );
+  try {
+    await flushMicrotasks();
+    expect(state.workspaceError()).toBeDefined();
+
+    // 静默刷新在工作区恢复正常后清除 workspaceError 并同步文件列表
+    overviewShouldFail = false;
+    state.onSystemWake();
+    await flushMicrotasks(20);
+    expect(state.workspaceError()).toBeUndefined();
+    expect(state.overview()?.files.map((f) => f.path)).toEqual(["a.txt", "b.txt"]);
+
+    // 单文件撤销清理已消失文件的选中状态
+    state.selected.set("a.txt");
+    await state.discardFile("a.txt");
+    await flushMicrotasks();
+    expect(state.selected()).toBe("");
+    expect(state.overview()?.files.map((f) => f.path)).toEqual(["b.txt"]);
+
+    // 提交返回 versionChanged 自动触发工作区刷新
+    const ovBefore = overviewCalls;
+    state.submission.setSelection(["b.txt"]);
+    state.submission.setMessage("try commit");
+    await state.submit();
+    await flushMicrotasks();
+    await state.confirmCommit();
+    await flushMicrotasks();
+    expect(commitCalls).toBe(1);
+    expect(overviewCalls).toBeGreaterThan(ovBefore);
+  } finally {
+    dispose();
+  }
+});

@@ -525,25 +525,61 @@ test("模拟服务校验工作树与暂存仓库注册并还原暂存文件", as
     if (!result.ok) expect(result.error.kind).toBe("repositoryNotRegistered");
   }
 
-  const created = await mock.createStash("yug-admin", "临时保存", false);
-  expect(created.ok).toBe(true);
-  if (!created.ok) return;
-  expect(created.value.overview?.files).toHaveLength(0);
+  // 模拟服务遵守 includeUntracked=false：仅暂存已跟踪改动，保留未跟踪新增文件。
+  const createdTracked = await mock.createStash("yug-admin", "仅暂存已跟踪", false);
+  expect(createdTracked.ok).toBe(true);
+  if (!createdTracked.ok) return;
+  expect(createdTracked.value.overview?.files).toHaveLength(1);
+  // 再用 includeUntracked=true 暂存剩余未跟踪文件，工作区变干净。
+  const createdAll = await mock.createStash("yug-admin", "暂存未跟踪", true);
+  expect(createdAll.ok).toBe(true);
+  if (!createdAll.ok) return;
+  expect(createdAll.value.overview?.files).toHaveLength(0);
+
   const listed = await mock.listStashes("yug-admin");
   expect(listed.ok).toBe(true);
   if (!listed.ok) return;
-  const target = listed.value.find((entry) => entry.commitId !== "f0123456789abcdef0123456789abcdef0123456");
-  expect(target).toBeTruthy();
-  if (!target) return;
-  const applied = await mock.applyStash("yug-admin", target.reference, target.commitId);
+  const trackedTarget = listed.value.find((entry) => entry.message === "仅暂存已跟踪");
+  expect(trackedTarget).toBeTruthy();
+  if (!trackedTarget) return;
+  const applied = await mock.applyStash("yug-admin", trackedTarget.reference, trackedTarget.commitId);
   expect(applied.ok).toBe(true);
-  if (applied.ok) expect(applied.value.overview?.files).toHaveLength(6);
-  const popped = await mock.popStash("yug-admin", target.reference, target.commitId);
+  if (applied.ok) expect(applied.value.overview?.files).toHaveLength(5);
+  const popped = await mock.popStash("yug-admin", trackedTarget.reference, trackedTarget.commitId);
   expect(popped.ok).toBe(true);
-  if (popped.ok) expect(popped.value.overview?.files).toHaveLength(6);
+  if (popped.ok) expect(popped.value.overview?.files).toHaveLength(5);
   const remaining = await mock.listStashes("yug-admin");
   expect(remaining.ok).toBe(true);
-  if (remaining.ok) expect(remaining.value).toHaveLength(1);
+  if (remaining.ok) expect(remaining.value).toHaveLength(2);
+});
+
+test("模拟服务校验历史与差异初始化/注册边界并返回完整父哈希与有效时间戳", async () => {
+  const uninit = mockService();
+  expect((await uninit.history("yug-git", null, 0, 10, "currentHead", null, null)).ok).toBe(false);
+  expect((await uninit.fileDiff("yug-git", "src/a.ts", "headToWorktree")).ok).toBe(false);
+  expect((await uninit.initialize()).ok).toBe(true);
+  const missingHist = await uninit.history("missing", null, 0, 10, "currentHead", null, null);
+  expect(missingHist.ok).toBe(false);
+  if (!missingHist.ok) expect(missingHist.error.kind).toBe("repositoryNotRegistered");
+  const missingDiff = await uninit.fileDiff("missing", "src/a.ts", "headToWorktree");
+  expect(missingDiff.ok).toBe(false);
+  if (!missingDiff.ok) expect(missingDiff.error.kind).toBe("repositoryNotRegistered");
+
+  // abortMerge 在无合并进行中时应拒绝而非静默成功
+  const abortNoMerge = await uninit.abortMerge("yug-git");
+  expect(abortNoMerge.ok).toBe(false);
+  if (!abortNoMerge.ok) expect(abortNoMerge.error.kind).toBe("invalidRequest");
+
+  const page = await uninit.history("yug-git", null, 0, 10, "allBranches", null, null);
+  expect(page.ok).toBe(true);
+  if (!page.ok) return;
+  for (const commit of page.value.commits) {
+    expect(commit.id).toHaveLength(40);
+    expect(commit.authorTime).toBeGreaterThan(1_000_000_000);
+    for (const parentId of commit.parentIds) {
+      expect(parentId).toHaveLength(40);
+    }
+  }
 });
 
 test("桥接调用异常转换为通信错误", async () => {

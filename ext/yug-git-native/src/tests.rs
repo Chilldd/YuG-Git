@@ -880,5 +880,46 @@ fn stale_activation_cannot_clobber_relocated_or_removed_repository() {
     );
 }
 
+#[test]
+fn maps_all_core_error_kinds_exhaustively_to_bridge_error_kinds() {
+    use yug_git_core::ErrorKind;
+
+    let cases: &[(ErrorKind, GitErrorKind)] = &[
+        (ErrorKind::GitUnavailable, GitErrorKind::GitUnavailable),
+        (ErrorKind::RepositoryUnavailable, GitErrorKind::RepositoryUnavailable),
+        (ErrorKind::BareRepositoryUnsupported, GitErrorKind::BareRepositoryUnsupported),
+        (ErrorKind::RepositoryNotRegistered, GitErrorKind::RepositoryNotRegistered),
+        (ErrorKind::RepositoryPathConflict, GitErrorKind::RepositoryPathConflict),
+        (ErrorKind::InvalidRequest, GitErrorKind::InvalidRequest),
+        (ErrorKind::GitCommandFailed, GitErrorKind::GitCommandFailed),
+        (ErrorKind::InvalidGitOutput, GitErrorKind::InvalidGitOutput),
+        (ErrorKind::VersionChanged, GitErrorKind::VersionChanged),
+        (ErrorKind::CommitInProgress, GitErrorKind::CommitInProgress),
+        (ErrorKind::GitLocked, GitErrorKind::GitLocked),
+        (ErrorKind::HookRejected, GitErrorKind::HookRejected),
+        (ErrorKind::MissingIdentity, GitErrorKind::MissingIdentity),
+        (ErrorKind::CommitResultUnknown, GitErrorKind::CommitResultUnknown),
+        (ErrorKind::SettingsReadFailed, GitErrorKind::SettingsReadFailed),
+        (ErrorKind::SettingsWriteFailed, GitErrorKind::SettingsWriteFailed),
+        (ErrorKind::BranchNotMerged, GitErrorKind::BranchNotMerged),
+        (ErrorKind::WorktreeDirty, GitErrorKind::WorktreeDirty),
+        (ErrorKind::WorktreeLocked, GitErrorKind::WorktreeLocked),
+        (ErrorKind::LocalChangesBlocked, GitErrorKind::LocalChangesBlocked),
+    ];
+
+    for (core_kind, expected_bridge_kind) in cases {
+        assert_eq!(
+            crate::model::GitError::map_error_kind(*core_kind),
+            *expected_bridge_kind
+        );
+    }
+
+    // 桥接层独有的两种错误分类：NotInitialized 与 Unknown
+    let uninit = crate::model::GitError::new(GitErrorKind::NotInitialized, "op", "t", "r", "n");
+    assert_eq!(uninit.kind, GitErrorKind::NotInitialized);
+    let unknown = crate::model::GitError::new(GitErrorKind::Unknown, "op", "t", "r", "n");
+    assert_eq!(unknown.kind, GitErrorKind::Unknown);
+}
+
 #[path = "tests_workspace.rs"]
 mod workspace;
