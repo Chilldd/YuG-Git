@@ -66,7 +66,8 @@ impl TempSandbox {
         }
         let global = root.join("global.gitconfig");
         let system = root.join("system.gitconfig");
-        fs::write(&global, b"").expect("创建空全局配置");
+        fs::write(&global, b"[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n")
+            .expect("创建隔离全局配置");
         fs::write(&system, b"").expect("创建空系统配置");
         let envs = vec![
             (OsString::from("GIT_CONFIG_GLOBAL"), global.into_os_string()),
@@ -74,6 +75,10 @@ impl TempSandbox {
             (OsString::from("GIT_CONFIG_NOSYSTEM"), OsString::from("1")),
             (OsString::from("GIT_CONFIG_COUNT"), OsString::from("0")),
             (OsString::from("GIT_ATTR_NOSYSTEM"), OsString::from("1")),
+            (
+                OsString::from("GIT_CEILING_DIRECTORIES"),
+                root.clone().into_os_string(),
+            ),
             (OsString::from("HOME"), home.clone().into_os_string()),
             (OsString::from("USERPROFILE"), home.clone().into_os_string()),
             (
