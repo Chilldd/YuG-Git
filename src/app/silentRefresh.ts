@@ -119,7 +119,7 @@ export function createSilentRefresh(deps: SilentRefreshDeps) {
     forceDiffRefresh = false,
   ) {
     if (disposed() || !deps.repo()) return;
-    if (source === "focus" && !watchEvent && !canSilentRefresh()) return;
+    if (source === "focus" && !watchEvent && !forceDiffRefresh && !canSilentRefresh()) return;
     pendingRefresh = mergePendingRefresh(pendingRefresh, source, watchEvent, forceDiffRefresh);
     dirtySeq++;
     scheduleDrain();
@@ -129,10 +129,14 @@ export function createSilentRefresh(deps: SilentRefreshDeps) {
     if (!pendingRefresh || !canSilentRefresh()) return;
     if (cooldownTimer !== undefined) return;
     const now = Date.now();
-    if (pendingRefresh.source === "focus" && !pendingRefresh.watchEvent) {
+    if (
+      pendingRefresh.source === "focus" &&
+      !pendingRefresh.watchEvent &&
+      !pendingRefresh.forceDiffRefresh
+    ) {
       const elapsed = now - lastSyncedAt;
       if (elapsed < FOCUS_REFRESH_COOLDOWN_MS) {
-        // 纯焦点刷新在冷却期内跳过，避免高频切窗重复触发；若有 watch 事件则不丢弃。
+        // 纯焦点刷新在冷却期内跳过，避免高频切窗重复触发；若有 watch 事件或强制补刷标记则不丢弃。
         pendingRefresh = undefined;
         return;
       }
@@ -260,7 +264,7 @@ export function createSilentRefresh(deps: SilentRefreshDeps) {
         !prevOverview || !branchesEqual(prevOverview.branches, nextOverview.branches);
       const shouldRefreshRefs =
         nextHeadKey === prevHeadKey &&
-        (branchesChanged || !!request.watchEvent?.gitRefsChanged);
+        (branchesChanged || !!request.watchEvent?.gitRefsChanged || !!request.watchEvent?.rescan);
       const watchOnline = watchController.isOnlineFor(id) && !watchDegraded();
       const shouldRefreshDiff =
         request.source === "focus"

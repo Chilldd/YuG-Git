@@ -99,7 +99,12 @@ export function createHistory(
   }
 
   // 在同一次切仓 batch() 内同步落盘已预读的历史首页、首条提交详情与首份差异，避免拆建闪烁。
-  function commitPrefetched(id: string, reqEpoch: number, head: string): boolean {
+  function commitPrefetched(
+    id: string,
+    reqEpoch: number,
+    head: string,
+    headCommit: string | null = null,
+  ): boolean {
     if (!visible() || !id || !head) return false;
     const record = headPrefetch;
     if (
@@ -111,8 +116,15 @@ export function createHistory(
     ) {
       return false;
     }
-    headPrefetch = undefined;
     const page = record.result.value;
+    const expectedHead = headCommit ?? "";
+    const prefetchedFirst = page.commits[0]?.id ?? "";
+    if (prefetchedFirst !== expectedHead) {
+      headPrefetch = undefined;
+      detailState.clearPreview();
+      return false;
+    }
+    headPrefetch = undefined;
     const queryKey = `${id}\0${reqEpoch}\0${head}\0currentHead\0\0`;
     switchSeq++;
     generation++;
@@ -575,6 +587,7 @@ export function createHistory(
     visible,
     currentEpoch,
     selectedId,
+    currentSummary,
     activeParent,
     pending,
     path,

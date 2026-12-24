@@ -1,7 +1,7 @@
 import { batch, cleanup, computed, effect, signal, untracked, type Signal } from "nsh";
 import { pathOf, type Change, type GitService, type ServiceResult } from "../contracts/git";
 import { hasTextPatch, type DiffContent } from "../contracts/diff";
-import type { Detail } from "../contracts/history";
+import type { Detail, Summary } from "../contracts/history";
 import {
   BoundedLru,
   COMMIT_DETAIL_CACHE_MAX,
@@ -16,9 +16,37 @@ export interface HistoryDetailOptions {
   visible: () => boolean;
   currentEpoch: () => number;
   selectedId: () => string | undefined;
+  currentSummary?: () => Summary | undefined;
   activeParent: () => string | null;
   pending: () => boolean;
   path: Signal<string>;
+}
+
+function stringListEqual(a: readonly string[], b: readonly string[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function syncDetailSummary(base: Detail, latest: Summary | undefined): Detail {
+  if (!latest || latest.id !== base.commit.id) return base;
+  if (
+    stringListEqual(base.commit.branches, latest.branches) &&
+    stringListEqual(base.commit.tags, latest.tags)
+  ) {
+    return base;
+  }
+  return {
+    ...base,
+    commit: {
+      ...base.commit,
+      branches: latest.branches,
+      tags: latest.tags,
+    },
+  };
 }
 
 interface FirstPreview {
@@ -36,7 +64,18 @@ interface FirstPreview {
 }
 
 export function createHistoryDetail(options: HistoryDetailOptions) {
-  const { service, repo, headKey, visible, currentEpoch, selectedId, activeParent, pending, path } = options;
+  const {
+    service,
+    repo,
+    headKey,
+    visible,
+    currentEpoch,
+    selectedId,
+    currentSummary,
+    activeParent,
+    pending,
+    path,
+  } = options;
   const detailCache = new BoundedLru<Detail>(COMMIT_DETAIL_CACHE_MAX);
   const diffCache = new BoundedLru<DiffContent>(COMMIT_DIFF_CACHE_MAX);
   let loadedDetailEpoch = -1;
@@ -328,9 +367,13 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
     const id = repo();
     const commit = selectedId();
     if (!id || !commit) return undefined;
-    return detailRepo() === id && detailEpoch() === currentEpoch() && detailCommit() === commit
-      ? detail()
-      : undefined;
+    if (detailRepo() !== id || detailEpoch() !== currentEpoch() || detailCommit() !== commit) {
+      return undefined;
+    }
+    const response = detail();
+    if (!response || !response.ok) return response;
+    const synced = syncDetailSummary(response.value, currentSummary?.());
+    return synced === response.value ? response : { ok: true as const, value: synced };
   });
   const info = computed(() => {
     const response = activeDetail();

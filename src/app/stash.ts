@@ -164,6 +164,31 @@ export function createStash(options: StashStateOptions) {
     return file ? `${file.source}\0${file.path}\0${file.originalPath ?? ""}` : "";
   });
 
+  const activeFileDiff = computed<ServiceResult<DiffContent> | undefined>(() => {
+    const id = repo();
+    const epoch = currentEpoch();
+    const commitId = selectedCommitId();
+    const fileKey = resolvedFileKey();
+    void detailReloadSeq();
+    void diffReloadSeq();
+    if (!id || !commitId || !fileKey) return undefined;
+    return fileDiffRepo() === id &&
+      fileDiffEpoch() === epoch &&
+      fileDiffCommit() === commitId &&
+      fileDiffTarget() === fileKey
+      ? fileDiff()
+      : undefined;
+  });
+
+  function resetFileDiffState() {
+    fileDiff.set(undefined);
+    fileDiffRepo.set("");
+    fileDiffEpoch.set(-1);
+    fileDiffCommit.set("");
+    fileDiffTarget.set("");
+    fileDiffLoading.set(false);
+  }
+
   async function refreshList(silent = false, usePrefetch = false) {
     const id = repo();
     if (!id || !service.capabilities.stash) {
@@ -284,11 +309,7 @@ export function createStash(options: StashStateOptions) {
           detailCommit.set("");
           detailLoading.set(false);
           selectedFileKey.set("");
-          fileDiff.set(undefined);
-          fileDiffRepo.set("");
-          fileDiffEpoch.set(-1);
-          fileDiffCommit.set("");
-          fileDiffTarget.set("");
+          resetFileDiffState();
         });
       });
       return;
@@ -326,11 +347,7 @@ export function createStash(options: StashStateOptions) {
     queueMicrotask(() => {
       if (!active || ticket !== detailSeq) return;
       detailLoading.set(true);
-      fileDiff.set(undefined);
-      fileDiffRepo.set("");
-      fileDiffEpoch.set(-1);
-      fileDiffCommit.set("");
-      fileDiffTarget.set("");
+      resetFileDiffState();
       void service.stashDetail(id, commitId).then((res) => {
         if (
           !active ||
@@ -367,11 +384,7 @@ export function createStash(options: StashStateOptions) {
     detail.set(res);
     selectedFileKey.set(nextKey);
     if (!res.ok || !resolved) {
-      fileDiff.set(undefined);
-      fileDiffRepo.set("");
-      fileDiffEpoch.set(-1);
-      fileDiffCommit.set("");
-      fileDiffTarget.set("");
+      resetFileDiffState();
       return;
     }
     const scalar = `${resolved.source}\0${resolved.path}\0${resolved.originalPath ?? ""}`;
@@ -386,11 +399,7 @@ export function createStash(options: StashStateOptions) {
       fileDiff.set({ ok: true, value: cachedDiff });
       return;
     }
-    fileDiff.set(undefined);
-    fileDiffRepo.set("");
-    fileDiffEpoch.set(-1);
-    fileDiffCommit.set("");
-    fileDiffTarget.set("");
+    resetFileDiffState();
   }
 
   // 仅在对话框打开期间按需加载选中文件的统一 Diff。
@@ -729,7 +738,7 @@ export function createStash(options: StashStateOptions) {
     detailFiles,
     selectedFile,
     selectedFileKey,
-    fileDiff,
+    fileDiff: activeFileDiff,
     fileDiffLoading,
     busy,
     creating,

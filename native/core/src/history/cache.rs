@@ -192,6 +192,7 @@ struct CommitFilesCacheEntry {
     git_common_dir_key: String,
     commit_oid: String,
     base_oid: String,
+    stamp: CommitMetadataStamp,
     files: Arc<Vec<ParsedCommitFile>>,
 }
 
@@ -397,6 +398,7 @@ pub(crate) enum RefsFingerprint {
         shallow: ShallowStamp,
         loose_heads_dir: FileMetaStamp,
         loose_tags_dir: FileMetaStamp,
+        loose_replace_dir: FileMetaStamp,
     },
 }
 
@@ -445,11 +447,11 @@ impl HistoryCache {
         let common_key = path_key(git_common_dir);
         let mut inner = self.lock();
 
-        if let Some(pos) = inner
-            .topo_entries
-            .iter()
-            .position(|entry| entry.worktree_key == worktree_key && entry.key == key)
-        {
+        if let Some(pos) = inner.topo_entries.iter().position(|entry| {
+            entry.worktree_key == worktree_key
+                && entry.key == key
+                && entry.git_common_dir_key == common_key
+        }) {
             if let Some(removed) = inner.topo_entries.remove(pos) {
                 inner.total_cached_oids =
                     inner.total_cached_oids.saturating_sub(removed.oids.len());
@@ -475,14 +477,20 @@ impl HistoryCache {
         });
     }
 
-    pub(crate) fn remove_topo_oids(&self, root: &Path, key: &TopoCacheKey) {
+    pub(crate) fn remove_topo_oids(
+        &self,
+        root: &Path,
+        git_common_dir: &Path,
+        key: &TopoCacheKey,
+    ) {
         let worktree_key = path_key(root);
+        let common_key = path_key(git_common_dir);
         let mut inner = self.lock();
-        if let Some(pos) = inner
-            .topo_entries
-            .iter()
-            .position(|entry| entry.worktree_key == worktree_key && entry.key == *key)
-        {
+        if let Some(pos) = inner.topo_entries.iter().position(|entry| {
+            entry.worktree_key == worktree_key
+                && entry.key == *key
+                && entry.git_common_dir_key == common_key
+        }) {
             if let Some(removed) = inner.topo_entries.remove(pos) {
                 inner.total_cached_oids =
                     inner.total_cached_oids.saturating_sub(removed.oids.len());
@@ -614,6 +622,7 @@ impl HistoryCache {
         git_common_dir: &Path,
         commit_oid: &str,
         base_oid: &str,
+        stamp: CommitMetadataStamp,
     ) -> Option<Arc<Vec<ParsedCommitFile>>> {
         let worktree_key = path_key(root);
         let common_key = path_key(git_common_dir);
@@ -623,6 +632,7 @@ impl HistoryCache {
                 && entry.git_common_dir_key == common_key
                 && entry.commit_oid == commit_oid
                 && entry.base_oid == base_oid
+                && entry.stamp == stamp
         })?;
         let entry = inner.commit_files_entries.remove(pos)?;
         let files = Arc::clone(&entry.files);
@@ -636,6 +646,7 @@ impl HistoryCache {
         git_common_dir: &Path,
         commit_oid: String,
         base_oid: String,
+        stamp: CommitMetadataStamp,
         files: Arc<Vec<ParsedCommitFile>>,
     ) {
         if files.len() > MAX_TOTAL_CACHED_COMMIT_FILES {
@@ -650,6 +661,7 @@ impl HistoryCache {
                 && entry.git_common_dir_key == common_key
                 && entry.commit_oid == commit_oid
                 && entry.base_oid == base_oid
+                && entry.stamp == stamp
         }) {
             if let Some(removed) = inner.commit_files_entries.remove(pos) {
                 inner.total_cached_commit_files = inner
@@ -678,6 +690,7 @@ impl HistoryCache {
             git_common_dir_key: common_key,
             commit_oid,
             base_oid,
+            stamp,
             files,
         });
     }
@@ -869,6 +882,8 @@ impl RefsFingerprint {
         let loose_heads_dir =
             FileMetaStamp::capture(&git_common_dir.join("refs").join("heads"))?;
         let loose_tags_dir = FileMetaStamp::capture(&git_common_dir.join("refs").join("tags"))?;
+        let loose_replace_dir =
+            FileMetaStamp::capture(&git_common_dir.join("refs").join("replace"))?;
         Some(Self::Watched {
             epoch,
             packed_refs,
@@ -877,6 +892,7 @@ impl RefsFingerprint {
             shallow,
             loose_heads_dir,
             loose_tags_dir,
+            loose_replace_dir,
         })
     }
 
@@ -924,6 +940,11 @@ impl RefsFingerprint {
             collect_loose_refs(
                 &git_common_dir.join("refs").join("tags"),
                 "tags",
+                &mut loose_refs,
+            )?;
+            collect_loose_refs(
+                &git_common_dir.join("refs").join("replace"),
+                "replace",
                 &mut loose_refs,
             )?;
             loose_refs.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
@@ -1116,6 +1137,7 @@ mod tests {
         let common = Path::new("repo-files/.git");
         let base = "1".repeat(40);
 
+        let stamp = metadata_stamp();
         for idx in 0..=MAX_COMMIT_FILES_CACHE_ENTRIES {
             let commit = format!("{idx:040x}");
             let files = Arc::new(vec![ParsedCommitFile {
@@ -1123,18 +1145,53 @@ mod tests {
                 original_path: None,
                 status: ParsedCommitStatus::Modified,
             }]);
-            cache.put_commit_files(root, common, commit, base.clone(), files);
+            cache.put_commit_files(root, common, commit, base.clone(), stamp, files);
             // 访问第 0 项使其保持较新，从而淘汰第 1 项。
             if idx == 1 {
                 let first = format!("{:040x}", 0);
-                assert!(cache.get_commit_files(root, common, &first, &base).is_some());
+                assert!(cache
+                    .get_commit_files(root, common, &first, &base, stamp)
+                    .is_some());
             }
         }
 
         let zero = format!("{:040x}", 0);
         let one = format!("{:040x}", 1);
-        assert!(cache.get_commit_files(root, common, &zero, &base).is_some());
-        assert!(cache.get_commit_files(root, common, &one, &base).is_none());
+        assert!(cache
+            .get_commit_files(root, common, &zero, &base, stamp)
+            .is_some());
+        assert!(cache
+            .get_commit_files(root, common, &one, &base, stamp)
+            .is_none());
+
+        // 替换引用/浅克隆元数据指纹变化后，旧的提交文件列表缓存不得命中。
+        let updated_stamp = CommitMetadataStamp {
+            shallow: ShallowStamp::Absent,
+            replace_hash_a: 42,
+            replace_hash_b: 99,
+        };
+        assert!(cache
+            .get_commit_files(root, common, &zero, &base, updated_stamp)
+            .is_none());
+    }
+
+    #[test]
+    fn refs_fingerprint_changes_when_replace_refs_change() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let common_dir = dir.path().join(".git");
+        fs::create_dir_all(common_dir.join("refs").join("heads")).unwrap();
+
+        let before = RefsFingerprint::capture(&common_dir).expect("before replace");
+        let replace_dir = common_dir.join("refs").join("replace");
+        fs::create_dir_all(&replace_dir).unwrap();
+        fs::write(replace_dir.join("a".repeat(40)), format!("{}\n", "b".repeat(40))).unwrap();
+        let after = RefsFingerprint::capture(&common_dir).expect("after replace");
+        assert_ne!(before, after);
+
+        let watched_before = RefsFingerprint::capture_watched(&common_dir, 1).expect("watched");
+        fs::write(replace_dir.join("c".repeat(40)), format!("{}\n", "d".repeat(40))).unwrap();
+        let watched_after = RefsFingerprint::capture_watched(&common_dir, 2).expect("watched after");
+        assert_ne!(watched_before, watched_after);
     }
 
     #[test]

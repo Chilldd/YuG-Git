@@ -89,7 +89,7 @@ pub(super) fn retry_cached_page(
     limit: usize,
     next_offset: usize,
 ) -> Result<HistoryPage, CoreError> {
-    cache.remove_topo_oids(&ctx.root, cache_key);
+    cache.remove_topo_oids(&ctx.root, &ctx.git_common_dir, cache_key);
     let (raw_oids, complete) = if let Some(start) = single_start {
         history::ensure_commit(git, &ctx.root, start, OPERATION_HISTORY)?;
         history::read_topo_commit_ids(

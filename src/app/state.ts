@@ -344,19 +344,29 @@ export function createState(service: GitService) {
     setTab(next ? "history" : "changes");
   }
 
+  function exitAmendMode(nextMode: Mode = "commit") {
+    const shouldClearDraft =
+      commitMode() === "amend" &&
+      autoFilledAmendMessage !== undefined &&
+      draft() === autoFilledAmendMessage;
+    clearAmendAutofill();
+    if (commitMode() !== nextMode) {
+      commitMode.set(nextMode);
+    }
+    if (shouldClearDraft) {
+      submission.setMessage("");
+    }
+  }
+
   function setCommitMode(mode: Mode) {
     if (!capabilities.commit) return;
     if (mode === "push" && !capabilities.remoteSync) return;
     if (mode === "amend" && !canAmendWorkspace(overview())) return;
-    const prevMode = commitMode();
-    commitMode.set(mode);
     if (mode !== "amend") {
-      if (prevMode === "amend" && autoFilledAmendMessage !== undefined && draft() === autoFilledAmendMessage) {
-        submission.setMessage("");
-      }
-      clearAmendAutofill();
+      exitAmendMode(mode);
       return;
     }
+    commitMode.set(mode);
     if (!draft().trim()) {
       const id = settledRepo();
       const headCommit = overview()?.head.kind === "branch" ? overview()?.head.commit : null;
@@ -559,13 +569,12 @@ export function createState(service: GitService) {
     batch(() => {
       if (!isRefresh) {
         selected.set("");
-        logState.commitPrefetched(id, epoch, nextHeadKey);
+        logState.commitPrefetched(id, epoch, nextHeadKey, ovResult.value.head.commit ?? null);
       }
       overview.set(ovResult.value);
       workspaceError.set(undefined);
       if (mustResetCommitMode && commitMode() !== "commit") {
-        commitMode.set("commit");
-        clearAmendAutofill();
+        exitAmendMode("commit");
       }
       if (saved?.value) draft.set(saved.value.message);
       else if (!isRefresh) draft.set(drafts.get(id) ?? "");
@@ -576,13 +585,17 @@ export function createState(service: GitService) {
       loading.set(false);
       skeleton.set(false);
       refreshing.set(false);
-      if (isRefresh) diffRefreshSeq.update((n) => n + 1);
+      if (isRefresh) {
+        diffRefreshSeq.update((n) => n + 1);
+        refsRefreshSeq.update((n) => n + 1);
+      }
     });
     syncSelectionAfterRefresh(id, cleared, { nextChosen: paths, persist: false });
   }
 
   async function load(id: string, options?: RepositoryLoadOptions) {
     if (!id || activeOperation()?.blocksRepoSwitch) return;
+    exitAmendMode("commit");
     submission.cancel();
     void submission.flush();
     clearSkeletonTimer();
@@ -610,7 +623,6 @@ export function createState(service: GitService) {
     const nextIdx = order.indexOf(id);
     const nextDirection = prevIdx >= 0 && nextIdx >= 0 && prevIdx !== nextIdx ? (nextIdx > prevIdx ? 1 : -1) : undefined;
     const hasContent = !workspaceError() && !!overview();
-    clearAmendAutofill();
     batch(() => {
       watchDegraded.set(undefined);
       if (nextDirection !== undefined) repoDirection.set(nextDirection);
@@ -735,8 +747,7 @@ export function createState(service: GitService) {
     setDraft: (text) => draft.set(text),
     commitMode,
     setCommitModeCommit: () => {
-      commitMode.set("commit");
-      clearAmendAutofill();
+      exitAmendMode("commit");
     },
     clearPrefetchedDiff: () => {
       prefetchedDiff = undefined;
@@ -936,8 +947,7 @@ export function createState(service: GitService) {
       prefetchedDiff = undefined;
       overview.set(resolvedOverview);
       if (mustResetCommitMode && commitMode() !== "commit") {
-        commitMode.set("commit");
-        clearAmendAutofill();
+        exitAmendMode("commit");
       }
       if (focusPath && resolvedOverview.files.some((f) => f.path === focusPath)) {
         selected.set(focusPath);
@@ -1062,19 +1072,24 @@ export function createState(service: GitService) {
     status.set(submission.report()!.title);
     if (receipt.overview) {
       markSynced();
-      overview.set(receipt.overview);
-      if (receipt.overview.files.length > 0) {
-        diffRefreshSeq.update((n) => n + 1);
-      }
-      if (receipt.verification === "matched") submission.clearSubmitted(target.id);
-      else {
-        const allowed = new Set(
-          receipt.overview.files.filter((f) => f.eligibility.allowed).map((f) => f.path),
-        );
-        chosen.set(chosen().filter((path) => allowed.has(path)));
-      }
-      selections.set(target.id, chosen());
-      drafts.set(target.id, draft());
+      batch(() => {
+        overview.set(receipt.overview!);
+        if (selected() && !receipt.overview!.files.some((f) => f.path === selected())) {
+          selected.set("");
+        }
+        if (receipt.overview!.files.length > 0) {
+          diffRefreshSeq.update((n) => n + 1);
+        }
+        if (receipt.verification === "matched") submission.clearSubmitted(target.id);
+        else {
+          const allowed = new Set(
+            receipt.overview!.files.filter((f) => f.eligibility.allowed).map((f) => f.path),
+          );
+          chosen.set(chosen().filter((path) => allowed.has(path)));
+        }
+        selections.set(target.id, chosen());
+        drafts.set(target.id, draft());
+      });
     }
     if (target.mode === "amend" && receipt.verification === "matched") {
       commitMode.set("commit");

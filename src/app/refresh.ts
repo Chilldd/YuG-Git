@@ -179,6 +179,7 @@ export function createWatchController(options: WatchControllerOptions) {
   let activeId = "";
   let activeEpoch = -1;
   let activeMode: WatchMode | undefined;
+  let startedMode: WatchMode | undefined;
   let activeReady = false;
   let backgroundTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -195,6 +196,7 @@ export function createWatchController(options: WatchControllerOptions) {
     activeId = "";
     activeEpoch = -1;
     activeMode = undefined;
+    startedMode = undefined;
     activeReady = false;
     if (options.service.capabilities.fileWatch) {
       options.service.stopWatch();
@@ -207,6 +209,7 @@ export function createWatchController(options: WatchControllerOptions) {
     activeId = "";
     activeEpoch = -1;
     activeMode = undefined;
+    startedMode = undefined;
     activeReady = false;
     if (options.service.capabilities.fileWatch) {
       await options.service.stopWatchAndWait();
@@ -234,6 +237,7 @@ export function createWatchController(options: WatchControllerOptions) {
     activeId = id;
     activeEpoch = epoch;
     activeMode = windowMode;
+    startedMode = windowMode;
     activeReady = false;
 
     void options.service
@@ -251,6 +255,7 @@ export function createWatchController(options: WatchControllerOptions) {
           activeId = "";
           activeEpoch = -1;
           activeMode = undefined;
+          startedMode = undefined;
           activeReady = false;
           options.onDegraded(event.degradedReason);
         }
@@ -262,17 +267,19 @@ export function createWatchController(options: WatchControllerOptions) {
           activeId = "";
           activeEpoch = -1;
           activeMode = undefined;
+          startedMode = undefined;
           activeReady = false;
           options.onDegraded(result.error.reason);
           return;
         }
         activeReady = true;
-        // 启动期间若窗口在 active / inactive 间切换，同步校准一次档位。
+        // 启动期间若窗口在 active / inactive 间切换，以实际启动档位为准补发校准，防止前端提前覆写漏同步。
         const latestMode = options.getWindowMode();
         if (latestMode === "background") {
           scheduleBackgroundStop();
-        } else if (latestMode !== activeMode) {
+        } else if (latestMode !== startedMode || latestMode !== activeMode) {
           activeMode = latestMode;
+          startedMode = latestMode;
           options.service.setWatchMode(id, latestMode);
         }
       });

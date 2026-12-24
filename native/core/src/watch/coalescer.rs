@@ -106,6 +106,7 @@ impl EventCoalescer {
         batch.event.rescan = true;
         batch.event.worktree_changed = true;
         batch.event.git_state_changed = true;
+        batch.event.git_refs_changed = true;
         batch.event.paths_overflow = true;
         batch.event.touched_paths.clear();
     }
@@ -495,5 +496,35 @@ mod tests {
             coalescer.poll(t4 + Duration::from_millis(200), &state, None),
             PollAction::Emit(_)
         ));
+    }
+
+    #[test]
+    fn rescan_marks_refs_changed_and_survives_write_consumption() {
+        let id = RepositoryId::new("repo-rescan".to_owned());
+        let state = WorktreeWriteState::default();
+        let mut coalescer = EventCoalescer::new(id, WatchMode::Active, test_config());
+        let t0 = Instant::now();
+
+        let seq = state.next_event_seq();
+        coalescer.record_rescan(t0, seq);
+        state.mark_consumed(seq);
+
+        match coalescer.poll(t0 + Duration::from_millis(50), &state, Some(false)) {
+            PollAction::Emit(event) => {
+                assert!(event.git_refs_changed, "rescan must preserve git_refs_changed");
+                assert!(event.git_state_changed);
+            }
+            other => panic!("expected refs-changed emit for consumed rescan, got {other:?}"),
+        }
+
+        let seq2 = state.next_event_seq();
+        coalescer.record_rescan(t0 + Duration::from_millis(300), seq2);
+        match coalescer.poll(t0 + Duration::from_millis(500), &state, Some(false)) {
+            PollAction::Emit(event) => {
+                assert!(event.rescan);
+                assert!(event.git_refs_changed);
+            }
+            other => panic!("expected rescan emit, got {other:?}"),
+        }
     }
 }
