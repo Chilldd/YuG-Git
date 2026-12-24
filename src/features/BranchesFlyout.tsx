@@ -6,7 +6,7 @@ import { palette as c, row, fill, font, monoFont, controlSize, dim, scalePx, tex
 import { shortcutLabel } from "../design/shortcuts";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
-import { createVirtualViewport, createVirtualWindow } from "../ui/virtualWindow";
+import { createRowNavigation, createVirtualViewport, createVirtualWindow } from "../ui/virtualWindow";
 
 const branchRowStep = () => scalePx(50);
 const BRANCH_LIST_MAX_HEIGHT = () =>
@@ -22,7 +22,7 @@ function upstreamHasDelta(upstream: UpstreamTracking | null): boolean {
   return !!upstream?.aheadBehind && (upstream.aheadBehind.ahead > 0 || upstream.aheadBehind.behind > 0);
 }
 
-function BranchRow(props: { s: State; b: () => LocalBranch; branchBlocked: () => boolean }) {
+function BranchRow(props: { navigation: import("../ui/virtualWindow").RowNavigation; s: State; b: () => LocalBranch; branchBlocked: () => boolean }) {
   const s = props.s;
   const b = props.b;
   const hovered = signal(false);
@@ -65,6 +65,7 @@ function BranchRow(props: { s: State; b: () => LocalBranch; branchBlocked: () =>
       hoverStyle={{ backgroundColor: isCurrent() ? c().selectedSoft : c().hover }}
     >
       <FocusableRow
+        navigation={props.navigation}
         id={"branch-" + b().name}
         focusable={!branchBlocked()}
         disabled={branchBlocked() && !isCurrent()}
@@ -197,6 +198,7 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
     scrollTop,
     () => viewportHeight() || BRANCH_LIST_MAX_HEIGHT(),
   );
+  const nav = createRowNavigation(viewport, branchWindow, () => localBranches().length, branchRowStep);
   const visibleBranches = computed(() => {
     const { start, end } = branchWindow();
     return localBranches().slice(start, end);
@@ -271,7 +273,7 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
     return Math.max(minW, Math.min(maxW, windowSize().width - s.left() - 500));
   };
   return (
-    <Flyout
+    <Flyout label="分支管理"
       open={s.popup}
       id="branches"
       width={392}
@@ -401,7 +403,13 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
           <Badge label={s.capabilities.branchWrite ? "可切回分支" : "只读"} tone="neutral" />
         </View>
       ) : null}
+      <If when={!!q().trim() && localBranches().length > 0}>
+        <Text role="status" accessibilityLiveRegion="polite" style={font(12, c().ink2)}>
+          {"匹配 " + localBranches().length + " 项"}
+        </Text>
+      </If>
       <Scroll
+        ref={nav.attach}
         style={{ maxHeight: BRANCH_LIST_MAX_HEIGHT() }}
         smoothWheel
         onLayout={viewport.onLayout}
@@ -409,7 +417,7 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
       >
         {branchWindow().topSpacer > 0 ? <View style={{ height: branchWindow().topSpacer }} /> : null}
         <Each of={visibleBranches()} key="index">
-          {(b) => <BranchRow s={s} b={b} branchBlocked={branchBlocked} />}
+          {(b, slot) => <BranchRow navigation={nav.bind(slot)} s={s} b={b} branchBlocked={branchBlocked} />}
         </Each>
         {branchWindow().bottomSpacer > 0 ? <View style={{ height: branchWindow().bottomSpacer }} /> : null}
         {!localBranches().length && head()?.kind !== "unborn" ? (

@@ -26,7 +26,7 @@ import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import { palette as c, font, monoFont, row, fill, dim, tabular, controlSize, scaledControlHeight } from "../design/theme";
 import { shortcutLabel } from "../design/shortcuts";
-import { createVirtualViewport, createVirtualWindow, VIRTUALIZE_MIN_ITEMS } from "../ui/virtualWindow";
+import { type RowNavigation, createRowNavigation, createVirtualViewport, createVirtualWindow, VIRTUALIZE_MIN_ITEMS } from "../ui/virtualWindow";
 import { buildFileTree, flattenFileTree, TREE_BASE_PAD, TREE_INDENT_STEP, scaledTreeRow, scaledFlatRow, type TreeRow } from "../ui/fileTree";
 import { formatVisibleCounter, TreeDirRow, TreeGuides } from "../ui/fileTreeView";
 import {
@@ -67,7 +67,7 @@ function FileList<T>(p: {
   path: (file: T) => string;
   filter: (query: string) => T[];
   isActive: (file: T) => boolean;
-  entry: (file: () => T, depth: () => number) => JSX.Element;
+  entry: (file: () => T, depth: () => number, navigation: RowNavigation) => JSX.Element;
   selectAll?: JSX.Element | null;
   empty: string;
 }) {
@@ -116,6 +116,7 @@ function FileList<T>(p: {
   const rowStep = computed(() => rowSpec().height + rowSpec().marginBottom);
   const totalRowCount = computed(() => (tree() ? treeRows().length : filtered().length));
   const win = createVirtualWindow(totalRowCount, rowStep, scrollTop, viewportHeight);
+  const nav = createRowNavigation(viewport, win, totalRowCount, rowStep);
   const visibleTreeRows = computed(() => {
     if (!tree()) return [];
     const { start, end } = win();
@@ -205,6 +206,8 @@ function FileList<T>(p: {
           >
             <Text
               testID="fileCounter"
+              role="status"
+              accessibilityLiveRegion="polite"
               style={{
                 ...font(11.5, c().ink3),
                 ...tabular,
@@ -251,6 +254,7 @@ function FileList<T>(p: {
         <Scroll
           ref={(el) => {
             scroller = el;
+            nav.attach(el);
           }}
           testID="fileListScroll"
           style={{ ...fill, paddingTop: LIST_PADDING_TOP, paddingBottom: 8 }}
@@ -277,12 +281,12 @@ function FileList<T>(p: {
               when={isTree()}
               else={
                 <Each of={visibleFlatItems()} key="index">
-                  {(f) => p.entry(f, () => 0)}
+                  {(f, slot) => p.entry(f, () => 0, nav.bind(slot))}
                 </Each>
               }
             >
               <Each of={visibleTreeRows()} key="index">
-                {(item) => {
+                {(item, slot) => {
                   const isDir = computed(() => item().kind === "dir");
                   return (
                     <If
@@ -290,9 +294,11 @@ function FileList<T>(p: {
                       else={p.entry(
                         () => (item() as Extract<TreeRow<T>, { kind: "file" }>).item,
                         () => item().depth,
+                        nav.bind(slot),
                       )}
                     >
                       <TreeDirRow
+                        navigation={nav.bind(slot)}
                         dirKey={(item() as Extract<TreeRow<T>, { kind: "dir" }>).key}
                         name={(item() as Extract<TreeRow<T>, { kind: "dir" }>).name}
                         depth={item().depth}
@@ -335,7 +341,7 @@ export function Files(p: FileListProps<Change>) {
   const tree = computed(() => s.pref().historyTree);
   const isActive = (file: Change) => p.active === file;
 
-  function entry(f: () => Change, depth: () => number) {
+  function entry(f: () => Change, depth: () => number, navigation: RowNavigation) {
     const path = () => pathOf(f());
     const active = () => isActive(f());
     const badgeTone = () => (f().status === "D" ? "del" : f().status === "A" ? "add" : "accent");
@@ -364,6 +370,7 @@ export function Files(p: FileListProps<Change>) {
           <TreeGuides depth={depth()} />
         </If>
         <FocusableRow
+          navigation={navigation}
           id={"file-" + f().name}
           role={tree() ? "treeitem" : "button"}
           selected={active()}
@@ -374,7 +381,7 @@ export function Files(p: FileListProps<Change>) {
             p.select(f());
           }}
           tooltip={f().originalPath ? f().originalPath + " → " + path() : path()}
-          style={{ ...row, ...fill, height: "100%", gap: 8, cursor: "pointer" }}
+          style={{ ...row, ...fill, height: "100%", gap: 8 }}
         >
           <View style={{ ...fill, gap: 2, justifyContent: "center" }}>
             <Text
@@ -450,7 +457,7 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
     return list;
   }
 
-  function entry(f: () => FileStatus, depth: () => number) {
+  function entry(f: () => FileStatus, depth: () => number, navigation: RowNavigation) {
     const display = computed(() => splitGitPath(f().path));
     const status = computed(() => fileStatusDisplay(f()));
     const on = () => s.chosenSet().has(f().path);
@@ -531,6 +538,7 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
           }}
         />
         <FocusableRow
+          navigation={navigation}
           id={"overviewFile-" + f().path}
           accessibilityLabel={accessibilityLabel()}
           role={tree() ? "treeitem" : "button"}
@@ -541,7 +549,7 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
             p.select(f());
           }}
           tooltip={tooltip()}
-          style={{ ...row, ...fill, height: "100%", gap: 8, cursor: "pointer" }}
+          style={{ ...row, ...fill, height: "100%", gap: 8 }}
         >
           <View style={{ ...fill, gap: 2, justifyContent: "center" }}>
             <Text

@@ -127,9 +127,8 @@ export function RemoteSyncControls(props: { s: State; stripWidth?: () => number 
                   {kind !== "fetch" ? (
                     <Text
                       style={{
-                        fontSize: 12,
+                        ...font(12, highlight() ? c().dotAccent : c().ink2),
                         fontWeight: 600,
-                        color: highlight() ? c().dotAccent : c().ink2,
                         visibility: showCount() ? "visible" : "hidden",
                         ...tabular,
                       }}

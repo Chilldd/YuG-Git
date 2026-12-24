@@ -71,6 +71,7 @@ export const dim = {
   control: 28,
   radius: 7,
   radiusSm: 5,
+  radiusSkeleton: 4,
   radiusXs: 6,
   radiusMd: 8,
   radiusLg: 10,

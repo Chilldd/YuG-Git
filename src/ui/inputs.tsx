@@ -1,5 +1,6 @@
 import {
   cleanup,
+  effect,
   computed,
   signal,
   Text,
@@ -446,6 +447,7 @@ export function Check(p: {
 
 export function FocusableRow(p: {
   id?: string;
+  navigation?: import("./virtualWindow").RowNavigation;
   role?: AccessibilityRole;
   focusable?: boolean;
   disabled?: boolean;
@@ -473,15 +475,19 @@ export function FocusableRow(p: {
   return (
     <View
       testID={p.id}
+      ref={p.navigation?.controlRef}
       role={p.role ?? "button"}
       focusable={p.focusable ?? !p.disabled}
       accessibilityLabel={p.accessibilityLabel}
       accessibilityHint={p.accessibilityHint}
       accessibilityState={state()}
       tooltip={p.tooltip}
-      onPress={p.onPress}
-      onFocus={p.onFocus}
-      onBlur={p.onBlur}
+      onPress={p.onPress ? () => {
+        p.navigation?.focus();
+        p.onPress?.();
+      } : undefined}
+      onFocus={() => { p.navigation?.onFocus(); p.onFocus?.(); }}
+      onBlur={() => { p.navigation?.onBlur(); p.onBlur?.(); }}
       onKeyDown={p.onKeyDown}
       style={p.style}
       hoverStyle={p.hoverStyle}
@@ -490,4 +496,26 @@ export function FocusableRow(p: {
       {p.children}
     </View>
   );
+}
+
+// 确认区挂载时优先聚焦安全操作；收起后仅归还给仍然存在的触发按钮。
+export function createConfirmFocus(open?: () => boolean) {
+  let trigger: ViewRef | null = null;
+  let cancel: ViewRef | null = null;
+  if (open) {
+    effect(() => {
+      const visible = open();
+      if (visible) queueMicrotask(() => { if (open()) cancel?.focus(); });
+    });
+  }
+  return {
+    trigger(node: ViewRef | null) { trigger = node; },
+    cancel(node: ViewRef | null) {
+      cancel = node;
+      if (node && !open) queueMicrotask(() => {
+        if (cancel === node) node.focus();
+      });
+    },
+    restore() { queueMicrotask(() => trigger?.focus()); },
+  };
 }

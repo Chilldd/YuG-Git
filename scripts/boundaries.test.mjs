@@ -75,3 +75,8 @@ test("禁止契约与基础层越权依赖", () => {
   rejects("ui/controls.tsx", 'import { x } from "../contracts/git";', /不能依赖/);
   rejects("services/native/service.ts", 'import { GitClient } from "yug-git-native";', /不能依赖/);
 });
+
+test("功能目录内允许拆分组件，不能引用其他功能", () => {
+  checkFileBoundaries("features/stash/Dialog.tsx", 'import { Panels } from "./Panels";');
+  rejects("features/stash/Dialog.tsx", 'import { Diff } from "../Diff";', /页面组装/);
+});

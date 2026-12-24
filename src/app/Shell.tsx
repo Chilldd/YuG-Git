@@ -1,6 +1,6 @@
 import { interactionTransition } from "../ui/motion";
 import { cleanup, computed, effect, keymap, lifecycle, signal, wakeCount, Text, View, type ViewRef } from "nsh";
-import { ResizablePanelGroup, ResizablePanel, type ResizeHandleContext } from "nsh/base";
+import { ResizablePanelGroup, ResizablePanel, type ResizeHandleContext } from "../ui/controls";
 import { Window } from "nsh/desktop";
 import {
   pathOf,
@@ -22,7 +22,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { EmptyRepoPanel, ErrorPanel, Footer } from "./ShellChrome";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 import { shortcutBinding, shortcutLabel } from "../design/shortcuts";
-import { StashDialog } from "../features/StashDialog";
+import { StashDialog } from "../features/stash/StashDialog";
 import { WorktreeList } from "../features/Worktrees";
 import { WorktreeDetail } from "./WorktreeViews";
 import { createState, type State } from "./state";

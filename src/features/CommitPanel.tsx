@@ -21,7 +21,7 @@ export type LatestCommitSummary = {
 function CommitModeMenu(props: { s: State; trigger: JSX.Element }) {
   const s = props.s;
   return (
-    <Flyout id="commit" open={s.popup} width={232} above end trigger={props.trigger}>
+    <Flyout label="提交操作" id="commit" open={s.popup} width={232} above end trigger={props.trigger}>
       {modes.map((m) => (
         <Btn
           label={t(m)}
@@ -330,7 +330,6 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                 borderRadius: dim.radiusMd,
                 borderCurve: "continuous",
                 backgroundColor: c().surface,
-                cursor: "pointer",
                 ...interactionTransition("hover", "background-color"),
               }}
               hoverStyle={{ backgroundColor: c().hover }}

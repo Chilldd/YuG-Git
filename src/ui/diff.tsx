@@ -38,7 +38,7 @@ export function CodeDiffView(p: {
       styles={{
         side: { color: c().ink, backgroundColor: c().canvas },
         gutter: { backgroundColor: c().chrome, borderRightWidth: 1, borderColor: c().lineSoft },
-        lineNumber: { color: c().ink3, fontSize: 11.5 },
+        lineNumber: { color: c().ink3, fontSize: font(11.5).fontSize },
         lineNumberAdded: { color: c().addInk },
         lineNumberDeleted: { color: c().delInk },
         content: { paddingHorizontal: 10 },

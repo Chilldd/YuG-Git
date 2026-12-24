@@ -1,9 +1,9 @@
 import { computed, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
 import type { State } from "../app/state";
-import { palette as c, border, fill, row, font, monoFont, dim, scalePx, tabular } from "../design/theme";
+import { palette as c, focusRingStyle, border, fill, row, font, monoFont, dim, scalePx, tabular } from "../design/theme";
 import { Badge, Banner, Btn, ModalDialog, type BannerTone, type ControlFocusBinder } from "../ui/controls";
 import { retainSnapshot } from "../ui/motion";
-import { createVirtualViewport, createVirtualWindow } from "../ui/virtualWindow";
+import { createRowNavigation, createVirtualViewport, createVirtualWindow, VIRTUALIZE_MIN_ITEMS } from "../ui/virtualWindow";
 
 const previewFileRowStep = () => scalePx(44);
 
@@ -90,6 +90,7 @@ export function PreviewDialog(props: { s: State }) {
     () => Math.max(0, viewport.scrollTop() - filesTop()),
     () => viewport.viewportHeight() || bodyMaxHeight(),
   );
+  const nav = createRowNavigation(viewport, previewWindow, () => previewFiles().length, previewFileRowStep, filesTop);
   const visiblePreviewFiles = computed(() => {
     const { start, end } = previewWindow();
     return previewFiles().slice(start, end);
@@ -120,6 +121,7 @@ export function PreviewDialog(props: { s: State }) {
         </View>
       ) : null}
       <Scroll
+        ref={nav.attach}
         style={{ maxHeight: bodyMaxHeight(), flexShrink: 1, minHeight: 0 }}
         smoothWheel
         onLayout={viewport.onLayout}
@@ -186,43 +188,52 @@ export function PreviewDialog(props: { s: State }) {
                   <View style={{ height: previewWindow().topSpacer }} />
                 ) : null}
                 <Each of={visiblePreviewFiles()} key="index">
-                  {(f, offset) => (
-                    <View
-                      style={{
-                        ...row,
-                        gap: 8,
-                        height: previewFileRowStep(),
-                        paddingHorizontal: 10,
-                        paddingVertical: 6,
-                        borderTopWidth: previewWindow().start + offset() === 0 ? 0 : 1,
-                        borderColor: c().lineSoft,
-                      }}
-                    >
-                      <Badge label={f().action} tone={actionTone(f().action)} size={10.5} style={{ flexShrink: 0 }} />
-                      <View style={{ ...fill, gap: 1 }}>
-                        {f().originalPath ? (
+                  {(f, offset) => {
+                    const navigation = nav.bind(offset);
+                    return (
+                      <View
+                        ref={navigation.controlRef}
+                        focusable={previewFiles().length > VIRTUALIZE_MIN_ITEMS}
+                        onFocus={navigation.onFocus}
+                        onBlur={navigation.onBlur}
+                        accessibilityLabel={f().action + " " + f().path}
+                        focusVisibleStyle={focusRingStyle()}
+                        style={{
+                          ...row,
+                          gap: 8,
+                          height: previewFileRowStep(),
+                          paddingHorizontal: 10,
+                          paddingVertical: 6,
+                          borderTopWidth: previewWindow().start + offset() === 0 ? 0 : 1,
+                          borderColor: c().lineSoft,
+                        }}
+                      >
+                        <Badge label={f().action} tone={actionTone(f().action)} size={10.5} style={{ flexShrink: 0 }} />
+                        <View style={{ ...fill, gap: 1 }}>
+                          {f().originalPath ? (
+                            <Text
+                              style={{
+                                ...monoFont(11, c().ink3),
+                                numberOfLines: 1,
+                                textOverflow: "ellipsis-middle",
+                              }}
+                            >
+                              {f().originalPath} →
+                            </Text>
+                          ) : null}
                           <Text
                             style={{
-                              ...monoFont(11, c().ink3),
+                              ...monoFont(12, c().ink),
                               numberOfLines: 1,
                               textOverflow: "ellipsis-middle",
                             }}
                           >
-                            {f().originalPath} →
+                            {f().path}
                           </Text>
-                        ) : null}
-                        <Text
-                          style={{
-                            ...monoFont(12, c().ink),
-                            numberOfLines: 1,
-                            textOverflow: "ellipsis-middle",
-                          }}
-                        >
-                          {f().path}
-                        </Text>
+                        </View>
                       </View>
-                    </View>
-                  )}
+                    );
+                  }}
                 </Each>
                 {previewWindow().bottomSpacer > 0 ? (
                   <View style={{ height: previewWindow().bottomSpacer }} />

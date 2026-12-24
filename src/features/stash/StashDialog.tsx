@@ -1,19 +1,19 @@
-import { formatLocalDateTime } from "../contracts/history";
+import { formatLocalDateTime } from "../../contracts/history";
 import { computed, signal, View, windowSize } from "nsh";
-import { delayedLoading } from "../ui/motion";
-import { hasTextPatch } from "../contracts/diff";
-import { splitGitPath, stashFileKey } from "../contracts/git";
-import type { State } from "../app/state";
-import { dim, fill, font, palette as c, row, scaledControlHeight, scaledDim } from "../design/theme";
-import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
-import { Badge, Btn, Icon, ModalDialog, SectionHeading } from "../ui/controls";
-import type { DiffPreviewState } from "../ui/diff";
+import { delayedLoading } from "../../ui/motion";
+import { hasTextPatch } from "../../contracts/diff";
+import { splitGitPath, stashFileKey } from "../../contracts/git";
+import type { State } from "../../app/state";
+import { dim, fill, font, palette as c, row, scaledControlHeight, scaledDim } from "../../design/theme";
+import { createDiagnosticsToggle, DiagnosticsBox } from "../../ui/diagnostics";
+import { Badge, Btn, Icon, ModalDialog, SectionHeading } from "../../ui/controls";
+import type { DiffPreviewState } from "../../ui/diff";
 import {
   StashCreateBar,
   StashDetailPanel,
   StashEntryList,
   StashFeedbackBar,
-} from "../ui/stash";
+} from "./Panels";
 
 export function StashDialog(props: { s: State }) {
   const s = props.s;

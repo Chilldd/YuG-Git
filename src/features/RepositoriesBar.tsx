@@ -237,7 +237,7 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
           </View>
         </>
       </If>
-      <Flyout
+      <Flyout label="仓库管理"
         id="repos"
         open={s.popup}
         end
@@ -279,7 +279,12 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
             onPress={() => void s.pickAndOpenFolder()}
           />
         </View>
-        <Scroll
+        <If when={!!q().trim() && matches().length > 0}>
+        <Text role="status" accessibilityLiveRegion="polite" style={font(12, c().ink2)}>
+          {"匹配 " + matches().length + " 项"}
+        </Text>
+      </If>
+      <Scroll
           style={{ maxHeight: Math.min(380, Math.max(140, windowSize().height - dim.overlayMargin * 2 - 140)) }}
           smoothWheel
         >

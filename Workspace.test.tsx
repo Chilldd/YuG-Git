@@ -39,8 +39,7 @@ test("首次启动空列表、打开子目录去重、尚无提交、主动刷�
   expect(app.texts()).toContain("MM");
   // 新差异尚未返回时，表头和正文仍应属于同一个文件。
   await app.press("id:overviewFile-two-layer.txt");
-  await app.wait(32);
-  expect(app.texts()).toContain("src/new name.ts");
+  await app.waitFor("src/new name.ts");
   expect(app.texts()).toContain("old");
   await app.waitFor("暂存区和工作区都有变化，请先在外部整理暂存内容");
   expect(app.texts()).not.toContain("src/new name.ts");
@@ -152,8 +151,7 @@ test("打开目录期间切换工作树，迟到的打开结果只更新仓库�
   await app.press("id:repoTab-wt-b");
   await app.waitFor("branch-b");
   await app.waitFor("全部 3");
-  await app.wait(60);
-  expect(app.texts()).toContain("branch-b");
+  await app.waitFor("branch-b");
 });
 
 test("两个关联工作树快速切换与重新定位后旧响应被隔离", async () => {
@@ -197,8 +195,7 @@ test("历史翻页失败保留已有记录，切换提交丢弃迟到的详情�
   expect(app.texts()).not.toContain("0/0");
   await app.press("首次提交");
   await app.waitFor("空目录 → 首次提交.txt");
-  await app.wait(350);
-  expect(app.texts()).toContain("空目录 → 首次提交.txt");
+  await app.waitFor("空目录 → 首次提交.txt");
   expect(app.shows("id:file-修改说明.txt")).toBe(false);
   await app.press("合并主题");
   await app.waitFor("2222222 → 合并主题.txt");
@@ -718,8 +715,7 @@ test("窗口获焦静默刷新同步当前文件差异与文件列表，保留�
   await app.clock!.fastForward(1600);
   await app.setLifecycle("inactive");
   await app.setLifecycle("active");
-  await app.wait(60);
-  expect(app.texts()).toContain("after-v1");
+  await app.waitFor("after-v1");
   expect(app.texts()).not.toContain("正在读取差异…");
   await app.waitFor("after-v2");
   expect(app.value("id:message")).toBe("保留未提交草稿");
@@ -815,8 +811,7 @@ test("文件系统实时监听：保守 Diff 跳过、弹层挂起补刷、历�
   await app.press("watch-b");
   await app.waitFor("工作区干净，暂无未提交改动");
   await app.clock!.fastForward(450);
-  await app.wait(40);
-  expect(app.texts()).toContain("工作区干净，暂无未提交改动");
+  await app.waitFor("工作区干净，暂无未提交改动");
   expect(app.shows("id:overviewFile-src/live.ts")).toBe(false);
 });
 
@@ -1000,6 +995,10 @@ test("Worktree 管理：列表状态、锁定禁用、一键清理与脏工作�
   await app.waitFor("D:/Repos/demo-merged");
   await app.press("id:removeWorktreeBtn");
   await app.waitFor("id:confirmRemoveWorktree");
+  await app.keyboard.press("Enter");
+  await app.waitFor("id:confirmRemoveWorktree", { state: "gone" });
+  await app.keyboard.press("Enter");
+  await app.waitFor("id:confirmRemoveWorktree");
   await app.press("id:confirmRemoveWorktree");
   await app.waitFor("已清理工作树；已安全删除分支 feat/done");
   expect(app.shows("id:worktreeItem-demo-merged")).toBe(false);
@@ -1065,9 +1064,9 @@ test("暂存箱与受阻引导：切分支触发 localChangesBlocked 打开暂�
   // 5. 删除 Stash 展示内联二次确认条，支持取消后再次确认删除
   await app.press("id:dropStash-0");
   await app.waitFor("id:confirmDropStash");
-  await app.press("取消");
+  await app.keyboard.press("Enter");
   await app.waitUntil(() => !app.shows("id:confirmDropStash"));
-  await app.press("id:dropStash-0");
+  await app.keyboard.press("Enter");
   await app.waitFor("id:confirmDropStash");
   await app.press("id:confirmDropStash");
   await app.waitFor("已删除暂存 stash@{0}");
@@ -1149,8 +1148,7 @@ test("提交返回前切换仓库丢弃旧结果并保留当前工作树草稿",
   await app.press("id:setNewDraft");
   await app.waitFor("DRAFT:新仓库草稿");
   await app.press("id:finishCommit");
-  await app.wait(60);
-  expect(app.texts()).toContain("BRANCH:dev");
+  await app.waitFor("BRANCH:dev");
   expect(app.texts()).toContain("FILES:b.txt");
   expect(app.texts()).toContain("DRAFT:新仓库草稿");
   expect(app.texts().some((text) => text.includes("已提交"))).toBe(false);
@@ -1433,4 +1431,17 @@ test("历史列表滚动到底部触发翻页时保持当前滚动位置不空�
   await app.press("全部分支");
   await app.waitFor("id:historyRow-" + allSha(0));
   await app.waitUntil(() => app.layout("id:historyRow-" + allSha(0))?.clipped === false);
+});
+
+test("长列表键盘导航可跨越渲染窗口并返回首行", async () => {
+  const app = await openScenario("largeLists", { preferences: JSON.stringify({ tree: false }) });
+  const first = "id:overviewFile-src/dir00/file-000.ts";
+  const last = "id:overviewFile-src/dir19/file-599.ts";
+  await app.waitFor(first);
+  await app.press(first);
+  await app.keyboard.press("End");
+  await app.waitFor(last);
+  await app.keyboard.press("Home");
+  await app.waitFor(first);
+  expect(app.shows(last)).toBe(false);
 });

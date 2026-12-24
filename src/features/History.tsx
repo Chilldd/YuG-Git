@@ -7,7 +7,7 @@ import { border, dim, fill, font, monoFont, palette as c, row, scaledDim, tabula
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import { createIncrementalGraphLayout, HistoryGraph } from "../ui/historyGraph";
 import type { IconName } from "../ui/icons";
-import { createVirtualViewport, createVirtualWindow } from "../ui/virtualWindow";
+import { createRowNavigation, createVirtualViewport, createVirtualWindow } from "../ui/virtualWindow";
 import {
   Badge,
   Banner,
@@ -134,6 +134,7 @@ export function History(props: { s: State; h: State["logState"] }) {
     scrollTop,
     viewportHeight,
   );
+  const nav = createRowNavigation(viewport, win, () => h.commits().length, rowHeight);
   const visibleCommits = computed(() => {
     const { start, end } = win();
     return h.commits().slice(start, end);
@@ -200,6 +201,7 @@ export function History(props: { s: State; h: State["logState"] }) {
         <Scroll
           ref={(el) => {
             scroller = el;
+            nav.attach(el);
           }}
           testID="historyListScroll"
           style={{ ...fill, paddingVertical: 4 }}
@@ -276,6 +278,7 @@ export function History(props: { s: State; h: State["logState"] }) {
                   };
                   return (
                     <FocusableRow
+                      navigation={nav.bind(offset)}
                       id={"historyRow-" + item().fullSha}
                       role="button"
                       focusable
@@ -294,7 +297,6 @@ export function History(props: { s: State; h: State["logState"] }) {
                         borderRadius: dim.radius,
                         borderCurve: "continuous",
                         backgroundColor: active() ? c().selected : "transparent",
-                        cursor: "pointer",
                         ...interactionTransition("selection", "background-color"),
                       }}
                       hoverStyle={{ backgroundColor: active() ? c().selected : c().hover }}
@@ -538,7 +540,6 @@ export function SidebarCommitCard(props: { s: State }) {
                 paddingVertical: 2,
                 borderRadius: dim.radiusSm,
                 borderCurve: "continuous",
-                cursor: "pointer",
                 ...interactionTransition("hover", "background-color"),
               }}
               hoverStyle={{ backgroundColor: c().hover }}
@@ -573,7 +574,7 @@ export function SidebarCommitCard(props: { s: State }) {
               </Text>
             </View>
             <View style={{ ...row, gap: 4, flexShrink: 0 }}>
-              <Flyout
+              <Flyout label="提交元数据"
                 id="commitMeta"
                 open={props.s.popup}
                 above
