@@ -1,5 +1,5 @@
-import { computed, Text, View, type JSX, type ViewStyle } from "nsh";
-import { DiffView, type DiffSeparator, type DiffStats } from "nsh/base";
+import { computed, Text, View, type JSX, type Point, type Size, type ViewStyle } from "nsh";
+import { DiffView, type DiffDecoration, type DiffHunk, type DiffHunkBounds, type DiffSeparator, type DiffStats, type DiffViewRef } from "nsh/base";
 import { dim, fill, font, mono, palette as c, row } from "../design/theme";
 import { Banner, Skeleton } from "./feedback";
 
@@ -8,23 +8,33 @@ export function CodeDiffView(p: {
   language?: string;
   layout?: "split" | "unified";
   softWrap?: boolean;
+  decorations?: DiffDecoration[];
+  diffRef?: (ref: DiffViewRef) => void;
   onStatsChange?: (stats: DiffStats) => void;
+  onScroll?: (event: { offset: Point; contentSize: Size; size: Size }) => void;
+  onHunkBoundsChange?: (hunkBounds: DiffHunkBounds[]) => void;
   renderSeparator?: (sep: DiffSeparator) => JSX.Element;
+  renderHunkActions?: (hunk: DiffHunk) => JSX.Element;
   style?: ViewStyle;
 }) {
   return (
     <DiffView
+      ref={p.diffRef}
       style={{ ...fill, ...p.style }}
       patch={p.patch}
       language={p.language}
       layout={p.layout ?? "unified"}
       softWrap={p.softWrap ?? false}
+      decorations={p.decorations}
       indicators="classic"
       fontFamily={mono}
       fontSize={dim.code}
       lineHeight={dim.line}
       onStatsChange={p.onStatsChange ? (e) => p.onStatsChange!(e.stats) : undefined}
+      onScroll={p.onScroll}
+      onHunkBoundsChange={p.onHunkBoundsChange ? (e) => p.onHunkBoundsChange!(e.hunkBounds) : undefined}
       renderSeparator={p.renderSeparator}
+      renderHunkActions={p.renderHunkActions}
       styles={{
         side: { color: c().ink, backgroundColor: c().canvas },
         gutter: { backgroundColor: c().chrome, borderRightWidth: 1, borderColor: c().lineSoft },

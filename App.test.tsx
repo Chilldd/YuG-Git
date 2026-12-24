@@ -319,3 +319,89 @@ test("文件、分支、仓库与历史搜索支持清空和空结果重置", as
   await app.press("id:清空搜索");
   await app.waitUntil(() => app.value("id:historySearch") === "");
 });
+
+test("差异视图支持上一处与下一处更改导航及快捷键", async () => {
+  const app = await start();
+  const counter = () => app.accessibility("id:diffHunkCounter")?.name;
+  await app.waitFor("id:diffHunkNav");
+  await app.waitFor("id:diffHunkCounter");
+  await app.press("id:diffNextHunk");
+  await app.waitUntil(() => /^\d+\/\d+$/.test(counter() ?? ""));
+  await app.waitFor("id:diffActiveHunkHighlight");
+  await app.waitFor("id:diffHunkBadge-0");
+  const afterFirstNext = counter()!;
+  const [firstIdx, total] = afterFirstNext.split("/").map(Number);
+  expect(total).toBeGreaterThan(1);
+
+  await app.press("id:diffNextHunk");
+  const expectedNext = `${(firstIdx % total) + 1}/${total}`;
+  await app.waitUntil(() => counter() === expectedNext);
+
+  await app.press("id:diffPrevHunk");
+  await app.waitUntil(() => counter() === afterFirstNext);
+
+  await app.keyboard.press("Alt+ArrowDown");
+  await app.waitUntil(() => counter() === expectedNext);
+
+  await app.keyboard.press("Alt+ArrowUp");
+  await app.waitUntil(() => counter() === afterFirstNext);
+});
+
+test("差异视图支持区域感知 Ctrl+F、浮窗搜索与常用匹配选项", async () => {
+  const app = await start();
+  const searchCounter = () => app.accessibility("id:diffSearchCounter")?.name;
+
+  // 聚焦差异区域后按 Ctrl+F，应打开差异浮窗搜索而非左侧文件过滤
+  await app.press("id:diffNextHunk");
+  await app.keyboard.press("Control+f");
+  await app.waitFor("id:diffSearchInput");
+
+  // 验证命中文本高亮及大小写、全字与正则选项
+  const beforeHighlight = app.spanStyle("text:SubmitAsync").backgroundColor;
+  await app.type("id:diffSearchInput", "submit");
+  await app.waitUntil(() => /^\d+\/\d+$/.test(searchCounter() ?? ""));
+  await app.waitUntil(() => app.spanStyle("text:SubmitAsync").backgroundColor !== beforeHighlight);
+  const insensitiveTotal = Number(searchCounter()!.split("/")[1]);
+  expect(insensitiveTotal).toBeGreaterThan(1);
+
+  // 输入关键词后直接按 Enter 跳到下一个匹配，Shift+Enter 跳回上一个匹配
+  await app.keyboard.press("Enter");
+  await app.waitUntil(() => searchCounter() === `2/${insensitiveTotal}`);
+  await app.keyboard.press("Shift+Enter");
+  await app.waitUntil(() => searchCounter() === `1/${insensitiveTotal}`);
+
+  await app.press("id:diffSearchNext");
+  await app.waitUntil(() => searchCounter() === `2/${insensitiveTotal}`);
+  await app.press("id:diffSearchPrev");
+  await app.waitUntil(() => searchCounter() === `1/${insensitiveTotal}`);
+
+  // 开启区分大小写："submit" 全小写应少于不区分大小写结果
+  await app.press("id:diffSearchCase");
+  await app.waitUntil(() => {
+    const text = searchCounter() ?? "";
+    if (text === "0/0") return true;
+    const m = /^1\/(\d+)$/.exec(text);
+    return !!m && Number(m[1]) < insensitiveTotal;
+  });
+  await app.press("id:diffSearchCase");
+  await app.waitUntil(() => searchCounter() === `1/${insensitiveTotal}`);
+
+  // 开启全字匹配："submit" 不应匹配 SubmitAsync / BidSubmitted
+  await app.press("id:diffSearchWord");
+  await app.waitUntil(() => {
+    const text = searchCounter() ?? "";
+    if (text === "0/0") return true;
+    const m = /^1\/(\d+)$/.exec(text);
+    return !!m && Number(m[1]) < insensitiveTotal;
+  });
+  await app.press("id:diffSearchWord");
+
+  // 开启正则并输入非法表达式，应安全提示而非崩溃
+  await app.press("id:diffSearchRegex");
+  await app.type("id:diffSearchInput", "[");
+  await app.waitUntil(() => searchCounter() === "正则错误");
+
+  // 按 Esc 无论焦点在按钮还是输入框都应关闭浮窗搜索
+  await app.keyboard.press("Escape");
+  await app.waitUntil(() => !app.shows("id:diffSearchInput"));
+});

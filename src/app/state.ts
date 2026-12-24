@@ -247,6 +247,8 @@ export function createState(service: GitService) {
     return conflicts.findIndex((f) => f.path === active.path);
   });
   const searchRequestSeq = signal(0);
+  const diffSearchRequestSeq = signal(0);
+  const activeSearchTarget = signal<"list" | "diff">("list");
   const shortcutsOpen = signal(false);
   const currentRepo = computed(() => repos().find((entry) => entry.id === repo()));
   const settledRepoEntry = computed(() => repos().find((entry) => entry.id === settledRepo()) ?? currentRepo());
@@ -1329,6 +1331,8 @@ export function createState(service: GitService) {
     activeConflictIndex,
     selectConflict,
     searchRequestSeq,
+    diffSearchRequestSeq,
+    activeSearchTarget,
     shortcutsOpen,
     activeOverviewFile,
     createPatchReader: () =>

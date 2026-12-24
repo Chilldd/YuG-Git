@@ -1,16 +1,17 @@
 import { Collapse, delayedLoading, interactionTransition } from "../ui/motion";
 import { hasTextPatch, type DiffContent } from "../contracts/diff";
 import { formatHeadSummary, pathOf, splitGitPath, type Change, type FileStatus, type ServiceResult } from "../contracts/git";
-import { cleanup, computed, keymap, Text, View, signal, windowSize, type JSX } from "nsh";
+import { cleanup, computed, effect, keymap, linkedSignal, Text, untracked, View, signal, windowSize, type JSX } from "nsh";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
-import { palette as c, controlSize, font, monoFont, dim, row, fill, scalePx, textScale } from "../design/theme";
+import { palette as c, controlSize, font, monoFont, dim, row, fill, scalePx, tabular, textScale } from "../design/theme";
 import { shortcutBinding, shortcutLabel } from "../design/shortcuts";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import {
   Badge,
   Banner,
   Btn,
+  buildSearchDecorations,
   CodeDiffView,
   createCopyFeedback,
   DiffPreview,
@@ -20,9 +21,16 @@ import {
   Icon,
   PanelHeader,
   RowActionMenu,
+  Search,
+  searchPatch,
   SectionHeading,
   Segmented,
+  type DiffHunkBounds,
   type DiffPreviewState,
+  type DiffSearchMatch,
+  type DiffSearchScope,
+  type DiffStats,
+  type DiffViewRef,
   type RowActionItem,
 } from "../ui/controls";
 
@@ -152,6 +160,8 @@ function DiffChrome(p: {
   return (
     <View
       style={{ ...fill, backgroundColor: c().canvas }}
+      onMouseUp={() => s.activeSearchTarget.set("diff")}
+      onFocusIn={() => s.activeSearchTarget.set("diff")}
       onLayout={(e) => {
         const next = e.bounds.size.width;
         if (next > 0 && Math.abs(next - measuredPaneWidth()) > 0.5) {
@@ -231,15 +241,244 @@ export function Diff(p: {
   onToggleFullContext?: () => void; comparisonTabs?: ComparisonTabs;
 }) {
   const s = p.s,
-    stats = signal({ added: 0, deleted: 0 });
+    stats = signal<DiffStats>({ added: 0, deleted: 0, hunks: 0 });
   const hasFile = computed(() => !!p.file);
-  const showLoading = delayedLoading(() => !!p.switching);
   const fileKey = computed(() => (p.file ? pathOf(p.file) : ""));
+  const activeHunk = linkedSignal<number | null>(() => {
+    fileKey();
+    return null;
+  });
+  const hunkBounds = linkedSignal<DiffHunkBounds[]>(() => {
+    fileKey();
+    return [];
+  });
+  const scrollY = linkedSignal(() => {
+    fileKey();
+    return 0;
+  });
+  const contentHeight = linkedSignal(() => {
+    fileKey();
+    return 0;
+  });
+  const patchFilePath = linkedSignal<string | null>(() => {
+    fileKey();
+    return null;
+  });
+  const viewportHeight = signal(0);
+  const diffBodyWidth = signal(0);
+  const diffActiveSide = signal<"old" | "new" | null>(null);
+  const searchOpen = signal(false);
+  const searchFocus = signal(false);
+  const searchQuery = signal("");
+  const searchScope = signal<DiffSearchScope>("both");
+  const searchCaseSensitive = signal(false);
+  const searchWholeWord = signal(false);
+  const searchRegex = signal(false);
+  const searchMatchIndex = linkedSignal(() => {
+    fileKey();
+    searchQuery();
+    searchScope();
+    searchCaseSensitive();
+    searchWholeWord();
+    searchRegex();
+    return 0;
+  });
+  let diffRef: DiffViewRef | undefined;
+  let hunkSyncTimer: ReturnType<typeof setTimeout> | undefined;
+  let hunkOpSeq = 0;
+  cleanup(() => {
+    if (hunkSyncTimer !== undefined) clearTimeout(hunkSyncTimer);
+  });
+  function syncPatchPath(ref: DiffViewRef) {
+    void ref.files().then(
+      (list) => {
+        if (ref === diffRef) patchFilePath.set(list[0]?.path ?? "");
+      },
+      () => undefined,
+    );
+  }
+  function syncCurrentHunk(ref: DiffViewRef) {
+    if (hunkSyncTimer !== undefined) clearTimeout(hunkSyncTimer);
+    hunkSyncTimer = setTimeout(() => {
+      hunkSyncTimer = undefined;
+      if (ref !== diffRef) return;
+      const seq = ++hunkOpSeq;
+      void ref.currentHunk().then(
+        (idx) => {
+          if (ref === diffRef && seq === hunkOpSeq) activeHunk.set(idx);
+        },
+        () => undefined,
+      );
+    }, 60);
+  }
+  function navigateHunk(dir: "prev" | "next") {
+    s.activeSearchTarget.set("diff");
+    const ref = diffRef;
+    if (!ref || stats().hunks <= 0) return;
+    if (hunkSyncTimer !== undefined) {
+      clearTimeout(hunkSyncTimer);
+      hunkSyncTimer = undefined;
+    }
+    const seq = ++hunkOpSeq;
+    const promise = dir === "next" ? ref.nextHunk() : ref.previousHunk();
+    void promise.then(
+      (idx) => {
+        if (ref === diffRef && seq === hunkOpSeq) activeHunk.set(idx);
+      },
+      () => undefined,
+    );
+  }
+  const hunkCount = computed(() => stats().hunks);
+  const hasHunks = computed(() => hunkCount() > 0);
+  const hunkLabel = computed(() => {
+    const total = hunkCount();
+    const idx = activeHunk();
+    return idx !== null && idx >= 0 && idx < total ? `${idx + 1}/${total}` : `${total} 处`;
+  });
+  const activeHunkRect = computed(() => {
+    if (hunkCount() <= 1) return null;
+    const idx = activeHunk();
+    if (idx === null) return null;
+    const hit = hunkBounds().find((item) => item.index === idx);
+    if (!hit) return null;
+    const top = hit.bounds.origin.y - scrollY();
+    const height = hit.bounds.size.height;
+    const vh = viewportHeight();
+    if (height <= 0 || top + height <= 0 || (vh > 0 && top >= vh)) return null;
+    return { top, height };
+  });
+  const showLoading = delayedLoading(() => !!p.switching);
   const asking = computed(() => !p.readOnly && !!fileKey() && s.discardTarget() === fileKey());
   const supportsSplit = computed(() => !!p.file && p.file.status !== "A" && p.file.status !== "D");
   const split = computed(() => supportsSplit() && s.pref().split);
   const isExpanded = computed(() => (p.onToggleFullContext ? !!p.fullContext : false));
   const canExpand = computed(() => p.onToggleFullContext ? !!p.canExpandContext : false);
+  const searchResult = computed(() => {
+    const patch = p.file?.patch ?? "";
+    if (!searchOpen() || !searchQuery()) return null;
+    return searchPatch(patch, searchQuery(), {
+      scope: searchScope(),
+      caseSensitive: searchCaseSensitive(),
+      wholeWord: searchWholeWord(),
+      regex: searchRegex(),
+    });
+  });
+  const searchMatches = computed(() => searchResult()?.matches ?? []);
+  const searchInvalidRegex = computed(() => searchResult()?.invalidRegex ?? null);
+  const searchPlaceholder = computed(() => {
+    if (!split()) return "搜索差异内容";
+    const sc = searchScope();
+    if (sc === "old") return "搜索修改前";
+    if (sc === "new") return "搜索修改后";
+    return "搜索修改前与修改后";
+  });
+  const searchFloatRight = computed(() => {
+    if (split() && searchScope() === "old" && diffBodyWidth() > 0) {
+      return Math.round(diffBodyWidth() / 2) + 12;
+    }
+    return 12;
+  });
+  const searchFloatMaxWidth = computed(() => {
+    const w = diffBodyWidth();
+    if (w <= 0) return 440;
+    const available = split() ? Math.round(w / 2) - 24 : w - 24;
+    return Math.max(260, Math.min(480, available));
+  });
+  const activeSearchIndex = computed(() => {
+    const list = searchMatches();
+    if (!list.length) return -1;
+    const raw = searchMatchIndex();
+    return ((raw % list.length) + list.length) % list.length;
+  });
+  const searchDecorations = computed(() => {
+    const list = searchMatches();
+    if (!list.length) return [];
+    return buildSearchDecorations(
+      list,
+      activeSearchIndex(),
+      searchScope(),
+      patchFilePath(),
+      {
+        match: { backgroundColor: c().searchMatchBg, borderRadius: 2 },
+        active: { backgroundColor: c().searchActiveBg, borderRadius: 2 },
+        activeLine: { backgroundColor: c().accentSoft },
+      },
+    );
+  });
+  function scrollToMatch(match: DiffSearchMatch) {
+    const ref = diffRef;
+    const res = searchResult();
+    if (!ref || !res) return;
+    const sepHeight = Math.max(dim.line + 4, 28);
+    const rowIdx = split() ? match.splitRow : match.unifiedRow;
+    const totalRows = split() ? res.totalSplitRows : res.totalUnifiedRows;
+    const estimatedTotal = res.totalSeparators * sepHeight + totalRows * dim.line;
+    let rawY = match.separatorsBefore * sepHeight + rowIdx * dim.line;
+    const actualTotal = contentHeight();
+    if (s.pref().wrap && actualTotal > 0 && estimatedTotal > 0) {
+      rawY = (rawY / estimatedTotal) * actualTotal;
+    }
+    const vh = viewportHeight();
+    const targetY = Math.max(0, Math.round(rawY - (vh > 0 ? vh / 2 : 120) + dim.line / 2));
+    ref.setScrollOffset({ x: 0, y: targetY });
+  }
+  function stepSearch(delta: 1 | -1) {
+    const list = searchMatches();
+    if (!list.length) return;
+    const next = (activeSearchIndex() + delta + list.length) % list.length;
+    searchMatchIndex.set(next);
+    scrollToMatch(list[next]);
+  }
+  function openSearch(preferredScope?: DiffSearchScope) {
+    if (preferredScope) {
+      searchScope.set(preferredScope);
+    } else if (split()) {
+      searchScope.set(diffActiveSide() ?? "new");
+    } else {
+      const st = p.file?.status;
+      searchScope.set(st === "D" ? "old" : st === "A" ? "new" : "both");
+    }
+    searchOpen.set(true);
+    searchFocus.set(false);
+    queueMicrotask(() => searchFocus.set(true));
+  }
+  function closeSearch() {
+    searchOpen.set(false);
+    searchFocus.set(false);
+  }
+  let lastDiffSearchSeq = untracked(() => s.diffSearchRequestSeq());
+  effect(() => {
+    const seq = s.diffSearchRequestSeq();
+    if (seq !== lastDiffSearchSeq) {
+      lastDiffSearchSeq = seq;
+      if (hasFile()) openSearch();
+    }
+  });
+  effect(() => {
+    if (!searchOpen()) return;
+    cleanup(
+      keymap.bind(
+        {
+          escape: () => {
+            closeSearch();
+          },
+          enter: () => {
+            stepSearch(1);
+          },
+          "shift+enter": () => {
+            stepSearch(-1);
+          },
+        },
+        { when: "always" },
+      ),
+    );
+  });
+  effect(() => {
+    if (!searchOpen()) return;
+    const list = searchMatches();
+    if (!list.length) return;
+    scrollToMatch(list[0]);
+  });
   function toggleExpand() {
     p.onToggleFullContext?.();
   }
@@ -248,6 +487,12 @@ export function Diff(p: {
       {
         [shortcutBinding("diffContext")]: () => {
           if (canExpand()) toggleExpand();
+        },
+        [shortcutBinding("diffPrevHunk")]: () => {
+          navigateHunk("prev");
+        },
+        [shortcutBinding("diffNextHunk")]: () => {
+          navigateHunk("next");
         },
       },
       { when: "notEditing" },
@@ -259,43 +504,296 @@ export function Diff(p: {
     const currentPatch = () => f().patch;
     // 切换文件时重建原生差异视图，避免沿用上一份补丁的高亮状态。
     function renderPatch(path: string) {
+      diffRef = undefined;
+      hunkOpSeq++;
       if (!path) return null;
       // 同一份补丁的所有分隔行共享标题，避免逐行扫描整个文件。
       const headers = computed(() => currentPatch().match(/^@@.*$/gm));
       return (
-        <CodeDiffView
-          onStatsChange={(next) => stats.set(next)}
-          patch={currentPatch()}
-          renderSeparator={(sep) => (
+        <View
+          testID="diffViewport"
+          style={{ ...fill, overflow: "hidden" }}
+          onLayout={(e) => {
+            const w = e.bounds.size.width;
+            if (w > 0 && Math.abs(w - diffBodyWidth()) > 0.5) diffBodyWidth.set(w);
+          }}
+          onPressDown={(e) => {
+            s.activeSearchTarget.set("diff");
+            if (split() && diffBodyWidth() > 0) {
+              diffActiveSide.set(e.position.x < diffBodyWidth() / 2 ? "old" : "new");
+            } else {
+              diffActiveSide.set(null);
+            }
+          }}
+          onMouseUp={(e) => {
+            s.activeSearchTarget.set("diff");
+            if (split() && diffBodyWidth() > 0) {
+              diffActiveSide.set(e.position.x < diffBodyWidth() / 2 ? "old" : "new");
+            } else {
+              diffActiveSide.set(null);
+            }
+          }}
+        >
+          <CodeDiffView
+            diffRef={(ref) => {
+              diffRef = ref;
+              syncPatchPath(ref);
+            }}
+            decorations={searchDecorations()}
+            onStatsChange={(next) => {
+              stats.set(next);
+              if (diffRef) syncPatchPath(diffRef);
+              if (next.hunks <= 0) activeHunk.set(null);
+              else if (diffRef) syncCurrentHunk(diffRef);
+            }}
+            onScroll={(e) => {
+              scrollY.set(e.offset.y);
+              contentHeight.set(e.contentSize.height);
+              viewportHeight.set(e.size.height);
+              if (diffRef && stats().hunks > 0) syncCurrentHunk(diffRef);
+            }}
+            onHunkBoundsChange={(bounds) => {
+              hunkBounds.set(bounds);
+            }}
+            patch={currentPatch()}
+            renderHunkActions={(hunk) => {
+              const total = () => hunkCount();
+              const active = () => activeHunk() === hunk.index;
+              return (
+                <If when={total() > 1}>
+                  <View
+                    testID={`diffHunkBadge-${hunk.index}`}
+                    style={{
+                      ...row,
+                      height: 18,
+                      paddingHorizontal: 6,
+                      borderRadius: dim.radiusSm,
+                      borderCurve: "continuous",
+                      borderWidth: 1,
+                      borderColor: active() ? c().accent : c().line,
+                      backgroundColor: active() ? c().accent : c().overlayBg,
+                      pointerEvents: "none",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        ...font(10.5, active() ? c().ctaInk : c().ink3),
+                        ...tabular,
+                        fontWeight: active() ? 600 : 500,
+                        numberOfLines: 1,
+                      }}
+                    >
+                      {active() ? `${hunk.index + 1}/${total()}` : `#${hunk.index + 1}`}
+                    </Text>
+                  </View>
+                </If>
+              );
+            }}
+            renderSeparator={(sep) => (
+              <View
+                style={{
+                  ...row,
+                  height: Math.max(dim.line + 4, 28),
+                  paddingHorizontal: 16,
+                  backgroundColor: c().chrome,
+                  borderTopWidth: 1,
+                  borderBottomWidth: 1,
+                  borderColor: c().lineSoft,
+                  gap: 10,
+                }}
+              >
+                <Text style={{ ...fill, ...monoFont(11.5, c().ink3), numberOfLines: 1 }}>
+                  {headers()?.[sep.gap] ?? sep.header}
+                </Text>
+                {canExpand() && !isExpanded() && (p.onToggleFullContext || sep.gap > 0) ? (
+                  <Btn
+                    label="展开省略的上下文"
+                    size={11.5}
+                    density="xs"
+                    onPress={toggleExpand}
+                  />
+                ) : null}
+              </View>
+            )}
+            language={path}
+            layout={split() ? "split" : "unified"}
+            softWrap={s.pref().wrap}
+          />
+          <If when={!!activeHunkRect()}>
             <View
+              testID="diffActiveHunkHighlight"
               style={{
-                ...row,
-                height: Math.max(dim.line + 4, 28),
-                paddingHorizontal: 16,
-                backgroundColor: c().chrome,
+                position: "absolute",
+                left: 0,
+                right: 0,
+                top: activeHunkRect()?.top ?? 0,
+                height: activeHunkRect()?.height ?? 0,
                 borderTopWidth: 1,
                 borderBottomWidth: 1,
-                borderColor: c().lineSoft,
-                gap: 10,
+                borderColor: c().accentBorder,
+                pointerEvents: "none",
               }}
             >
-              <Text style={{ ...fill, ...monoFont(11.5, c().ink3), numberOfLines: 1 }}>
-                {headers()?.[sep.gap] ?? sep.header}
-              </Text>
-              {canExpand() && !isExpanded() && (p.onToggleFullContext || sep.gap > 0) ? (
-                <Btn
-                  label="展开省略的上下文"
-                  size={11.5}
-                  density="xs"
-                  onPress={toggleExpand}
-                />
-              ) : null}
+              <View
+                style={{
+                  position: "absolute",
+                  left: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: 3,
+                  backgroundColor: c().accent,
+                  pointerEvents: "none",
+                }}
+              />
             </View>
-          )}
-          language={path}
-          layout={split() ? "split" : "unified"}
-          softWrap={s.pref().wrap}
-        />
+          </If>
+          <If when={searchOpen()}>
+            <View
+              testID="diffSearchBar"
+              onMouseUp={() => s.activeSearchTarget.set("diff")}
+              style={{
+                position: "absolute",
+                top: 8,
+                right: searchFloatRight(),
+                maxWidth: searchFloatMaxWidth(),
+                ...row,
+                paddingHorizontal: 8,
+                paddingVertical: 4,
+                gap: 4,
+                borderRadius: dim.radiusMd,
+                borderCurve: "continuous",
+                borderWidth: 1,
+                borderColor: searchInvalidRegex() ? c().delInk : c().lineStrong,
+                backgroundColor: c().overlayBg,
+                boxShadow: c().overlayShadow,
+              }}
+              focusWithinStyle={{
+                borderColor: searchInvalidRegex() ? c().delInk : c().focusRing,
+              }}
+            >
+              <View style={{ ...fill, minWidth: 116 }}>
+                <Search
+                  id="diffSearchInput"
+                  value={searchQuery}
+                  focus={searchFocus()}
+                  density="sm"
+                  bare
+                  invalid={!!searchInvalidRegex()}
+                  hint={searchPlaceholder()}
+                  accessibilityLabel={searchPlaceholder()}
+                />
+              </View>
+              <Text
+                testID="diffSearchCounter"
+                style={{
+                  ...font(
+                    11.5,
+                    searchInvalidRegex() || (searchQuery() && searchMatches().length === 0)
+                      ? c().delInk
+                      : c().ink3,
+                  ),
+                  ...tabular,
+                  fontWeight: 500,
+                  paddingHorizontal: 3,
+                  flexShrink: 0,
+                }}
+              >
+                {!searchQuery()
+                  ? ""
+                  : searchInvalidRegex()
+                    ? "正则错误"
+                    : searchMatches().length > 0
+                      ? `${activeSearchIndex() + 1}/${searchMatches().length}${searchResult()?.truncated ? "+" : ""}`
+                      : "0/0"}
+              </Text>
+              <View style={{ width: 1, height: 14, backgroundColor: c().lineSoft, marginHorizontal: 1, flexShrink: 0 }} />
+              <Btn
+                id="diffSearchCase"
+                label="Aa"
+                size={11.5}
+                density="xs"
+                selected={searchCaseSensitive()}
+                pressed={searchCaseSensitive()}
+                color={searchCaseSensitive() ? c().accent : c().ink2}
+                tip="区分大小写"
+                accessibilityLabel="区分大小写"
+                style={{
+                  paddingHorizontal: 5,
+                  borderRadius: dim.radiusSm,
+                  backgroundColor: searchCaseSensitive() ? c().accentSoft : "transparent",
+                  flexShrink: 0,
+                }}
+                onPress={() => searchCaseSensitive.set(!searchCaseSensitive())}
+              />
+              <Btn
+                id="diffSearchWord"
+                label="ab"
+                size={11.5}
+                density="xs"
+                selected={searchWholeWord()}
+                pressed={searchWholeWord()}
+                color={searchWholeWord() ? c().accent : c().ink2}
+                tip="全字匹配"
+                accessibilityLabel="全字匹配"
+                style={{
+                  paddingHorizontal: 5,
+                  borderRadius: dim.radiusSm,
+                  backgroundColor: searchWholeWord() ? c().accentSoft : "transparent",
+                  flexShrink: 0,
+                }}
+                onPress={() => searchWholeWord.set(!searchWholeWord())}
+              />
+              <Btn
+                id="diffSearchRegex"
+                label=".*"
+                size={11.5}
+                density="xs"
+                selected={searchRegex()}
+                pressed={searchRegex()}
+                color={searchRegex() ? c().accent : c().ink2}
+                tip="使用正则表达式"
+                accessibilityLabel="使用正则表达式"
+                style={{
+                  paddingHorizontal: 5,
+                  borderRadius: dim.radiusSm,
+                  backgroundColor: searchRegex() ? c().accentSoft : "transparent",
+                  flexShrink: 0,
+                }}
+                onPress={() => searchRegex.set(!searchRegex())}
+              />
+              <View style={{ width: 1, height: 14, backgroundColor: c().lineSoft, marginHorizontal: 1, flexShrink: 0 }} />
+              <Btn
+                id="diffSearchPrev"
+                icon="up"
+                density="xs"
+                tip="上一个匹配（Shift+Enter）"
+                accessibilityLabel="上一个匹配"
+                disabled={searchMatches().length === 0}
+                style={{ paddingHorizontal: 0, borderRadius: dim.radiusSm, flexShrink: 0 }}
+                onPress={() => stepSearch(-1)}
+              />
+              <Btn
+                id="diffSearchNext"
+                icon="down"
+                density="xs"
+                tip="下一个匹配（Enter）"
+                accessibilityLabel="下一个匹配"
+                disabled={searchMatches().length === 0}
+                style={{ paddingHorizontal: 0, borderRadius: dim.radiusSm, flexShrink: 0 }}
+                onPress={() => stepSearch(1)}
+              />
+              <Btn
+                id="diffSearchClose"
+                icon="close"
+                density="xs"
+                tip="关闭搜索（Esc）"
+                accessibilityLabel="关闭差异搜索"
+                style={{ paddingHorizontal: 0, borderRadius: dim.radiusSm, flexShrink: 0 }}
+                onPress={closeSearch}
+              />
+            </View>
+          </If>
+        </View>
       );
     }
 
@@ -314,6 +812,9 @@ export function Diff(p: {
           );
           const compactLayout = computed(() => paneWidth() < 420 * textScale());
           const compactLoading = computed(() => showLoading() && paneWidth() < 560 * textScale());
+          const showHunkNav = computed(() => hasHunks() && paneWidth() >= 360 * textScale());
+          const showHunkCounter = computed(() => hasHunks() && paneWidth() >= 520 * textScale());
+          const showSearchBtn = computed(() => paneWidth() >= 420 * textScale());
           const showSplitSegmented = computed(() => supportsSplit() && !compactLayout());
           const showExpandBtn = computed(() => canExpand() && !compactToggles());
           const showWrapBtn = computed(() => !compactToggles());
@@ -337,6 +838,70 @@ export function Diff(p: {
                 </Text>
               </If>
               <View style={fill} />
+              <If when={showSearchBtn()}>
+                <Btn
+                  id="diffSearchToggle"
+                  icon="search"
+                  density="sm"
+                  selected={searchOpen()}
+                  pressed={searchOpen()}
+                  tip={`搜索差异内容（${shortcutLabel("search")}）`}
+                  accessibilityLabel="搜索差异内容"
+                  style={{ paddingHorizontal: 0, flexShrink: 0 }}
+                  onPress={() => (searchOpen() ? closeSearch() : openSearch())}
+                />
+              </If>
+              <If when={showHunkNav()}>
+                <View
+                  testID="diffHunkNav"
+                  style={{
+                    ...row,
+                    padding: 2,
+                    gap: 1,
+                    borderRadius: dim.radius,
+                    borderCurve: "continuous",
+                    borderWidth: 1,
+                    borderColor: c().line,
+                    backgroundColor: c().surface,
+                    flexShrink: 0,
+                  }}
+                >
+                  <Btn
+                    id="diffPrevHunk"
+                    icon="up"
+                    density="xs"
+                    tip={`上一处更改（${shortcutLabel("diffPrevHunk")}）`}
+                    accessibilityLabel="上一处更改"
+                    disabled={!!p.switching}
+                    style={{ paddingHorizontal: 0, borderRadius: dim.radiusSm }}
+                    onPress={() => navigateHunk("prev")}
+                  />
+                  <If when={showHunkCounter()}>
+                    <Text
+                      testID="diffHunkCounter"
+                      style={{
+                        ...font(11.5, c().ink2),
+                        ...tabular,
+                        fontWeight: 500,
+                        paddingHorizontal: 4,
+                        numberOfLines: 1,
+                      }}
+                    >
+                      {hunkLabel()}
+                    </Text>
+                  </If>
+                  <Btn
+                    id="diffNextHunk"
+                    icon="down"
+                    density="xs"
+                    tip={`下一处更改（${shortcutLabel("diffNextHunk")}）`}
+                    accessibilityLabel="下一处更改"
+                    disabled={!!p.switching}
+                    style={{ paddingHorizontal: 0, borderRadius: dim.radiusSm }}
+                    onPress={() => navigateHunk("next")}
+                  />
+                </View>
+              </If>
               <If when={showSplitSegmented()}>
                 <Segmented
                   accessibilityLabel="差异视图布局"
@@ -377,7 +942,32 @@ export function Diff(p: {
         overflowItems={(paneWidth) => {
           const compactToggles = paneWidth() < (p.comparisonTabs ? 780 : 580) * textScale();
           const compactLayout = paneWidth() < 420 * textScale();
+          const compactHunkNav = paneWidth() < 360 * textScale();
           const items: (RowActionItem | null | undefined)[] = [];
+          if (compactLayout) {
+            items.push({
+              id: "diffSearchMenuItem",
+              label: searchOpen() ? "关闭差异搜索" : "搜索差异内容",
+              checked: searchOpen(),
+              onSelect: () => (searchOpen() ? closeSearch() : openSearch()),
+            });
+            items.push({ type: "separator" });
+          }
+          if (hasHunks() && compactHunkNav) {
+            items.push({
+              id: "diffPrevHunkMenuItem",
+              label: "上一处更改",
+              disabled: !!p.switching,
+              onSelect: () => navigateHunk("prev"),
+            });
+            items.push({
+              id: "diffNextHunkMenuItem",
+              label: "下一处更改",
+              disabled: !!p.switching,
+              onSelect: () => navigateHunk("next"),
+            });
+            items.push({ type: "separator" });
+          }
           if (supportsSplit() && compactLayout) {
             items.push({
               id: "diffSplitMenuItem",
@@ -454,6 +1044,10 @@ export function Diff(p: {
             >
               {[0, 1].map((idx) => (
                 <View
+                  onMouseUp={() => {
+                    s.activeSearchTarget.set("diff");
+                    diffActiveSide.set(idx === 0 ? "old" : "new");
+                  }}
                   style={{
                     ...row,
                     ...fill,

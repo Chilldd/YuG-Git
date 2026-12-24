@@ -3,6 +3,7 @@ import { palette as c } from "../design/theme";
 import { pulse, rotateStyle, spin } from "./motion";
 
 const paths = {
+  up: "m18 15-6-6-6 6",
   down: "m6 9 6 6 6-6",
   fetch: "M12 3v10m-4-3 4 4 4-4M4 17v2q0 2 2 2h12q2 0 2-2v-2",
   pull: "M12 4v11m-4.5-4.5 4.5 4.5 4.5-4.5M5 20h14",
