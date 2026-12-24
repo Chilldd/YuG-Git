@@ -109,6 +109,16 @@ fn executor_error(error: ExecutorError, operation: &'static str, target: &str) -
             format!("工作目录不存在或无法访问：{}", path.display()),
             "确认目录存在且有访问权限，或在仓库列表中重新定位",
         ),
+        ExecutorError::UnsafeLocalConfig { path, reason } => CoreError::new(
+            ErrorKind::GitCommandFailed,
+            operation,
+            target,
+            format!(
+                "仓库本地 Git 配置文件未通过安全校验（{}）：{reason}",
+                path.display()
+            ),
+            "请检查仓库 .git/config 及其 include 配置文件的大小与嵌套层级，确认安全后重试",
+        ),
         ExecutorError::Spawn { program, source } => CoreError::new(
             ErrorKind::GitUnavailable,
             operation,

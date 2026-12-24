@@ -326,6 +326,7 @@ fn remote_sync_rejects_lock_file_and_shares_write_lock_with_commit() {
         &local,
         &[
             "config",
+            "--global",
             "core.hooksPath",
             &hooks_dir.to_string_lossy().replace('\\', "/"),
         ],

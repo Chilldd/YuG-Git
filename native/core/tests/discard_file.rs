@@ -27,7 +27,7 @@ fn set_hooks(sandbox: &TestSandbox, repo: &Path, dir_name: &str) -> String {
     let hooks_dir = sandbox.path(dir_name);
     fs::create_dir_all(&hooks_dir).expect("create hooks dir");
     let hooks = hooks_dir.to_string_lossy().replace('\\', "/");
-    sandbox.git_ok(repo, &["config", "core.hooksPath", &hooks]);
+    sandbox.git_ok(repo, &["config", "--global", "core.hooksPath", &hooks]);
     hooks
 }
 

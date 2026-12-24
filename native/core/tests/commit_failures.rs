@@ -45,7 +45,7 @@ fn hook_path(sandbox: &TestSandbox, relative: &str) -> String {
 
 fn set_hooks(repo: &TestSandbox, repo_path: &std::path::Path, relative: &str) -> String {
     let path = hook_path(repo, relative);
-    repo.git_ok(repo_path, &["config", "core.hooksPath", &path]);
+    repo.git_ok(repo_path, &["config", "--global", "core.hooksPath", &path]);
     path
 }
 

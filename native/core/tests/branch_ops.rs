@@ -611,6 +611,7 @@ fn concurrent_write_lock_rejects_branch_operation_during_commit() {
         &repo,
         &[
             "config",
+            "--global",
             "core.hooksPath",
             &hooks_dir.to_string_lossy().replace('\\', "/"),
         ],

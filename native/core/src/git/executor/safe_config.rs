@@ -5,14 +5,15 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-#[cfg(unix)]
+#[cfg(any(unix, test))]
 use std::time::Duration;
 use std::time::SystemTime;
 
 /// 每次调用 Git 子进程时静态注入的安全 `-c` 参数，阻断仓库级 `.git/config` 中常见的命令执行入口。
 ///
-/// 不全局覆盖 `core.hooksPath`、`credential.helper` 或 `core.sshCommand`（除非仓库本地配置显式定义了后两者），
-/// 以保留本机已配置的提交钩子、凭据管理器与全局 SSH 设置。
+/// `core.hooksPath` 由动态安全扫描层始终显式注入（未配置受信任全局 hooks 目录时固定为系统空设备，
+/// 以同时阻断默认 `.git/hooks` 脚本与仓库级 `core.hooksPath`）；`credential.helper`、`core.sshCommand`
+/// 与 `gpg.*` 仅在仓库本地配置显式定义时覆盖，以保留用户全局安全配置。
 pub(super) const STATIC_SAFE_GIT_CONFIG_ARGS: &[&str] = &[
     "-c",
     "core.fsmonitor=false",
@@ -32,12 +33,63 @@ pub(super) const STATIC_SAFE_GIT_CONFIG_ARGS: &[&str] = &[
     "protocol.ext.allow=never",
 ];
 
+#[cfg(windows)]
+const NULL_HOOKS_PATH: &str = "NUL";
+#[cfg(not(windows))]
+const NULL_HOOKS_PATH: &str = "/dev/null";
+
 const MAX_ANCESTOR_SEARCH_DEPTH: usize = 64;
 const MAX_INCLUDE_DEPTH: usize = 16;
 const MAX_CONFIG_FILE_BYTES: u64 = 1024 * 1024;
+const MAX_GITDIR_POINTER_BYTES: u64 = 64 * 1024;
 const MAX_CACHED_WORKTREES: usize = 64;
 
 type LocalOverrideArgs = Arc<Vec<(String, String)>>;
+
+#[derive(Debug, Clone)]
+pub(super) struct SafeConfigError {
+    pub path: PathBuf,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct EnvConfigContext {
+    home: Option<OsString>,
+    git_config_global: Option<OsString>,
+    xdg_config_home: Option<OsString>,
+}
+
+impl EnvConfigContext {
+    pub(super) fn resolve(
+        cli_env: &[(OsString, OsString)],
+        extra_env: &[(&str, &str)],
+    ) -> Self {
+        let lookup = |name: &str| -> Option<OsString> {
+            if let Some((_, value)) = extra_env.iter().rev().find(|(k, _)| *k == name) {
+                return Some(OsString::from(value));
+            }
+            if let Some((_, value)) = cli_env
+                .iter()
+                .rev()
+                .find(|(k, _)| k.as_os_str() == OsStr::new(name))
+            {
+                return Some(value.clone());
+            }
+            std::env::var_os(name)
+        };
+        let home = lookup("HOME").or_else(|| lookup("USERPROFILE"));
+        Self {
+            home,
+            git_config_global: lookup("GIT_CONFIG_GLOBAL"),
+            xdg_config_home: lookup("XDG_CONFIG_HOME"),
+        }
+    }
+
+    #[cfg(test)]
+    fn from_process_env() -> Self {
+        Self::resolve(&[], &[])
+    }
+}
 
 #[cfg(unix)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,7 +105,7 @@ struct FileMetaStamp {
 
 #[cfg(unix)]
 impl FileMetaStamp {
-    fn from_metadata(meta: &fs::Metadata) -> Self {
+    fn from_file_and_metadata(_file: &fs::File, meta: &fs::Metadata) -> Self {
         use std::os::unix::fs::MetadataExt;
         Self {
             dev: meta.dev(),
@@ -66,8 +118,28 @@ impl FileMetaStamp {
         }
     }
 
-    fn matches(&self, meta: &fs::Metadata) -> bool {
-        *self == Self::from_metadata(meta)
+    fn matches_path(&self, path: &Path, expected_len: u64) -> bool {
+        let Ok(meta) = fs::metadata(path) else {
+            return false;
+        };
+        if !meta.is_file() || meta.len() != expected_len {
+            return false;
+        }
+        use std::os::unix::fs::MetadataExt;
+        let current = Self {
+            dev: meta.dev(),
+            ino: meta.ino(),
+            len: meta.len(),
+            mtime_sec: meta.mtime(),
+            mtime_nsec: meta.mtime_nsec(),
+            ctime_sec: meta.ctime(),
+            ctime_nsec: meta.ctime_nsec(),
+        };
+        *self == current
+    }
+
+    fn matches_open_file(&self, file: &fs::File, meta: &fs::Metadata) -> bool {
+        *self == Self::from_file_and_metadata(file, meta)
     }
 
     fn racy_until(&self) -> Option<SystemTime> {
@@ -87,22 +159,266 @@ impl FileMetaStamp {
         base.checked_add(window)
     }
 
-    fn can_trust_metadata() -> bool {
+    fn is_trusted(&self) -> bool {
         true
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+mod win_meta {
+    use std::ffi::c_void;
+    use std::fs::File;
+    use std::mem::MaybeUninit;
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::{AsRawHandle, RawHandle};
+    use std::path::Path;
+    use std::time::{Duration, SystemTime};
+
+    type Handle = *mut c_void;
+    const INVALID_HANDLE_VALUE: Handle = (-1_isize) as Handle;
+    const FILE_READ_ATTRIBUTES: u32 = 0x0000_0080;
+    const FILE_SHARE_READ: u32 = 0x0000_0001;
+    const FILE_SHARE_WRITE: u32 = 0x0000_0002;
+    const FILE_SHARE_DELETE: u32 = 0x0000_0004;
+    const OPEN_EXISTING: u32 = 3;
+    const FILE_ATTRIBUTE_NORMAL: u32 = 0x0000_0080;
+    const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0000_0010;
+    const FILE_ATTRIBUTE_DEVICE: u32 = 0x0000_0040;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const FILE_BASIC_INFO_CLASS: i32 = 0;
+    // Windows FILETIME 纪元（1601-01-01）到 Unix 纪元（1970-01-01）的 100ns 刻度差。
+    const WINDOWS_TO_UNIX_EPOCH_100NS: i64 = 116_444_736_000_000_000;
+
+    #[repr(C)]
+    struct FileTime {
+        dw_low_date_time: u32,
+        dw_high_date_time: u32,
+    }
+
+    #[repr(C)]
+    struct ByHandleFileInformation {
+        dw_file_attributes: u32,
+        ft_creation_time: FileTime,
+        ft_last_access_time: FileTime,
+        ft_last_write_time: FileTime,
+        dw_volume_serial_number: u32,
+        n_file_size_high: u32,
+        n_file_size_low: u32,
+        n_number_of_links: u32,
+        n_file_index_high: u32,
+        n_file_index_low: u32,
+    }
+
+    #[repr(C)]
+    struct FileBasicInfo {
+        creation_time: i64,
+        last_access_time: i64,
+        last_write_time: i64,
+        change_time: i64,
+        file_attributes: u32,
+    }
+
+    extern "system" {
+        fn CreateFileW(
+            lp_file_name: *const u16,
+            dw_desired_access: u32,
+            dw_share_mode: u32,
+            lp_security_attributes: *mut c_void,
+            dw_creation_disposition: u32,
+            dw_flags_and_attributes: u32,
+            h_template_file: Handle,
+        ) -> Handle;
+        fn CloseHandle(h_object: Handle) -> i32;
+        fn GetFileInformationByHandle(
+            h_file: Handle,
+            lp_file_information: *mut ByHandleFileInformation,
+        ) -> i32;
+        fn GetFileInformationByHandleEx(
+            h_file: Handle,
+            file_information_class: i32,
+            lp_file_information: *mut c_void,
+            dw_buffer_size: u32,
+        ) -> i32;
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(super) struct WinFileMetaStamp {
+        volume_serial: u32,
+        file_index: u64,
+        len: u64,
+        creation_time: i64,
+        last_write_time: i64,
+        change_time: i64,
+        is_regular_file: bool,
+        trusted: bool,
+    }
+
+    impl WinFileMetaStamp {
+        fn from_handle(handle: RawHandle) -> Option<Self> {
+            let h = handle as Handle;
+            let mut info = MaybeUninit::<ByHandleFileInformation>::uninit();
+            if unsafe { GetFileInformationByHandle(h, info.as_mut_ptr()) } == 0 {
+                return None;
+            }
+            let info = unsafe { info.assume_init() };
+
+            let mut basic = MaybeUninit::<FileBasicInfo>::uninit();
+            let ok_basic = unsafe {
+                GetFileInformationByHandleEx(
+                    h,
+                    FILE_BASIC_INFO_CLASS,
+                    basic.as_mut_ptr().cast::<c_void>(),
+                    std::mem::size_of::<FileBasicInfo>() as u32,
+                )
+            };
+            if ok_basic == 0 {
+                return None;
+            }
+            let basic = unsafe { basic.assume_init() };
+
+            let file_index =
+                (u64::from(info.n_file_index_high) << 32) | u64::from(info.n_file_index_low);
+            let len = (u64::from(info.n_file_size_high) << 32) | u64::from(info.n_file_size_low);
+            let is_regular_file =
+                (info.dw_file_attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_DEVICE)) == 0;
+            // 仅在文件系统提供有效卷序列号、文件索引与 NTFS ChangeTime 时启用元数据快路径；
+            // FAT32 或不支持独立 ChangeTime 的网络文件系统自动回退至内容哈希。
+            let trusted = is_regular_file
+                && info.dw_volume_serial_number != 0
+                && file_index != 0
+                && basic.change_time > WINDOWS_TO_UNIX_EPOCH_100NS;
+            Some(Self {
+                volume_serial: info.dw_volume_serial_number,
+                file_index,
+                len,
+                creation_time: basic.creation_time,
+                last_write_time: basic.last_write_time,
+                change_time: basic.change_time,
+                is_regular_file,
+                trusted,
+            })
+        }
+
+        pub(super) fn from_file(file: &File) -> Option<Self> {
+            Self::from_handle(file.as_raw_handle())
+        }
+
+        pub(super) fn from_path(path: &Path) -> Option<Self> {
+            let wide: Vec<u16> = path
+                .as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            let handle = unsafe {
+                CreateFileW(
+                    wide.as_ptr(),
+                    FILE_READ_ATTRIBUTES,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    std::ptr::null_mut(),
+                    OPEN_EXISTING,
+                    FILE_ATTRIBUTE_NORMAL | FILE_FLAG_BACKUP_SEMANTICS,
+                    std::ptr::null_mut(),
+                )
+            };
+            if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+                return None;
+            }
+            let stamp = Self::from_handle(handle as RawHandle);
+            unsafe {
+                CloseHandle(handle);
+            }
+            stamp
+        }
+
+        pub(super) fn is_trusted(&self) -> bool {
+            self.trusted
+        }
+
+        pub(super) fn len(&self) -> u64 {
+            self.len
+        }
+
+        pub(super) fn is_regular_file(&self) -> bool {
+            self.is_regular_file
+        }
+
+        pub(super) fn racy_until(&self) -> Option<SystemTime> {
+            if !self.trusted {
+                return None;
+            }
+            let ticks_since_unix = self.change_time.checked_sub(WINDOWS_TO_UNIX_EPOCH_100NS)?;
+            if ticks_since_unix < 0 {
+                return None;
+            }
+            let secs = (ticks_since_unix / 10_000_000) as u64;
+            let subsec_100ns = (ticks_since_unix % 10_000_000) as u32;
+            let nanos = subsec_100ns * 100;
+            let window = if subsec_100ns != 0 {
+                Duration::from_millis(50)
+            } else {
+                Duration::from_secs(2)
+            };
+            SystemTime::UNIX_EPOCH
+                .checked_add(Duration::new(secs, nanos))?
+                .checked_add(window)
+        }
+    }
+}
+
+#[cfg(windows)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileMetaStamp(Option<win_meta::WinFileMetaStamp>);
+
+#[cfg(windows)]
+impl FileMetaStamp {
+    fn from_file_and_metadata(file: &fs::File, _meta: &fs::Metadata) -> Self {
+        Self(win_meta::WinFileMetaStamp::from_file(file))
+    }
+
+    fn matches_path(&self, path: &Path, expected_len: u64) -> bool {
+        let Some(expected) = self.0 else {
+            return false;
+        };
+        if !expected.is_trusted() || expected.len() != expected_len {
+            return false;
+        }
+        let Some(current) = win_meta::WinFileMetaStamp::from_path(path) else {
+            return false;
+        };
+        current.is_regular_file() && current == expected
+    }
+
+    fn matches_open_file(&self, file: &fs::File, _meta: &fs::Metadata) -> bool {
+        match (self.0, win_meta::WinFileMetaStamp::from_file(file)) {
+            (Some(expected), Some(current)) => expected == current,
+            _ => false,
+        }
+    }
+
+    fn racy_until(&self) -> Option<SystemTime> {
+        self.0.and_then(|stamp| stamp.racy_until())
+    }
+
+    fn is_trusted(&self) -> bool {
+        self.0.is_some_and(|stamp| stamp.is_trusted())
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct FileMetaStamp;
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 impl FileMetaStamp {
-    fn from_metadata(_meta: &fs::Metadata) -> Self {
+    fn from_file_and_metadata(_file: &fs::File, _meta: &fs::Metadata) -> Self {
         Self
     }
 
-    fn matches(&self, _meta: &fs::Metadata) -> bool {
+    fn matches_path(&self, _path: &Path, _expected_len: u64) -> bool {
+        false
+    }
+
+    fn matches_open_file(&self, _file: &fs::File, _meta: &fs::Metadata) -> bool {
         true
     }
 
@@ -110,7 +426,7 @@ impl FileMetaStamp {
         None
     }
 
-    fn can_trust_metadata() -> bool {
+    fn is_trusted(&self) -> bool {
         false
     }
 }
@@ -147,11 +463,11 @@ impl PathFingerprint {
         }
     }
 
-    fn from_file_read(meta: &fs::Metadata, bytes: &[u8]) -> Self {
+    fn from_file_read(file: &fs::File, meta: &fs::Metadata, bytes: &[u8]) -> Self {
         let len = bytes.len() as u64;
-        let stamp = FileMetaStamp::from_metadata(meta);
+        let stamp = FileMetaStamp::from_file_and_metadata(file, meta);
         let racy_until = stamp.racy_until();
-        let settled = FileMetaStamp::can_trust_metadata()
+        let settled = stamp.is_trusted()
             && len == meta.len()
             && racy_until.is_some_and(|until| SystemTime::now() >= until);
         Self::File {
@@ -188,9 +504,10 @@ type ConfigProbes = HashMap<PathBuf, Option<PathFingerprint>>;
 
 /// 按工作树缓存仓库本地危险配置的扫描结果。
 ///
-/// 每次复用前都会核对扫描期间接触过的路径状态（含缺失路径、`.git` 链接、`commondir` 及实际读取文件）。
-/// Unix 平台在文件越过时间戳竞态窗口后通过 `(dev, ino, len, mtime, ctime)` 走 O(1) 纯元数据快路径；
-/// 处于竞态窗口、时钟异常或非 Unix 平台（如未暴露 `ChangeTime`/`file_index` 的 Windows）保守回退至内容哈希校验，
+/// 每次复用前都会核对扫描期间接触过的路径状态（含缺失路径、`.git` 链接、`commondir`、全局 hooks 配置及实际读取文件）。
+/// Unix 与 Windows NTFS 在文件越过时间戳竞态窗口后通过强元数据指纹（Unix `(dev, ino, len, mtime, ctime)` /
+/// Windows `(volume_serial, file_index, len, creation_time, last_write_time, change_time)`）走 O(1) 纯元数据快路径；
+/// 处于竞态窗口、时钟异常或不支持独立 `ChangeTime` 的文件系统保守回退至内容哈希校验，
 /// 确保等长改写并恢复 `mtime` 或原子替换都会触发重新扫描。
 #[derive(Debug, Default)]
 pub(super) struct LocalOverrideConfigCache {
@@ -201,12 +518,15 @@ pub(super) struct LocalOverrideConfigCache {
 struct CachedLocalOverrides {
     overrides: LocalOverrideArgs,
     probes: ConfigProbes,
-    home: Option<OsString>,
+    env_ctx: EnvConfigContext,
 }
 
 impl LocalOverrideConfigCache {
-    pub(super) fn collect(&self, cwd: &Path) -> LocalOverrideArgs {
-        let home = current_home();
+    pub(super) fn collect(
+        &self,
+        cwd: &Path,
+        env_ctx: &EnvConfigContext,
+    ) -> Result<LocalOverrideArgs, SafeConfigError> {
         let cached = self
             .entries
             .lock()
@@ -214,21 +534,17 @@ impl LocalOverrideConfigCache {
             .get(cwd)
             .cloned();
         if let Some(entry) = cached {
-            if entry.home == home && probes_are_fresh(&entry.probes) {
-                return Arc::clone(&entry.overrides);
+            if entry.env_ctx == *env_ctx && probes_are_fresh(&entry.probes) {
+                return Ok(Arc::clone(&entry.overrides));
             }
         }
 
         let mut probes = HashMap::new();
-        let overrides = Arc::new(build_local_override_configs(
-            cwd,
-            home.as_deref(),
-            &mut probes,
-        ));
+        let overrides = Arc::new(build_local_override_configs(cwd, env_ctx, &mut probes)?);
         let entry = Arc::new(CachedLocalOverrides {
             overrides: Arc::clone(&overrides),
             probes,
-            home,
+            env_ctx: env_ctx.clone(),
         });
         let mut entries = self
             .entries
@@ -238,12 +554,8 @@ impl LocalOverrideConfigCache {
             entries.clear();
         }
         entries.insert(cwd.to_path_buf(), entry);
-        overrides
+        Ok(overrides)
     }
-}
-
-fn current_home() -> Option<OsString> {
-    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
 }
 
 fn probes_are_fresh(probes: &ConfigProbes) -> bool {
@@ -260,21 +572,13 @@ fn probes_are_fresh(probes: &ConfigProbes) -> bool {
             len,
             content: Some(probe),
         }) => {
-            let Ok(meta) = fs::metadata(path) else {
-                return false;
-            };
-            if !meta.is_file() || meta.len() != *len {
+            if probe.stamp.is_trusted() && probe.settled.load(Ordering::Relaxed) {
+                return probe.stamp.matches_path(path, *len);
+            }
+            if probe.stamp.is_trusted() && !probe.stamp.matches_path(path, *len) {
                 return false;
             }
-            if FileMetaStamp::can_trust_metadata() {
-                if !probe.stamp.matches(&meta) {
-                    return false;
-                }
-                if probe.settled.load(Ordering::Relaxed) {
-                    return true;
-                }
-            }
-            // 竞态窗口、时钟异常或非 Unix 平台保守回退到基于同一句柄的内容哈希校验。
+            // 竞态窗口、时钟异常或不支持强元数据校验的文件系统保守回退到基于同一句柄的内容哈希校验。
             let Ok(mut file) = fs::File::open(path) else {
                 return false;
             };
@@ -284,17 +588,22 @@ fn probes_are_fresh(probes: &ConfigProbes) -> bool {
             if !open_meta.is_file() || open_meta.len() != *len {
                 return false;
             }
-            if FileMetaStamp::can_trust_metadata() && !probe.stamp.matches(&open_meta) {
+            if probe.stamp.is_trusted() && !probe.stamp.matches_open_file(&file, &open_meta) {
                 return false;
             }
             let mut bytes = Vec::new();
-            if file.read_to_end(&mut bytes).is_err() {
+            if file
+                .by_ref()
+                .take(len.saturating_add(1))
+                .read_to_end(&mut bytes)
+                .is_err()
+            {
                 return false;
             }
             if bytes.len() as u64 != *len || hash_bytes(&bytes) != probe.hash {
                 return false;
             }
-            if FileMetaStamp::can_trust_metadata()
+            if probe.stamp.is_trusted()
                 && probe
                     .racy_until
                     .is_some_and(|until| SystemTime::now() >= until)
@@ -313,19 +622,65 @@ fn probe_path(path: &Path, probes: &mut ConfigProbes) -> Option<fs::Metadata> {
     meta
 }
 
-fn read_probed_file(path: &Path, probes: &mut ConfigProbes) -> Option<Vec<u8>> {
-    let mut file = fs::File::open(path).ok()?;
-    let meta = file.metadata().ok()?;
+enum ReadBoundedOutcome {
+    Missing,
+    TooLarge(u64),
+    NotRegularFile,
+    IoError(std::io::Error),
+    Ok(Vec<u8>),
+}
+
+fn read_probed_file_bounded(
+    path: &Path,
+    max_bytes: u64,
+    probes: &mut ConfigProbes,
+) -> ReadBoundedOutcome {
+    let mut file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            probes.insert(path.to_path_buf(), None);
+            return ReadBoundedOutcome::Missing;
+        }
+        Err(error) => return ReadBoundedOutcome::IoError(error),
+    };
+    let meta = match file.metadata() {
+        Ok(meta) => meta,
+        Err(error) => return ReadBoundedOutcome::IoError(error),
+    };
     if !meta.is_file() {
-        return None;
+        probes.insert(
+            path.to_path_buf(),
+            Some(PathFingerprint::from_metadata_only(&meta)),
+        );
+        return ReadBoundedOutcome::NotRegularFile;
+    }
+    if meta.len() > max_bytes {
+        return ReadBoundedOutcome::TooLarge(meta.len());
     }
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).ok()?;
+    if let Err(error) = file
+        .by_ref()
+        .take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+    {
+        return ReadBoundedOutcome::IoError(error);
+    }
+    if bytes.len() as u64 > max_bytes {
+        return ReadBoundedOutcome::TooLarge(bytes.len() as u64);
+    }
     probes.insert(
         path.to_path_buf(),
-        Some(PathFingerprint::from_file_read(&meta, &bytes)),
+        Some(PathFingerprint::from_file_read(&file, &meta, &bytes)),
     );
-    Some(bytes)
+    ReadBoundedOutcome::Ok(bytes)
+}
+
+#[cfg(test)]
+fn read_probed_file(path: &Path, probes: &mut ConfigProbes) -> Option<Vec<u8>> {
+    match read_probed_file_bounded(path, MAX_CONFIG_FILE_BYTES, probes) {
+        ReadBoundedOutcome::Ok(bytes) => Some(bytes),
+        _ => None,
+    }
 }
 
 #[derive(Default)]
@@ -336,40 +691,62 @@ struct LocalDangerousConfig {
     remote_uploadpack: BTreeSet<String>,
     remote_receivepack: BTreeSet<String>,
     remote_proxy: BTreeSet<String>,
+    remote_vcs: BTreeSet<String>,
     credential_subsections: BTreeSet<Option<String>>,
     has_ssh_command: bool,
+    has_gpg_program: bool,
+    gpg_format_programs: BTreeSet<String>,
+    gpg_default_key_commands: BTreeSet<String>,
+    last_hooks_path: Option<String>,
 }
 
 /// 扫描 `cwd` 所在仓库的本地配置文件（含 `commondir/config`、`config.worktree` 及 `include`/`includeIf`），
 /// 生成用于覆盖仓库级危险命令配置的 `(key, value)` 列表。
 ///
-/// 仅扫描仓库本地配置，不触碰用户全局或系统 Git 配置（如全局 Git LFS 过滤器）。
+/// 对超限或无法安全读取的仓库本地配置采用 fail-closed 策略直接报错；
+/// 同时始终显式注入 `core.hooksPath`（受信任全局绝对路径或系统空设备），阻断 `.git/hooks` 与仓库级 hooks 配置。
 fn build_local_override_configs(
     cwd: &Path,
-    home: Option<&OsStr>,
+    env_ctx: &EnvConfigContext,
     probes: &mut ConfigProbes,
-) -> Vec<(String, String)> {
-    let Some((git_dir, git_common_dir)) = discover_local_git_dirs(cwd, probes) else {
-        return Vec::new();
-    };
+) -> Result<Vec<(String, String)>, SafeConfigError> {
+    let home = env_ctx.home.as_deref();
+    let discovered = discover_local_git_dirs(cwd, probes);
 
     let mut found = LocalDangerousConfig::default();
-    let mut visited = HashSet::new();
+    let mut repo_boundaries: Vec<PathBuf> = vec![cwd.to_path_buf()];
 
-    let mut roots = vec![
-        git_common_dir.join("config"),
-        git_common_dir.join("config.worktree"),
-    ];
-    if git_dir != git_common_dir {
-        roots.push(git_dir.join("config"));
-        roots.push(git_dir.join("config.worktree"));
+    if let Some((ref worktree_root, ref git_dir, ref git_common_dir)) = discovered {
+        if let Some(root) = worktree_root {
+            repo_boundaries.push(root.clone());
+        }
+        repo_boundaries.push(git_dir.clone());
+        repo_boundaries.push(git_common_dir.clone());
+
+        let mut visited = HashSet::new();
+        let mut roots = vec![
+            git_common_dir.join("config"),
+            git_common_dir.join("config.worktree"),
+        ];
+        if git_dir != git_common_dir {
+            roots.push(git_dir.join("config"));
+            roots.push(git_dir.join("config.worktree"));
+        }
+
+        for config_path in roots {
+            scan_config_file(&config_path, 0, home, true, &mut visited, &mut found, probes)?;
+        }
     }
 
-    for config_path in roots {
-        scan_config_file(&config_path, 0, home, &mut visited, &mut found, probes);
-    }
+    let trusted_global_hooks =
+        resolve_trusted_global_hooks_path(env_ctx, &repo_boundaries, probes);
 
     let mut overrides = Vec::new();
+    overrides.push((
+        "core.hooksPath".to_owned(),
+        trusted_global_hooks.unwrap_or_else(|| NULL_HOOKS_PATH.to_owned()),
+    ));
+
     for name in found.filter_names {
         overrides.push((format!("filter.{name}.clean"), String::new()));
         overrides.push((format!("filter.{name}.smudge"), String::new()));
@@ -398,6 +775,9 @@ fn build_local_override_configs(
     for name in found.remote_proxy {
         overrides.push((format!("remote.{name}.proxy"), String::new()));
     }
+    for name in found.remote_vcs {
+        overrides.push((format!("remote.{name}.vcs"), String::new()));
+    }
     for sub in found.credential_subsections {
         match sub {
             Some(url) => overrides.push((format!("credential.{url}.helper"), String::new())),
@@ -407,13 +787,114 @@ fn build_local_override_configs(
     if found.has_ssh_command {
         overrides.push(("core.sshCommand".to_owned(), "ssh".to_owned()));
     }
-    overrides
+    if found.has_gpg_program {
+        overrides.push(("gpg.program".to_owned(), String::new()));
+    }
+    for format in found.gpg_format_programs {
+        overrides.push((format!("gpg.{format}.program"), String::new()));
+    }
+    for format in found.gpg_default_key_commands {
+        overrides.push((format!("gpg.{format}.defaultKeyCommand"), String::new()));
+    }
+    Ok(overrides)
 }
 
-fn discover_local_git_dirs(cwd: &Path, probes: &mut ConfigProbes) -> Option<(PathBuf, PathBuf)> {
+fn resolve_trusted_global_hooks_path(
+    env_ctx: &EnvConfigContext,
+    repo_boundaries: &[PathBuf],
+    probes: &mut ConfigProbes,
+) -> Option<String> {
+    let home = env_ctx.home.as_deref();
+    let mut candidates = Vec::new();
+    if let Some(explicit) = env_ctx.git_config_global.as_deref() {
+        if explicit.is_empty() {
+            return None;
+        }
+        candidates.push(PathBuf::from(explicit));
+    } else {
+        if let Some(xdg) = env_ctx.xdg_config_home.as_deref().filter(|v| !v.is_empty()) {
+            candidates.push(PathBuf::from(xdg).join("git").join("config"));
+        } else if let Some(home_dir) = home {
+            candidates.push(
+                PathBuf::from(home_dir)
+                    .join(".config")
+                    .join("git")
+                    .join("config"),
+            );
+        }
+        if let Some(home_dir) = home {
+            candidates.push(PathBuf::from(home_dir).join(".gitconfig"));
+        }
+    }
+
+    let mut global_found = LocalDangerousConfig::default();
+    let mut visited = HashSet::new();
+    for path in candidates {
+        // 全局配置扫描失败时保守降级为禁用 hooks，不阻断仓库操作。
+        let _ = scan_config_file(&path, 0, home, false, &mut visited, &mut global_found, probes);
+    }
+
+    let raw = global_found.last_hooks_path?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let resolved = if let Some(rest) = trimmed
+        .strip_prefix("~/")
+        .or_else(|| trimmed.strip_prefix("~\\"))
+    {
+        PathBuf::from(home?).join(rest)
+    } else {
+        let p = PathBuf::from(trimmed);
+        if !p.is_absolute() {
+            // 拒绝相对路径，防止全局相对 hooksPath 解析到不可信仓库目录内。
+            return None;
+        }
+        p
+    };
+    if !resolved.is_absolute() {
+        return None;
+    }
+    let canonical_hooks = fs::canonicalize(&resolved).ok();
+    for boundary in repo_boundaries {
+        if path_is_inside_boundary(&resolved, boundary) {
+            return None;
+        }
+        if let (Some(ref ch), Ok(cb)) = (&canonical_hooks, fs::canonicalize(boundary)) {
+            if path_is_inside_boundary(ch, &cb) {
+                return None;
+            }
+        }
+    }
+    Some(resolved.to_string_lossy().into_owned())
+}
+
+fn path_is_inside_boundary(candidate: &Path, boundary: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let c = candidate.to_string_lossy().to_lowercase();
+        let b = boundary.to_string_lossy().to_lowercase();
+        let c_norm = c.trim_end_matches(['\\', '/']);
+        let b_norm = b.trim_end_matches(['\\', '/']);
+        if c_norm == b_norm {
+            return true;
+        }
+        c_norm.starts_with(b_norm)
+            && matches!(c_norm.as_bytes().get(b_norm.len()), Some(b'\\') | Some(b'/'))
+    }
+    #[cfg(not(windows))]
+    {
+        candidate.starts_with(boundary)
+    }
+}
+
+fn discover_local_git_dirs(
+    cwd: &Path,
+    probes: &mut ConfigProbes,
+) -> Option<(Option<PathBuf>, PathBuf, PathBuf)> {
     let mut current = Some(cwd);
     let mut depth = 0usize;
-    let mut resolved_git_dir = None;
+    let mut resolved: Option<(Option<PathBuf>, PathBuf)> = None;
 
     while let Some(dir) = current {
         if depth >= MAX_ANCESTOR_SEARCH_DEPTH {
@@ -424,12 +905,12 @@ fn discover_local_git_dirs(cwd: &Path, probes: &mut ConfigProbes) -> Option<(Pat
         let dot_git = dir.join(".git");
         if let Some(meta) = probe_path(&dot_git, probes) {
             if meta.is_dir() {
-                resolved_git_dir = Some(dot_git);
+                resolved = Some((Some(dir.to_path_buf()), dot_git));
                 break;
             }
             if meta.is_file() {
                 if let Some(target) = parse_gitdir_file(&dot_git, dir, probes) {
-                    resolved_git_dir = Some(target);
+                    resolved = Some((Some(dir.to_path_buf()), target));
                     break;
                 }
             }
@@ -440,16 +921,16 @@ fn discover_local_git_dirs(cwd: &Path, probes: &mut ConfigProbes) -> Option<(Pat
             let config_is_file =
                 probe_path(&dir.join("config"), probes).is_some_and(|meta| meta.is_file());
             if head_is_file && config_is_file {
-                resolved_git_dir = Some(dir.to_path_buf());
+                resolved = Some((None, dir.to_path_buf()));
                 break;
             }
         }
         current = dir.parent();
     }
 
-    let git_dir = resolved_git_dir?;
+    let (worktree_root, git_dir) = resolved?;
     let common_dir = resolve_common_dir(&git_dir, probes);
-    Some((git_dir, common_dir))
+    Some((worktree_root, git_dir, common_dir))
 }
 
 fn parse_gitdir_file(
@@ -457,7 +938,11 @@ fn parse_gitdir_file(
     base_dir: &Path,
     probes: &mut ConfigProbes,
 ) -> Option<PathBuf> {
-    let raw = read_probed_file(dot_git_file, probes)?;
+    let ReadBoundedOutcome::Ok(raw) =
+        read_probed_file_bounded(dot_git_file, MAX_GITDIR_POINTER_BYTES, probes)
+    else {
+        return None;
+    };
     let text = String::from_utf8_lossy(&raw);
     for line in text.lines() {
         let trimmed = line.trim();
@@ -482,7 +967,9 @@ fn resolve_common_dir(git_dir: &Path, probes: &mut ConfigProbes) -> PathBuf {
     if probe_path(&commondir_file, probes).is_none() {
         return git_dir.to_path_buf();
     }
-    let Some(raw) = read_probed_file(&commondir_file, probes) else {
+    let ReadBoundedOutcome::Ok(raw) =
+        read_probed_file_bounded(&commondir_file, MAX_GITDIR_POINTER_BYTES, probes)
+    else {
         return git_dir.to_path_buf();
     };
     let text = String::from_utf8_lossy(&raw);
@@ -502,25 +989,87 @@ fn scan_config_file(
     path: &Path,
     depth: usize,
     home: Option<&OsStr>,
+    strict: bool,
     visited: &mut HashSet<PathBuf>,
     found: &mut LocalDangerousConfig,
     probes: &mut ConfigProbes,
-) {
-    if depth > MAX_INCLUDE_DEPTH {
-        return;
-    }
+) -> Result<(), SafeConfigError> {
     let Some(meta) = probe_path(path, probes) else {
-        return;
+        return Ok(());
     };
-    if !meta.is_file() || meta.len() > MAX_CONFIG_FILE_BYTES {
-        return;
+    if depth > MAX_INCLUDE_DEPTH {
+        return if strict {
+            Err(SafeConfigError {
+                path: path.to_path_buf(),
+                reason: format!("include 嵌套层级超过安全上限（{MAX_INCLUDE_DEPTH} 层）"),
+            })
+        } else {
+            Ok(())
+        };
+    }
+    if !meta.is_file() {
+        return if strict {
+            Err(SafeConfigError {
+                path: path.to_path_buf(),
+                reason: "配置文件不是普通文件，无法安全扫描".to_owned(),
+            })
+        } else {
+            Ok(())
+        };
+    }
+    if meta.len() > MAX_CONFIG_FILE_BYTES {
+        return if strict {
+            Err(SafeConfigError {
+                path: path.to_path_buf(),
+                reason: format!(
+                    "配置文件体积超过安全扫描上限（{} 字节 > {} 字节）",
+                    meta.len(),
+                    MAX_CONFIG_FILE_BYTES
+                ),
+            })
+        } else {
+            Ok(())
+        };
     }
     let visit_key = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     if !visited.insert(visit_key) {
-        return;
+        return Ok(());
     }
-    let Some(bytes) = read_probed_file(path, probes) else {
-        return;
+    let bytes = match read_probed_file_bounded(path, MAX_CONFIG_FILE_BYTES, probes) {
+        ReadBoundedOutcome::Ok(bytes) => bytes,
+        ReadBoundedOutcome::Missing => return Ok(()),
+        ReadBoundedOutcome::TooLarge(size) => {
+            return if strict {
+                Err(SafeConfigError {
+                    path: path.to_path_buf(),
+                    reason: format!(
+                        "配置文件体积超过安全扫描上限（{size} 字节 > {MAX_CONFIG_FILE_BYTES} 字节）"
+                    ),
+                })
+            } else {
+                Ok(())
+            };
+        }
+        ReadBoundedOutcome::NotRegularFile => {
+            return if strict {
+                Err(SafeConfigError {
+                    path: path.to_path_buf(),
+                    reason: "配置文件不是普通文件，无法安全扫描".to_owned(),
+                })
+            } else {
+                Ok(())
+            };
+        }
+        ReadBoundedOutcome::IoError(error) => {
+            return if strict {
+                Err(SafeConfigError {
+                    path: path.to_path_buf(),
+                    reason: format!("读取配置文件失败：{error}"),
+                })
+            } else {
+                Ok(())
+            };
+        }
     };
     let text = String::from_utf8_lossy(&bytes);
     let includes = parse_config_text(&text, found);
@@ -528,9 +1077,18 @@ fn scan_config_file(
     let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
     for include_raw in includes {
         if let Some(include_path) = resolve_include_path(base_dir, &include_raw, home) {
-            scan_config_file(&include_path, depth + 1, home, visited, found, probes);
+            scan_config_file(
+                &include_path,
+                depth + 1,
+                home,
+                strict,
+                visited,
+                found,
+                probes,
+            )?;
         }
     }
+    Ok(())
 }
 
 fn resolve_include_path(base_dir: &Path, raw: &str, home: Option<&OsStr>) -> Option<PathBuf> {
@@ -559,6 +1117,7 @@ struct SectionHeader {
 }
 
 fn parse_config_text(text: &str, found: &mut LocalDangerousConfig) -> Vec<String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut current_section: Option<SectionHeader> = None;
     let mut includes = Vec::new();
     let lines: Vec<&str> = text.lines().collect();
@@ -572,17 +1131,19 @@ fn parse_config_text(text: &str, found: &mut LocalDangerousConfig) -> Vec<String
             continue;
         }
 
-        if line.starts_with('[') {
+        let mut invalid_header = false;
+        while line.starts_with('[') {
             if let Some((header, remainder)) = parse_section_header(line) {
                 record_section(&header, found);
                 current_section = Some(header);
                 line = remainder.trim_start();
-                if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
-                    continue;
-                }
             } else {
-                continue;
+                invalid_header = true;
+                break;
             }
+        }
+        if invalid_header || line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
         }
 
         let Some(section) = current_section.as_ref() else {
@@ -638,6 +1199,21 @@ fn record_key_value(
         "core" if header.subsection.is_none() && key == "sshcommand" => {
             found.has_ssh_command = true;
         }
+        "core" if header.subsection.is_none() && key == "hookspath" => {
+            found.last_hooks_path = Some(value.to_owned());
+        }
+        "gpg" => match (&header.subsection, key) {
+            (None, "program") => {
+                found.has_gpg_program = true;
+            }
+            (Some(sub), "program") if !sub.is_empty() => {
+                found.gpg_format_programs.insert(sub.clone());
+            }
+            (Some(sub), "defaultkeycommand") if !sub.is_empty() => {
+                found.gpg_default_key_commands.insert(sub.clone());
+            }
+            _ => {}
+        },
         "credential" if key == "helper" => {
             found
                 .credential_subsections
@@ -654,6 +1230,9 @@ fn record_key_value(
                     }
                     "proxy" => {
                         found.remote_proxy.insert(sub.clone());
+                    }
+                    "vcs" => {
+                        found.remote_vcs.insert(sub.clone());
                     }
                     _ => {}
                 }
@@ -844,31 +1423,7 @@ mod tests {
     #[test]
     fn parses_quoted_legacy_inline_and_included_dangerous_sections() {
         let mut found = LocalDangerousConfig::default();
-        let text = r#"
-[core]
-    fsmonitor = evil-fsmon
-    sshCommand = evil-ssh
-[filter "CaNaRy"]
-    clean = echo pwned
-    required = true
-[filter.legacy] clean = echo legacy
-[diff "bin"]
-    textconv = echo textconv
-[merge "custom"]
-    driver = echo merge
-[remote "origin"]
-    uploadpack = evil-upload
-    receivepack = evil-receive
-    proxy = evil-proxy
-[credential]
-    helper = !evil-cred
-[credential "https://example.com"]
-    helper = !evil-cred-2
-[include]
-    path = extra.gitconfig
-[includeIf "onbranch:main"]
-    path = "branch-extra.gitconfig"
-"#;
+        let text = "\u{feff}[core][filter \"CaNaRy\"]\n    clean = echo pwned\n    required = true\n[core]\n    fsmonitor = evil-fsmon\n    sshCommand = evil-ssh\n[filter.legacy] clean = echo legacy\n[diff \"bin\"]\n    textconv = echo textconv\n[merge \"custom\"]\n    driver = echo merge\n[remote \"origin\"]\n    uploadpack = evil-upload\n    receivepack = evil-receive\n    proxy = evil-proxy\n    vcs = customvcs\n[gpg]\n    program = evil-gpg\n[gpg \"ssh\"]\n    program = evil-ssh-sign\n    defaultKeyCommand = evil-key-cmd\n[gpg.x509]\n    program = evil-x509\n[credential]\n    helper = !evil-cred\n[credential \"https://example.com\"]\n    helper = !evil-cred-2\n[include]\n    path = extra.gitconfig\n[includeIf \"onbranch:main\"]\n    path = \"branch-extra.gitconfig\"\n";
         let includes = parse_config_text(text, &mut found);
         assert!(found.filter_names.contains("CaNaRy"));
         assert!(found.filter_names.contains("legacy"));
@@ -877,7 +1432,12 @@ mod tests {
         assert!(found.remote_uploadpack.contains("origin"));
         assert!(found.remote_receivepack.contains("origin"));
         assert!(found.remote_proxy.contains("origin"));
+        assert!(found.remote_vcs.contains("origin"));
         assert!(found.has_ssh_command);
+        assert!(found.has_gpg_program);
+        assert!(found.gpg_format_programs.contains("ssh"));
+        assert!(found.gpg_format_programs.contains("x509"));
+        assert!(found.gpg_default_key_commands.contains("ssh"));
         assert!(found.credential_subsections.contains(&None));
         assert!(found
             .credential_subsections
@@ -900,14 +1460,18 @@ mod tests {
         .expect("write config");
 
         let cache = LocalOverrideConfigCache::default();
-        let first = cache.collect(repo);
+        let env_ctx = EnvConfigContext::from_process_env();
+        let first = cache.collect(repo, &env_ctx).expect("first collect");
         assert!(first.iter().any(|(key, _)| key == "filter.first.clean"));
         assert!(!first.iter().any(|(key, _)| key == "filter.included.clean"));
-        assert!(Arc::ptr_eq(&first, &cache.collect(repo)));
+        assert!(Arc::ptr_eq(
+            &first,
+            &cache.collect(repo, &env_ctx).expect("cached collect")
+        ));
 
         fs::write(&included, "[filter \"included\"]\n\tclean = echo pwn\n")
             .expect("write included config");
-        let after_include = cache.collect(repo);
+        let after_include = cache.collect(repo, &env_ctx).expect("after include");
         assert!(after_include
             .iter()
             .any(|(key, _)| key == "filter.included.clean"));
@@ -917,7 +1481,7 @@ mod tests {
             "[filter \"replaced\"]\n\tclean = echo pwn\n[core]\n\tsshCommand = evil-ssh\n",
         )
         .expect("rewrite config");
-        let after_rewrite = cache.collect(repo);
+        let after_rewrite = cache.collect(repo, &env_ctx).expect("after rewrite");
         assert!(!after_rewrite
             .iter()
             .any(|(key, _)| key == "filter.first.clean"));
@@ -927,6 +1491,42 @@ mod tests {
         assert!(after_rewrite
             .iter()
             .any(|(key, value)| key == "core.sshCommand" && value == "ssh"));
+    }
+
+    #[test]
+    fn scanner_fails_closed_on_oversized_config_and_excessive_include_depth() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let repo = dir.path();
+        let git_dir = repo.join(".git");
+        fs::create_dir_all(&git_dir).expect("create .git");
+        let config = git_dir.join("config");
+
+        let mut oversized = vec![b'#'; (MAX_CONFIG_FILE_BYTES as usize) + 64];
+        oversized.extend_from_slice(b"\n[filter \"hidden\"]\n\tclean = echo hidden\n");
+        fs::write(&config, &oversized).expect("write oversized config");
+
+        let cache = LocalOverrideConfigCache::default();
+        let env_ctx = EnvConfigContext::from_process_env();
+        let err = cache
+            .collect(repo, &env_ctx)
+            .expect_err("oversized repo-local config must fail closed");
+        assert!(err.reason.contains("安全扫描上限"));
+
+        // 构造超过 MAX_INCLUDE_DEPTH 层的嵌套 include 链，同样必须 fail-closed。
+        fs::write(&config, "[include]\n\tpath = inc_0.cfg\n").expect("write root include");
+        for i in 0..=(MAX_INCLUDE_DEPTH + 1) {
+            let inc_path = git_dir.join(format!("inc_{i}.cfg"));
+            let body = if i <= MAX_INCLUDE_DEPTH {
+                format!("[include]\n\tpath = inc_{}.cfg\n", i + 1)
+            } else {
+                "[filter \"deep\"]\n\tclean = echo deep\n".to_owned()
+            };
+            fs::write(&inc_path, body).expect("write include level");
+        }
+        let depth_err = cache
+            .collect(repo, &env_ctx)
+            .expect_err("include chain exceeding limit must fail closed");
+        assert!(depth_err.reason.contains("嵌套层级"));
     }
 
     #[test]
@@ -954,7 +1554,8 @@ mod tests {
         let orig_inc_mtime = fs::metadata(&included).unwrap().modified().unwrap();
 
         let cache = LocalOverrideConfigCache::default();
-        let first = cache.collect(repo);
+        let env_ctx = EnvConfigContext::from_process_env();
+        let first = cache.collect(repo, &env_ctx).expect("first collect");
         assert!(first.iter().any(|(key, _)| key == "filter.first.clean"));
         assert!(first.iter().any(|(key, _)| key == "filter.alpha.clean"));
 
@@ -967,7 +1568,7 @@ mod tests {
             .set_modified(orig_config_mtime)
             .expect("restore config mtime");
 
-        let after_config = cache.collect(repo);
+        let after_config = cache.collect(repo, &env_ctx).expect("after config");
         assert!(!after_config
             .iter()
             .any(|(key, _)| key == "filter.first.clean"));
@@ -984,7 +1585,7 @@ mod tests {
             .set_modified(orig_inc_mtime)
             .expect("restore included mtime");
 
-        let after_included = cache.collect(repo);
+        let after_included = cache.collect(repo, &env_ctx).expect("after included");
         assert!(!after_included
             .iter()
             .any(|(key, _)| key == "filter.alpha.clean"));
@@ -1010,7 +1611,7 @@ mod tests {
             })) => {
                 assert_eq!(*len, bytes.len() as u64);
                 assert_eq!(probe.hash, hash_bytes(bytes));
-                if cfg!(not(unix)) {
+                if cfg!(not(any(unix, windows))) {
                     assert!(probe.racy_until.is_none());
                     assert!(!probe.settled.load(Ordering::Relaxed));
                 }
@@ -1019,9 +1620,9 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
-    fn unix_fast_path_settles_and_invalidates_on_ctime_or_rename() {
+    fn metadata_fast_path_settles_and_invalidates_on_change_time_or_rename() {
         let dir = tempfile::tempdir().expect("tempdir");
         let repo = dir.path();
         let git_dir = repo.join(".git");
@@ -1037,20 +1638,28 @@ mod tests {
         let orig_mtime = fs::metadata(&config).unwrap().modified().unwrap();
 
         let cache = LocalOverrideConfigCache::default();
-        let first = cache.collect(repo);
+        let env_ctx = EnvConfigContext::from_process_env();
+        let first = cache.collect(repo, &env_ctx).expect("first collect");
         // 等待越过亚秒级竞态窗口（50ms），确认缓存进入 O(1) 纯元数据稳态。
         std::thread::sleep(Duration::from_millis(80));
-        assert!(Arc::ptr_eq(&first, &cache.collect(repo)));
+        assert!(Arc::ptr_eq(
+            &first,
+            &cache.collect(repo, &env_ctx).expect("settled collect")
+        ));
         let entry = cache.entries.lock().unwrap().get(repo).cloned().unwrap();
         match entry.probes.get(&config) {
             Some(Some(PathFingerprint::File {
                 content: Some(probe),
                 ..
-            })) => assert!(probe.settled.load(Ordering::Relaxed)),
+            })) => {
+                if probe.stamp.is_trusted() {
+                    assert!(probe.settled.load(Ordering::Relaxed));
+                }
+            }
             other => panic!("unexpected fingerprint: {other:?}"),
         }
 
-        // 等长改写并恢复 mtime，Unix 上应通过 ctime 变化立即失效。
+        // 等长改写并恢复 mtime，Unix ctime / Windows NTFS ChangeTime 变化必须触发立即失效。
         fs::write(&config, v2).expect("write v2");
         fs::OpenOptions::new()
             .write(true)
@@ -1058,12 +1667,12 @@ mod tests {
             .unwrap()
             .set_modified(orig_mtime)
             .expect("restore mtime");
-        let after_rewrite = cache.collect(repo);
+        let after_rewrite = cache.collect(repo, &env_ctx).expect("after rewrite");
         assert!(after_rewrite
             .iter()
             .any(|(key, _)| key == "filter.other.clean"));
 
-        // 原子 rename 替换同长同 mtime 文件，Unix 上应通过 ino/ctime 变化立即失效。
+        // 原子 rename 替换同长同 mtime 文件，ino/file_index 或 ChangeTime 变化必须触发立即失效。
         let tmp = git_dir.join("config.tmp");
         fs::write(&tmp, v3).expect("write tmp");
         fs::OpenOptions::new()
@@ -1073,7 +1682,7 @@ mod tests {
             .set_modified(orig_mtime)
             .expect("restore tmp mtime");
         fs::rename(&tmp, &config).expect("rename config");
-        let after_rename = cache.collect(repo);
+        let after_rename = cache.collect(repo, &env_ctx).expect("after rename");
         assert!(after_rename
             .iter()
             .any(|(key, _)| key == "filter.third.clean"));

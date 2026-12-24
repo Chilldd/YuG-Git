@@ -278,7 +278,7 @@ fn amend_verification_detects_hook_edits_and_selected_reverts() {
         "#!/bin/sh\nprintf 'hook amended\\n' > target.txt\ngit add -- target.txt\nexit 0\n",
     );
     let hooks_arg = hooks_dir.to_string_lossy().replace('\\', "/");
-    sandbox.git_ok(&repo, &["config", "core.hooksPath", &hooks_arg]);
+    sandbox.git_ok(&repo, &["config", "--global", "core.hooksPath", &hooks_arg]);
 
     let mut service =
         WorkspaceService::with_git(sandbox.path("settings.json"), sandbox.git_cli()).unwrap();
@@ -345,7 +345,7 @@ fn amend_verification_detects_hook_edits_and_selected_reverts() {
     let hooks_revert_arg = hooks_dir_revert.to_string_lossy().replace('\\', "/");
     sandbox.git_ok(
         &repo_revert,
-        &["config", "core.hooksPath", &hooks_revert_arg],
+        &["config", "--global", "core.hooksPath", &hooks_revert_arg],
     );
 
     let wt_revert = service.open_folder(&repo_revert).unwrap();

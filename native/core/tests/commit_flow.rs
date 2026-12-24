@@ -1178,6 +1178,7 @@ fn failed_commit_rolls_back_multiple_untracked_intents_in_single_update_index() 
         &repo,
         &[
             "config",
+            "--global",
             "core.hooksPath",
             &hooks_dir.to_string_lossy().replace('\\', "/"),
         ],

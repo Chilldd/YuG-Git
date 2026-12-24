@@ -190,7 +190,14 @@ impl GitCli {
         let mut env_config_overrides: Vec<(String, String)> = Vec::new();
         if apply_safe_config {
             command.args(safe_config::STATIC_SAFE_GIT_CONFIG_ARGS);
-            let local_overrides = self.local_config_cache.collect(cwd);
+            let env_ctx = safe_config::EnvConfigContext::resolve(&self.env, extra_env);
+            let local_overrides = self
+                .local_config_cache
+                .collect(cwd, &env_ctx)
+                .map_err(|error| ExecutorError::UnsafeLocalConfig {
+                    path: error.path,
+                    reason: error.reason,
+                })?;
             for (key, value) in local_overrides.iter() {
                 if key.contains('=') {
                     env_config_overrides.push((key.clone(), value.clone()));
