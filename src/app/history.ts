@@ -1,3 +1,4 @@
+import { createHistoryPrefetch } from "./historyPrefetch";
 import { batch, cleanup, computed, effect, signal, untracked } from "nsh";
 import type { GitError, GitService, HistoryScope, ServiceResult, WorkspaceOverview } from "../contracts/git";
 import type { Commit, HistoryPage, Summary } from "../contracts/history";
@@ -57,46 +58,8 @@ export function createHistory(
 
   let resetDetailForEpoch: (clearCache?: boolean) => void = () => {};
   let clearDetailCache = () => {};
-  let headPrefetch:
-    | {
-        repoId: string;
-        epoch: number;
-        limit: number;
-        promise: Promise<ServiceResult<HistoryPage>>;
-        result?: ServiceResult<HistoryPage>;
-      }
-    | undefined;
-
-  function takeHeadPrefetch(id: string, epoch: number, limit = 1): Promise<ServiceResult<HistoryPage>> | undefined {
-    const record = headPrefetch;
-    if (!record || record.repoId !== id || record.epoch !== epoch) return undefined;
-    headPrefetch = undefined;
-    return record.limit >= limit ? record.promise : undefined;
-  }
-
-  // 切仓时与概览并行读取历史首页，非历史页只取干净工作区所需的最近提交。
-  function prefetchHead(id: string, epoch: number, includeHistoryPage = false) {
-    if (!id || !service.capabilities.history || (visible() && !includeHistoryPage)) return;
-    const limit = visible() ? PAGE_SIZE : 1;
-    const promise = service.history(id, null, 0, limit, "currentHead", null, null);
-    const record: NonNullable<typeof headPrefetch> = { repoId: id, epoch, limit, promise };
-    headPrefetch = record;
-    void promise.then(
-      (page) => {
-        if (headPrefetch === record) record.result = page;
-      },
-      () => undefined,
-    );
-    if (limit === PAGE_SIZE) {
-      return promise.then((page) => {
-        if (headPrefetch === record) record.result = page;
-        const first = page.ok && page.value.commits[0];
-        if (headPrefetch === record && visible() && first) {
-          return detailState.prefetchPreview(id, epoch, first.id);
-        }
-      });
-    }
-  }
+  const prefetch = createHistoryPrefetch(service, visible, () => detailState, PAGE_SIZE);
+  const { prefetchHead, takeHeadPrefetch, discardHeadPrefetch, clearHeadPrefetch } = prefetch;
 
   // 在同一次切仓 batch() 内同步落盘已预读的历史首页、首条提交详情与首份差异，避免拆建闪烁。
   function commitPrefetched(
@@ -106,7 +69,7 @@ export function createHistory(
     headCommit: string | null = null,
   ): boolean {
     if (!visible() || !id || !head) return false;
-    const record = headPrefetch;
+    const record = prefetch.peek();
     if (
       !record ||
       record.repoId !== id ||
@@ -120,11 +83,11 @@ export function createHistory(
     const expectedHead = headCommit ?? "";
     const prefetchedFirst = page.commits[0]?.id ?? "";
     if (prefetchedFirst !== expectedHead) {
-      headPrefetch = undefined;
+      prefetch.release();
       detailState.clearPreview();
       return false;
     }
-    headPrefetch = undefined;
+    prefetch.release();
     const queryKey = `${id}\0${reqEpoch}\0${head}\0currentHead\0\0`;
     switchSeq++;
     generation++;
@@ -155,15 +118,6 @@ export function createHistory(
     lastSelectedCommit = firstSha;
     detailState.commitPrefetchedDetail(id, reqEpoch, firstSha);
     return true;
-  }
-
-  function discardHeadPrefetch(id: string, epoch: number) {
-    if (headPrefetch && headPrefetch.repoId === id && headPrefetch.epoch === epoch) headPrefetch = undefined;
-  }
-
-  function clearHeadPrefetch() {
-    headPrefetch = undefined;
-    detailState.clearPreview();
   }
 
   const listOwned = computed(() => {
@@ -201,6 +155,18 @@ export function createHistory(
     cleanup(() => clearTimeout(timer));
   });
 
+  function clearRows() {
+    commitList.set(rowStore.clear());
+    summariesRepo.set("");
+    summariesEpoch.set(-1);
+    scanTruncated.set(false);
+    start.set(null);
+    next.set(null);
+    sha.set("");
+    path.set("");
+    selectedParent.set(null);
+  }
+
   function scheduleStateClear(resetFilters: boolean, clearCache = true) {
     generation++;
     loadedQueryKey = "";
@@ -210,18 +176,10 @@ export function createHistory(
     queueMicrotask(() => {
       if (seq !== switchSeq) return;
       batch(() => {
-        commitList.set(rowStore.clear());
-        summariesRepo.set("");
-        summariesEpoch.set(-1);
-        scanTruncated.set(false);
+        clearRows();
         pageError.set(undefined);
         errorOwner.set(undefined);
         pending.set(false);
-        start.set(null);
-        next.set(null);
-        sha.set("");
-        path.set("");
-        selectedParent.set(null);
         if (resetFilters) {
           query.set("");
           debouncedQuery.set("");
@@ -323,17 +281,7 @@ export function createHistory(
         pending.set(false);
         pageError.set(response.error);
         errorOwner.set({ repoId: id, epoch: reqEpoch });
-        if (replace) {
-          commitList.set(rowStore.clear());
-          summariesRepo.set("");
-          summariesEpoch.set(-1);
-          scanTruncated.set(false);
-          start.set(null);
-          next.set(null);
-          sha.set("");
-          path.set("");
-          selectedParent.set(null);
-        }
+        if (replace) clearRows();
       });
       return;
     }
@@ -382,17 +330,7 @@ export function createHistory(
     const clearTimer = hadSameRepoItems
       ? setTimeout(() => {
           if (ticket !== generation) return;
-          batch(() => {
-            commitList.set(rowStore.clear());
-            summariesRepo.set("");
-            summariesEpoch.set(-1);
-            scanTruncated.set(false);
-            start.set(null);
-            next.set(null);
-            sha.set("");
-            path.set("");
-            selectedParent.set(null);
-          });
+          batch(clearRows);
         }, 480)
       : undefined;
     cleanup(() => {
@@ -413,19 +351,7 @@ export function createHistory(
       ) {
         return;
       }
-      if (!hadSameRepoItems) {
-        batch(() => {
-          commitList.set(rowStore.clear());
-          summariesRepo.set("");
-          summariesEpoch.set(-1);
-          scanTruncated.set(false);
-          start.set(null);
-          next.set(null);
-          sha.set("");
-          path.set("");
-          selectedParent.set(null);
-        });
-      }
+      if (!hadSameRepoItems) batch(clearRows);
       void fetchPage(
         id,
         current,
@@ -624,7 +550,7 @@ export function createHistory(
     const current = currentEpoch();
     const head = ov?.head.commit ?? "";
     const clean = !!ov && ov.isClean && ov.files.length === 0;
-    if (isVisible && headPrefetch?.limit === PAGE_SIZE) return;
+    if (isVisible && prefetch.peek()?.limit === PAGE_SIZE) return;
     if (isVisible || !id || !head || !clean || !service.capabilities.history) {
       if (id) untracked(() => discardHeadPrefetch(id, current));
       return;

@@ -1,3 +1,4 @@
+import { createStashPrefetch } from "./stashPrefetch";
 import { batch, cleanup, computed, effect, signal, untracked, type Signal } from "nsh";
 import type { DiffContent } from "../contracts/diff";
 import {
@@ -76,36 +77,7 @@ export function createStash(options: StashStateOptions) {
   let listSeq = 0;
   let detailSeq = 0;
   let diffSeq = 0;
-  let listPrefetch:
-    | { repoId: string; epoch: number; promise: Promise<ServiceResult<StashEntry[]>> }
-    | undefined;
-
-  // 仓库加载时与概览并行预取暂存列表，供当前作用域首次刷新直接复用。
-  function prefetchList(id: string, epoch: number) {
-    if (!id || !service.capabilities.stash) {
-      listPrefetch = undefined;
-      return;
-    }
-    // 同一 repo+epoch 再次加载时 stash effect 不会重跑，避免滞留陈旧快照被后续显式刷新误消费。
-    if (`${id}:${epoch}` === lastScope) {
-      listPrefetch = undefined;
-      return;
-    }
-    const promise = service.listStashes(id);
-    listPrefetch = { repoId: id, epoch, promise };
-    void promise.catch(() => undefined);
-  }
-
-  function clearListPrefetch() {
-    listPrefetch = undefined;
-  }
-
-  function takeListPrefetch(id: string, epoch: number): Promise<ServiceResult<StashEntry[]>> | undefined {
-    const record = listPrefetch;
-    listPrefetch = undefined;
-    if (!record || record.repoId !== id || record.epoch !== epoch) return undefined;
-    return record.promise;
-  }
+  const { prefetchList, clearListPrefetch, takeListPrefetch } = createStashPrefetch(service, () => lastScope);
 
   function reportRefreshError(id: string, value: { refreshError: GitError | null }): string | undefined {
     if (!value.refreshError) return undefined;
@@ -192,7 +164,7 @@ export function createStash(options: StashStateOptions) {
   async function refreshList(silent = false, usePrefetch = false) {
     const id = repo();
     if (!id || !service.capabilities.stash) {
-      listPrefetch = undefined;
+      clearListPrefetch();
       batch(() => {
         entries.set([]);
         loading.set(false);
@@ -205,7 +177,7 @@ export function createStash(options: StashStateOptions) {
     if (!silent) loading.set(true);
     error.set(undefined);
     const prefetched = usePrefetch ? takeListPrefetch(id, epoch) : undefined;
-    if (!usePrefetch) listPrefetch = undefined;
+    if (!usePrefetch) clearListPrefetch();
     const result = await (prefetched ?? service.listStashes(id));
     if (ticket !== listSeq || repo() !== id || currentEpoch() !== epoch) return;
     if (!result.ok) {

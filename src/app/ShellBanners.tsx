@@ -1,4 +1,5 @@
-import { cleanup, computed, effect, linkedSignal, Text, View, type JSX, type ViewRef } from "nsh";
+import { createBannerFocus } from "./bannerFocus";
+import { computed, linkedSignal, Text, View, type JSX } from "nsh";
 import type { State } from "./state";
 import type { NoticeRetry } from "./operations";
 import { shortSha, type GitError, type OngoingOperation } from "../contracts/git";
@@ -158,67 +159,6 @@ function MergeRefreshActions(props: {
 
 export function WorkspaceBannerSlot(props: { s: State; fallbackFocus?: () => void }) {
   const s = props.s;
-  const refs = new Map<string, ViewRef>();
-  const mountOrder = new Map<string, number>();
-  let mountSeq = 0;
-  let focusedKey: string | null = null;
-  let restoreEpoch = 0;
-  let blurTimer: ReturnType<typeof setTimeout> | undefined;
-
-  const cancelBlurTimer = () => {
-    if (blurTimer !== undefined) {
-      clearTimeout(blurTimer);
-      blurTimer = undefined;
-    }
-  };
-  cleanup(cancelBlurTimer);
-
-  const bindFocus: ControlFocusBinder = (key) => {
-    let current: ViewRef | null = null;
-    return {
-      controlRef: (node: ViewRef | null) => {
-        if (node) {
-          current = node;
-          refs.set(key, node);
-          mountOrder.set(key, ++mountSeq);
-        } else if (current && refs.get(key) === current) {
-          current = null;
-          refs.delete(key);
-          mountOrder.delete(key);
-        }
-      },
-      onFocusIn: () => {
-        cancelBlurTimer();
-        focusedKey = key;
-        restoreEpoch++;
-      },
-    };
-  };
-
-  const restoreFocus = (key: string, epoch: number) => {
-    if (epoch !== restoreEpoch || focusedKey !== key) return;
-    let targetKey = key;
-    let target = refs.get(key);
-    if (!target) {
-      let firstOrder = Infinity;
-      for (const [candidateKey, order] of mountOrder) {
-        if (order < firstOrder && refs.has(candidateKey)) {
-          firstOrder = order;
-          targetKey = candidateKey;
-        }
-      }
-      target = refs.get(targetKey);
-    }
-    if (!target) {
-      focusedKey = null;
-      props.fallbackFocus?.();
-      return;
-    }
-    cancelBlurTimer();
-    focusedKey = targetKey;
-    target.focus();
-  };
-
   // 仅追踪当前激活的横幅键列表，避免冲突序号、概览或操作详情微调时卸载重建整个横幅子树。
   const entryKeys = computed((prev?: string[]): string[] => {
     const keys: string[] = [];
@@ -261,25 +201,7 @@ export function WorkspaceBannerSlot(props: { s: State; fallbackFocus?: () => voi
     return idx >= 0 ? (entryKeys()[idx] ?? "") : "";
   });
 
-  let prevActiveKey = "";
-  let prevTotal = 0;
-  effect(() => {
-    const nextKey = activeKey();
-    const nextTotal = entryKeys().length;
-    const keyChanged = nextKey !== prevActiveKey;
-    const overflowRemoved = prevTotal > 1 && nextTotal <= 1;
-    prevActiveKey = nextKey;
-    prevTotal = nextTotal;
-    if (overflowRemoved) {
-      refs.delete("bannerOverflowNext");
-      mountOrder.delete("bannerOverflowNext");
-    }
-    if (!keyChanged && !overflowRemoved) return;
-    if (!focusedKey) return;
-    const key = focusedKey;
-    const epoch = ++restoreEpoch;
-    queueMicrotask(() => restoreFocus(key, epoch));
-  });
+  const { bindFocus, onFocusOut, clearControls } = createBannerFocus(activeKey, () => entryKeys().length, () => props.fallbackFocus?.());
 
   const renderOverflow = () => (
     <If when={entryKeys().length > 1}>
@@ -312,9 +234,7 @@ export function WorkspaceBannerSlot(props: { s: State; fallbackFocus?: () => voi
 
   const renderBannerForKey = (key: string): JSX.Element | null => {
     // 仅在激活横幅键切换并卸载旧横幅子树时清空引用表；同一横幅内文本或冲突序号更新不会触发此函数。
-    refs.clear();
-    mountOrder.clear();
-    mountSeq = 0;
+    clearControls();
     if (!key) return null;
     const kind: BannerKind = key.startsWith("activeOp:") ? "activeOp" : (key as BannerKind);
     const overflow = renderOverflow();
@@ -485,14 +405,7 @@ export function WorkspaceBannerSlot(props: { s: State; fallbackFocus?: () => voi
   return (
     <View
       testID="workspaceBannerSlot"
-      onFocusOut={() => {
-        restoreEpoch++;
-        cancelBlurTimer();
-        blurTimer = setTimeout(() => {
-          blurTimer = undefined;
-          focusedKey = null;
-        }, 0);
-      }}
+      onFocusOut={onFocusOut}
     >
       {renderBannerForKey(activeKey())}
     </View>
