@@ -179,3 +179,16 @@ fn file_level_reason(file: &ParsedFile) -> Option<CommitBlockReason> {
         }
     }
 }
+
+/// 无重命名且只有工作区改动时，预览和提交复核都可以复用索引条目。
+pub(super) fn index_matches_head(file: &crate::git::status::ParsedFile) -> bool {
+    use crate::git::status::{ParsedCode, ParsedFileState};
+    file.original_path.is_none()
+        && matches!(
+            file.state,
+            ParsedFileState::Changed {
+                index: ParsedCode::Unchanged,
+                worktree: ParsedCode::Modified | ParsedCode::Deleted | ParsedCode::TypeChanged,
+            }
+        )
+}
