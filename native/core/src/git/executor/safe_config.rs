@@ -60,10 +60,7 @@ pub(super) struct EnvConfigContext {
 }
 
 impl EnvConfigContext {
-    pub(super) fn resolve(
-        cli_env: &[(OsString, OsString)],
-        extra_env: &[(&str, &str)],
-    ) -> Self {
+    pub(super) fn resolve(cli_env: &[(OsString, OsString)], extra_env: &[(&str, &str)]) -> Self {
         let lookup = |name: &str| -> Option<OsString> {
             if let Some((_, value)) = extra_env.iter().rev().find(|(k, _)| *k == name) {
                 return Some(OsString::from(value));
@@ -421,7 +418,8 @@ impl FileMetaStamp {
 
     pub(super) fn capture_path(path: &Path) -> Option<Option<Self>> {
         if let Some(stamp) = win_meta::WinFileMetaStamp::from_path(path) {
-            return (stamp.is_regular_file() && stamp.is_trusted()).then_some(Some(Self(Some(stamp))));
+            return (stamp.is_regular_file() && stamp.is_trusted())
+                .then_some(Some(Self(Some(stamp))));
         }
         match fs::metadata(path) {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Some(None),
@@ -767,12 +765,19 @@ fn build_local_override_configs(
         }
 
         for config_path in roots {
-            scan_config_file(&config_path, 0, home, true, &mut visited, &mut found, probes)?;
+            scan_config_file(
+                &config_path,
+                0,
+                home,
+                true,
+                &mut visited,
+                &mut found,
+                probes,
+            )?;
         }
     }
 
-    let trusted_global_hooks =
-        resolve_trusted_global_hooks_path(env_ctx, &repo_boundaries, probes);
+    let trusted_global_hooks = resolve_trusted_global_hooks_path(env_ctx, &repo_boundaries, probes);
 
     let mut overrides = Vec::new();
     overrides.push((
@@ -864,7 +869,15 @@ fn resolve_trusted_global_hooks_path(
     let mut visited = HashSet::new();
     for path in candidates {
         // 全局配置扫描失败时保守降级为禁用 hooks，不阻断仓库操作。
-        let _ = scan_config_file(&path, 0, home, false, &mut visited, &mut global_found, probes);
+        let _ = scan_config_file(
+            &path,
+            0,
+            home,
+            false,
+            &mut visited,
+            &mut global_found,
+            probes,
+        );
     }
 
     let raw = global_found.last_hooks_path?;
@@ -913,7 +926,10 @@ fn path_is_inside_boundary(candidate: &Path, boundary: &Path) -> bool {
             return true;
         }
         c_norm.starts_with(b_norm)
-            && matches!(c_norm.as_bytes().get(b_norm.len()), Some(b'\\') | Some(b'/'))
+            && matches!(
+                c_norm.as_bytes().get(b_norm.len()),
+                Some(b'\\') | Some(b'/')
+            )
     }
     #[cfg(not(windows))]
     {
@@ -1106,6 +1122,11 @@ fn scan_config_file(
     };
     let text = String::from_utf8_lossy(&bytes);
     let includes = parse_config_text(&text, found);
+    // 本地风险排查需要覆盖所有条件分支。全局钩子只信任直接声明，
+    // 不能把未判断条件的 includeIf 当作当前仓库已启用的配置。
+    if !strict {
+        return Ok(());
+    }
 
     let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
     for include_raw in includes {
@@ -1282,9 +1303,7 @@ fn parse_section_header(line: &str) -> Option<(SectionHeader, &str)> {
     }
     let mut i = 1usize;
     let sec_start = i;
-    while i < bytes.len()
-        && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'-')
-    {
+    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'-') {
         i += 1;
     }
     if i == sec_start || i >= bytes.len() {
@@ -1452,6 +1471,31 @@ fn parse_config_value(raw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn global_hooks_do_not_follow_unmatched_conditional_includes() {
+        let dir = tempfile::tempdir().unwrap();
+        let global = dir.path().join("global");
+        fs::write(
+            &global,
+            "[includeIf \"onbranch:other\"]\n path = other.cfg\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("other.cfg"),
+            "[core]\n hooksPath = ~/other-hooks\n",
+        )
+        .unwrap();
+        let env = EnvConfigContext {
+            home: Some(dir.path().as_os_str().to_owned()),
+            git_config_global: Some(global.into_os_string()),
+            xdg_config_home: None,
+        };
+        assert_eq!(
+            resolve_trusted_global_hooks_path(&env, &[], &mut ConfigProbes::new()),
+            None
+        );
+    }
 
     #[test]
     fn parses_quoted_legacy_inline_and_included_dangerous_sections() {
