@@ -277,10 +277,7 @@ function FileList<T>(p: {
                 </Each>
               }
             >
-              <Each
-                of={visibleTreeRows()}
-                key={(item) => (item.kind === "dir" ? "d:" + item.key : "f:" + p.path(item.item))}
-              >
+              <Each of={visibleTreeRows()} key="index">
                 {(item) => {
                   const isDir = computed(() => item().kind === "dir");
                   return (

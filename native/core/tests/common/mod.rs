@@ -33,10 +33,26 @@ impl TestSandbox {
         fs::create_dir_all(&home).expect("create isolated home");
         let global_config = temp.path().join("global.gitconfig");
         let system_config = temp.path().join("system.gitconfig");
-        fs::write(&global_config, b"").expect("write empty global git config");
+        fs::write(
+            &global_config,
+            b"[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n",
+        )
+        .expect("write isolated global git config");
         fs::write(&system_config, b"").expect("write empty system git config");
         let hooks_dir = temp.path().join("empty-hooks");
         fs::create_dir_all(&hooks_dir).expect("create empty hooks directory");
+        let ceiling_dir = {
+            let raw = temp
+                .path()
+                .canonicalize()
+                .unwrap_or_else(|_| temp.path().to_path_buf());
+            let s = raw.to_string_lossy();
+            if let Some(stripped) = s.strip_prefix(r"\\?\") {
+                PathBuf::from(stripped)
+            } else {
+                raw
+            }
+        };
 
         let envs = vec![
             (
@@ -50,6 +66,10 @@ impl TestSandbox {
             (OsString::from("GIT_CONFIG_NOSYSTEM"), OsString::from("1")),
             (OsString::from("GIT_CONFIG_COUNT"), OsString::from("0")),
             (OsString::from("GIT_ATTR_NOSYSTEM"), OsString::from("1")),
+            (
+                OsString::from("GIT_CEILING_DIRECTORIES"),
+                ceiling_dir.into_os_string(),
+            ),
             (OsString::from("HOME"), home.clone().into_os_string()),
             (OsString::from("USERPROFILE"), home.clone().into_os_string()),
             (

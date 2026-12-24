@@ -115,56 +115,83 @@ pub(crate) fn read_staged_name_status(
 }
 
 /// 读取 `git status` 生效的重命名检测开关：`status.renames` 优先于 `diff.renames`，均未设置时默认开启。
+/// 通过单次 `--get-regexp` 合并读取两项配置，减少高频暂存增删预览时的子进程派生次数。
 fn status_rename_detection_enabled(
     git: &GitCli,
     root: &Path,
     operation: &'static str,
 ) -> Result<bool, CoreError> {
-    for key in ["status.renames", "diff.renames"] {
-        if let Some(enabled) = read_rename_config(git, root, key, operation)? {
-            return Ok(enabled);
-        }
-    }
-    Ok(true)
-}
-
-fn read_rename_config(
-    git: &GitCli,
-    root: &Path,
-    key: &str,
-    operation: &'static str,
-) -> Result<Option<bool>, CoreError> {
     let target = root.display().to_string();
     let output = execute(
         git,
         root,
-        &["--no-optional-locks", "config", "--get", key],
+        &[
+            "--no-optional-locks",
+            "config",
+            "--get-regexp",
+            "^(status|diff)\\.renames$",
+        ],
         operation,
         &target,
     )?;
     if output.exit_code == Some(1) && output.stdout.is_empty() && output.stderr.is_empty() {
-        return Ok(None);
+        return Ok(true);
     }
     if !output.success {
-        return Err(config_read_error(output, operation, target, key));
+        return Err(config_read_error(
+            output,
+            operation,
+            target,
+            "status.renames / diff.renames",
+        ));
     }
-    let raw = String::from_utf8_lossy(&output.stdout);
-    if let Some(enabled) = parse_rename_config_value(raw.trim()) {
-        return Ok(Some(enabled));
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut status_val: Option<Option<&str>> = None;
+    let mut diff_val: Option<Option<&str>> = None;
+    for raw_line in text.lines() {
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        if line.is_empty() {
+            continue;
+        }
+        let (key, value) = match line.split_once(|ch: char| ch.is_ascii_whitespace()) {
+            Some((k, v)) => (k, Some(v)),
+            None => (line, None),
+        };
+        if key.eq_ignore_ascii_case("status.renames") {
+            status_val = Some(value);
+        } else if key.eq_ignore_ascii_case("diff.renames") {
+            diff_val = Some(value);
+        }
     }
-    // 隐式布尔键与显式空值在 --get 中均为空输出，交由 Git 按布尔语义区分。
-    let bool_output = execute(
-        git,
-        root,
-        &["--no-optional-locks", "config", "--type=bool", "--get", key],
-        operation,
-        &target,
-    )?;
-    if bool_output.success {
-        let value = String::from_utf8_lossy(&bool_output.stdout);
-        return Ok(Some(value.trim() == "true"));
+    let chosen = if let Some(val) = status_val {
+        ("status.renames", val)
+    } else if let Some(val) = diff_val {
+        ("diff.renames", val)
+    } else {
+        return Ok(true);
+    };
+    match chosen.1 {
+        // 无等号的隐式布尔配置（`--get-regexp` 仅输出键名）按 Git 语义视为 true。
+        None => Ok(true),
+        Some(raw) => {
+            if let Some(enabled) = parse_rename_config_value(raw.trim()) {
+                return Ok(enabled);
+            }
+            // 显式空值或非常规取值交由 Git 按布尔语义校验。
+            let bool_output = execute(
+                git,
+                root,
+                &["--no-optional-locks", "config", "--type=bool", "--get", chosen.0],
+                operation,
+                &target,
+            )?;
+            if bool_output.success {
+                let value = String::from_utf8_lossy(&bool_output.stdout);
+                return Ok(value.trim() == "true");
+            }
+            Err(config_read_error(bool_output, operation, target, chosen.0))
+        }
     }
-    Err(config_read_error(bool_output, operation, target, key))
 }
 
 fn parse_rename_config_value(value: &str) -> Option<bool> {

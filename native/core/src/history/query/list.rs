@@ -24,6 +24,7 @@ fn search_history_page(
     cache: &HistoryCache,
     ctx: &WorktreeContext,
     start_commit: Option<String>,
+    validate_start: Option<&str>,
     scope_args: &[&str],
     query: &str,
     cache_key: Option<SearchCacheKey>,
@@ -37,6 +38,9 @@ fn search_history_page(
     {
         Some(cached) => cached,
         None => {
+            if let Some(start) = validate_start {
+                history::ensure_commit(git, &ctx.root, start, OPERATION_HISTORY)?;
+            }
             let (oids, scan_truncated) = history::search_history_oids(
                 git,
                 &ctx.root,
@@ -120,6 +124,7 @@ pub(super) fn read_all_branches_history(
             cache,
             ctx,
             head.clone(),
+            None,
             &scope_args,
             search_query,
             cache_key,
@@ -134,6 +139,30 @@ pub(super) fn read_all_branches_history(
         refs_fingerprint,
         head_commit: head.clone(),
     });
+    // 首屏冷加载（offset == 0 且未命中拓扑缓存）直接按窗口读取 limit + 1 条，避免同步预扫十万条提交阻塞响应。
+    if offset == 0
+        && cache_key
+            .as_ref()
+            .and_then(|key| cache.get_topo_oids(&ctx.root, &ctx.git_common_dir, key))
+            .is_none()
+    {
+        let (parsed, refs) = read_all_branches_window_commits_and_refs(
+            git,
+            cache,
+            ctx,
+            head.as_deref(),
+            0,
+            limit + 1,
+        )?;
+        if parsed.len() <= limit {
+            if let Some(key) = cache_key {
+                let oids = Arc::new(parsed.iter().map(|commit| commit.id.clone()).collect());
+                cache.put_topo_oids(&ctx.root, &ctx.git_common_dir, key, oids, true);
+            }
+        }
+        return Ok(window_page(parsed, &refs, limit, next_offset, head));
+    }
+
     let (topo, from_cache) = load_topo_oids(cache, ctx, cache_key.as_ref(), || {
         history::read_all_branches_topo_commit_ids(
             git,
@@ -190,9 +219,6 @@ pub(super) fn read_single_start_history(
     let metadata_stamp = CommitMetadataStamp::capture(&ctx.git_common_dir);
 
     if let Some(search_query) = query {
-        if caller_supplied_start {
-            history::ensure_commit(git, &ctx.root, &start_commit, OPERATION_HISTORY)?;
-        }
         let cache_key = metadata_stamp
             .map(|stamp| SearchCacheKey::single_commit(start_commit.clone(), search_query, stamp));
         return search_history_page(
@@ -200,6 +226,7 @@ pub(super) fn read_single_start_history(
             cache,
             ctx,
             Some(start_commit.clone()),
+            caller_supplied_start.then_some(start_commit.as_str()),
             &[start_commit.as_str()],
             search_query,
             cache_key,
@@ -211,6 +238,33 @@ pub(super) fn read_single_start_history(
 
     let cache_key =
         metadata_stamp.map(|stamp| TopoCacheKey::single_commit(start_commit.clone(), stamp));
+    // 首屏冷加载（offset == 0 且未命中拓扑缓存）直接按窗口读取 limit + 1 条，避免同步预扫十万条提交阻塞响应。
+    if offset == 0
+        && cache_key
+            .as_ref()
+            .and_then(|key| cache.get_topo_oids(&ctx.root, &ctx.git_common_dir, key))
+            .is_none()
+    {
+        if caller_supplied_start {
+            history::ensure_commit(git, &ctx.root, &start_commit, OPERATION_HISTORY)?;
+        }
+        let (parsed, refs) =
+            read_window_commits_and_refs(git, cache, ctx, &start_commit, 0, limit + 1)?;
+        if parsed.len() <= limit {
+            if let Some(key) = cache_key {
+                let oids = Arc::new(parsed.iter().map(|commit| commit.id.clone()).collect());
+                cache.put_topo_oids(&ctx.root, &ctx.git_common_dir, key, oids, true);
+            }
+        }
+        return Ok(window_page(
+            parsed,
+            &refs,
+            limit,
+            next_offset,
+            Some(start_commit),
+        ));
+    }
+
     let (topo, from_cache) = load_topo_oids(cache, ctx, cache_key.as_ref(), || {
         if caller_supplied_start {
             history::ensure_commit(git, &ctx.root, &start_commit, OPERATION_HISTORY)?;

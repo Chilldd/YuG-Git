@@ -185,9 +185,8 @@ export function PreviewDialog(props: { s: State }) {
                 {previewWindow().topSpacer > 0 ? (
                   <View style={{ height: previewWindow().topSpacer }} />
                 ) : null}
-                {visiblePreviewFiles().map((f, offset) => {
-                  const index = previewWindow().start + offset;
-                  return (
+                <Each of={visiblePreviewFiles()} key="index">
+                  {(f, offset) => (
                     <View
                       style={{
                         ...row,
@@ -195,13 +194,13 @@ export function PreviewDialog(props: { s: State }) {
                         height: previewFileRowStep(),
                         paddingHorizontal: 10,
                         paddingVertical: 6,
-                        borderTopWidth: index === 0 ? 0 : 1,
+                        borderTopWidth: previewWindow().start + offset() === 0 ? 0 : 1,
                         borderColor: c().lineSoft,
                       }}
                     >
-                      <Badge label={f.action} tone={actionTone(f.action)} size={10.5} style={{ flexShrink: 0 }} />
+                      <Badge label={f().action} tone={actionTone(f().action)} size={10.5} style={{ flexShrink: 0 }} />
                       <View style={{ ...fill, gap: 1 }}>
-                        {f.originalPath ? (
+                        {f().originalPath ? (
                           <Text
                             style={{
                               ...monoFont(11, c().ink3),
@@ -209,7 +208,7 @@ export function PreviewDialog(props: { s: State }) {
                               textOverflow: "ellipsis-middle",
                             }}
                           >
-                            {f.originalPath} →
+                            {f().originalPath} →
                           </Text>
                         ) : null}
                         <Text
@@ -219,12 +218,12 @@ export function PreviewDialog(props: { s: State }) {
                             textOverflow: "ellipsis-middle",
                           }}
                         >
-                          {f.path}
+                          {f().path}
                         </Text>
                       </View>
                     </View>
-                  );
-                })}
+                  )}
+                </Each>
                 {previewWindow().bottomSpacer > 0 ? (
                   <View style={{ height: previewWindow().bottomSpacer }} />
                 ) : null}

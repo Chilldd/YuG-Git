@@ -35,7 +35,7 @@ pub(crate) fn discard_file(
         .find(|item| item.path == path)
         .cloned()
         .ok_or_else(|| invalid_request(path, "当前工作树状态中没有该文件"))?;
-    super::diff::reconcile_staged_rename(git, &ctx.root, &status.head, &mut file, OPERATION)?;
+    super::diff::reconcile_staged_rename(git, &ctx, &status.head, &mut file, false, OPERATION)?;
 
     validate_discardable(&file)?;
 

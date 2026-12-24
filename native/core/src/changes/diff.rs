@@ -1,12 +1,14 @@
 use std::fs;
 use std::io::ErrorKind as IoErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::error::{CoreError, ErrorKind};
 use crate::git::diff::{self, DiffMode, RawDiff};
-use crate::git::history::ParsedCommitStatus;
+use crate::git::history::{ParsedCommitFile, ParsedCommitStatus};
 use crate::git::status::{self, ParsedCode, ParsedFile, ParsedFileState, ParsedHead, ParsedStatus};
-use crate::git::{worktree, GitCli};
+use crate::git::worktree::{self, WorktreeContext};
+use crate::git::GitCli;
 
 use super::model::{DiffComparison, DiffContent, FileDiff, DIFF_PREVIEW_LIMIT_BYTES};
 
@@ -19,26 +21,19 @@ pub(crate) fn read_file_diff(
     comparison: DiffComparison,
     full_context: bool,
 ) -> Result<FileDiff, CoreError> {
-    let canonical_root = worktree::validate_worktree_root(git, root, OPERATION)?;
+    let ctx = worktree::validate_and_resolve_paths(git, root, OPERATION)?;
     if path.is_empty() {
         return Err(invalid_request(path, "未指定文件路径"));
     }
-    let status = status::read_status_for_path(git, &canonical_root, path, OPERATION)?;
+    let status = status::read_status_for_path(git, &ctx.root, path, OPERATION)?;
     let mut file = status
         .files
         .iter()
         .find(|file| file.path == path)
         .cloned()
         .ok_or_else(|| invalid_request(path, "当前工作树状态中没有该文件"))?;
-    reconcile_staged_rename(git, &canonical_root, &status.head, &mut file, OPERATION)?;
-    let content = build_content(
-        git,
-        &canonical_root,
-        &status,
-        &file,
-        comparison,
-        full_context,
-    )?;
+    reconcile_staged_rename(git, &ctx, &status.head, &mut file, true, OPERATION)?;
+    let content = build_content(git, &ctx.root, &status, &file, comparison, full_context)?;
     Ok(FileDiff {
         path: file.path,
         original_path: file.original_path,
@@ -49,36 +44,55 @@ pub(crate) fn read_file_diff(
 
 /// 单路径 `git status -- <path>` 无法跨路径匹配暂存区重命名/复制；
 /// 仅当存在 HEAD 提交且暂存区状态为 Added/Deleted 时，用不扫描工作树的 `diff --cached --name-status` 校正。
+/// 连续只读预览时按 `(HEAD, .git/index, config)` 强元数据指纹复用扫描结果，避免每次点击重复全量扫描暂存区。
 pub(super) fn reconcile_staged_rename(
     git: &GitCli,
-    root: &Path,
+    ctx: &WorktreeContext,
     head: &ParsedHead,
     file: &mut ParsedFile,
+    allow_cache: bool,
     operation: &'static str,
 ) -> Result<(), CoreError> {
-    if matches!(head, ParsedHead::Unborn { .. }) {
-        return Ok(());
-    }
+    let head_oid = match head {
+        ParsedHead::Unborn { .. } => return Ok(()),
+        ParsedHead::Branch { commit, .. } | ParsedHead::Detached { commit } => commit.as_str(),
+    };
     let ParsedFileState::Changed { index, worktree } = file.state else {
         return Ok(());
     };
     if !matches!(index, ParsedCode::Added | ParsedCode::Deleted) {
         return Ok(());
     }
-    let staged = diff::read_staged_name_status(git, root, operation)?;
+    let staged: Arc<Vec<ParsedCommitFile>> = if allow_cache {
+        if let Some(stamp) =
+            git.capture_staged_scan_stamp(head_oid, &ctx.git_dir, &ctx.git_common_dir)
+        {
+            if let Some(cached) = git.cached_staged_scan(&ctx.root, &stamp) {
+                cached
+            } else {
+                let fresh = Arc::new(diff::read_staged_name_status(git, &ctx.root, operation)?);
+                git.cache_staged_scan(&ctx.root, stamp, Arc::clone(&fresh));
+                fresh
+            }
+        } else {
+            Arc::new(diff::read_staged_name_status(git, &ctx.root, operation)?)
+        }
+    } else {
+        Arc::new(diff::read_staged_name_status(git, &ctx.root, operation)?)
+    };
     match index {
         ParsedCode::Added => {
-            if let Some(entry) = staged.into_iter().find(|entry| entry.path == file.path) {
+            if let Some(entry) = staged.iter().find(|entry| entry.path == file.path) {
                 match entry.status {
                     ParsedCommitStatus::Renamed => {
-                        file.original_path = entry.original_path;
+                        file.original_path = entry.original_path.clone();
                         file.state = ParsedFileState::Changed {
                             index: ParsedCode::Renamed,
                             worktree,
                         };
                     }
                     ParsedCommitStatus::Copied => {
-                        file.original_path = entry.original_path;
+                        file.original_path = entry.original_path.clone();
                         file.state = ParsedFileState::Changed {
                             index: ParsedCode::Copied,
                             worktree,

@@ -19,8 +19,8 @@ import {
 import { DiffPreview, type DiffPreviewState } from "./diff";
 import { createVirtualViewport, createVirtualWindow, VIRTUALIZE_MIN_ITEMS } from "./virtualWindow";
 
-const STASH_ENTRY_ROW_STEP = 130;
-const STASH_ENTRY_CARD_HEIGHT = STASH_ENTRY_ROW_STEP - 4;
+const stashEntryRowStep = () => scalePx(130);
+const stashEntryCardHeight = () => stashEntryRowStep() - 4;
 const STASH_ENTRY_LIST_FALLBACK_HEIGHT = 360;
 
 export interface StashEntryView {
@@ -273,7 +273,7 @@ export function StashEntryList(p: {
   const { scrollTop, viewportHeight } = viewport;
   const win = createVirtualWindow(
     () => p.entries().length,
-    () => STASH_ENTRY_ROW_STEP,
+    stashEntryRowStep,
     scrollTop,
     () => viewportHeight() || STASH_ENTRY_LIST_FALLBACK_HEIGHT,
   );
@@ -328,103 +328,102 @@ export function StashEntryList(p: {
           onScroll={viewport.onScroll}
         >
           {win().topSpacer > 0 ? <View style={{ height: win().topSpacer }} /> : null}
-          {visibleEntries().map((entry) => {
-            const confirming = () => confirmingFor(entry);
-            return (
+          <Each of={visibleEntries()} key="index">
+            {(entry) => (
               <View
-                testID={"stashItem-" + entry.index}
+                testID={"stashItem-" + entry().index}
                 style={{
                   padding: 10,
-                  minHeight: virtualized() ? STASH_ENTRY_CARD_HEIGHT : undefined,
+                  minHeight: virtualized() ? stashEntryCardHeight() : undefined,
                   marginBottom: 4,
                   borderRadius: dim.radiusMd,
                   borderCurve: "continuous",
                   borderWidth: 1,
-                  borderColor: active(entry) ? c().accentBorder : "transparent",
-                  backgroundColor: active(entry) ? c().selected : "transparent",
+                  borderColor: active(entry()) ? c().accentBorder : "transparent",
+                  backgroundColor: active(entry()) ? c().selected : "transparent",
                   gap: 6,
                   ...interactionTransition("selection", "background-color, border-color"),
                 }}
-                hoverStyle={{ backgroundColor: active(entry) ? c().selected : c().hover }}
+                hoverStyle={{ backgroundColor: active(entry()) ? c().selected : c().hover }}
               >
                 <FocusableRow
                   role="button"
                   focusable
-                  selected={active(entry)}
-                  accessibilityLabel={`${entry.reference}，${entry.message || "无说明"}${entry.branch ? `，分支 ${entry.branch}` : ""}`}
-                  onPress={() => p.onSelect(entry.commitId)}
+                  selected={active(entry())}
+                  accessibilityLabel={`${entry().reference}，${entry().message || "无说明"}${entry().branch ? `，分支 ${entry().branch}` : ""}`}
+                  onPress={() => p.onSelect(entry().commitId)}
                   style={{ gap: 3, cursor: "pointer", borderRadius: dim.radiusSm }}
                 >
                   <View style={{ ...row, gap: 6, justifyContent: "space-between" }}>
                     <Text style={{ ...monoFont(11.5, c().accent), fontWeight: 600 }}>
-                      {entry.reference}
+                      {entry().reference}
                     </Text>
                     <Text style={{ ...monoFont(10.5, c().ink3), ...tabular }}>
-                      {entry.createdLabel}
+                      {entry().createdLabel}
                     </Text>
                   </View>
                   <Text
                     style={{
-                      ...font(12.5, active(entry) ? c().ink : c().ink2),
-                      fontWeight: active(entry) ? 500 : 400,
+                      ...font(12.5, active(entry()) ? c().ink : c().ink2),
+                      fontWeight: active(entry()) ? 500 : 400,
                       numberOfLines: 2,
                       lineHeight: scalePx(17),
                     }}
                   >
-                    {entry.message || "(无说明)"}
+                    {entry().message || "(无说明)"}
                   </Text>
-                  {entry.branch ? (
+                  {entry().branch ? (
                     <Text style={{ ...monoFont(10.5, c().ink3), numberOfLines: 1 }}>
-                      分支 · {entry.branch}
+                      分支 · {entry().branch}
                     </Text>
                   ) : null}
                 </FocusableRow>
                 <View style={{ ...row, gap: 4 }}>
                   <Btn
-                    id={"applyStash-" + entry.index}
-                    icon={isRowBusy(entry, "apply") ? "refresh" : undefined}
-                    busy={isRowBusy(entry, "apply")}
-                    label={isRowBusy(entry, "apply") ? "应用中…" : "应用"}
+                    id={"applyStash-" + entry().index}
+                    icon={isRowBusy(entry(), "apply") ? "refresh" : undefined}
+                    busy={isRowBusy(entry(), "apply")}
+                    label={isRowBusy(entry(), "apply") ? "应用中…" : "应用"}
                     framed
                     density="xs"
                     disabled={actionDisabled()}
                     style={{ backgroundColor: c().canvas }}
-                    onPress={() => p.onApply(entry)}
+                    onPress={() => p.onApply(entry())}
                   />
                   <Btn
-                    id={"popStash-" + entry.index}
-                    icon={isRowBusy(entry, "pop") ? "refresh" : undefined}
-                    busy={isRowBusy(entry, "pop")}
-                    label={isRowBusy(entry, "pop") ? "弹出中…" : "弹出"}
+                    id={"popStash-" + entry().index}
+                    icon={isRowBusy(entry(), "pop") ? "refresh" : undefined}
+                    busy={isRowBusy(entry(), "pop")}
+                    label={isRowBusy(entry(), "pop") ? "弹出中…" : "弹出"}
                     framed
                     density="xs"
                     disabled={actionDisabled()}
                     style={{ backgroundColor: c().canvas }}
-                    onPress={() => p.onRequestPop(entry)}
+                    onPress={() => p.onRequestPop(entry())}
                   />
                   <View style={fill} />
                   <Btn
-                    id={"dropStash-" + entry.index}
-                    icon={isRowBusy(entry, "drop") ? "refresh" : undefined}
-                    busy={isRowBusy(entry, "drop")}
-                    label={isRowBusy(entry, "drop") ? "删除中…" : "删除"}
+                    id={"dropStash-" + entry().index}
+                    icon={isRowBusy(entry(), "drop") ? "refresh" : undefined}
+                    busy={isRowBusy(entry(), "drop")}
+                    label={isRowBusy(entry(), "drop") ? "删除中…" : "删除"}
                     color={c().delInk}
                     density="xs"
                     disabled={actionDisabled()}
-                    onPress={() => p.onRequestDrop(entry)}
+                    onPress={() => p.onRequestDrop(entry())}
                   />
                 </View>
                 <StashConfirmBanner
-                  entry={entry}
-                  confirm={confirming()}
+                  entry={entry()}
+                  confirm={confirmingFor(entry())}
                   disabled={actionDisabled()}
                   pendingAction={p.pendingAction}
                   onCancel={p.onCancelConfirm}
                   onConfirm={p.onConfirmAction}
                 />
               </View>
-            );
-          })}
+            )}
+          </Each>
           {win().bottomSpacer > 0 ? <View style={{ height: win().bottomSpacer }} /> : null}
         </Scroll>
       )}
@@ -548,48 +547,50 @@ export function StashDetailPanel(p: {
               ) : (
                 <>
                   {win().topSpacer > 0 ? <View style={{ height: win().topSpacer }} /> : null}
-                  {visibleFiles().map((file) => (
-                    <FocusableRow
-                      id={"stashFile-" + file.name}
-                      role="button"
-                      focusable
-                      selected={active(file)}
-                      accessibilityLabel={file.originalPath ? `${file.originalPath} 重命名为 ${file.path}` : file.path}
-                      onPress={() => p.onSelectFile(file.key)}
-                      style={{
-                        ...row,
-                        height: fileRowHeight(),
-                        paddingHorizontal: 8,
-                        borderRadius: dim.radiusSm,
-                        gap: 8,
-                        backgroundColor: active(file) ? c().selected : "transparent",
-                        cursor: "pointer",
-                        ...interactionTransition("selection", "background-color"),
-                      }}
-                      hoverStyle={{ backgroundColor: active(file) ? c().selected : c().hover }}
-                    >
-                      <Text
+                  <Each of={visibleFiles()} key="index">
+                    {(file) => (
+                      <FocusableRow
+                        id={"stashFile-" + file().name}
+                        role="button"
+                        focusable
+                        selected={active(file())}
+                        accessibilityLabel={file().originalPath ? `${file().originalPath} 重命名为 ${file().path}` : file().path}
+                        onPress={() => p.onSelectFile(file().key)}
                         style={{
-                          ...fill,
-                          ...monoFont(12, active(file) ? c().ink : c().ink2),
-                          fontWeight: active(file) ? 600 : 400,
-                          numberOfLines: 1,
-                          textOverflow: "ellipsis-middle",
+                          ...row,
+                          height: fileRowHeight(),
+                          paddingHorizontal: 8,
+                          borderRadius: dim.radiusSm,
+                          gap: 8,
+                          backgroundColor: active(file()) ? c().selected : "transparent",
+                          cursor: "pointer",
+                          ...interactionTransition("selection", "background-color"),
                         }}
+                        hoverStyle={{ backgroundColor: active(file()) ? c().selected : c().hover }}
                       >
-                        {file.originalPath ? `${file.originalPath} → ${file.path}` : file.path}
-                      </Text>
-                      {file.source === "untracked" ? (
-                        <Badge label="未跟踪" tone="add" size={10} />
-                      ) : file.source === "index" ? (
-                        <Badge label="暂存区" tone="accent" size={10} />
-                      ) : null}
-                      <StatusCodeMark
-                        label={file.status}
-                        tone={file.status === "A" ? "add" : file.status === "D" ? "del" : "accent"}
-                      />
-                    </FocusableRow>
-                  ))}
+                        <Text
+                          style={{
+                            ...fill,
+                            ...monoFont(12, active(file()) ? c().ink : c().ink2),
+                            fontWeight: active(file()) ? 600 : 400,
+                            numberOfLines: 1,
+                            textOverflow: "ellipsis-middle",
+                          }}
+                        >
+                          {file().originalPath ? `${file().originalPath} → ${file().path}` : file().path}
+                        </Text>
+                        {file().source === "untracked" ? (
+                          <Badge label="未跟踪" tone="add" size={10} />
+                        ) : file().source === "index" ? (
+                          <Badge label="暂存区" tone="accent" size={10} />
+                        ) : null}
+                        <StatusCodeMark
+                          label={file().status}
+                          tone={file().status === "A" ? "add" : file().status === "D" ? "del" : "accent"}
+                        />
+                      </FocusableRow>
+                    )}
+                  </Each>
                   {win().bottomSpacer > 0 ? <View style={{ height: win().bottomSpacer }} /> : null}
                 </>
               )}

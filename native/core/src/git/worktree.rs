@@ -386,6 +386,21 @@ pub(crate) fn validate_and_resolve_paths(
     root: &Path,
     operation: &'static str,
 ) -> Result<GitWorktreePaths, CoreError> {
+    if let Some(cached) = git.cached_worktree_paths(root) {
+        if cached_paths_still_bound(&cached, root) {
+            return Ok(cached);
+        }
+    }
+    let resolved = resolve_paths_via_git(git, root, operation)?;
+    git.cache_worktree_paths(root, &resolved);
+    Ok(resolved)
+}
+
+fn resolve_paths_via_git(
+    git: &GitCli,
+    root: &Path,
+    operation: &'static str,
+) -> Result<GitWorktreePaths, CoreError> {
     let canonical = canonical_worktree_directory(
         root,
         operation,
@@ -451,7 +466,11 @@ fn cached_paths_still_bound(paths: &GitWorktreePaths, root: &Path) -> bool {
     if !canonical.is_dir() || !same_path(&canonical, &paths.root) {
         return false;
     }
-    if !paths.git_dir.is_dir() || !paths.git_common_dir.is_dir() {
+    if !paths.git_dir.is_dir()
+        || !paths.git_common_dir.is_dir()
+        || !paths.git_dir.join("HEAD").is_file()
+        || !paths.git_common_dir.join("objects").is_dir()
+    {
         return false;
     }
     if !dot_git_points_to(&paths.root, &paths.git_dir) {

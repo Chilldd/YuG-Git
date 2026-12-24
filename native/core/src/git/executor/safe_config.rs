@@ -93,7 +93,7 @@ impl EnvConfigContext {
 
 #[cfg(unix)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct FileMetaStamp {
+pub(super) struct FileMetaStamp {
     dev: u64,
     ino: u64,
     len: u64,
@@ -157,6 +157,26 @@ impl FileMetaStamp {
             self.ctime_nsec.clamp(0, 999_999_999) as u32,
         ))?;
         base.checked_add(window)
+    }
+
+    pub(super) fn capture_path(path: &Path) -> Option<Option<Self>> {
+        match fs::metadata(path) {
+            Ok(meta) if meta.is_file() => {
+                use std::os::unix::fs::MetadataExt;
+                Some(Some(Self {
+                    dev: meta.dev(),
+                    ino: meta.ino(),
+                    len: meta.len(),
+                    mtime_sec: meta.mtime(),
+                    mtime_nsec: meta.mtime_nsec(),
+                    ctime_sec: meta.ctime(),
+                    ctime_nsec: meta.ctime_nsec(),
+                }))
+            }
+            Ok(_) => None,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Some(None),
+            Err(_) => None,
+        }
     }
 
     fn is_trusted(&self) -> bool {
@@ -367,7 +387,7 @@ mod win_meta {
 
 #[cfg(windows)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct FileMetaStamp(Option<win_meta::WinFileMetaStamp>);
+pub(super) struct FileMetaStamp(Option<win_meta::WinFileMetaStamp>);
 
 #[cfg(windows)]
 impl FileMetaStamp {
@@ -399,6 +419,16 @@ impl FileMetaStamp {
         self.0.and_then(|stamp| stamp.racy_until())
     }
 
+    pub(super) fn capture_path(path: &Path) -> Option<Option<Self>> {
+        if let Some(stamp) = win_meta::WinFileMetaStamp::from_path(path) {
+            return (stamp.is_regular_file() && stamp.is_trusted()).then_some(Some(Self(Some(stamp))));
+        }
+        match fs::metadata(path) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Some(None),
+            _ => None,
+        }
+    }
+
     fn is_trusted(&self) -> bool {
         self.0.is_some_and(|stamp| stamp.is_trusted())
     }
@@ -406,10 +436,13 @@ impl FileMetaStamp {
 
 #[cfg(not(any(unix, windows)))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct FileMetaStamp;
+pub(super) struct FileMetaStamp;
 
 #[cfg(not(any(unix, windows)))]
 impl FileMetaStamp {
+    pub(super) fn capture_path(_path: &Path) -> Option<Option<Self>> {
+        None
+    }
     fn from_file_and_metadata(_file: &fs::File, _meta: &fs::Metadata) -> Self {
         Self
     }

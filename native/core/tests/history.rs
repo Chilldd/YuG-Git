@@ -1008,18 +1008,26 @@ fn history_cache_hits_on_pagination_invalidates_on_head_and_ref_changes_and_pres
     .expect("load service");
     let worktree = service.open_folder(&repo).expect("open repo");
 
-    // 第 1 页：冷启动，建立拓扑 OID 与 refs 缓存。
+    // 第 1 页：冷启动按窗口直读，不触发全量 rev-list 预扫。
     fs::write(&log_file, b"").unwrap();
     let page1 = first_page(&service, &worktree, 2);
     assert_eq!(page1.start_commit.as_deref(), Some(head1.as_str()));
     assert_eq!(page1.commits.len(), 2);
     assert_eq!(page1.commits[0].tags, vec!["v1.0".to_owned()]);
+    let page1_log = fs::read_to_string(&log_file).unwrap();
+    assert!(
+        !page1_log.contains("rev-list"),
+        "cold first page should read window directly without rev-list:\n{page1_log}"
+    );
 
-    // 后续翻页：命中拓扑 OID 缓存与 refs 缓存，不再执行 rev-list 或 for-each-ref，
+    // 第 2 页：进入深翻页时建立拓扑 OID 缓存，第 3 页起命中缓存，不再执行 rev-list 或 for-each-ref，
     // 且使用 --no-walk=unsorted 严格保持与 git rev-list --topo-order 一致的顺序。
-    fs::write(&log_file, b"").unwrap();
     let mut collected: Vec<String> = page1.commits.iter().map(|c| c.id.clone()).collect();
-    let mut current = page1;
+    let page2 = next_page(&service, &worktree, &page1, 2);
+    collected.extend(page2.commits.iter().map(|c| c.id.clone()));
+
+    fs::write(&log_file, b"").unwrap();
+    let mut current = page2;
     while current.next_offset.is_some() {
         current = next_page(&service, &worktree, &current, 2);
         collected.extend(current.commits.iter().map(|c| c.id.clone()));
