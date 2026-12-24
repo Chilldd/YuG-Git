@@ -42,6 +42,7 @@ export {
   createDialogMotion,
   dialogAnimation,
   popupTransition,
+  retainSnapshot,
   tooltipTransition,
   type PopupOrigin,
   type PresencePhase,

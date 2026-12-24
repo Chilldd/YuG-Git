@@ -1,6 +1,7 @@
 import {
   Animated,
   cleanup,
+  computed,
   createMotion,
   effect,
   reduceMotion,
@@ -113,6 +114,11 @@ export function createDialogMotion(options: {
   });
 
   return surface;
+}
+
+// 保留最近一次非空数据快照：供对话框等带退场动画的浮层在 open=false 淡出期间继续渲染内容与高度。
+export function retainSnapshot<T>(source: () => T | null | undefined): () => T | null {
+  return computed((prev?: T | null): T | null => source() ?? prev ?? null);
 }
 
 // 对话框卡片表面：外层 Dialog 负责背景遮罩与焦点陷阱，卡片层不阻断首帧点击和键盘输入。

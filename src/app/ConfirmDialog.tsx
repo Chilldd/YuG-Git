@@ -1,5 +1,6 @@
-import { computed, Text, View } from "nsh";
+import { Text, View } from "nsh";
 import { Btn, ModalDialog, SectionHeading } from "../ui/controls";
+import { retainSnapshot } from "../ui/motion";
 import { font, palette as c, row } from "../design/theme";
 import { t } from "nsh/i18n";
 import type { State } from "./state";
@@ -7,8 +8,7 @@ import type { State } from "./state";
 export function ConfirmDialog(props: { s: State }) {
   const s = props.s;
   // 保留最近一次打开的对话框快照，确保 180ms 退场淡出期间内容、高度与按钮配色不塌陷闪变。
-  type ConfirmValue = NonNullable<ReturnType<State["confirm"]>>;
-  const display = computed((prev?: ConfirmValue | null): ConfirmValue | null => s.confirm() ?? prev ?? null);
+  const display = retainSnapshot(() => s.confirm());
   const destructive = () => {
     const dialog = display();
     return (dialog?.kind === "deleteBranch" && dialog.force) || dialog?.kind === "abortMerge";

@@ -2,6 +2,7 @@ import { computed, Scroll, signal, Text, View, windowSize, type JSX } from "nsh"
 import type { State } from "../app/state";
 import { palette as c, border, fill, row, font, monoFont, dim, scalePx, tabular } from "../design/theme";
 import { Badge, Banner, Btn, ModalDialog, type BannerTone, type ControlFocusBinder } from "../ui/controls";
+import { retainSnapshot } from "../ui/motion";
 import { createVirtualViewport, createVirtualWindow } from "../ui/virtualWindow";
 
 const previewFileRowStep = () => scalePx(44);
@@ -41,8 +42,7 @@ function InfoRow(p: { label: string; value: string; mono?: boolean; tip?: string
 export function PreviewDialog(props: { s: State }) {
   const { preview, cancel, executing } = props.s.submission;
   // 保留最近一次提交预览快照，确保 180ms 退场动画期间文案、文件列表与警告条不瞬间清空塌陷。
-  type PreviewValue = NonNullable<ReturnType<typeof preview>>;
-  const display = computed((prev?: PreviewValue | null): PreviewValue | null => preview() ?? prev ?? null);
+  const display = retainSnapshot(preview);
   const submitting = () =>
     executing() ||
     props.s.busy() === "commit" ||
