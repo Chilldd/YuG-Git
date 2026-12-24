@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use crate::error::{CoreError, ErrorKind};
 use crate::git::diff::{self, DiffMode, RawDiff};
-use crate::git::history::{ParsedCommitFile, ParsedCommitStatus};
+use crate::git::history::ParsedCommitStatus;
 use crate::git::status::{self, ParsedCode, ParsedFile, ParsedFileState, ParsedHead, ParsedStatus};
 use crate::git::worktree::{self, WorktreeContext};
 use crate::git::GitCli;
@@ -63,22 +63,27 @@ pub(super) fn reconcile_staged_rename(
     if !matches!(index, ParsedCode::Added | ParsedCode::Deleted) {
         return Ok(());
     }
-    let staged: Arc<Vec<ParsedCommitFile>> = if allow_cache {
-        if let Some(stamp) =
-            git.capture_staged_scan_stamp(head_oid, &ctx.git_dir, &ctx.git_common_dir)
-        {
-            if let Some(cached) = git.cached_staged_scan(&ctx.root, &stamp) {
-                cached
-            } else {
-                let fresh = Arc::new(diff::read_staged_name_status(git, &ctx.root, operation)?);
-                git.cache_staged_scan(&ctx.root, stamp, Arc::clone(&fresh));
-                fresh
-            }
-        } else {
-            Arc::new(diff::read_staged_name_status(git, &ctx.root, operation)?)
-        }
+    // 全局配置和条件包含文件可以独立于索引变化。禁用检测时保留单路径状态，
+    // 不读取之前开启检测时缓存的重命名结果，也不需要扫描整个暂存区。
+    if !diff::status_rename_detection_enabled(git, &ctx.root, operation)? {
+        return Ok(());
+    }
+    let stamp = if allow_cache {
+        git.capture_staged_scan_stamp(head_oid, &ctx.git_dir, &ctx.git_common_dir)
     } else {
-        Arc::new(diff::read_staged_name_status(git, &ctx.root, operation)?)
+        None
+    };
+    let cached = stamp
+        .as_ref()
+        .and_then(|key| git.cached_staged_scan(&ctx.root, key));
+    let staged = if let Some(entries) = cached {
+        entries
+    } else {
+        let entries = Arc::new(diff::read_staged_renames(git, &ctx.root, operation)?);
+        if let Some(key) = stamp {
+            git.cache_staged_scan(&ctx.root, key, Arc::clone(&entries));
+        }
+        entries
     };
     match index {
         ParsedCode::Added => {

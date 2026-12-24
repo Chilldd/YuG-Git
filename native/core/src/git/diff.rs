@@ -78,19 +78,13 @@ pub(crate) fn diff_added_file(
     })
 }
 
-/// 仅对比 HEAD 与暂存区的文件改动，不扫描工作区文件。重命名检测与 `git status` 使用同一配置，
-/// 避免单路径校正把用户禁用重命名检测时拆分的删除/新增重新识别为重命名。
-pub(crate) fn read_staged_name_status(
+/// 调用方已确认启用重命名检测，仅扫描 HEAD 与暂存区之间的改动。
+pub(crate) fn read_staged_renames(
     git: &GitCli,
     root: &Path,
     operation: &'static str,
 ) -> Result<Vec<ParsedCommitFile>, CoreError> {
     let target = root.display().to_string();
-    let rename_flag = if status_rename_detection_enabled(git, root, operation)? {
-        "--find-renames"
-    } else {
-        "--no-renames"
-    };
     let output = run_in_worktree(
         git,
         root,
@@ -103,7 +97,7 @@ pub(crate) fn read_staged_name_status(
             "--cached",
             "--name-status",
             "-z",
-            rename_flag,
+            "--find-renames",
             "--no-ext-diff",
             "--no-textconv",
             "--no-color",
@@ -116,7 +110,7 @@ pub(crate) fn read_staged_name_status(
 
 /// 读取 `git status` 生效的重命名检测开关：`status.renames` 优先于 `diff.renames`，均未设置时默认开启。
 /// 通过单次 `--get-regexp` 合并读取两项配置，减少高频暂存增删预览时的子进程派生次数。
-fn status_rename_detection_enabled(
+pub(crate) fn status_rename_detection_enabled(
     git: &GitCli,
     root: &Path,
     operation: &'static str,
