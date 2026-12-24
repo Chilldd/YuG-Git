@@ -66,7 +66,6 @@ export function RowActionMenu(p: {
                 justifyContent: "center",
                 borderRadius: dim.radiusSm,
                 borderCurve: "continuous",
-                cursor: "pointer",
                 flexShrink: 0,
                 ...interactionTransition("release", "background-color, transform"),
               }}
@@ -182,6 +181,7 @@ export function TitleBarSurface(p: {
 }
 
 export function Flyout(p: {
+  label: string;
   id: string;
   open: Signal<string>;
   width: number;
@@ -229,7 +229,9 @@ export function Flyout(p: {
         ...transition().baseStyle(),
       }}
     >
-      {p.children}
+      <View role="group" accessibilityLabel={p.label} style={{ gap: 8, flexShrink: 1 }}>
+        {p.children}
+      </View>
     </Popover>
   );
 }

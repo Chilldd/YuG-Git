@@ -27,7 +27,7 @@ fn set_hooks(sandbox: &TestSandbox, repo: &Path, dir_name: &str) -> String {
     let hooks_dir = sandbox.path(dir_name);
     fs::create_dir_all(&hooks_dir).expect("create hooks dir");
     let hooks = hooks_dir.to_string_lossy().replace('\\', "/");
-    sandbox.git_ok(repo, &["config", "core.hooksPath", &hooks]);
+    sandbox.git_ok(repo, &["config", "--global", "core.hooksPath", &hooks]);
     hooks
 }
 
@@ -322,7 +322,7 @@ fn concurrent_discard_is_rejected_while_commit_holds_write_lock() {
     sandbox.install_hook(
         Path::new(&hooks),
         "pre-commit",
-        "#!/bin/sh\n: > .git/hook-marker\nwhile [ ! -f .git/hook-release ]; do sleep 0.05; done\nexit 0\n",
+        "#!/bin/sh\n: > .git/hook-marker\nn=0\nwhile [ ! -f .git/hook-release ] && [ \"$n\" -lt 300 ]; do sleep 0.05; n=$((n+1)); done\nexit 0\n",
     );
     fs::write(repo.join("a.txt"), "a2\n").unwrap();
     fs::write(repo.join("b.txt"), "b2\n").unwrap();
@@ -738,4 +738,130 @@ fn discard_staged_rename_replacing_committed_directory_with_file() {
         staged.trim().is_empty(),
         "index should be clean after discard, got: {staged}"
     );
+}
+
+#[test]
+fn discard_rejects_deleted_tracked_file_when_same_name_dir_has_staged_only_child() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo-staged-only-child");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "foo", "original-file\n", "init");
+
+    // 删除已跟踪文件 foo，在同名目录下暂存无关文件 foo/bar.txt 后删除工作区目录，使 foo/bar.txt 仅存于暂存区。
+    fs::remove_file(repo.join("foo")).unwrap();
+    fs::create_dir_all(repo.join("foo")).unwrap();
+    fs::write(repo.join("foo/bar.txt"), "precious-staged-only\n").unwrap();
+    sandbox.git_ok(&repo, &["add", "--", "foo/bar.txt"]);
+    fs::remove_file(repo.join("foo/bar.txt")).unwrap();
+    fs::remove_dir(repo.join("foo")).unwrap();
+
+    let svc = service(&sandbox);
+    let tree = svc.open_folder(&repo).expect("open repo");
+
+    let err = svc
+        .discard_file(&tree, "foo")
+        .expect_err("discarding foo must be rejected when foo/bar.txt is staged in index");
+    assert_eq!(err.kind(), ErrorKind::InvalidRequest);
+
+    // foo/bar.txt 的暂存条目与对象内容必须完好保留，不得被静默清空。
+    let stage_line = sandbox
+        .index_stage_line(&repo, "foo/bar.txt")
+        .expect("staged-only child must remain in index");
+    assert!(stage_line.contains("foo/bar.txt"));
+    let staged_blob = sandbox.git_ok(&repo, &["show", ":foo/bar.txt"]);
+    assert_eq!(staged_blob, "precious-staged-only\n");
+    assert!(
+        !repo.join("foo").exists(),
+        "foo must not be restored over conflicting index descendant"
+    );
+}
+
+#[test]
+fn discard_rejects_nested_file_when_ancestor_is_staged_only_file() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo-staged-only-ancestor");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "dir/child.txt", "original-child\n", "init");
+
+    // 删除 dir/child.txt，暂存同名上级文件 dir 后删除工作区文件 dir，使 dir 仅存于暂存区。
+    fs::remove_file(repo.join("dir/child.txt")).unwrap();
+    fs::remove_dir(repo.join("dir")).unwrap();
+    fs::write(repo.join("dir"), "precious-ancestor-staged\n").unwrap();
+    sandbox.git_ok(&repo, &["add", "--", "dir"]);
+    fs::remove_file(repo.join("dir")).unwrap();
+
+    let svc = service(&sandbox);
+    let tree = svc.open_folder(&repo).expect("open repo");
+
+    let err = svc
+        .discard_file(&tree, "dir/child.txt")
+        .expect_err("discarding dir/child.txt must be rejected when ancestor dir is staged");
+    assert_eq!(err.kind(), ErrorKind::InvalidRequest);
+
+    let staged_blob = sandbox.git_ok(&repo, &["show", ":dir"]);
+    assert_eq!(staged_blob, "precious-ancestor-staged\n");
+}
+
+#[test]
+fn discard_rejects_unmerged_entry_without_merge_head_and_symlink_escape() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo-unmerged-no-head");
+    sandbox.init_repo(&repo);
+    let head_oid = sandbox.commit_file(&repo, "item.txt", "base\n", "init");
+    let blob_oid = sandbox
+        .git_ok(&repo, &["rev-parse", &format!("{head_oid}:item.txt")])
+        .trim()
+        .to_owned();
+
+    // 不创建 MERGE_HEAD，直接在索引中写入 stage 1/2/3 未合并条目，撤销必须拒绝。
+    sandbox.git_ok(&repo, &["rm", "--cached", "--", "item.txt"]);
+    let index_info = format!(
+        "100644 {blob_oid} 1\titem.txt\n100644 {blob_oid} 2\titem.txt\n100644 {blob_oid} 3\titem.txt\n"
+    );
+    let mut child = std::process::Command::new("git");
+    child
+        .current_dir(&repo)
+        .args(["update-index", "--index-info"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped());
+    let mut proc = child.spawn().expect("spawn update-index");
+    use std::io::Write;
+    proc.stdin
+        .take()
+        .unwrap()
+        .write_all(index_info.as_bytes())
+        .unwrap();
+    assert!(proc.wait().unwrap().success());
+    assert!(!repo.join(".git/MERGE_HEAD").exists());
+
+    let svc = service(&sandbox);
+    let tree = svc.open_folder(&repo).expect("open repo");
+    let err = svc
+        .discard_file(&tree, "item.txt")
+        .expect_err("unmerged entry without MERGE_HEAD must be rejected");
+    assert_eq!(err.kind(), ErrorKind::InvalidRequest);
+
+    // 符号链接逃逸校验：父目录指向仓库外目录时，撤销未跟踪文件必须拒绝且不得删除仓库外目标。
+    let repo_sym = sandbox.path("repo-symlink-escape");
+    sandbox.init_repo(&repo_sym);
+    sandbox.commit_file(&repo_sym, "base.txt", "base\n", "init");
+    let outside = sandbox.path("outside-dir");
+    fs::create_dir_all(&outside).unwrap();
+    let victim = outside.join("victim.txt");
+    fs::write(&victim, "keep-me\n").unwrap();
+
+    let link_dir = repo_sym.join("escape_dir");
+    #[cfg(unix)]
+    let link_ok = std::os::unix::fs::symlink(&outside, &link_dir).is_ok();
+    #[cfg(windows)]
+    let link_ok = std::os::windows::fs::symlink_dir(&outside, &link_dir).is_ok();
+    if link_ok {
+        let sym_tree = svc.open_folder(&repo_sym).expect("open sym repo");
+        let sym_err = svc
+            .discard_file(&sym_tree, "escape_dir/victim.txt")
+            .expect_err("symlink escape discard must be rejected");
+        assert_eq!(sym_err.kind(), ErrorKind::InvalidRequest);
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "keep-me\n");
+    }
 }

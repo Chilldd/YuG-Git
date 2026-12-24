@@ -1,7 +1,7 @@
 import { interactionTransition } from "../ui/motion";
 import { View, Text } from "nsh";
 import { Btn, Icon } from "../ui/controls";
-import { palette as c, row, font, border, dim, tabular, textScale } from "../design/theme";
+import { palette as c, row, font, border, dim, scaledDim, tabular, textScale } from "../design/theme";
 import type { State } from "../app/state";
 
 export function RemoteSyncControls(props: { s: State; stripWidth?: () => number }) {
@@ -22,8 +22,7 @@ export function RemoteSyncControls(props: { s: State; stripWidth?: () => number 
       style={{
         ...row,
         ...border(dim.radius),
-        height: dim.control,
-        overflow: "hidden",
+        height: scaledDim.control(),
         backgroundColor: "transparent",
         borderColor: c().controlBorder,
         flexShrink: 0,
@@ -74,10 +73,13 @@ export function RemoteSyncControls(props: { s: State; stripWidth?: () => number 
             tip={tip()}
             busy={s.busy() === kind}
             style={{
-              height: dim.control - 2,
-              width: compact() ? 30 : undefined,
+              height: scaledDim.control() - 2,
+              width: compact() ? Math.round(30 * textScale()) : undefined,
               paddingHorizontal: compact() ? 0 : 9,
-              borderRadius: 0,
+              borderTopLeftRadius: kind === "fetch" ? dim.radius - 1 : 0,
+              borderBottomLeftRadius: kind === "fetch" ? dim.radius - 1 : 0,
+              borderTopRightRadius: kind === "push" ? dim.radius - 1 : 0,
+              borderBottomRightRadius: kind === "push" ? dim.radius - 1 : 0,
               borderWidth: 0,
               boxShadow: undefined,
               borderLeftWidth: kind === "fetch" ? 0 : 1,
@@ -125,9 +127,8 @@ export function RemoteSyncControls(props: { s: State; stripWidth?: () => number 
                   {kind !== "fetch" ? (
                     <Text
                       style={{
-                        fontSize: 12,
+                        ...font(12, highlight() ? c().dotAccent : c().ink2),
                         fontWeight: 600,
-                        color: highlight() ? c().dotAccent : c().ink2,
                         visibility: showCount() ? "visible" : "hidden",
                         ...tabular,
                       }}

@@ -52,6 +52,121 @@ pub(crate) fn read_index_entries_with_flags(
     Ok(entries)
 }
 
+/// 检查索引中是否存在会与恢复单个文件 `path` 冲突的条目（包括同名目录后代 `path/...` 以及上级同名文件），
+/// `excluded_path` 用于排除本次撤销中即将先行移除的重命名目标路径。
+pub(crate) fn find_conflicting_index_entry(
+    git: &GitCli,
+    root: &Path,
+    path: &str,
+    excluded_path: Option<&str>,
+    operation: &'static str,
+) -> Result<Option<String>, CoreError> {
+    let target = root.display().to_string();
+    let descendant_prefix = format!("{path}/");
+    let output = run_in_worktree(
+        git,
+        root,
+        &[
+            "--no-optional-locks",
+            "--literal-pathspecs",
+            "ls-files",
+            "--stage",
+            "-z",
+            "--",
+            &descendant_prefix,
+        ],
+        operation,
+    )?;
+    if let Some(conflict) =
+        first_non_excluded_stage_path(&output.stdout, excluded_path, operation, &target)?
+    {
+        return Ok(Some(conflict));
+    }
+
+    let ancestors: Vec<String> = path
+        .match_indices('/')
+        .map(|(idx, _)| path[..idx].to_owned())
+        .collect();
+    if ancestors.is_empty() {
+        return Ok(None);
+    }
+
+    let mut glob_specs = Vec::new();
+    let mut literal_ancestors = Vec::new();
+    for ancestor in ancestors {
+        if let Some(glob) = crate::git::diff::glob_exact_path(&ancestor) {
+            glob_specs.push(glob);
+        } else {
+            literal_ancestors.push(ancestor);
+        }
+    }
+
+    if !glob_specs.is_empty() {
+        let mut args = vec!["--no-optional-locks", "ls-files", "--stage", "-z", "--"];
+        args.extend(glob_specs.iter().map(String::as_str));
+        let output = run_in_worktree(git, root, &args, operation)?;
+        if let Some(conflict) =
+            first_non_excluded_stage_path(&output.stdout, excluded_path, operation, &target)?
+        {
+            return Ok(Some(conflict));
+        }
+    }
+
+    for ancestor in literal_ancestors {
+        let specs = crate::git::diff::exact_file_pathspecs(&[ancestor], &[]);
+        let mut args = vec!["--no-optional-locks", "ls-files", "--stage", "-z", "--"];
+        args.extend(specs.iter().map(String::as_str));
+        let output = run_in_worktree(git, root, &args, operation)?;
+        if let Some(conflict) =
+            first_non_excluded_stage_path(&output.stdout, excluded_path, operation, &target)?
+        {
+            return Ok(Some(conflict));
+        }
+    }
+
+    Ok(None)
+}
+
+fn first_non_excluded_stage_path(
+    bytes: &[u8],
+    excluded_path: Option<&str>,
+    operation: &'static str,
+    target: &str,
+) -> Result<Option<String>, CoreError> {
+    for record in split_nul_records(bytes, operation, target)? {
+        let tab = record
+            .iter()
+            .position(|byte| *byte == b'\t')
+            .ok_or_else(|| invalid_output(operation, target, "索引条目缺少路径分隔符"))?;
+        let entry_path = String::from_utf8_lossy(&record[tab + 1..]).into_owned();
+        let is_excluded = excluded_path.is_some_and(|excluded| index_paths_equal(&entry_path, excluded));
+        if !is_excluded {
+            return Ok(Some(entry_path));
+        }
+    }
+    Ok(None)
+}
+
+fn index_paths_equal(left: &str, right: &str) -> bool {
+    let mut left_segments = left.split('/');
+    let mut right_segments = right.split('/');
+    loop {
+        match (left_segments.next(), right_segments.next()) {
+            (Some(l), Some(r)) => {
+                #[cfg(windows)]
+                let eq = l.to_lowercase() == r.to_lowercase();
+                #[cfg(not(windows))]
+                let eq = l == r;
+                if !eq {
+                    return false;
+                }
+            }
+            (None, None) => return true,
+            _ => return false,
+        }
+    }
+}
+
 /// 单次读取整个索引以检测任意路径上的未合并条目，同时只保留请求路径的 stage-0 条目。
 /// 用于提交校验：既能保留“整个工作树存在冲突时只读”的语义，又避免为少量目标路径读取全仓状态。
 pub(crate) fn read_index_entries_and_unmerged(

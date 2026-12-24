@@ -26,6 +26,7 @@ test("切换关联工作树时隔离勾选与差异，锁占用保留草稿", as
   await app.press("id:repoTab-primary");
   await app.waitFor("预览提交 (2)");
   await app.waitFor("id:overviewFile-A.txt");
+  await app.type("id:message", "");
   await app.keyboard.press("Control+Enter");
   await app.waitFor("id:confirmCommit");
   expect(app.texts()).toContain("主工作树提交");
@@ -45,6 +46,7 @@ test("重开后读取置顶和两份草稿，只提交主工作树勾选的文�
   await app.waitUntil(() => !app.shows("确认提交"));
   await app.press("id:repoTab-primary");
   await app.waitFor("预览提交 (2)");
+  await app.type("id:message", "");
   await app.keyboard.press("Control+Enter");
   await app.waitFor("id:confirmCommit");
   expect(app.texts()).toContain("主工作树提交");
@@ -96,4 +98,47 @@ test("单文件撤销可还原暂存改动、删除未跟踪文件并清理草�
   await app.press("id:confirmDiscard");
   await app.waitUntil(() => !app.shows("id:overviewFile-B.txt"));
   await app.waitFor("工作区干净，暂无未提交改动");
+});
+
+test("远端同步、暂存创建弹出与新建切换分支真实闭环", async () => {
+  const app = await launch();
+  await app.waitFor("id:repoTab-primary");
+  await app.press("id:repoTab-primary");
+  await app.waitFor("id:overviewFile-stash-me.txt");
+
+  // 1. 发布推送 main 到本地裸仓远端并获取
+  await app.press("id:push");
+  await app.waitFor("id:confirmAction");
+  await app.press("id:confirmAction");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("已推送") || t.includes("已发布")));
+  await app.press("id:fetch");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("已获取") || t.includes("最新")));
+
+  // 2. 打开暂存弹窗（默认勾选包含未跟踪文件），创建暂存并弹出恢复
+  await app.press("id:stashTrigger");
+  await app.waitFor("id:stashDialog");
+  await app.type("id:stashMessageInput", "端到端暂存");
+  await app.press("id:createStashBtn");
+  await app.waitFor("id:stashItem-0");
+  await app.press("id:popStash-0");
+  await app.waitFor("id:confirmPopStash");
+  await app.press("id:confirmPopStash");
+  await app.waitUntil(() => !app.shows("id:stashItem-0"));
+  await app.press("id:closeStashDialog");
+  await app.waitFor("id:overviewFile-stash-me.txt");
+
+  // 3. 打开分支弹层新建并切换到 feat-e2e
+  await app.press("id:branch");
+  await app.waitFor("id:新建分支");
+  await app.press("id:新建分支");
+  await app.waitFor("id:newBranch");
+  await app.type("id:newBranch", "feat-e2e");
+  await app.press("id:createBranchSubmit");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("feat-e2e")));
+});
+
+test("桥接契约覆盖仓库读写、历史、监听与无效请求", async () => {
+  const app = await open("./BridgeContracts.tsx", { platform: "windows" });
+  await app.waitUntil(() => app.texts().some(text => text === "原生桥接契约通过" || text.startsWith("桥接失败")));
+  expect(app.texts()).toContain("原生桥接契约通过");
 });

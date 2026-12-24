@@ -1,18 +1,25 @@
 import { Text, View } from "nsh";
 import { Btn, ModalDialog, SectionHeading } from "../ui/controls";
+import { retainSnapshot } from "../ui/motion";
 import { font, palette as c, row } from "../design/theme";
 import { t } from "nsh/i18n";
 import type { State } from "./state";
 
 export function ConfirmDialog(props: { s: State }) {
   const s = props.s;
+  // 保留最近一次打开的对话框快照，确保 180ms 退场淡出期间内容、高度与按钮配色不塌陷闪变。
+  const display = retainSnapshot(() => s.confirm());
+  const destructive = () => {
+    const dialog = display();
+    return (dialog?.kind === "deleteBranch" && dialog.force) || dialog?.kind === "abortMerge";
+  };
   return (
     <ModalDialog
       testID="confirmDialog"
       role="alertdialog"
-      title={s.confirm()?.title ?? "确认操作"}
+      title={display()?.title ?? "确认操作"}
       description={(() => {
-        const dialog = s.confirm();
+        const dialog = display();
         if (!dialog) return undefined;
         return dialog.detail ? `${dialog.message} ${dialog.detail}` : dialog.message;
       })()}
@@ -28,10 +35,10 @@ export function ConfirmDialog(props: { s: State }) {
     >
       <View style={{ gap: 8 }}>
         <SectionHeading level={2} style={{ ...font(14, c().ink), lineHeight: 22, fontWeight: 500 }}>
-          {s.confirm()?.message ?? ""}
+          {display()?.message ?? ""}
         </SectionHeading>
-        {s.confirm()?.detail ? (
-          <Text style={{ ...font(12.5, c().ink2), lineHeight: 19 }}>{s.confirm()!.detail}</Text>
+        {display()?.detail ? (
+          <Text style={{ ...font(12.5, c().ink2), lineHeight: 19 }}>{display()!.detail}</Text>
         ) : null}
       </View>
       <View style={{ ...row, justifyContent: "flex-end", gap: 8 }}>
@@ -42,23 +49,15 @@ export function ConfirmDialog(props: { s: State }) {
           style={{ paddingHorizontal: 14 }}
           onPress={() => s.confirm.set(undefined)}
         />
-        {(() => {
-          const dialog = s.confirm();
-          const destructive =
-            (dialog?.kind === "deleteBranch" && dialog.force) || dialog?.kind === "abortMerge";
-          const label = dialog?.confirmLabel ?? t("confirm");
-          return (
-            <Btn
-              id="confirmAction"
-              main={!destructive}
-              danger={destructive}
-              label={label}
-              density="lg"
-              style={{ paddingHorizontal: 16 }}
-              onPress={() => s.confirmDialogAction()}
-            />
-          );
-        })()}
+        <Btn
+          id="confirmAction"
+          main={!destructive()}
+          danger={destructive()}
+          label={display()?.confirmLabel ?? t("confirm")}
+          density="lg"
+          style={{ paddingHorizontal: 16 }}
+          onPress={() => s.confirmDialogAction()}
+        />
       </View>
     </ModalDialog>
   );

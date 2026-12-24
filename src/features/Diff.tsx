@@ -1,3 +1,4 @@
+import { createConfirmFocus } from "../ui/inputs";
 import { Collapse, delayedLoading, interactionTransition } from "../ui/motion";
 import { hasTextPatch, type DiffContent } from "../contracts/diff";
 import { formatHeadSummary, pathOf, splitGitPath, type Change, type FileStatus, type ServiceResult } from "../contracts/git";
@@ -37,13 +38,13 @@ import {
 const willDeleteOnDiscard = (file?: FileStatus) =>
   !!file && (file.state.kind === "untracked" || file.state.index === "added");
 
-function DiscardConfirmBanner(p: { s: State; path: string; willDelete?: boolean }) {
+function DiscardConfirmBanner(p: { focus: ReturnType<typeof createConfirmFocus>; s: State; path: string; willDelete?: boolean }) {
   return (
     <Banner tone="danger" style={{ ...row, flexWrap: "wrap", gap: 8 }}>
       <Text style={{ ...font(12.5, c().dangerInk), fontWeight: 500, ...fill, minWidth: 180 }}>
         {p.willDelete ? "将永久删除该新增文件，此操作无法恢复。" : "将丢弃该文件的全部未提交改动（含已暂存部分），此操作无法恢复。"}
       </Text>
-      <Btn label={t("cancel")} size={12} framed disabled={!!p.s.busy()} density="sm" style={{ backgroundColor: c().surface }} onPress={() => p.s.cancelDiscard()} />
+      <Btn id="cancelDiscard" controlRef={p.focus.cancel} label={t("cancel")} size={12} framed disabled={!!p.s.busy()} density="sm" style={{ backgroundColor: c().surface }} onPress={() => { p.s.cancelDiscard(); p.focus.restore(); }} />
       <Btn id="confirmDiscard" label="确认撤销" size={12} danger disabled={!!p.s.busy()} density="sm" onPress={() => void p.s.discardFile(p.path)} />
     </Banner>
   );
@@ -82,7 +83,7 @@ function PathButton(p: { s: State; path: string; maxShrink?: boolean }) {
     >
       <Text style={{ ...monoFont(12, c().ink3), lineHeight: scalePx(17), numberOfLines: 1, textOverflow: "ellipsis-middle", flexShrink: 1 }}>
         {parts().dir ? parts().dir + "/" : ""}
-        <Text style={{ fontSize: 13, lineHeight: scalePx(17), color: c().ink, fontWeight: 600 }}>{parts().name}</Text>
+        <Text style={{ ...font(13, c().ink), lineHeight: scalePx(17), fontWeight: 600 }}>{parts().name}</Text>
       </Text>
       {copyFeedback.copied() ? (
         <View style={{ ...row, gap: 3, flexShrink: 0 }}>
@@ -125,6 +126,7 @@ function DiffChrome(p: {
   children: JSX.Element | (JSX.Element | null)[];
 }) {
   const s = p.s;
+  const discardFocus = createConfirmFocus(() => p.asking);
   const measuredPaneWidth = signal(0);
   const paneWidth = computed(
     () => measuredPaneWidth() || Math.max(0, windowSize().width - (s.measured() ?? s.left())),
@@ -188,6 +190,7 @@ function DiffChrome(p: {
             <If when={showInlineDiscard()}>
               <Btn
                 id="discardFile"
+                controlRef={discardFocus.trigger}
                 label={t("discard")}
                 tip={discardBlocked() ?? undefined}
                 disabled={!!p.switching || !s.capabilities.discard || !!s.busy() || !!discardBlocked()}
@@ -228,7 +231,7 @@ function DiffChrome(p: {
         </>
       </If>
       <Collapse open={p.asking}>
-        <DiscardConfirmBanner s={s} path={p.path} willDelete={willDeleteOnDiscard(p.fileStatus)} />
+        <DiscardConfirmBanner focus={discardFocus} s={s} path={p.path} willDelete={willDeleteOnDiscard(p.fileStatus)} />
       </Collapse>
       {p.children}
     </View>

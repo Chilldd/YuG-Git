@@ -602,7 +602,7 @@ fn concurrent_write_lock_rejects_branch_operation_during_commit() {
         &hooks_dir,
         "pre-commit",
         &format!(
-            "#!/bin/sh\necho ok > \"{}\"\nwhile [ ! -f \"{}\" ]; do sleep 0.05; done\n",
+            "#!/bin/sh\necho ok > \"{}\"\nn=0\nwhile [ ! -f \"{}\" ] && [ \"$n\" -lt 300 ]; do sleep 0.05; n=$((n+1)); done\n",
             started.to_string_lossy().replace('\\', "/"),
             release.to_string_lossy().replace('\\', "/"),
         ),
@@ -611,6 +611,7 @@ fn concurrent_write_lock_rejects_branch_operation_during_commit() {
         &repo,
         &[
             "config",
+            "--global",
             "core.hooksPath",
             &hooks_dir.to_string_lossy().replace('\\', "/"),
         ],

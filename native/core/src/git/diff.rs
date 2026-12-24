@@ -24,31 +24,6 @@ pub(crate) enum DiffMode {
     CommitToCommit { base: String, commit: String },
 }
 
-pub(crate) fn diff_tracked(
-    git: &GitCli,
-    root: &Path,
-    mode: &DiffMode,
-    paths: &[String],
-    full_context: bool,
-    max_bytes: usize,
-    operation: &'static str,
-) -> Result<RawDiff, CoreError> {
-    let patch_args = build_args(mode, paths, full_context);
-    let patch = run_diff_command_with_limit(git, root, &patch_args, false, max_bytes, operation)?;
-    if !patch.stdout_truncated && is_binary_patch(&patch.stdout) {
-        return Ok(RawDiff {
-            is_binary: true,
-            bytes: Vec::new(),
-            truncated: false,
-        });
-    }
-    Ok(RawDiff {
-        is_binary: false,
-        bytes: patch.stdout,
-        truncated: patch.stdout_truncated,
-    })
-}
-
 /// 仅按精确文件路径过滤差异，避免 Git 将与文件同名的目录 pathspec 展开为整棵子树。
 /// 由于关闭了全局 `--literal-pathspecs`，这里为每个路径构造只匹配该文件本身的 pathspec；
 /// 当纯非 ASCII 路径退回 `:(literal)` 且存在嵌套目标路径时，通过 `excluded_paths` 排除同目录下的无关兄弟路径。
@@ -103,19 +78,13 @@ pub(crate) fn diff_added_file(
     })
 }
 
-/// 仅对比 HEAD 与暂存区的文件改动，不扫描工作区文件。重命名检测与 `git status` 使用同一配置，
-/// 避免单路径校正把用户禁用重命名检测时拆分的删除/新增重新识别为重命名。
-pub(crate) fn read_staged_name_status(
+/// 调用方已确认启用重命名检测，仅扫描 HEAD 与暂存区之间的改动。
+pub(crate) fn read_staged_renames(
     git: &GitCli,
     root: &Path,
     operation: &'static str,
 ) -> Result<Vec<ParsedCommitFile>, CoreError> {
     let target = root.display().to_string();
-    let rename_flag = if status_rename_detection_enabled(git, root, operation)? {
-        "--find-renames"
-    } else {
-        "--no-renames"
-    };
     let output = run_in_worktree(
         git,
         root,
@@ -128,7 +97,7 @@ pub(crate) fn read_staged_name_status(
             "--cached",
             "--name-status",
             "-z",
-            rename_flag,
+            "--find-renames",
             "--no-ext-diff",
             "--no-textconv",
             "--no-color",
@@ -140,56 +109,83 @@ pub(crate) fn read_staged_name_status(
 }
 
 /// 读取 `git status` 生效的重命名检测开关：`status.renames` 优先于 `diff.renames`，均未设置时默认开启。
-fn status_rename_detection_enabled(
+/// 通过单次 `--get-regexp` 合并读取两项配置，减少高频暂存增删预览时的子进程派生次数。
+pub(crate) fn status_rename_detection_enabled(
     git: &GitCli,
     root: &Path,
     operation: &'static str,
 ) -> Result<bool, CoreError> {
-    for key in ["status.renames", "diff.renames"] {
-        if let Some(enabled) = read_rename_config(git, root, key, operation)? {
-            return Ok(enabled);
-        }
-    }
-    Ok(true)
-}
-
-fn read_rename_config(
-    git: &GitCli,
-    root: &Path,
-    key: &str,
-    operation: &'static str,
-) -> Result<Option<bool>, CoreError> {
     let target = root.display().to_string();
     let output = execute(
         git,
         root,
-        &["--no-optional-locks", "config", "--get", key],
+        &[
+            "--no-optional-locks",
+            "config",
+            "--get-regexp",
+            "^(status|diff)\\.renames$",
+        ],
         operation,
         &target,
     )?;
     if output.exit_code == Some(1) && output.stdout.is_empty() && output.stderr.is_empty() {
-        return Ok(None);
+        return Ok(true);
     }
     if !output.success {
-        return Err(config_read_error(output, operation, target, key));
+        return Err(config_read_error(
+            output,
+            operation,
+            target,
+            "status.renames / diff.renames",
+        ));
     }
-    let raw = String::from_utf8_lossy(&output.stdout);
-    if let Some(enabled) = parse_rename_config_value(raw.trim()) {
-        return Ok(Some(enabled));
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut status_val: Option<Option<&str>> = None;
+    let mut diff_val: Option<Option<&str>> = None;
+    for raw_line in text.lines() {
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        if line.is_empty() {
+            continue;
+        }
+        let (key, value) = match line.split_once(|ch: char| ch.is_ascii_whitespace()) {
+            Some((k, v)) => (k, Some(v)),
+            None => (line, None),
+        };
+        if key.eq_ignore_ascii_case("status.renames") {
+            status_val = Some(value);
+        } else if key.eq_ignore_ascii_case("diff.renames") {
+            diff_val = Some(value);
+        }
     }
-    // 隐式布尔键与显式空值在 --get 中均为空输出，交由 Git 按布尔语义区分。
-    let bool_output = execute(
-        git,
-        root,
-        &["--no-optional-locks", "config", "--type=bool", "--get", key],
-        operation,
-        &target,
-    )?;
-    if bool_output.success {
-        let value = String::from_utf8_lossy(&bool_output.stdout);
-        return Ok(Some(value.trim() == "true"));
+    let chosen = if let Some(val) = status_val {
+        ("status.renames", val)
+    } else if let Some(val) = diff_val {
+        ("diff.renames", val)
+    } else {
+        return Ok(true);
+    };
+    match chosen.1 {
+        // 无等号的隐式布尔配置（`--get-regexp` 仅输出键名）按 Git 语义视为 true。
+        None => Ok(true),
+        Some(raw) => {
+            if let Some(enabled) = parse_rename_config_value(raw.trim()) {
+                return Ok(enabled);
+            }
+            // 显式空值或非常规取值交由 Git 按布尔语义校验。
+            let bool_output = execute(
+                git,
+                root,
+                &["--no-optional-locks", "config", "--type=bool", "--get", chosen.0],
+                operation,
+                &target,
+            )?;
+            if bool_output.success {
+                let value = String::from_utf8_lossy(&bool_output.stdout);
+                return Ok(value.trim() == "true");
+            }
+            Err(config_read_error(bool_output, operation, target, chosen.0))
+        }
     }
-    Err(config_read_error(bool_output, operation, target, key))
 }
 
 fn parse_rename_config_value(value: &str) -> Option<bool> {
@@ -270,10 +266,6 @@ pub(crate) fn empty_tree_oid_for_oid(oid: &str) -> Option<&'static str> {
     }
 }
 
-fn build_args(mode: &DiffMode, paths: &[String], full_context: bool) -> Vec<String> {
-    build_args_for_pathspecs(mode, paths, full_context, true)
-}
-
 fn build_args_for_pathspecs(
     mode: &DiffMode,
     paths: &[String],
@@ -309,7 +301,14 @@ fn build_no_index_args(relative_path: &str, full_context: bool) -> Vec<String> {
     args
 }
 
-fn exact_file_pathspecs(paths: &[String], excluded_paths: &[String]) -> Vec<String> {
+pub(crate) fn needs_nested_exclusions(paths: &[String]) -> bool {
+    paths.iter().any(|path| {
+        glob_exact_path(path).is_none()
+            && paths.iter().any(|other| is_nested_under(other, path))
+    })
+}
+
+pub(crate) fn exact_file_pathspecs(paths: &[String], excluded_paths: &[String]) -> Vec<String> {
     let mut specs = Vec::with_capacity(paths.len());
     for path in paths {
         if let Some(pattern) = glob_exact_path(path) {
@@ -342,7 +341,7 @@ fn exact_file_pathspecs(paths: &[String], excluded_paths: &[String]) -> Vec<Stri
     specs
 }
 
-fn is_nested_under(child: &str, parent: &str) -> bool {
+pub(crate) fn is_nested_under(child: &str, parent: &str) -> bool {
     child.len() > parent.len()
         && child.starts_with(parent)
         && child.as_bytes().get(parent.len()) == Some(&b'/')
@@ -375,7 +374,7 @@ fn shallowest_non_target_exclude(
     Some(candidate.to_owned())
 }
 
-fn glob_exact_path(path: &str) -> Option<String> {
+pub(crate) fn glob_exact_path(path: &str) -> Option<String> {
     // 字符类使 pathspec 成为 glob 模式，从而既不展开同名目录子树，也不做前缀匹配。
     let anchor = path
         .char_indices()

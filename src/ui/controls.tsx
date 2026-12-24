@@ -1,3 +1,4 @@
+export { ResizablePanelGroup, ResizablePanel, type ResizeHandleContext } from "nsh/base";
 export type { DiffDecoration, DiffHunk, DiffHunkBounds, DiffSeparator, DiffStats, DiffViewRef, SelectItem } from "nsh/base";
 export { BrandLogo, Icon } from "./icons";
 export { Btn, Kbd, Search, Check, FocusableRow, createCopyFeedback } from "./inputs";

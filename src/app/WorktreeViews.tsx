@@ -1,3 +1,4 @@
+import { createConfirmFocus } from "../ui/inputs";
 import { ContentFade, delayedLoading } from "../ui/motion";
 import { computed, linkedSignal, Scroll, Text, View } from "nsh";
 import { repoName } from "../contracts/git";
@@ -10,6 +11,7 @@ import { Badge, Banner, Btn, Check, createCopyFeedback, EmptyState, Icon, PanelH
 export function WorktreeDetail(props: { s: State }) {
   const s = props.s;
   const w = s.worktreeState;
+  const removeFocus = createConfirmFocus();
   const confirmingRemove = linkedSignal(() => {
     void w.selected()?.path;
     void w.creating();
@@ -77,6 +79,7 @@ export function WorktreeDetail(props: { s: State }) {
                 />
                 <Btn
                   id="removeWorktreeBtn"
+                  controlRef={removeFocus.trigger}
                   icon="trash"
                   label="一键清理"
                   color={removeDisabledReason() ? c().ink3 : c().delInk}
@@ -121,6 +124,7 @@ export function WorktreeDetail(props: { s: State }) {
                       </Text>
                       <View style={{ ...row, gap: 8, flexWrap: "wrap" }}>
                         <Btn
+                          controlRef={removeFocus.cancel}
                           label="取消"
                           framed
                           density="sm"
@@ -128,6 +132,7 @@ export function WorktreeDetail(props: { s: State }) {
                           style={{ backgroundColor: c().surface }}
                           onPress={() => {
                             w.dirtyConfirm.set(undefined);
+                            removeFocus.restore();
                             w.actionError.set(undefined);
                           }}
                         />
@@ -201,12 +206,13 @@ export function WorktreeDetail(props: { s: State }) {
                       ) : null}
                       <View style={{ ...row, gap: 8 }}>
                         <Btn
+                          controlRef={removeFocus.cancel}
                           label="取消"
                           framed
                           density="sm"
                           disabled={(w.busy() || w.blocked())}
                           style={{ backgroundColor: c().surface }}
-                          onPress={() => confirmingRemove.set(false)}
+                          onPress={() => { confirmingRemove.set(false); removeFocus.restore(); }}
                         />
                         <Btn
                           id="confirmRemoveWorktree"

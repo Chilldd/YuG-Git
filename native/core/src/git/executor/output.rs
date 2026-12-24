@@ -44,6 +44,10 @@ pub(crate) enum ExecutorError {
     WorkingDirectoryUnavailable {
         path: PathBuf,
     },
+    UnsafeLocalConfig {
+        path: PathBuf,
+        reason: String,
+    },
     Spawn {
         program: OsString,
         source: io::Error,
@@ -72,6 +76,13 @@ impl fmt::Display for ExecutorError {
         match self {
             Self::WorkingDirectoryUnavailable { path } => {
                 write!(f, "工作目录不可用：{}", path.display())
+            }
+            Self::UnsafeLocalConfig { path, reason } => {
+                write!(
+                    f,
+                    "仓库本地配置未通过安全校验（{}）：{reason}",
+                    path.display()
+                )
             }
             Self::Spawn { program, source } => {
                 write!(f, "无法启动 {}：{source}", program.to_string_lossy())

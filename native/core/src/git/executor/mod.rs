@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::ops::ControlFlow;
@@ -5,12 +6,34 @@ use std::ops::ControlFlow;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, ChildStderr, Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+
+use crate::git::history::ParsedCommitFile;
+use crate::git::worktree::GitWorktreePaths;
+use crate::paths::path_key;
 
 mod output;
 mod safe_config;
 
 pub(crate) use output::{CommandOutput, ExecutorError, StreamCommandOutput};
+
+const MAX_CACHED_WORKTREE_PATHS: usize = 64;
+const MAX_CACHED_STAGED_STATUS: usize = 8;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StagedScanStamp {
+    head_oid: String,
+    index: Option<safe_config::FileMetaStamp>,
+    local_config: Option<safe_config::FileMetaStamp>,
+    worktree_config: Option<safe_config::FileMetaStamp>,
+    env_ctx: safe_config::EnvConfigContext,
+}
+
+#[derive(Debug)]
+struct CachedStagedScan {
+    stamp: StagedScanStamp,
+    entries: Arc<Vec<ParsedCommitFile>>,
+}
 
 /// Windows 上隐藏控制台子进程窗口，避免桌面 GUI 模式下执行 Git 命令时反复弹出黑窗口。
 #[cfg(windows)]
@@ -98,6 +121,8 @@ pub struct GitCli {
     program: OsString,
     env: Vec<(OsString, OsString)>,
     local_config_cache: Arc<safe_config::LocalOverrideConfigCache>,
+    worktree_paths_cache: Arc<Mutex<HashMap<String, GitWorktreePaths>>>,
+    staged_scan_cache: Arc<Mutex<HashMap<String, CachedStagedScan>>>,
     #[cfg(test)]
     inject_safe_config: bool,
 }
@@ -115,6 +140,8 @@ impl GitCli {
             program: OsString::from("git"),
             env: Vec::new(),
             local_config_cache: Arc::new(safe_config::LocalOverrideConfigCache::default()),
+            worktree_paths_cache: Arc::new(Mutex::new(HashMap::new())),
+            staged_scan_cache: Arc::new(Mutex::new(HashMap::new())),
             #[cfg(test)]
             inject_safe_config: true,
         }
@@ -126,6 +153,8 @@ impl GitCli {
             program: program.into(),
             env: Vec::new(),
             local_config_cache: Arc::new(safe_config::LocalOverrideConfigCache::default()),
+            worktree_paths_cache: Arc::new(Mutex::new(HashMap::new())),
+            staged_scan_cache: Arc::new(Mutex::new(HashMap::new())),
             #[cfg(test)]
             inject_safe_config: true,
         }
@@ -137,6 +166,8 @@ impl GitCli {
             program: program.into(),
             env: Vec::new(),
             local_config_cache: Arc::new(safe_config::LocalOverrideConfigCache::default()),
+            worktree_paths_cache: Arc::new(Mutex::new(HashMap::new())),
+            staged_scan_cache: Arc::new(Mutex::new(HashMap::new())),
             inject_safe_config: false,
         }
     }
@@ -145,6 +176,85 @@ impl GitCli {
     pub fn with_env(mut self, key: impl Into<OsString>, value: impl Into<OsString>) -> Self {
         self.env.push((key.into(), value.into()));
         self
+    }
+
+    pub(crate) fn cached_worktree_paths(&self, root: &Path) -> Option<GitWorktreePaths> {
+        let key = path_key(root);
+        self.worktree_paths_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&key)
+            .cloned()
+    }
+
+    pub(crate) fn cache_worktree_paths(&self, request_root: &Path, paths: &GitWorktreePaths) {
+        let req_key = path_key(request_root);
+        let canon_key = path_key(&paths.root);
+        let mut cache = self
+            .worktree_paths_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if cache.len() >= MAX_CACHED_WORKTREE_PATHS {
+            cache.clear();
+        }
+        cache.insert(req_key, paths.clone());
+        if canon_key != path_key(request_root) {
+            cache.insert(canon_key, paths.clone());
+        }
+    }
+
+    pub(crate) fn capture_staged_scan_stamp(
+        &self,
+        head_oid: &str,
+        git_dir: &Path,
+        git_common_dir: &Path,
+    ) -> Option<StagedScanStamp> {
+        let index = safe_config::FileMetaStamp::capture_path(&git_dir.join("index"))?;
+        let local_config =
+            safe_config::FileMetaStamp::capture_path(&git_common_dir.join("config"))?;
+        let worktree_config =
+            safe_config::FileMetaStamp::capture_path(&git_dir.join("config.worktree"))?;
+        let env_ctx = safe_config::EnvConfigContext::resolve(&self.env, &[]);
+        Some(StagedScanStamp {
+            head_oid: head_oid.to_owned(),
+            index,
+            local_config,
+            worktree_config,
+            env_ctx,
+        })
+    }
+
+    pub(crate) fn cached_staged_scan(
+        &self,
+        root: &Path,
+        stamp: &StagedScanStamp,
+    ) -> Option<Arc<Vec<ParsedCommitFile>>> {
+        let key = path_key(root);
+        let cache = self
+            .staged_scan_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        cache
+            .get(&key)
+            .filter(|entry| entry.stamp == *stamp)
+            .map(|entry| Arc::clone(&entry.entries))
+    }
+
+    pub(crate) fn cache_staged_scan(
+        &self,
+        root: &Path,
+        stamp: StagedScanStamp,
+        entries: Arc<Vec<ParsedCommitFile>>,
+    ) {
+        let key = path_key(root);
+        let mut cache = self
+            .staged_scan_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !cache.contains_key(&key) && cache.len() >= MAX_CACHED_STAGED_STATUS {
+            cache.clear();
+        }
+        cache.insert(key, CachedStagedScan { stamp, entries });
     }
 
     pub(crate) fn program_display(&self) -> String {
@@ -190,7 +300,14 @@ impl GitCli {
         let mut env_config_overrides: Vec<(String, String)> = Vec::new();
         if apply_safe_config {
             command.args(safe_config::STATIC_SAFE_GIT_CONFIG_ARGS);
-            let local_overrides = self.local_config_cache.collect(cwd);
+            let env_ctx = safe_config::EnvConfigContext::resolve(&self.env, extra_env);
+            let local_overrides = self
+                .local_config_cache
+                .collect(cwd, &env_ctx)
+                .map_err(|error| ExecutorError::UnsafeLocalConfig {
+                    path: error.path,
+                    reason: error.reason,
+                })?;
             for (key, value) in local_overrides.iter() {
                 if key.contains('=') {
                     env_config_overrides.push((key.clone(), value.clone()));

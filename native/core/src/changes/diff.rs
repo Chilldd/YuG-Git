@@ -1,12 +1,14 @@
 use std::fs;
 use std::io::ErrorKind as IoErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::error::{CoreError, ErrorKind};
 use crate::git::diff::{self, DiffMode, RawDiff};
 use crate::git::history::ParsedCommitStatus;
 use crate::git::status::{self, ParsedCode, ParsedFile, ParsedFileState, ParsedHead, ParsedStatus};
-use crate::git::{worktree, GitCli};
+use crate::git::worktree::{self, WorktreeContext};
+use crate::git::GitCli;
 
 use super::model::{DiffComparison, DiffContent, FileDiff, DIFF_PREVIEW_LIMIT_BYTES};
 
@@ -19,26 +21,19 @@ pub(crate) fn read_file_diff(
     comparison: DiffComparison,
     full_context: bool,
 ) -> Result<FileDiff, CoreError> {
-    let canonical_root = worktree::validate_worktree_root(git, root, OPERATION)?;
+    let ctx = worktree::validate_and_resolve_paths(git, root, OPERATION)?;
     if path.is_empty() {
         return Err(invalid_request(path, "未指定文件路径"));
     }
-    let status = status::read_status_for_path(git, &canonical_root, path, OPERATION)?;
+    let status = status::read_status_for_path(git, &ctx.root, path, OPERATION)?;
     let mut file = status
         .files
         .iter()
         .find(|file| file.path == path)
         .cloned()
         .ok_or_else(|| invalid_request(path, "当前工作树状态中没有该文件"))?;
-    reconcile_staged_rename(git, &canonical_root, &status.head, &mut file, OPERATION)?;
-    let content = build_content(
-        git,
-        &canonical_root,
-        &status,
-        &file,
-        comparison,
-        full_context,
-    )?;
+    reconcile_staged_rename(git, &ctx, &status.head, &mut file, true, OPERATION)?;
+    let content = build_content(git, &ctx.root, &status, &file, comparison, full_context)?;
     Ok(FileDiff {
         path: file.path,
         original_path: file.original_path,
@@ -49,36 +44,60 @@ pub(crate) fn read_file_diff(
 
 /// 单路径 `git status -- <path>` 无法跨路径匹配暂存区重命名/复制；
 /// 仅当存在 HEAD 提交且暂存区状态为 Added/Deleted 时，用不扫描工作树的 `diff --cached --name-status` 校正。
+/// 连续只读预览时按 `(HEAD, .git/index, config)` 强元数据指纹复用扫描结果，避免每次点击重复全量扫描暂存区。
 pub(super) fn reconcile_staged_rename(
     git: &GitCli,
-    root: &Path,
+    ctx: &WorktreeContext,
     head: &ParsedHead,
     file: &mut ParsedFile,
+    allow_cache: bool,
     operation: &'static str,
 ) -> Result<(), CoreError> {
-    if matches!(head, ParsedHead::Unborn { .. }) {
-        return Ok(());
-    }
+    let head_oid = match head {
+        ParsedHead::Unborn { .. } => return Ok(()),
+        ParsedHead::Branch { commit, .. } | ParsedHead::Detached { commit } => commit.as_str(),
+    };
     let ParsedFileState::Changed { index, worktree } = file.state else {
         return Ok(());
     };
     if !matches!(index, ParsedCode::Added | ParsedCode::Deleted) {
         return Ok(());
     }
-    let staged = diff::read_staged_name_status(git, root, operation)?;
+    // 全局配置和条件包含文件可以独立于索引变化。禁用检测时保留单路径状态，
+    // 不读取之前开启检测时缓存的重命名结果，也不需要扫描整个暂存区。
+    if !diff::status_rename_detection_enabled(git, &ctx.root, operation)? {
+        return Ok(());
+    }
+    let stamp = if allow_cache {
+        git.capture_staged_scan_stamp(head_oid, &ctx.git_dir, &ctx.git_common_dir)
+    } else {
+        None
+    };
+    let cached = stamp
+        .as_ref()
+        .and_then(|key| git.cached_staged_scan(&ctx.root, key));
+    let staged = if let Some(entries) = cached {
+        entries
+    } else {
+        let entries = Arc::new(diff::read_staged_renames(git, &ctx.root, operation)?);
+        if let Some(key) = stamp {
+            git.cache_staged_scan(&ctx.root, key, Arc::clone(&entries));
+        }
+        entries
+    };
     match index {
         ParsedCode::Added => {
-            if let Some(entry) = staged.into_iter().find(|entry| entry.path == file.path) {
+            if let Some(entry) = staged.iter().find(|entry| entry.path == file.path) {
                 match entry.status {
                     ParsedCommitStatus::Renamed => {
-                        file.original_path = entry.original_path;
+                        file.original_path = entry.original_path.clone();
                         file.state = ParsedFileState::Changed {
                             index: ParsedCode::Renamed,
                             worktree,
                         };
                     }
                     ParsedCommitStatus::Copied => {
-                        file.original_path = entry.original_path;
+                        file.original_path = entry.original_path.clone();
                         file.state = ParsedFileState::Changed {
                             index: ParsedCode::Copied,
                             worktree,
@@ -148,6 +167,7 @@ fn build_content(
                 DiffComparison::HeadToIndex => tracked_diff_content(
                     git,
                     root,
+                    status,
                     file,
                     &DiffMode::HeadToIndex,
                     full_context,
@@ -160,11 +180,16 @@ fn build_content(
         }
         ParsedFileState::Changed { .. } => match comparison {
             DiffComparison::HeadToIndex => {
-                tracked_diff_content(git, root, file, &DiffMode::HeadToIndex, full_context)
+                tracked_diff_content(git, root, status, file, &DiffMode::HeadToIndex, full_context)
             }
-            DiffComparison::IndexToWorktree => {
-                tracked_diff_content(git, root, file, &DiffMode::IndexToWorktree, full_context)
-            }
+            DiffComparison::IndexToWorktree => tracked_diff_content(
+                git,
+                root,
+                status,
+                file,
+                &DiffMode::IndexToWorktree,
+                full_context,
+            ),
             DiffComparison::HeadToWorktree => {
                 let mode = match &status.head {
                     ParsedHead::Unborn { .. } => DiffMode::HeadToWorktree {
@@ -176,7 +201,7 @@ fn build_content(
                         }
                     }
                 };
-                tracked_diff_content(git, root, file, &mode, full_context)
+                tracked_diff_content(git, root, status, file, &mode, full_context)
             }
         },
     }
@@ -185,21 +210,53 @@ fn build_content(
 fn tracked_diff_content(
     git: &GitCli,
     root: &Path,
+    status: &ParsedStatus,
     file: &ParsedFile,
     mode: &DiffMode,
     full_context: bool,
 ) -> Result<DiffContent, CoreError> {
     let paths = diff_paths(file);
-    let raw = diff::diff_tracked(
+    let excluded_paths = if diff::needs_nested_exclusions(&paths) {
+        collect_worktree_nested_exclusions(git, root, status, &paths, OPERATION)?
+    } else {
+        Vec::new()
+    };
+    let raw = diff::diff_tracked_exact(
         git,
         root,
         mode,
         &paths,
+        &excluded_paths,
         full_context,
         DIFF_PREVIEW_LIMIT_BYTES,
         OPERATION,
     )?;
     Ok(raw_to_content(raw, file.original_path.is_some()))
+}
+
+fn collect_worktree_nested_exclusions(
+    git: &GitCli,
+    root: &Path,
+    status: &ParsedStatus,
+    targets: &[String],
+    operation: &'static str,
+) -> Result<Vec<String>, CoreError> {
+    let mut candidates: Vec<String> = status.files.iter().map(|item| item.path.clone()).collect();
+    for parent in targets {
+        if diff::glob_exact_path(parent).is_some() {
+            continue;
+        }
+        if !targets.iter().any(|other| diff::is_nested_under(other, parent)) {
+            continue;
+        }
+        let parent_status = status::read_status_for_path(git, root, parent, operation)?;
+        for item in parent_status.files {
+            if !candidates.contains(&item.path) {
+                candidates.push(item.path);
+            }
+        }
+    }
+    Ok(candidates)
 }
 
 fn added_file_content(

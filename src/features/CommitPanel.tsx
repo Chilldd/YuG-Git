@@ -1,6 +1,6 @@
 import { interactionTransition } from "../ui/motion";
 import { cleanup, computed, keymap, signal, Text, View, type JSX, type ViewRef } from "nsh";
-import { palette as c, border, row, fill, font, monoFont, dim, controlSize, tabular, textScale } from "../design/theme";
+import { palette as c, border, row, fill, font, monoFont, dim, controlSize, scaledControlHeight, tabular, textScale } from "../design/theme";
 import { shortcutBinding, shortcutLabel } from "../design/shortcuts";
 import { Badge, Btn, createCopyFeedback, Flyout, FocusableRow, Icon, Kbd, TextArea } from "../ui/controls";
 import { t } from "nsh/i18n";
@@ -21,7 +21,7 @@ export type LatestCommitSummary = {
 function CommitModeMenu(props: { s: State; trigger: JSX.Element }) {
   const s = props.s;
   return (
-    <Flyout id="commit" open={s.popup} width={232} above end trigger={props.trigger}>
+    <Flyout label="提交操作" id="commit" open={s.popup} width={232} above end trigger={props.trigger}>
       {modes.map((m) => (
         <Btn
           label={t(m)}
@@ -199,7 +199,6 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                   borderWidth: 1,
                   borderColor: c().ctaBorder,
                   boxShadow: c().ctaShadow,
-                  overflow: "hidden",
                 }}
               >
                 <Btn
@@ -210,9 +209,12 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                   busy={isSubmitting() || s.submission.preparing()}
                   style={{
                     borderWidth: 0,
-                    borderRadius: 0,
+                    borderTopLeftRadius: dim.radius - 1,
+                    borderBottomLeftRadius: dim.radius - 1,
+                    borderTopRightRadius: 0,
+                    borderBottomRightRadius: 0,
                     boxShadow: undefined,
-                    height: controlSize.sm.height,
+                    height: scaledControlHeight("sm"),
                   }}
                   label={s.commitGate.submitLabel()}
                   disabled={s.commitGate.commitBusy() || !s.commitGate.canSubmit()}
@@ -229,11 +231,14 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                       expanded={s.popup() === "commit"}
                       disabled={!s.capabilities.commit || s.commitGate.commitBusy() || s.submission.preparing()}
                       style={{
-                        height: controlSize.sm.height,
-                        width: controlSize.sm.height,
+                        height: scaledControlHeight("sm"),
+                        width: scaledControlHeight("sm"),
                         paddingHorizontal: 0,
                         borderWidth: 0,
-                        borderRadius: 0,
+                        borderTopLeftRadius: 0,
+                        borderBottomLeftRadius: 0,
+                        borderTopRightRadius: dim.radius - 1,
+                        borderBottomRightRadius: dim.radius - 1,
                         boxShadow: undefined,
                         borderLeftWidth: 1,
                         borderColor: c().ctaHi,
@@ -325,7 +330,6 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                 borderRadius: dim.radiusMd,
                 borderCurve: "continuous",
                 backgroundColor: c().surface,
-                cursor: "pointer",
                 ...interactionTransition("hover", "background-color"),
               }}
               hoverStyle={{ backgroundColor: c().hover }}

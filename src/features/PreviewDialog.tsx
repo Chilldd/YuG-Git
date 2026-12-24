@@ -1,10 +1,11 @@
 import { computed, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
 import type { State } from "../app/state";
-import { palette as c, border, fill, row, font, monoFont, dim, tabular } from "../design/theme";
+import { palette as c, focusRingStyle, border, fill, row, font, monoFont, dim, scalePx, tabular } from "../design/theme";
 import { Badge, Banner, Btn, ModalDialog, type BannerTone, type ControlFocusBinder } from "../ui/controls";
-import { createVirtualViewport, createVirtualWindow } from "../ui/virtualWindow";
+import { retainSnapshot } from "../ui/motion";
+import { createRowNavigation, createVirtualViewport, createVirtualWindow, VIRTUALIZE_MIN_ITEMS } from "../ui/virtualWindow";
 
-const PREVIEW_FILE_ROW_STEP = 44;
+const previewFileRowStep = () => scalePx(44);
 
 function actionTone(action: string): "neutral" | "accent" | "add" | "del" {
   if (action === "新增" || action === "A") return "add";
@@ -40,20 +41,22 @@ function InfoRow(p: { label: string; value: string; mono?: boolean; tip?: string
 
 export function PreviewDialog(props: { s: State }) {
   const { preview, cancel, executing } = props.s.submission;
+  // 保留最近一次提交预览快照，确保 180ms 退场动画期间文案、文件列表与警告条不瞬间清空塌陷。
+  const display = retainSnapshot(preview);
   const submitting = () =>
     executing() ||
     props.s.busy() === "commit" ||
     props.s.busy() === "amend" ||
     props.s.busy() === "push";
   const dialogTitle = () => {
-    const p = preview();
+    const p = display();
     if (!p) return "";
     if (p.amend) return `追加到上次提交 (Amend) · ${p.branch}`;
     if (p.mode === "push") return `提交并推送到 ${p.branch}`;
     return `提交到 ${p.branch}`;
   };
   const confirmLabel = () => {
-    const p = preview();
+    const p = display();
     if (submitting()) {
       if (p?.amend) return "正在追加提交…";
       if (p?.mode === "push") return "正在提交并推送…";
@@ -65,28 +68,29 @@ export function PreviewDialog(props: { s: State }) {
     return "确认提交";
   };
   const headLabel = () => {
-    const p = preview();
+    const p = display();
     if (!p) return "";
     if (p.amend) return p.head ? `原提交 ${p.head.slice(0, 7)}（${p.head}）` : "原提交";
     return p.head ?? "首次提交";
   };
   const dialogDescription = () => {
-    const p = preview();
+    const p = display();
     if (!p) return undefined;
     const countText = p.amend && p.files.length === 0 ? "仅修改提交说明" : `共 ${p.files.length} 个文件`;
     return `${p.root}，${countText}`;
   };
   const bodyMaxHeight = () =>
-    Math.max(120, Math.min(320, windowSize().height - dim.overlayMargin * 2 - (preview()?.rewritePublishedWarning ? 171 : 121)));
+    Math.max(120, Math.min(320, windowSize().height - dim.overlayMargin * 2 - (display()?.rewritePublishedWarning ? 171 : 121)));
   const viewport = createVirtualViewport();
   const filesTop = signal(0);
-  const previewFiles = computed(() => preview()?.files ?? []);
+  const previewFiles = computed(() => display()?.files ?? []);
   const previewWindow = createVirtualWindow(
     () => previewFiles().length,
-    () => PREVIEW_FILE_ROW_STEP,
+    previewFileRowStep,
     () => Math.max(0, viewport.scrollTop() - filesTop()),
     () => viewport.viewportHeight() || bodyMaxHeight(),
   );
+  const nav = createRowNavigation(viewport, previewWindow, () => previewFiles().length, previewFileRowStep, filesTop);
   const visiblePreviewFiles = computed(() => {
     const { start, end } = previewWindow();
     return previewFiles().slice(start, end);
@@ -101,7 +105,7 @@ export function PreviewDialog(props: { s: State }) {
       onOpenChange={(e) => { if (!e.open && !submitting()) cancel(); }}
       surfaceStyle={{ width: 520, gap: 14 }}
     >
-      {preview()?.rewritePublishedWarning ? (
+      {display()?.rewritePublishedWarning ? (
         <View
           style={{
             ...border(dim.radiusMd),
@@ -117,6 +121,7 @@ export function PreviewDialog(props: { s: State }) {
         </View>
       ) : null}
       <Scroll
+        ref={nav.attach}
         style={{ maxHeight: bodyMaxHeight(), flexShrink: 1, minHeight: 0 }}
         smoothWheel
         onLayout={viewport.onLayout}
@@ -133,10 +138,10 @@ export function PreviewDialog(props: { s: State }) {
               gap: 7,
             }}
           >
-            <InfoRow label="仓库" value={preview()?.root ?? ""} mono tip={preview()?.root} />
-            <InfoRow label="分支" value={preview()?.branch ?? ""} />
+            <InfoRow label="仓库" value={display()?.root ?? ""} mono tip={display()?.root} />
+            <InfoRow label="分支" value={display()?.branch ?? ""} />
             <InfoRow
-              label={preview()?.amend ? "原提交" : "基于提交"}
+              label={display()?.amend ? "原提交" : "基于提交"}
               value={headLabel()}
               tip={headLabel()}
             />
@@ -152,7 +157,7 @@ export function PreviewDialog(props: { s: State }) {
                 paddingVertical: 8,
               }}
             >
-              <Text style={{ ...font(13.5, c().ink), lineHeight: 19 }}>{preview()?.message}</Text>
+              <Text style={{ ...font(13.5, c().ink), lineHeight: 19 }}>{display()?.message}</Text>
             </View>
           </View>
           <View
@@ -165,12 +170,12 @@ export function PreviewDialog(props: { s: State }) {
             <View style={{ ...row, justifyContent: "space-between", gap: 8 }}>
               <Text style={{ ...font(11.5, c().ink3), fontWeight: 500 }}>变更文件</Text>
               <Text style={{ ...font(12, c().ink2), ...tabular }}>
-                {preview()?.amend && preview()?.files.length === 0
+                {display()?.amend && display()?.files.length === 0
                   ? "仅修改提交说明（不改动文件）"
-                  : `已选 ${preview()?.files.length ?? 0} 个文件`}
+                  : `已选 ${display()?.files.length ?? 0} 个文件`}
               </Text>
             </View>
-            {preview()?.files.length ? (
+            {display()?.files.length ? (
               <View
                 style={{
                   ...border(dim.radiusMd),
@@ -182,46 +187,54 @@ export function PreviewDialog(props: { s: State }) {
                 {previewWindow().topSpacer > 0 ? (
                   <View style={{ height: previewWindow().topSpacer }} />
                 ) : null}
-                {visiblePreviewFiles().map((f, offset) => {
-                  const index = previewWindow().start + offset;
-                  return (
-                    <View
-                      style={{
-                        ...row,
-                        gap: 8,
-                        height: PREVIEW_FILE_ROW_STEP,
-                        paddingHorizontal: 10,
-                        paddingVertical: 6,
-                        borderTopWidth: index === 0 ? 0 : 1,
-                        borderColor: c().lineSoft,
-                      }}
-                    >
-                      <Badge label={f.action} tone={actionTone(f.action)} size={10.5} style={{ flexShrink: 0 }} />
-                      <View style={{ ...fill, gap: 1 }}>
-                        {f.originalPath ? (
+                <Each of={visiblePreviewFiles()} key="index">
+                  {(f, offset) => {
+                    const navigation = nav.bind(offset);
+                    return (
+                      <View
+                        ref={navigation.controlRef}
+                        focusable={previewFiles().length > VIRTUALIZE_MIN_ITEMS}
+                        onFocus={navigation.onFocus}
+                        onBlur={navigation.onBlur}
+                        accessibilityLabel={f().action + " " + f().path}
+                        focusVisibleStyle={focusRingStyle()}
+                        style={{
+                          ...row,
+                          gap: 8,
+                          height: previewFileRowStep(),
+                          paddingHorizontal: 10,
+                          paddingVertical: 6,
+                          borderTopWidth: previewWindow().start + offset() === 0 ? 0 : 1,
+                          borderColor: c().lineSoft,
+                        }}
+                      >
+                        <Badge label={f().action} tone={actionTone(f().action)} size={10.5} style={{ flexShrink: 0 }} />
+                        <View style={{ ...fill, gap: 1 }}>
+                          {f().originalPath ? (
+                            <Text
+                              style={{
+                                ...monoFont(11, c().ink3),
+                                numberOfLines: 1,
+                                textOverflow: "ellipsis-middle",
+                              }}
+                            >
+                              {f().originalPath} →
+                            </Text>
+                          ) : null}
                           <Text
                             style={{
-                              ...monoFont(11, c().ink3),
+                              ...monoFont(12, c().ink),
                               numberOfLines: 1,
                               textOverflow: "ellipsis-middle",
                             }}
                           >
-                            {f.originalPath} →
+                            {f().path}
                           </Text>
-                        ) : null}
-                        <Text
-                          style={{
-                            ...monoFont(12, c().ink),
-                            numberOfLines: 1,
-                            textOverflow: "ellipsis-middle",
-                          }}
-                        >
-                          {f.path}
-                        </Text>
+                        </View>
                       </View>
-                    </View>
-                  );
-                })}
+                    );
+                  }}
+                </Each>
                 {previewWindow().bottomSpacer > 0 ? (
                   <View style={{ height: previewWindow().bottomSpacer }} />
                 ) : null}

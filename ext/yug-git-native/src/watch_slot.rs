@@ -125,6 +125,7 @@ impl ActiveWatch {
 pub(crate) struct WatchSlot {
     generation: u64,
     pending_worktree_id: Option<String>,
+    pending_mode: Option<WatchMode>,
     active: Option<ActiveWatch>,
 }
 
@@ -133,6 +134,7 @@ impl WatchSlot {
     pub(crate) fn begin_start(&mut self, worktree_id: String) -> (u64, Option<WorktreeWatcher>) {
         self.generation = self.generation.wrapping_add(1);
         self.pending_worktree_id = Some(worktree_id);
+        self.pending_mode = None;
         let old = self.active.take().and_then(|mut active| active.teardown());
         (self.generation, old)
     }
@@ -141,6 +143,7 @@ impl WatchSlot {
     pub(crate) fn finish_start_failed(&mut self, expected_generation: u64) {
         if self.generation == expected_generation {
             self.pending_worktree_id = None;
+            self.pending_mode = None;
         }
     }
 
@@ -174,6 +177,9 @@ impl WatchSlot {
             Err(stale) => return Some(stale),
         };
         self.pending_worktree_id = None;
+        if let Some(pending_mode) = self.pending_mode.take() {
+            watcher.set_mode(pending_mode);
+        }
 
         let recv_channel = Arc::clone(&channel);
         let task = spawn(async move {
@@ -196,14 +202,18 @@ impl WatchSlot {
         None
     }
 
-    /// 仅当当前活跃监听器属于指定工作树时同步切换档位。
-    pub(crate) fn set_mode(&self, worktree_id: &str, mode: WatchMode) {
+    /// 当前活跃监听器属于指定工作树时立即切档；若仍在异步启动期间，暂存待生效档位并在安装时补发。
+    pub(crate) fn set_mode(&mut self, worktree_id: &str, mode: WatchMode) {
         if let Some(active) = self.active.as_ref() {
             if active.worktree_id == worktree_id {
                 if let Some(watcher) = active.watcher.as_ref() {
                     watcher.set_mode(mode);
                 }
             }
+            return;
+        }
+        if self.pending_worktree_id.as_deref() == Some(worktree_id) {
+            self.pending_mode = Some(mode);
         }
     }
 
@@ -211,6 +221,7 @@ impl WatchSlot {
     pub(crate) fn stop_detach(&mut self) -> Option<WorktreeWatcher> {
         self.generation = self.generation.wrapping_add(1);
         self.pending_worktree_id = None;
+        self.pending_mode = None;
         self.active.take().and_then(|mut active| active.teardown())
     }
 
@@ -420,10 +431,19 @@ mod tests {
     fn finish_start_failed_only_clears_matching_generation() {
         let mut slot = WatchSlot::default();
         let (gen1, _) = slot.begin_start("repo-1".to_owned());
+        slot.set_mode("repo-1", WatchMode::Inactive);
+        assert_eq!(slot.pending_mode, Some(WatchMode::Inactive));
         let (gen2, _) = slot.begin_start("repo-2".to_owned());
+        assert_eq!(slot.pending_mode, None);
+        slot.set_mode("repo-1", WatchMode::Inactive);
+        assert_eq!(slot.pending_mode, None, "non-matching repo must not overwrite pending_mode");
+        slot.set_mode("repo-2", WatchMode::Inactive);
+        assert_eq!(slot.pending_mode, Some(WatchMode::Inactive));
         slot.finish_start_failed(gen1);
         assert_eq!(slot.pending_worktree_id.as_deref(), Some("repo-2"));
+        assert_eq!(slot.pending_mode, Some(WatchMode::Inactive));
         slot.finish_start_failed(gen2);
         assert!(slot.pending_worktree_id.is_none());
+        assert!(slot.pending_mode.is_none());
     }
 }

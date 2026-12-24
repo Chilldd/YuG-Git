@@ -84,6 +84,7 @@ export function Footer(props: { s: State }) {
       />
       <View style={{ width: 1, height: 12, backgroundColor: c().line, flexShrink: 0 }} />
       <Flyout
+        label="界面布局"
         open={s.popup}
         id="layout"
         width={216}
@@ -186,6 +187,7 @@ export function Footer(props: { s: State }) {
       </Flyout>
       <View style={{ width: 1, height: 12, backgroundColor: c().line, flexShrink: 0 }} />
       <Flyout
+        label="主题选择"
         open={s.popup}
         id="theme"
         width={176}

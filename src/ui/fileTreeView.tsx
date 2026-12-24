@@ -34,6 +34,7 @@ export function formatVisibleCounter(activeIndex: number, visibleCount: number, 
 }
 
 export function TreeDirRow(p: {
+  navigation?: import("./virtualWindow").RowNavigation;
   dirKey: string;
   name: string;
   depth: number;
@@ -42,6 +43,7 @@ export function TreeDirRow(p: {
 }) {
   return (
     <FocusableRow
+      navigation={p.navigation}
       id={"treeDir-" + p.dirKey}
       role="treeitem"
       focusable
@@ -57,7 +59,6 @@ export function TreeDirRow(p: {
         borderRadius: dim.radiusXs,
         borderCurve: "continuous",
         gap: 6,
-        cursor: "pointer",
         ...interactionTransition("hover", "background-color"),
       }}
       hoverStyle={{ backgroundColor: c().hover }}

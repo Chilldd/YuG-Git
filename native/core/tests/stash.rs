@@ -243,6 +243,11 @@ fn stash_pop_conflict_partial_warning_and_stash_lock_file() {
         .expect("partial pop should return warning");
     assert!(!partial.conflicted);
     assert!(partial.partial_warning.is_some());
+    // 磁盘上已有未跟踪文件的字节内容必须完好无损，不得被暂存恢复覆盖。
+    assert_eq!(
+        fs::read(repo.join("extra.txt")).expect("read existing untracked file"),
+        b"existing untracked\n"
+    );
     // stash 仍保留
     assert_eq!(service.list_stashes(&wt).unwrap().len(), 1);
 
@@ -470,8 +475,8 @@ fn stash_read_pipelines_avoid_serial_subprocess_waterfalls() {
     let log = fs::read_to_string(&log_file).expect("read detail log");
     let counts = count_subcommands(&log);
     assert_eq!(
-        counts.total, 6,
-        "stash_detail with ^3 should use 6 subprocesses, got {counts:?}\n{log}"
+        counts.total, 5,
+        "stash_detail with ^3 should use 5 subprocesses (reusing worktree paths), got {counts:?}\n{log}"
     );
     assert_eq!(counts.cat_file, 1);
     assert_eq!(counts.hash_object, 0);
@@ -489,14 +494,14 @@ fn stash_read_pipelines_avoid_serial_subprocess_waterfalls() {
         let log = fs::read_to_string(&log_file).expect("read diff log");
         let counts = count_subcommands(&log);
         assert_eq!(
-            counts.total, 3,
-            "stash_file_diff({source:?}) should use 3 subprocesses, got {counts:?}\n{log}"
+            counts.total, 2,
+            "stash_file_diff({source:?}) should use 2 subprocesses (reusing worktree paths), got {counts:?}\n{log}"
         );
         assert_eq!(counts.cat_file, 1);
         assert_eq!(counts.hash_object, 0);
     }
 
-    // 不含未跟踪文件的 Stash：stash_detail 只需 5 次子进程，且请求 Untracked 差异返回明确错误。
+    // 不含未跟踪文件的 Stash：stash_detail 只需 4 次子进程（复用工作树路径校验），且请求 Untracked 差异返回明确错误。
     fs::write(repo.join("second.txt"), "v2\n").unwrap();
     service
         .create_stash(
@@ -515,8 +520,8 @@ fn stash_read_pipelines_avoid_serial_subprocess_waterfalls() {
     let log = fs::read_to_string(&log_file).expect("read tracked-only log");
     let counts = count_subcommands(&log);
     assert_eq!(
-        counts.total, 5,
-        "stash_detail without ^3 should use 5 subprocesses, got {counts:?}\n{log}"
+        counts.total, 4,
+        "stash_detail without ^3 should use 4 subprocesses (reusing worktree paths), got {counts:?}\n{log}"
     );
     assert_eq!(counts.hash_object, 0);
 

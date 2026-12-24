@@ -31,6 +31,7 @@ export function TopBar(props: {
   const tabGap = 4;
   const brandWidth = 33;
   const tabRects = signal<Record<string, { x: number; width: number }>>({});
+  const tabRefs = new Map<string, ViewRef>();
   const tabSelection = indicatorSelection(s.tab, s.setTab);
   const localStripWidth = props.stripWidth ?? signal(0);
   const resizeHovered = signal(false);
@@ -76,14 +77,19 @@ export function TopBar(props: {
             );
             const pos = enabledTabs.findIndex((entry) => entry.key === s.tab());
             if (pos < 0 || enabledTabs.length <= 1) return;
+            let nextKey: "changes" | "history" | "worktrees" | undefined;
             if (e.key === "ArrowRight") {
-              tabSelection.select(enabledTabs[(pos + 1) % enabledTabs.length]!.key);
+              nextKey = enabledTabs[(pos + 1) % enabledTabs.length]!.key;
             } else if (e.key === "ArrowLeft") {
-              tabSelection.select(enabledTabs[(pos - 1 + enabledTabs.length) % enabledTabs.length]!.key);
+              nextKey = enabledTabs[(pos - 1 + enabledTabs.length) % enabledTabs.length]!.key;
             } else if (e.key === "Home") {
-              tabSelection.select(enabledTabs[0]!.key);
+              nextKey = enabledTabs[0]!.key;
             } else if (e.key === "End") {
-              tabSelection.select(enabledTabs[enabledTabs.length - 1]!.key);
+              nextKey = enabledTabs[enabledTabs.length - 1]!.key;
+            }
+            if (nextKey) {
+              tabSelection.select(nextKey);
+              tabRefs.get(nextKey)?.focus();
             }
           }}
           style={{ ...row, height: "100%", gap: tabGap, flexShrink: 1, minWidth: 0 }}
@@ -117,9 +123,11 @@ export function TopBar(props: {
               >
                 <Btn
                   id={item.id}
-                  {...(item.key === "changes" && props.changesTabRef
-                    ? { controlRef: props.changesTabRef }
-                    : {})}
+                  controlRef={(node) => {
+                    if (node) tabRefs.set(item.key, node);
+                    else tabRefs.delete(item.key);
+                    if (item.key === "changes") props.changesTabRef?.(node);
+                  }}
                   role="tab"
                   label={item.label}
                   accessibilityLabel={item.key === "changes" ? `${item.label} ${changesCount()}` : item.label}
@@ -174,7 +182,7 @@ export function TopBar(props: {
             now: s.left(),
             text: `${s.left()} 像素`,
           }}
-          style={{ position: "absolute", right: -4, width: 8, height: "100%", cursor: "col-resize", alignItems: "center", justifyContent: "center" }}
+          style={{ position: "absolute", right: -6, width: 12, height: "100%", cursor: "col-resize", alignItems: "center", justifyContent: "center" }}
           focusVisibleStyle={focusRingStyle(0)}
           onMouseEnter={() => resizeHovered.set(true)}
           onMouseLeave={() => resizeHovered.set(false)}

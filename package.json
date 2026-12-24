@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "node scripts/nsh.mjs run",
+    "verify:full": "cargo test --locked --manifest-path native/core/Cargo.toml && cargo test --locked --manifest-path ext/yug-git-native/Cargo.toml && node scripts/verify.mjs --all && node scripts/integration.mjs",
     "verify": "node scripts/verify.mjs",
     "build": "node scripts/nsh.mjs build",
     "package:windows": "node scripts/nsh.mjs package --target windows",

@@ -1,4 +1,4 @@
-import { Text, View, computed, signal, type ViewStyle } from "nsh";
+import { Text, View, cleanup, computed, keymap, signal, type ViewRef, type ViewStyle } from "nsh";
 import { dim, font, monoFont, palette as c, row, tabular } from "../design/theme";
 import {
   createSelectionGate,
@@ -228,6 +228,26 @@ export function Segmented(p: {
   onSelect: (index: number) => void;
   accessibilityLabel?: string;
 }) {
+  const controls = new Map<number, ViewRef>();
+  function focusOption(index: number) {
+    selection.select(index);
+    controls.get(index)?.focus();
+  }
+  let unbind: (() => void) | undefined;
+  function releaseKeys() {
+    unbind?.();
+    unbind = undefined;
+  }
+  cleanup(releaseKeys);
+  function bindKeys() {
+    releaseKeys();
+    const next = () => focusOption((p.active + 1) % p.options.length);
+    const previous = () => focusOption((p.active + p.options.length - 1) % p.options.length);
+    unbind = keymap.bind({
+      ArrowRight: next, ArrowDown: next, ArrowLeft: previous, ArrowUp: previous,
+      Home: () => focusOption(0), End: () => focusOption(p.options.length - 1),
+    }, { forFocus: true });
+  }
   const rects = signal<Record<number, { x: number; width: number }>>({});
   const selection = createSelectionGate(() => p.active, (i) => p.onSelect(i));
   const activeRect = computed(() => rects()[p.active]);
@@ -243,14 +263,8 @@ export function Segmented(p: {
     <View
       role="radiogroup"
       accessibilityLabel={p.accessibilityLabel}
-      onKeyDown={(e) => {
-        if (!p.options.length) return;
-        if (e.key === "ArrowRight" || e.key === "ArrowDown") {
-          selection.select((p.active + 1) % p.options.length);
-        } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
-          selection.select((p.active - 1 + p.options.length) % p.options.length);
-        }
-      }}
+      onFocusIn={bindKeys}
+      onFocusOut={releaseKeys}
       style={{
         ...row,
         backgroundColor: c().hover,
@@ -290,6 +304,10 @@ export function Segmented(p: {
             <Btn
               label={label}
               role="radio"
+              controlRef={(node) => {
+                if (node) controls.set(i, node);
+                else controls.delete(i);
+              }}
               size={12}
               density="xs"
               accessibilityState={{ checked: p.active === i, selected: p.active === i }}
@@ -300,7 +318,7 @@ export function Segmented(p: {
                 boxShadow: undefined,
               }}
               selected={p.active === i}
-              onPress={() => selection.select(i)}
+              onPress={() => focusOption(i)}
             />
           </View>
         ))}

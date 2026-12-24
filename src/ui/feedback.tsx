@@ -138,8 +138,8 @@ export function EmptyState(p: {
   return (
     <View
       testID={p.testID}
-      role={p.tone === "danger" ? "alert" : undefined}
-      accessibilityLiveRegion={p.tone === "danger" ? "assertive" : undefined}
+      role={p.tone === "danger" ? "alert" : "status"}
+      accessibilityLiveRegion={p.tone === "danger" ? "assertive" : "polite"}
       style={{
         alignItems: "center",
         justifyContent: "center",
@@ -219,8 +219,8 @@ export function Skeleton(p: { code?: boolean; log?: boolean; worktree?: boolean 
         style={{ ...fill, padding: 24, gap: 16, overflow: "hidden", ...pulse("skeleton") }}
       >
         <View style={{ ...row, gap: 10 }}>
-          <View style={{ width: 16, height: 16, borderRadius: 4, backgroundColor: c().pillBg }} />
-          <View style={{ width: 180, height: 16, borderRadius: 4, backgroundColor: c().pillBg }} />
+          <View style={{ width: 16, height: 16, borderRadius: dim.radiusSkeleton, backgroundColor: c().pillBg }} />
+          <View style={{ width: 180, height: 16, borderRadius: dim.radiusSkeleton, backgroundColor: c().pillBg }} />
           <View style={fill} />
           <View style={{ width: 92, height: 26, borderRadius: dim.radius, backgroundColor: c().surface }} />
           <View style={{ width: 76, height: 26, borderRadius: dim.radius, backgroundColor: c().surface }} />
@@ -241,15 +241,15 @@ export function Skeleton(p: { code?: boolean; log?: boolean; worktree?: boolean 
           }}
         >
           <View style={{ gap: 6 }}>
-            <View style={{ width: 64, height: 10, borderRadius: 4, backgroundColor: c().pillBg }} />
-            <View style={{ width: "78%", height: 13, borderRadius: 4, backgroundColor: c().pillBg }} />
+            <View style={{ width: 64, height: 10, borderRadius: dim.radiusSkeleton, backgroundColor: c().pillBg }} />
+            <View style={{ width: "78%", height: 13, borderRadius: dim.radiusSkeleton, backgroundColor: c().pillBg }} />
           </View>
           <View style={{ height: 1, backgroundColor: c().lineSoft }} />
           <View style={{ ...row, gap: 24 }}>
             {[96, 72, 84].map((w) => (
               <View style={{ gap: 6 }}>
-                <View style={{ width: 48, height: 10, borderRadius: 4, backgroundColor: c().pillBg }} />
-                <View style={{ width: w, height: 13, borderRadius: 4, backgroundColor: c().surface }} />
+                <View style={{ width: 48, height: 10, borderRadius: dim.radiusSkeleton, backgroundColor: c().pillBg }} />
+                <View style={{ width: w, height: 13, borderRadius: dim.radiusSkeleton, backgroundColor: c().surface }} />
               </View>
             ))}
           </View>
@@ -265,14 +265,14 @@ export function Skeleton(p: { code?: boolean; log?: boolean; worktree?: boolean 
             style={{
               width: p.code ? 28 : 14,
               height: p.code ? 11 : 14,
-              borderRadius: 4,
+              borderRadius: dim.radiusSkeleton,
               backgroundColor: c().pillBg,
             }}
           />
           <View style={{ gap: 6, width: (42 + ((i * 19) % 42) + "%") as `${number}%` }}>
-            <View style={{ height: p.code ? 11 : 12, borderRadius: 4, backgroundColor: c().pillBg }} />
+            <View style={{ height: p.code ? 11 : 12, borderRadius: dim.radiusSkeleton, backgroundColor: c().pillBg }} />
             {!p.code && !p.log ? (
-              <View style={{ height: 9, width: "58%", borderRadius: 4, backgroundColor: c().surface }} />
+              <View style={{ height: 9, width: "58%", borderRadius: dim.radiusSkeleton, backgroundColor: c().surface }} />
             ) : null}
           </View>
         </View>

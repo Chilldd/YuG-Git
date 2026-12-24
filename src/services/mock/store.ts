@@ -18,6 +18,7 @@ export interface MockWorkspace {
   branches: string[];
   files: Change[];
   commits: Commit[];
+  operation: "merge" | "rebase" | "cherryPick" | "revert" | null;
   ahead: number;
   behind: number;
 }
@@ -60,15 +61,22 @@ export function createMockStore(): MockStore {
   };
 }
 
-export function summary(c: Commit) {
+const MOCK_BASE_EPOCH_SEC = 1_760_000_000;
+
+export function summary(c: Commit, commits?: readonly Commit[], index = 0) {
+  const resolveParent = (sha: string) => {
+    if (sha.length >= 40) return sha;
+    const found = commits?.find((item) => item.sha === sha || item.fullSha.startsWith(sha));
+    return found ? found.fullSha : sha.padEnd(40, "0");
+  };
   return {
     id: c.fullSha,
-    parentIds: c.parents,
+    parentIds: c.parents.map(resolveParent),
     branches: c.refs,
     tags: [],
     authorName: c.author,
     authorEmail: "",
-    authorTime: 0,
+    authorTime: MOCK_BASE_EPOCH_SEC - index * 3600,
     message: c.subject,
   };
 }
@@ -106,7 +114,7 @@ export function toOverview(w: MockWorkspace): WorkspaceOverview {
       isCurrent: name === w.branch,
       upstream: name === w.branch ? upstream : null,
     })),
-    operation: null,
+    operation: w.operation,
     files: w.files.map(toFileStatus),
     isClean: w.files.length === 0,
   };
@@ -163,6 +171,7 @@ export function workspace(store: MockStore, id: string): MockWorkspace {
         refs: [...commit.refs],
         files: commit.files.map((file) => ({ ...file })),
       })),
+      operation: null,
       ahead: 1,
       behind: 2,
     };

@@ -425,6 +425,29 @@ fn text_patch(content: &yug_git_core::DiffContent) -> &str {
 }
 
 #[test]
+fn staged_rename_preview_tracks_included_config_changes() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("切换重命名配置");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "old.txt", "rename me\n", "初始");
+    let config = repo.join(".git/rename.conf");
+    fs::write(&config, "[status]\nrenames = true\n").unwrap();
+    sandbox.git_ok(&repo, &["config", "include.path", "rename.conf"]);
+    sandbox.git_ok(&repo, &["mv", "old.txt", "new.txt"]);
+    let service = service_and_settings(&sandbox);
+    let worktree = service.open_folder(&repo).unwrap();
+    let preview = |path| service.file_diff(&worktree, path, DiffComparison::HeadToIndex, false);
+    preview("new.txt").expect("预览重命名目标");
+    fs::write(&config, "[status]\nrenames = false\n").unwrap();
+    let overview = service.overview(&worktree).unwrap();
+    assert_eq!(overview.files.len(), 2);
+    let deleted = preview("old.txt").expect("关闭重命名识别后可预览删除项");
+    assert!(text_patch(&deleted.content).contains("-rename me"));
+    let added = preview("new.txt").expect("新增项单独展示");
+    assert!(text_patch(&added.content).contains("+rename me"));
+}
+
+#[test]
 fn previews_split_staged_rename_entries_when_rename_detection_disabled() {
     for (key, value) in [("diff.renames", "false"), ("status.renames", "false")] {
         let sandbox = TestSandbox::new();

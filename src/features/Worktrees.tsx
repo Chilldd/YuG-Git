@@ -165,7 +165,6 @@ export function WorktreeList(props: { s: State }) {
                     justifyContent: "center",
                     gap: 4,
                     backgroundColor: active() ? c().selected : "transparent",
-                    cursor: "pointer",
                     ...interactionTransition("selection", "background-color"),
                   }}
                   hoverStyle={{ backgroundColor: active() ? c().selected : c().hover }}
@@ -217,6 +216,7 @@ export function CreateWorktreeForm(props: { s: State }) {
   const s = props.s;
   const w = s.worktreeState;
   const branchName = signal("");
+  const branchTouched = signal(false);
   const pathTouched = signal(false);
   const showRawFormError = createDiagnosticsToggle(() => w.actionError());
 
@@ -300,11 +300,13 @@ export function CreateWorktreeForm(props: { s: State }) {
               <DiagnosticsBox open={showRawFormError()} text={w.actionError()!.diagnostics} />
             </Banner>
           ) : null}
-          <FormField label="基分支" hint={baseHint()}>
+          <FormField label="基分支" error={baseHint()}>
             {(field) => (
               <Select
                 id="worktreeBaseSelect"
                 accessibilityLabel={field.accessibilityLabel}
+                accessibilityDescribedBy={field.accessibilityDescribedBy}
+                invalid={field.invalid}
                 items={baseItems()}
                 value={baseRef() || null}
                 placeholder="选择基分支"
@@ -314,7 +316,7 @@ export function CreateWorktreeForm(props: { s: State }) {
               />
             )}
           </FormField>
-          <FormField label="新分支名" hint={branchHint()}>
+          <FormField label="新分支名" hint={branchHint()} error={branchTouched() ? branchHint() : undefined}>
             {(field) => (
               <TextField
                 id="worktreeBranchInput"
@@ -322,6 +324,7 @@ export function CreateWorktreeForm(props: { s: State }) {
                 accessibilityDescribedBy={field.accessibilityDescribedBy}
                 invalid={field.invalid}
                 value={branchName}
+                onChange={() => branchTouched.set(true)}
                 hint="例如 feat/worktree-ui"
                 mono
                 focus
@@ -330,7 +333,7 @@ export function CreateWorktreeForm(props: { s: State }) {
               />
             )}
           </FormField>
-          <FormField label="目标目录" hint={pathHint()}>
+          <FormField label="目标目录" error={pathTouched() && !targetPath().trim() ? pathHint() : undefined} hint={pathHint()}>
             {(field) => (
               <View style={{ ...row, gap: 8 }}>
                 <View style={fill}>

@@ -15,6 +15,7 @@ const app = join(project, ".nsh", "integration", "app");
 const root = realpathSync(mkdtempSync(join(tmpdir(), "yug-git-ui-")));
 const main = join(root, "yug-primary");
 const linked = join(root, "yug-linked");
+const bare = join(root, "yug-remote.git");
 const settings = join(root, "data", "local-git.json");
 const env = { ...process.env };
 for (const key of Object.keys(env)) if (/^GIT_/i.test(key)) delete env[key];
@@ -27,17 +28,19 @@ Object.assign(env, {
 });
 
 function git(dir, ...args) {
-  assert.ok(dir === main || dir === linked);
+  assert.ok(dir === main || dir === linked || dir === bare);
   assert.equal(realpathSync(dir), dir);
   const run = (...params) => execFileSync("git", params, { cwd: dir, env });
-  if (args[0] !== "init") assert.equal(realpathSync(run("rev-parse", "--show-toplevel").toString().trim()), dir);
+  if (args[0] !== "init" && dir !== bare) assert.equal(realpathSync(run("rev-parse", "--show-toplevel").toString().trim()), dir);
   return run(...args);
 }
 
 function prepare() {
-  for (const name of ["data", "hooks", "yug-primary"]) mkdirSync(join(root, name));
+  for (const name of ["data", "hooks", "yug-primary", "yug-remote.git"]) mkdirSync(join(root, name));
   writeFileSync(env.GIT_CONFIG_GLOBAL, "[user]\n name = UI Test\n email = ui@example.invalid\n[core]\n autocrlf = false\n hooksPath = " + JSON.stringify(join(root, "hooks").replaceAll("\\", "/")) + "\n");
+  git(bare, "init", "-q", "--bare");
   git(main, "init", "-q", "-b", "main", "--template=" + join(root, "hooks"));
+  git(main, "remote", "add", "origin", bare.replaceAll("\\", "/"));
   writeFileSync(join(main, "A.txt"), "original\n");
   writeFileSync(join(main, "B.txt"), "before\n");
   git(main, "add", ".");
@@ -101,6 +104,7 @@ function syncApp() {
   const config = JSON.parse(readFileSync(join(project, "nsh.json")));
   config.id = "dev.yug.git.integration";
   syncFile("nsh.json", Buffer.from(JSON.stringify(config)));
+  syncFile("BridgeContracts.tsx", readFileSync(join(project, "scripts/BridgeContracts.tsx")));
   syncFile("Integration.test.tsx", readFileSync(join(project, "scripts/integration.tsx")));
 }
 
@@ -170,9 +174,12 @@ try {
   const parent = git(main, "rev-parse", "HEAD");
   const staged = git(main, "ls-files", "--stage", "--", "A.txt");
   // 两次独立启动让第二次只能从磁盘恢复仓库和草稿。
-  const local = join(project, ".nsh/toolchain/nsh/bin/nsh.exe");
-  const run = filter => execFileSync(existsSync(local) ? local : "nsh",
-    ["test", "Integration.test.tsx", "--filter", filter], { cwd: app, env, stdio: "inherit" });
+  const run = filter => execFileSync(process.execPath,
+    [join(project, "scripts/nsh.mjs"), "test", "Integration.test.tsx", "--filter", filter],
+    { cwd: app, env, stdio: "inherit" });
+  run("桥接契约");
+  assert.deepEqual(git(main, "rev-parse", "HEAD"), parent);
+  assert.deepEqual(git(main, "ls-files", "--stage", "--", "A.txt"), staged);
   const lock = join(main, ".git", "index.lock");
   writeFileSync(lock, "occupied", { flag: "wx" });
   run("锁占用");
@@ -193,6 +200,18 @@ try {
   const afterDiscard = JSON.parse(readFileSync(settings));
   assert.deepEqual(afterDiscard.drafts.linked, { message: "关联草稿", selected_paths: [] });
   console.log("单文件撤销、工作区还原与草稿勾选清理核对通过");
+
+  // 端到端核验：远端推送/获取、暂存创建与弹出、分支新建切换
+  writeFileSync(join(main, "stash-me.txt"), "stashed payload\n");
+  run("远端同步");
+  assert.equal(
+    git(bare, "rev-parse", "refs/heads/main").toString().trim(),
+    git(main, "rev-parse", "main").toString().trim(),
+  );
+  assert.equal(git(main, "branch", "--show-current").toString().trim(), "feat-e2e");
+  assert.equal(readFileSync(join(main, "stash-me.txt"), "utf8"), "stashed payload\n");
+  assert.equal(git(main, "stash", "list").toString().trim(), "");
+  console.log("远端推送获取、暂存创建弹出与分支新建切换核对通过");
 } finally {
   guard.close();
   rmSync(root, { recursive: true, force: true, maxRetries: 4 });

@@ -55,11 +55,14 @@ export function stashApi(store: MockStore): StashApi {
       }
       return succeeded({ kind: "text" as const, text: found.patch, truncated: false });
     },
-    async createStash(id, message, _includeUntracked) {
+    async createStash(id, message, includeUntracked) {
       if (!store.ready) return notInitialized("创建暂存", id);
       if (!repository(store, id)) return missingRepository("创建暂存", id);
       const w = workspace(store, id);
-      if (!w.files.length) {
+      const stashedFiles = includeUntracked
+        ? w.files
+        : w.files.filter((file) => file.status !== "A");
+      if (!stashedFiles.length) {
         return mockError("invalidRequest", "创建暂存", id, "工作区干净，没有可暂存的改动", "修改文件后再暂存");
       }
       const commitId = (0xa0000000 + store.stashSeq++).toString(16).padEnd(40, "0");
@@ -71,13 +74,13 @@ export function stashApi(store: MockStore): StashApi {
         message: message?.trim() || `WIP on ${w.branch}`,
         createdAt: Math.floor(Date.now() / 1000),
       };
-      const files = w.files.map((file) => {
+      const files = stashedFiles.map((file) => {
         const source: StashFileSource = file.status === "A" ? "untracked" : "tracked";
         return stashFile({ ...file }, source);
       });
       stashList(store, id).unshift({ entry, files });
       reindexStashes(store, id);
-      w.files = [];
+      w.files = includeUntracked ? [] : w.files.filter((file) => file.status === "A");
       return succeeded({
         reference: "stash@{0}",
         conflicted: false,

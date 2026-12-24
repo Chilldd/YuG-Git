@@ -1,6 +1,6 @@
 import { interactionTransition } from "../ui/motion";
 import { cleanup, computed, effect, keymap, lifecycle, signal, wakeCount, Text, View, type ViewRef } from "nsh";
-import { ResizablePanelGroup, ResizablePanel, type ResizeHandleContext } from "nsh/base";
+import { ResizablePanelGroup, ResizablePanel, type ResizeHandleContext } from "../ui/controls";
 import { Window } from "nsh/desktop";
 import {
   pathOf,
@@ -22,7 +22,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { EmptyRepoPanel, ErrorPanel, Footer } from "./ShellChrome";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 import { shortcutBinding, shortcutLabel } from "../design/shortcuts";
-import { StashDialog } from "../features/StashDialog";
+import { StashDialog } from "../features/stash/StashDialog";
 import { WorktreeList } from "../features/Worktrees";
 import { WorktreeDetail } from "./WorktreeViews";
 import { createState, type State } from "./state";
@@ -31,7 +31,7 @@ function SplitHandle(ctx: ResizeHandleContext) {
   const active = ctx.state === "pressed" || ctx.state === "dragging";
   const hovered = ctx.state === "hovered";
   const vertical = ctx.axis === "horizontal";
-  const seamColor = active ? c().accent : hovered ? c().accentBorder : c().line;
+  const seamColor = active ? c().accent : hovered ? c().accentBorder : c().lineStrong;
   const gripVisible = active || hovered;
   return (
     <View
@@ -51,8 +51,8 @@ function SplitHandle(ctx: ResizeHandleContext) {
           width: vertical ? 4 : 24,
           height: vertical ? 24 : 4,
           borderRadius: 2,
-          backgroundColor: active ? c().accent : c().accentBorder,
-          opacity: gripVisible ? 0.85 : 0,
+          backgroundColor: active ? c().accent : hovered ? c().accentBorder : c().controlBorder,
+          opacity: gripVisible ? 0.9 : 0.48,
           pointerEvents: "none",
           ...interactionTransition("press", "opacity, background-color"),
         }}
@@ -351,10 +351,26 @@ export function Shell(props: { service: GitService }) {
     }
   });
 
+  const windowTitle = computed(() => {
+    const repo = s.currentRepo();
+    if (!repo) return "yug-git";
+    const name = s.displayName(repo);
+    const head = s.overview()?.head;
+    const headLabel =
+      head?.kind === "branch" || head?.kind === "unborn"
+        ? head.branch
+        : head?.kind === "detached" && head.commit
+          ? `HEAD@${head.commit.slice(0, 7)}`
+          : "";
+    const tabLabel =
+      s.tab() === "history" ? "历史" : s.tab() === "worktrees" ? "工作树" : "改动";
+    return headLabel ? `${name} (${headLabel}) · ${tabLabel} — yug-git` : `${name} · ${tabLabel} — yug-git`;
+  });
+
   return (
     <Window
       id="main"
-      title="yug-git"
+      title={windowTitle()}
       titleBar={{ style: "hidden", height: scaledDim.bar() }}
       defaultSize={{ width: 1280, height: 800 }}
       minSize={{ width: 900, height: 540 }}

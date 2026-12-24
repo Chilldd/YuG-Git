@@ -1,6 +1,6 @@
 import { computed, Text, View, type JSX, type Point, type Size, type ViewStyle } from "nsh";
 import { DiffView, type DiffDecoration, type DiffHunk, type DiffHunkBounds, type DiffSeparator, type DiffStats, type DiffViewRef } from "nsh/base";
-import { dim, fill, font, mono, palette as c, row } from "../design/theme";
+import { dim, fill, font, mono, palette as c, row, scaledDim } from "../design/theme";
 import { Banner, Skeleton } from "./feedback";
 
 export function CodeDiffView(p: {
@@ -29,7 +29,7 @@ export function CodeDiffView(p: {
       indicators="classic"
       fontFamily={mono}
       fontSize={dim.code}
-      lineHeight={dim.line}
+      lineHeight={scaledDim.line()}
       onStatsChange={p.onStatsChange ? (e) => p.onStatsChange!(e.stats) : undefined}
       onScroll={p.onScroll}
       onHunkBoundsChange={p.onHunkBoundsChange ? (e) => p.onHunkBoundsChange!(e.hunkBounds) : undefined}
@@ -38,7 +38,7 @@ export function CodeDiffView(p: {
       styles={{
         side: { color: c().ink, backgroundColor: c().canvas },
         gutter: { backgroundColor: c().chrome, borderRightWidth: 1, borderColor: c().lineSoft },
-        lineNumber: { color: c().ink3, fontSize: 11.5 },
+        lineNumber: { color: c().ink3, fontSize: font(11.5).fontSize },
         lineNumberAdded: { color: c().addInk },
         lineNumberDeleted: { color: c().delInk },
         content: { paddingHorizontal: 10 },

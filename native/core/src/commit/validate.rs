@@ -4,7 +4,7 @@ use std::path::Path;
 use crate::error::{CoreError, ErrorKind};
 use crate::git::entries::{self, GitFileEntry};
 use crate::git::operations;
-use crate::git::status::{self, ParsedCode, ParsedFileState, ParsedHead};
+use crate::git::status::{self, ParsedFileState, ParsedHead};
 use crate::git::worktree::WorktreeContext;
 use crate::git::GitCli;
 use crate::paths::same_path;
@@ -119,68 +119,10 @@ pub(crate) fn validate_preview(
     }
     check_head_bound(&status.head, preview, canonical_root, &endpoints, operation)?;
 
-    let eligibilities = eligibility::evaluate_status_files(&status, ongoing);
-    let mut status_by_path: HashMap<&str, usize> = HashMap::with_capacity(status.files.len());
-    for (index, file) in status.files.iter().enumerate() {
-        status_by_path.entry(file.path.as_str()).or_insert(index);
-    }
     let mut affected = BTreeSet::new();
     let mut details = Vec::new();
-    let mut mapped_files = Vec::with_capacity(preview.files.len());
-    for preview_file in &preview.files {
-        let Some(&position) = status_by_path.get(preview_file.path.as_str()) else {
-            affected.extend(
-                preview_file
-                    .paths
-                    .iter()
-                    .map(|endpoint| endpoint.path.clone()),
-            );
-            details.push(format!("{} 已不在当前文件状态中", preview_file.path));
-            mapped_files.push(None);
-            continue;
-        };
-        let status_file = &status.files[position];
-        let expected_paths = match &status_file.original_path {
-            Some(original) => vec![original.clone(), status_file.path.clone()],
-            None => vec![status_file.path.clone()],
-        };
-        let preview_paths: Vec<String> = preview_file
-            .paths
-            .iter()
-            .map(|endpoint| endpoint.path.clone())
-            .collect();
-        if expected_paths != preview_paths {
-            return Err(invalid_request(
-                operation,
-                preview_file.path.clone(),
-                "提交预览中的路径与当前文件状态不匹配",
-                "刷新文件列表并重新生成提交预览",
-            ));
-        }
-        match eligibilities[position] {
-            FileCommitEligibility::Allowed => {}
-            FileCommitEligibility::Blocked(reason) => {
-                affected.extend(expected_paths.iter().cloned());
-                details.push(format!("{}：{}", preview_file.path, reason.message()));
-                mapped_files.push(None);
-                continue;
-            }
-        }
-        let untracked = matches!(status_file.state, ParsedFileState::Untracked);
-        let index_matches_head = preview.head.is_some()
-            && status_file.original_path.is_none()
-            && matches!(
-                status_file.state,
-                ParsedFileState::Changed {
-                    index: ParsedCode::Unchanged,
-                    worktree: ParsedCode::Modified | ParsedCode::Deleted | ParsedCode::TypeChanged,
-                }
-            );
-        mapped_files.push(Some(MappedFile {
-            untracked,
-            index_matches_head,
-        }));
-    }
+    let mapped_files =
+        match_preview_files(&status, preview, operation, &mut affected, &mut details)?;
 
     let mut worktree_checks: Vec<(&CommitPathPreview, String)> = Vec::new();
     let mut paths_to_hash: Vec<String> = Vec::new();
@@ -299,23 +241,86 @@ pub(crate) fn validate_preview(
             untracked_paths.push(preview_file.path.clone());
         }
     }
-    let preserve_filemode_in_isolated_index = !core_filemode
-        && preview
-            .files
-            .iter()
-            .flat_map(|file| file.paths.iter())
-            .any(|endpoint| match endpoint.worktree.as_ref() {
-                Some(wt) if wt.mode == "100755" => true,
-                Some(wt) if wt.mode == "100644" => base_entries
-                    .get(&endpoint.path)
-                    .is_some_and(|head_entry| head_entry.mode == "100755"),
-                _ => false,
-            });
+    let preserve_filemode_in_isolated_index =
+        !core_filemode
+            && preview.files.iter().flat_map(|file| file.paths.iter()).any(
+                |endpoint| match endpoint.worktree.as_ref() {
+                    Some(wt) if wt.mode == "100755" => true,
+                    Some(wt) if wt.mode == "100644" => base_entries
+                        .get(&endpoint.path)
+                        .is_some_and(|head_entry| head_entry.mode == "100755"),
+                    _ => false,
+                },
+            );
     Ok(PreparedCommit {
         endpoints,
         untracked_paths,
         preserve_filemode_in_isolated_index,
     })
+}
+
+fn match_preview_files(
+    status: &status::ParsedStatus,
+    preview: &CommitPreview,
+    operation: &'static str,
+    affected: &mut BTreeSet<String>,
+    details: &mut Vec<String>,
+) -> Result<Vec<Option<MappedFile>>, CoreError> {
+    let eligibilities = eligibility::evaluate_status_files(status, None);
+    let mut status_by_path: HashMap<&str, usize> = HashMap::with_capacity(status.files.len());
+    for (index, file) in status.files.iter().enumerate() {
+        status_by_path.entry(file.path.as_str()).or_insert(index);
+    }
+    let mut mapped_files = Vec::with_capacity(preview.files.len());
+    for preview_file in &preview.files {
+        let Some(&position) = status_by_path.get(preview_file.path.as_str()) else {
+            affected.extend(
+                preview_file
+                    .paths
+                    .iter()
+                    .map(|endpoint| endpoint.path.clone()),
+            );
+            details.push(format!("{} 已不在当前文件状态中", preview_file.path));
+            mapped_files.push(None);
+            continue;
+        };
+        let status_file = &status.files[position];
+        let expected_paths = match &status_file.original_path {
+            Some(original) => vec![original.clone(), status_file.path.clone()],
+            None => vec![status_file.path.clone()],
+        };
+        let preview_paths: Vec<String> = preview_file
+            .paths
+            .iter()
+            .map(|endpoint| endpoint.path.clone())
+            .collect();
+        if expected_paths != preview_paths {
+            return Err(invalid_request(
+                operation,
+                preview_file.path.clone(),
+                "提交预览中的路径与当前文件状态不匹配",
+                "刷新文件列表并重新生成提交预览",
+            ));
+        }
+        match eligibilities[position] {
+            FileCommitEligibility::Allowed => {}
+            FileCommitEligibility::Blocked(reason) => {
+                affected.extend(expected_paths.iter().cloned());
+                details.push(format!("{}：{}", preview_file.path, reason.message()));
+                mapped_files.push(None);
+                continue;
+            }
+        }
+        let untracked = matches!(status_file.state, ParsedFileState::Untracked);
+        let index_matches_head =
+            preview.head.is_some() && super::eligibility::index_matches_head(status_file);
+        mapped_files.push(Some(MappedFile {
+            untracked,
+            index_matches_head,
+        }));
+    }
+
+    Ok(mapped_files)
 }
 
 fn validate_preview_paths(

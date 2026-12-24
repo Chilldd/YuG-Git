@@ -1,4 +1,4 @@
-import { computed, signal } from "nsh";
+import { computed, signal, keymap, cleanup, type ScrollRef, type ViewRef } from "nsh";
 
 export const VIRTUALIZE_MIN_ITEMS = 50;
 export const VIRTUALIZE_OVERSCAN = 10;
@@ -85,4 +85,80 @@ export function createVirtualViewport() {
       if (height > 0 && height !== viewportHeight()) viewportHeight.set(height);
     },
   };
+}
+
+export type RowNavigation = {
+  focus: () => void;
+  controlRef: (node: ViewRef | null) => void;
+  onFocus: () => void;
+  onBlur: () => void;
+};
+
+// 行节点按槽位复用。先将目标逻辑行滚入窗口，重新布局后再用新窗口的起点定位槽位。
+export function createRowNavigation(
+  viewport: ReturnType<typeof createVirtualViewport>,
+  window: () => VirtualWindow,
+  count: () => number,
+  step: () => number,
+  inset = () => 0,
+) {
+  const rows = new Map<number, ViewRef>();
+  let scroll: ScrollRef | null = null;
+  let request = 0;
+  function bind(slot: () => number): RowNavigation {
+    const index = slot();
+    let current: ViewRef | null = null;
+    let unbind: (() => void) | undefined;
+    function onBlur() {
+      unbind?.();
+      unbind = undefined;
+    }
+    cleanup(onBlur);
+    return {
+      focus: () => current?.focus(),
+      controlRef(node) {
+        if (node) rows.set(index, node);
+        else if (rows.get(index) === current) rows.delete(index);
+        current = node;
+      },
+      onBlur,
+      onFocus() {
+        onBlur();
+        unbind = keymap.bind({
+          ArrowDown: move, ArrowUp: move, Home: move, End: move, PageDown: move, PageUp: move,
+        }, { forFocus: true, repeat: true });
+      },
+    };
+
+    function move({ keystroke }: { keystroke: string }) {
+      const height = viewport.viewportHeight();
+      const page = Math.max(1, Math.floor(height / step()));
+      const from = window().start + slot();
+      let next: number;
+      switch (keystroke) {
+        case "ArrowDown": next = from + 1; break;
+        case "ArrowUp": next = from - 1; break;
+        case "Home": next = 0; break;
+        case "End": next = count() - 1; break;
+        case "PageDown": next = from + page; break;
+        case "PageUp": next = from - page; break;
+        default: return;
+      }
+      next = Math.max(0, Math.min(count() - 1, next));
+      const top = inset() + step() * next;
+      const y = Math.max(0, Math.min(top, Math.max(viewport.scrollTop(), top + step() - height)));
+      if (scroll && height > 0 && y !== viewport.scrollTop()) {
+        viewport.scrollTop.set(y);
+        scroll.scrollTo({ y, animated: false });
+      }
+      const token = ++request;
+      queueMicrotask(() => {
+        if (token !== request || next >= count()) return;
+        const target = rows.get(next - window().start);
+        target?.focus();
+        target?.reveal({ vertical: "nearest", animated: false });
+      });
+    }
+  }
+  return { bind, attach: (ref: ScrollRef | null) => { scroll = ref; } };
 }

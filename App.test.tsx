@@ -35,6 +35,17 @@ test("连续切换同语言文件后字符串仍保留语法高亮", async () =>
   await app.waitUntil(() => color("标段不存在") === stringColor);
 });
 
+test("差异布局用方向键切换后焦点跟随选项，回车不会切回旧布局", async () => {
+  const app = await start();
+  await app.press("统一");
+  await app.keyboard.press("ArrowLeft");
+  await app.waitFor("修改前 · HEAD");
+  await app.keyboard.press("Enter");
+  expect(app.shows("修改前 · HEAD")).toBe(true);
+  await app.keyboard.press("ArrowRight");
+  await app.waitFor("修改前 · HEAD", { state: "gone" });
+});
+
 test("改动、并排与统一、撤销二次确认", async () => {
   const app = await start();
   await app.press("统一");
@@ -46,9 +57,9 @@ test("改动、并排与统一、撤销二次确认", async () => {
   await app.waitFor("新增文件 · 展示完整内容");
   await app.press("id:discardFile");
   await app.waitFor("id:confirmDiscard");
-  await app.press("取消");
-  expect(app.shows("id:confirmDiscard")).toBe(false);
-  await app.press("id:discardFile");
+  await app.keyboard.press("Enter");
+  await app.waitFor("id:confirmDiscard", { state: "gone" });
+  await app.keyboard.press("Enter");
   await app.waitFor("id:confirmDiscard");
   await app.press("id:confirmDiscard");
   await app.waitFor("已撤销改动 · " + PDF_EXPORTER);
@@ -88,10 +99,10 @@ test("仓库切换保留草稿并可用于提交预览", async () => {
   await app.type("id:message", "草稿");
   await app.press("yug-admin");
   await app.waitFor("yug-admin · Tender_2");
-  await app.wait(480);
+  await app.waitFor("id:repoTab-yug-tender");
   await app.press("yug-tender");
   await app.waitFor("yug-tender · Tender_2");
-  await app.wait(480);
+  await app.waitFor("勾选 " + CONTROLLER);
   await app.press("勾选 " + CONTROLLER);
   await app.press("id:submit");
   await app.waitFor("id:confirmCommit");
@@ -160,7 +171,7 @@ test("分支创建与删除确认，弹层关闭", async () => {
   await app.waitFor("已新建并切换到分支 feature/demo");
   await app.press("id:branch");
   await app.waitFor("master");
-  await app.wait(260);
+  await app.waitFor("id:branch-master");
   await app.hover("id:branch-master");
   await app.waitFor("id:删除分支 master");
   await app.press("id:删除分支 master");

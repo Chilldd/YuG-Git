@@ -19,7 +19,9 @@ pub(crate) use head::read_symbolic_branch;
 pub(crate) use head::{
     read_commit_parents, read_head_commit_and_parents, read_symbolic_branch_in_git_dir,
 };
-pub(crate) use index::{read_index_entries_and_unmerged, read_index_entries_with_flags};
+pub(crate) use index::{
+    find_conflicting_index_entry, read_index_entries_and_unmerged, read_index_entries_with_flags,
+};
 pub(crate) use tree::{read_head_commit_and_tree_diff, read_tree_diff, read_tree_entries};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

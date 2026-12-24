@@ -66,7 +66,8 @@ impl TempSandbox {
         }
         let global = root.join("global.gitconfig");
         let system = root.join("system.gitconfig");
-        fs::write(&global, b"").expect("创建空全局配置");
+        fs::write(&global, b"[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n")
+            .expect("创建隔离全局配置");
         fs::write(&system, b"").expect("创建空系统配置");
         let envs = vec![
             (OsString::from("GIT_CONFIG_GLOBAL"), global.into_os_string()),
@@ -74,6 +75,10 @@ impl TempSandbox {
             (OsString::from("GIT_CONFIG_NOSYSTEM"), OsString::from("1")),
             (OsString::from("GIT_CONFIG_COUNT"), OsString::from("0")),
             (OsString::from("GIT_ATTR_NOSYSTEM"), OsString::from("1")),
+            (
+                OsString::from("GIT_CEILING_DIRECTORIES"),
+                root.clone().into_os_string(),
+            ),
             (OsString::from("HOME"), home.clone().into_os_string()),
             (OsString::from("USERPROFILE"), home.clone().into_os_string()),
             (
@@ -878,6 +883,47 @@ fn stale_activation_cannot_clobber_relocated_or_removed_repository() {
             .kind,
         GitErrorKind::RepositoryNotRegistered
     );
+}
+
+#[test]
+fn maps_all_core_error_kinds_exhaustively_to_bridge_error_kinds() {
+    use yug_git_core::ErrorKind;
+
+    let cases: &[(ErrorKind, GitErrorKind)] = &[
+        (ErrorKind::GitUnavailable, GitErrorKind::GitUnavailable),
+        (ErrorKind::RepositoryUnavailable, GitErrorKind::RepositoryUnavailable),
+        (ErrorKind::BareRepositoryUnsupported, GitErrorKind::BareRepositoryUnsupported),
+        (ErrorKind::RepositoryNotRegistered, GitErrorKind::RepositoryNotRegistered),
+        (ErrorKind::RepositoryPathConflict, GitErrorKind::RepositoryPathConflict),
+        (ErrorKind::InvalidRequest, GitErrorKind::InvalidRequest),
+        (ErrorKind::GitCommandFailed, GitErrorKind::GitCommandFailed),
+        (ErrorKind::InvalidGitOutput, GitErrorKind::InvalidGitOutput),
+        (ErrorKind::VersionChanged, GitErrorKind::VersionChanged),
+        (ErrorKind::CommitInProgress, GitErrorKind::CommitInProgress),
+        (ErrorKind::GitLocked, GitErrorKind::GitLocked),
+        (ErrorKind::HookRejected, GitErrorKind::HookRejected),
+        (ErrorKind::MissingIdentity, GitErrorKind::MissingIdentity),
+        (ErrorKind::CommitResultUnknown, GitErrorKind::CommitResultUnknown),
+        (ErrorKind::SettingsReadFailed, GitErrorKind::SettingsReadFailed),
+        (ErrorKind::SettingsWriteFailed, GitErrorKind::SettingsWriteFailed),
+        (ErrorKind::BranchNotMerged, GitErrorKind::BranchNotMerged),
+        (ErrorKind::WorktreeDirty, GitErrorKind::WorktreeDirty),
+        (ErrorKind::WorktreeLocked, GitErrorKind::WorktreeLocked),
+        (ErrorKind::LocalChangesBlocked, GitErrorKind::LocalChangesBlocked),
+    ];
+
+    for (core_kind, expected_bridge_kind) in cases {
+        assert_eq!(
+            crate::model::GitError::map_error_kind(*core_kind),
+            *expected_bridge_kind
+        );
+    }
+
+    // 桥接层独有的两种错误分类：NotInitialized 与 Unknown
+    let uninit = crate::model::GitError::new(GitErrorKind::NotInitialized, "op", "t", "r", "n");
+    assert_eq!(uninit.kind, GitErrorKind::NotInitialized);
+    let unknown = crate::model::GitError::new(GitErrorKind::Unknown, "op", "t", "r", "n");
+    assert_eq!(unknown.kind, GitErrorKind::Unknown);
 }
 
 #[path = "tests_workspace.rs"]

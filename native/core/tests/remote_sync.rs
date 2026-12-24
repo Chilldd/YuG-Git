@@ -317,7 +317,7 @@ fn remote_sync_rejects_lock_file_and_shares_write_lock_with_commit() {
     let marker = sandbox.path("hook-entered");
     let release = sandbox.path("hook-release");
     let script = format!(
-        "#!/bin/sh\necho entered > \"{}\"\nwhile [ ! -f \"{}\" ]; do sleep 0.05; done\nexit 0\n",
+        "#!/bin/sh\necho entered > \"{}\"\nn=0\nwhile [ ! -f \"{}\" ] && [ \"$n\" -lt 300 ]; do sleep 0.05; n=$((n+1)); done\nexit 0\n",
         marker.to_string_lossy().replace('\\', "/"),
         release.to_string_lossy().replace('\\', "/"),
     );
@@ -326,6 +326,7 @@ fn remote_sync_rejects_lock_file_and_shares_write_lock_with_commit() {
         &local,
         &[
             "config",
+            "--global",
             "core.hooksPath",
             &hooks_dir.to_string_lossy().replace('\\', "/"),
         ],

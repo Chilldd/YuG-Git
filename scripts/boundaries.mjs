@@ -81,7 +81,9 @@ export function checkFileBoundaries(rawPath, source, options = {}) {
       : specifier;
     const targetView = target.replace(/\.tsx$/, "");
     if (layer === "features" && target.startsWith("features/")) {
-      assert.fail(path + " 应由页面组装其他功能");
+      const domain = path.split("/")[1];
+      const sameDomain = path.split("/").length > 2 && target.startsWith("features/" + domain + "/");
+      if (!sameDomain) assert.fail(path + " 应由页面组装其他功能");
     }
     if (layer === "app" && path.endsWith(".ts")) {
       if (target.startsWith("features/")) {

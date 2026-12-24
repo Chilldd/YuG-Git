@@ -1,3 +1,5 @@
+mod events;
+use events::PreparedEvent;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -10,7 +12,10 @@ use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use crate::error::{CoreError, ErrorKind};
 use crate::git::worktree;
 use crate::git::GitCli;
-use crate::history::{HistoryCache, RefsWatchRegistration};
+pub(crate) trait RefsObserver: Send + Sync {
+    fn notify_refs_changed(&self);
+    fn mark_degraded(&self);
+}
 use crate::paths::{path_is_within, same_path};
 use crate::settings::RepositoryId;
 use crate::write_state::WorktreeWriteState;
@@ -27,7 +32,7 @@ struct SharedState {
     probe_in_flight: AtomicBool,
     probe_handle: Mutex<Option<JoinHandle<()>>>,
     ignore_cache: IgnoredDirCache,
-    refs_watch: OnceLock<Arc<RefsWatchRegistration>>,
+    refs_watch: OnceLock<Box<dyn RefsObserver>>,
 }
 
 struct CoordinatorState {
@@ -54,7 +59,7 @@ impl WorktreeWatcher {
         mode: WatchMode,
         config: WatchConfig,
         write_state: Arc<WorktreeWriteState>,
-        history_cache: Arc<HistoryCache>,
+        register_refs: impl FnOnce(&std::path::Path) -> Box<dyn RefsObserver>,
         on_event: impl Fn(WatchEvent) + Send + 'static,
     ) -> Result<Self, CoreError> {
         let shared = Arc::new(SharedState {
@@ -98,7 +103,7 @@ impl WorktreeWatcher {
 
         let refs_watched = register_watch_targets(&mut watcher, &paths)?;
         if refs_watched {
-            let registration = Arc::new(history_cache.register_healthy_watcher(&paths.git_common_dir));
+            let registration = register_refs(&paths.git_common_dir);
             let _ = shared.refs_watch.set(registration);
         }
 
@@ -341,61 +346,7 @@ fn handle_notify_result(
                 return;
             }
 
-            enum PreparedEvent {
-                Git(GitSignal),
-                Worktree { rel: String, is_dir: bool },
-            }
-
-            let is_folder_event = matches!(
-                event.kind,
-                EventKind::Create(CreateKind::Folder) | EventKind::Remove(RemoveKind::Folder)
-            );
-            let is_rename_event = matches!(event.kind, EventKind::Modify(ModifyKind::Name(_)));
-            // 路径分类、忽略缓存查询/失效、refs 通知与必要的目录 stat 探测均在加锁前完成；
-            // 忽略目录内或外部路径直接丢弃，不再触发冗余 stat() 或争用 coalescer 互斥锁。
-            let mut prepared = Vec::with_capacity(event.paths.len());
-            let mut refs_changed = false;
-            let mut clear_dir_hits = false;
-
-            for path in &event.paths {
-                match classify_path(path, paths) {
-                    PathZone::Outside => {}
-                    PathZone::GitDir(rel) | PathZone::GitCommonDir(rel) => {
-                        let signal = classify_git_rel(&rel);
-                        if signal == GitSignal::Ignore {
-                            continue;
-                        }
-                        if signal == GitSignal::Refs {
-                            refs_changed = true;
-                        }
-                        if matches!(signal, GitSignal::Index | GitSignal::IgnoreRules) {
-                            shared.ignore_cache.invalidate();
-                            clear_dir_hits = true;
-                        }
-                        prepared.push(PreparedEvent::Git(signal));
-                    }
-                    PathZone::Worktree(rel) => {
-                        if is_gitignore_file(&rel) {
-                            shared.ignore_cache.invalidate();
-                            clear_dir_hits = true;
-                        } else {
-                            match shared.ignore_cache.lookup(&rel) {
-                                CacheLookup::InsideIgnoredDir => continue,
-                                CacheLookup::ExactIgnoredDir => {
-                                    // 缓存目录自身被删除或重命名时必须失效缓存并放行。
-                                    shared.ignore_cache.invalidate();
-                                    clear_dir_hits = true;
-                                }
-                                CacheLookup::Miss => {}
-                            }
-                        }
-                        let is_dir = is_folder_event
-                            || (is_rename_event && !rel.is_empty() && path.is_dir());
-                        prepared.push(PreparedEvent::Worktree { rel, is_dir });
-                    }
-                }
-            }
-
+            let (prepared, refs_changed, clear_dir_hits) = events::prepare(shared, paths, &event);
             if refs_changed {
                 if let Some(reg) = shared.refs_watch.get() {
                     reg.notify_refs_changed();

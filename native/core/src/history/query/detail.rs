@@ -61,7 +61,15 @@ pub(crate) fn read_commit_detail(
 
     let base = select_base(parent_id, &parsed.parent_ids, OPERATION_DETAIL)?;
     let base_oid = base_object_id(git, &ctx.root, &base, OPERATION_DETAIL)?;
-    let parsed_files = load_changed_files(git, cache, &ctx, &base_oid, &commit_id, OPERATION_DETAIL)?;
+    let parsed_files = load_changed_files(
+        git,
+        cache,
+        &ctx,
+        &base_oid,
+        &commit_id,
+        metadata_stamp,
+        OPERATION_DETAIL,
+    )?;
     let files = parsed_files.iter().map(map_file_change).collect();
     Ok(CommitDetail {
         commit: map_summary((*parsed).clone(), &refs),
@@ -100,7 +108,15 @@ pub(crate) fn read_commit_file_diff(
     )?;
     let base = select_base(parent_id, &parsed.parent_ids, OPERATION_DIFF)?;
     let base_oid = base_object_id(git, &ctx.root, &base, OPERATION_DIFF)?;
-    let files = load_changed_files(git, cache, &ctx, &base_oid, &commit_id, OPERATION_DIFF)?;
+    let files = load_changed_files(
+        git,
+        cache,
+        &ctx,
+        &base_oid,
+        &commit_id,
+        metadata_stamp,
+        OPERATION_DIFF,
+    )?;
     let file = files
         .iter()
         .find(|file| file.path == path)
@@ -182,22 +198,33 @@ fn load_changed_files(
     ctx: &WorktreeContext,
     base_oid: &str,
     commit_id: &str,
+    metadata_stamp: Option<CommitMetadataStamp>,
     operation: &'static str,
 ) -> Result<Arc<Vec<ParsedCommitFile>>, CoreError> {
-    if let Some(cached) = cache.get_commit_files(&ctx.root, &ctx.git_common_dir, commit_id, base_oid)
-    {
-        return Ok(cached);
+    if let Some(stamp) = metadata_stamp {
+        if let Some(cached) = cache.get_commit_files(
+            &ctx.root,
+            &ctx.git_common_dir,
+            commit_id,
+            base_oid,
+            stamp,
+        ) {
+            return Ok(cached);
+        }
     }
     let files = Arc::new(history::read_changed_files(
         git, &ctx.root, base_oid, commit_id, operation,
     )?);
-    cache.put_commit_files(
-        &ctx.root,
-        &ctx.git_common_dir,
-        commit_id.to_owned(),
-        base_oid.to_owned(),
-        Arc::clone(&files),
-    );
+    if let Some(stamp) = metadata_stamp {
+        cache.put_commit_files(
+            &ctx.root,
+            &ctx.git_common_dir,
+            commit_id.to_owned(),
+            base_oid.to_owned(),
+            stamp,
+            Arc::clone(&files),
+        );
+    }
     Ok(files)
 }
 

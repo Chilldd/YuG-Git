@@ -336,6 +336,57 @@ fn creates_missing_settings_parent_directory_on_save() {
     assert_eq!(reloaded.repositories().len(), 1);
 }
 
+#[test]
+fn settings_write_failure_rolls_back_in_memory_state_and_cleans_temp_files() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo-write-fail");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "a.txt", "v1\n", "init");
+    let (service, settings) = service_and_settings(&sandbox);
+    let wt = service.open_folder(&repo).expect("open repo");
+    assert!(!service.repositories()[0].pinned);
+
+    // 用非空目录替换设置文件路径，确定性触发原子 rename 写入失败（跨 Windows / Unix 有效）。
+    let backup = fs::read(&settings).expect("read original settings");
+    fs::remove_file(&settings).expect("remove settings file");
+    fs::create_dir(&settings).expect("create blocking directory at settings path");
+    fs::write(settings.join("blocker"), b"lock").expect("populate blocking directory");
+
+    let pin_err = service
+        .set_pinned(wt.id(), true)
+        .expect_err("write failure must surface SettingsWriteFailed");
+    assert_eq!(pin_err.kind(), ErrorKind::SettingsWriteFailed);
+    // 内存状态必须回滚到写入失败前，不能与磁盘状态分叉。
+    assert!(!service.repositories()[0].pinned);
+
+    let draft_err = service
+        .save_draft(
+            &wt,
+            CommitDraft {
+                message: "不应落入内存".to_owned(),
+                selected_paths: vec!["a.txt".to_owned()],
+            },
+        )
+        .expect_err("save_draft must also fail and roll back");
+    assert_eq!(draft_err.kind(), ErrorKind::SettingsWriteFailed);
+    assert_eq!(service.load_draft(&wt), None);
+
+    // 临时文件必须被清理，目录中只保留阻塞项本身。
+    let leftovers: Vec<_> = fs::read_dir(settings.parent().expect("settings parent"))
+        .expect("read appdata")
+        .map(|entry| entry.expect("entry").file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(leftovers, vec!["settings.json".to_owned()]);
+
+    // 恢复原设置文件后，后续写入可继续成功。
+    fs::remove_dir_all(&settings).expect("remove blocking directory");
+    fs::write(&settings, &backup).expect("restore settings");
+    service
+        .set_pinned(wt.id(), true)
+        .expect("subsequent save succeeds");
+    assert!(service.repositories()[0].pinned);
+}
+
 #[cfg(unix)]
 fn install_git_wrapper(sandbox: &TestSandbox, name: &str, body: &str) -> yug_git_core::GitCli {
     use std::os::unix::fs::PermissionsExt;

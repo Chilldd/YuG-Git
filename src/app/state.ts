@@ -1,7 +1,8 @@
+import { createDiffPrefetch } from "./diffPrefetch";
 import { canAmendWorkspace, canPrepareCommit, createCommit } from "./commit";
 import { createBranchOps } from "./branchOps";
 import { createHistory } from "./history";
-import { createPatchReader, type PrefetchedDiff } from "./changes";
+import { createPatchReader } from "./changes";
 import { createPreferences, type UiPreferences } from "./preferences";
 import { createRemoteOps } from "./remoteOps";
 import { createRepositoryOps, type RepositoryLoadOptions } from "./repositoryOps";
@@ -10,13 +11,10 @@ import { createSessionGuard } from "./session";
 import { createStash } from "./stash";
 import { createWorktrees } from "./worktrees";
 import {
-  createOperation,
+  createOperationCoordinator,
   isBranchOperation,
-  type ActiveOperation,
   type NoticeRetry,
   type OperationKind,
-  type OperationReport,
-  type RepositoryOperationOptions,
   type WriteCoordinator,
 } from "./operations";
 import {
@@ -26,7 +24,7 @@ import {
   type WindowVisibilityMode,
 } from "./refresh";
 import { batch, signal, computed, cleanup, effect, linkedSignal, untracked, Clipboard } from "nsh";
-import type { Comparison, DiffContent } from "../contracts/diff";
+import type { DiffContent } from "../contracts/diff";
 import {
   repoName,
   type FileStatus,
@@ -35,7 +33,6 @@ import {
   type Mode,
   type RepositoryEntry,
   type GitError,
-  type ServiceResult,
 } from "../contracts/git";
 import { errorMessage } from "../contracts/result";
 
@@ -91,7 +88,9 @@ export function createState(service: GitService) {
   const settledRepo = signal("");
   const repoDirection = signal(1);
   const overview = signal<WorkspaceOverview | undefined>(undefined);
-  let prefetchedDiff: { repoId: string; path: string; comparison: Comparison; entry: PrefetchedDiff } | undefined;
+  const diffPrefetch = createDiffPrefetch(service, (id, ticket, epoch) =>
+    !disposed && ticket === version && epoch === epochOf(id));
+  const { startPrefetchFirstDiff, takePrefetchedDiff } = diffPrefetch;
   const tab = signal<WorkspaceTab>("changes");
   const history = computed(() => tab() === "history");
   const worktreesTab = computed(() => tab() === "worktrees");
@@ -102,10 +101,6 @@ export function createState(service: GitService) {
   const noticeError = signal<GitError | undefined>(undefined);
   const noticeRetry = signal<NoticeRetry | undefined>(undefined);
   const status = signal("就绪");
-  const activeOperation = signal<ActiveOperation | undefined>(undefined);
-  const busy = computed(() => activeOperation()?.kind ?? "");
-  const operationReports = signal(new Map<string, OperationReport>());
-  const operationReport = computed(() => operationReports().get(repo()));
   const loading = signal(true);
   const skeleton = signal(true);
   const refreshing = signal(false);
@@ -142,78 +137,6 @@ export function createState(service: GitService) {
   function dismissNotice() {
     setNotice(undefined);
   }
-  function setOperationReport(id: string, value?: OperationReport) {
-    const next = new Map(operationReports());
-    if (value) next.set(id, value);
-    else next.delete(id);
-    operationReports.set(next);
-  }
-  function dismissOperationReport() {
-    setOperationReport(repo());
-  }
-  function beginOperation(
-    kind: OperationKind,
-    label: string,
-    options?: { detail?: string; repoId?: string },
-  ): ActiveOperation | undefined {
-    if (activeOperation()) return undefined;
-    const op = createOperation(kind, label, options);
-    activeOperation.set(op);
-    return op;
-  }
-  function endOperation(op: ActiveOperation | undefined) {
-    if (!op) return;
-    if (activeOperation()?.id === op.id) activeOperation.set(undefined);
-  }
-  async function runWrite<T>(
-    kind: OperationKind,
-    label: string,
-    execute: (id: string) => Promise<ServiceResult<T>>,
-    detail?: string,
-  ): Promise<ServiceResult<T> | undefined> {
-    const id = repo();
-    if (!id || loading() || refreshing() || settledRepo() !== id || !overview() || workspaceError()) {
-      return undefined;
-    }
-    const op = beginOperation(kind, label, { repoId: id, detail });
-    if (!op) return undefined;
-    const ticket = ++navigation;
-    const epoch = epochOf(id);
-    submission.cancel();
-    status.set(label);
-    let result: ServiceResult<T>;
-    try {
-      result = await execute(id);
-    } finally {
-      if (!disposed) endOperation(op);
-    }
-    if (!isCurrentRequest(id, epoch, ticket)) return undefined;
-    return result;
-  }
-  async function runRepoOperation<T>(options: RepositoryOperationOptions<T>): Promise<boolean> {
-    const id = repo();
-    if (!id || (options.requireOverview !== false && !overview())) return false;
-    const op = beginOperation(options.kind, options.label, { repoId: id, detail: options.detail });
-    if (!op) return false;
-    const ticket = ++navigation;
-    const epoch = epochOf(id);
-    options.prepare?.();
-    setOperationReport(id);
-    status.set(options.label);
-    let result: ServiceResult<T>;
-    try {
-      result = await options.execute(id);
-    } finally {
-      if (!disposed) endOperation(op);
-    }
-    if (!isCurrentRequest(id, epoch, ticket)) return false;
-    if (!result.ok) {
-      options.onError(result.error, id);
-      return false;
-    }
-    options.onSuccess(result.value, id);
-    return true;
-  }
   const canEditDraft = () =>
     !loading() && !!settledRepo() && repo() === settledRepo() && !!overview() && !workspaceError();
   const submission = createCommit(
@@ -222,6 +145,22 @@ export function createState(service: GitService) {
     (error) => setNotice(error),
     canEditDraft,
   );
+  const {
+    activeOperation, busy, operationReport, setOperationReport, dismissOperationReport,
+    beginOperation, endOperation, runWrite, runRepoOperation,
+  } = createOperationCoordinator({
+    repo,
+    canWrite: () => canEditDraft() && !refreshing(),
+    hasOverview: () => !!overview(),
+    cancelPreview: () => submission.cancel(),
+    setStatus: (label) => status.set(label),
+    disposed: () => disposed,
+    beginRequest(id) {
+      const ticket = ++navigation;
+      const epoch = epochOf(id);
+      return () => isCurrentRequest(id, epoch, ticket);
+    },
+  });
   const chosen = submission.chosen;
   const chosenSet = submission.chosenSet;
   const selected = signal("");
@@ -346,19 +285,29 @@ export function createState(service: GitService) {
     setTab(next ? "history" : "changes");
   }
 
+  function exitAmendMode(nextMode: Mode = "commit") {
+    const shouldClearDraft =
+      commitMode() === "amend" &&
+      autoFilledAmendMessage !== undefined &&
+      draft() === autoFilledAmendMessage;
+    clearAmendAutofill();
+    if (commitMode() !== nextMode) {
+      commitMode.set(nextMode);
+    }
+    if (shouldClearDraft) {
+      submission.setMessage("");
+    }
+  }
+
   function setCommitMode(mode: Mode) {
     if (!capabilities.commit) return;
     if (mode === "push" && !capabilities.remoteSync) return;
     if (mode === "amend" && !canAmendWorkspace(overview())) return;
-    const prevMode = commitMode();
-    commitMode.set(mode);
     if (mode !== "amend") {
-      if (prevMode === "amend" && autoFilledAmendMessage !== undefined && draft() === autoFilledAmendMessage) {
-        submission.setMessage("");
-      }
-      clearAmendAutofill();
+      exitAmendMode(mode);
       return;
     }
+    commitMode.set(mode);
     if (!draft().trim()) {
       const id = settledRepo();
       const headCommit = overview()?.head.kind === "branch" ? overview()?.head.commit : null;
@@ -430,37 +379,6 @@ export function createState(service: GitService) {
     return listed.value;
   }
 
-  function startPrefetchFirstDiff(id: string, path: string, ticket: number, epoch: number) {
-    const promise = service.fileDiff(id, path, "headToWorktree");
-    const record: { repoId: string; path: string; comparison: Comparison; entry: PrefetchedDiff } = {
-      repoId: id,
-      path,
-      comparison: "headToWorktree",
-      entry: { ready: false, promise },
-    };
-    prefetchedDiff = record;
-    void promise.then((result) => {
-      if (disposed || ticket !== version || epoch !== epochOf(id)) return;
-      if (prefetchedDiff === record) {
-        record.entry = { ready: true, result };
-      }
-    });
-    return promise;
-  }
-
-  function takePrefetchedDiff(
-    repoId: string,
-    path: string,
-    comparison: Comparison,
-  ): PrefetchedDiff | undefined {
-    const cached = prefetchedDiff;
-    if (!cached || cached.repoId !== repoId || cached.path !== path || cached.comparison !== comparison) {
-      return undefined;
-    }
-    prefetchedDiff = undefined;
-    return cached.entry;
-  }
-
   function syncSelectionAfterRefresh(
     id: string,
     cleared: boolean,
@@ -497,7 +415,7 @@ export function createState(service: GitService) {
       clearSkeletonTimer();
       watchController.stopImmediate();
       batch(() => {
-        prefetchedDiff = undefined;
+        diffPrefetch.clear();
         overview.set(undefined);
         selected.set("");
         if (!isRefresh) {
@@ -519,7 +437,7 @@ export function createState(service: GitService) {
       clearSkeletonTimer();
       watchController.stopImmediate();
       batch(() => {
-        prefetchedDiff = undefined;
+        diffPrefetch.clear();
         overview.set(undefined);
         selected.set("");
         if (!isRefresh) {
@@ -536,7 +454,7 @@ export function createState(service: GitService) {
       return;
     }
     const firstFile = !isRefresh && tab() === "changes" ? ovResult.value.files[0] : undefined;
-    prefetchedDiff = undefined;
+    diffPrefetch.clear();
     const preview = firstFile
       ? startPrefetchFirstDiff(id, firstFile.path, ticket, epoch)
       : history() ? historyPreview : undefined;
@@ -561,13 +479,12 @@ export function createState(service: GitService) {
     batch(() => {
       if (!isRefresh) {
         selected.set("");
-        logState.commitPrefetched(id, epoch, nextHeadKey);
+        logState.commitPrefetched(id, epoch, nextHeadKey, ovResult.value.head.commit ?? null);
       }
       overview.set(ovResult.value);
       workspaceError.set(undefined);
       if (mustResetCommitMode && commitMode() !== "commit") {
-        commitMode.set("commit");
-        clearAmendAutofill();
+        exitAmendMode("commit");
       }
       if (saved?.value) draft.set(saved.value.message);
       else if (!isRefresh) draft.set(drafts.get(id) ?? "");
@@ -578,13 +495,17 @@ export function createState(service: GitService) {
       loading.set(false);
       skeleton.set(false);
       refreshing.set(false);
-      if (isRefresh) diffRefreshSeq.update((n) => n + 1);
+      if (isRefresh) {
+        diffRefreshSeq.update((n) => n + 1);
+        refsRefreshSeq.update((n) => n + 1);
+      }
     });
     syncSelectionAfterRefresh(id, cleared, { nextChosen: paths, persist: false });
   }
 
   async function load(id: string, options?: RepositoryLoadOptions) {
     if (!id || activeOperation()?.blocksRepoSwitch) return;
+    exitAmendMode("commit");
     submission.cancel();
     void submission.flush();
     clearSkeletonTimer();
@@ -612,7 +533,6 @@ export function createState(service: GitService) {
     const nextIdx = order.indexOf(id);
     const nextDirection = prevIdx >= 0 && nextIdx >= 0 && prevIdx !== nextIdx ? (nextIdx > prevIdx ? 1 : -1) : undefined;
     const hasContent = !workspaceError() && !!overview();
-    clearAmendAutofill();
     batch(() => {
       watchDegraded.set(undefined);
       if (nextDirection !== undefined) repoDirection.set(nextDirection);
@@ -625,7 +545,7 @@ export function createState(service: GitService) {
       if (hasContent) {
         skeleton.set(false);
       } else {
-        prefetchedDiff = undefined;
+        diffPrefetch.clear();
         selected.set("");
         draft.set(drafts.get(id) ?? "");
         chosen.set(selections.get(id) ?? []);
@@ -639,7 +559,7 @@ export function createState(service: GitService) {
       skeletonTimer = setTimeout(() => {
         if (disposed || ticket !== version || !loading()) return;
         batch(() => {
-          prefetchedDiff = undefined;
+          diffPrefetch.clear();
           selected.set("");
           draft.set(drafts.get(id) ?? "");
           chosen.set(selections.get(id) ?? []);
@@ -656,7 +576,7 @@ export function createState(service: GitService) {
       if (!activated.ok) {
         clearSkeletonTimer();
         batch(() => {
-          prefetchedDiff = undefined;
+          diffPrefetch.clear();
           selected.set("");
           draft.set(drafts.get(id) ?? "");
           chosen.set(selections.get(id) ?? []);
@@ -737,11 +657,10 @@ export function createState(service: GitService) {
     setDraft: (text) => draft.set(text),
     commitMode,
     setCommitModeCommit: () => {
-      commitMode.set("commit");
-      clearAmendAutofill();
+      exitAmendMode("commit");
     },
     clearPrefetchedDiff: () => {
-      prefetchedDiff = undefined;
+      diffPrefetch.clear();
     },
     setOverview: (next) => overview.set(next),
     clearWorkspaceError: () => workspaceError.set(undefined),
@@ -800,7 +719,7 @@ export function createState(service: GitService) {
     clearSkeletonTimer,
     clearPendingRefresh,
     clearPrefetchedDiff: () => {
-      prefetchedDiff = undefined;
+      diffPrefetch.clear();
     },
     watchController,
     submission,
@@ -935,11 +854,10 @@ export function createState(service: GitService) {
     markSynced();
     let cleared = false;
     batch(() => {
-      prefetchedDiff = undefined;
+      diffPrefetch.clear();
       overview.set(resolvedOverview);
       if (mustResetCommitMode && commitMode() !== "commit") {
-        commitMode.set("commit");
-        clearAmendAutofill();
+        exitAmendMode("commit");
       }
       if (focusPath && resolvedOverview.files.some((f) => f.path === focusPath)) {
         selected.set(focusPath);
@@ -1064,19 +982,24 @@ export function createState(service: GitService) {
     status.set(submission.report()!.title);
     if (receipt.overview) {
       markSynced();
-      overview.set(receipt.overview);
-      if (receipt.overview.files.length > 0) {
-        diffRefreshSeq.update((n) => n + 1);
-      }
-      if (receipt.verification === "matched") submission.clearSubmitted(target.id);
-      else {
-        const allowed = new Set(
-          receipt.overview.files.filter((f) => f.eligibility.allowed).map((f) => f.path),
-        );
-        chosen.set(chosen().filter((path) => allowed.has(path)));
-      }
-      selections.set(target.id, chosen());
-      drafts.set(target.id, draft());
+      batch(() => {
+        overview.set(receipt.overview!);
+        if (selected() && !receipt.overview!.files.some((f) => f.path === selected())) {
+          selected.set("");
+        }
+        if (receipt.overview!.files.length > 0) {
+          diffRefreshSeq.update((n) => n + 1);
+        }
+        if (receipt.verification === "matched") submission.clearSubmitted(target.id);
+        else {
+          const allowed = new Set(
+            receipt.overview!.files.filter((f) => f.eligibility.allowed).map((f) => f.path),
+          );
+          chosen.set(chosen().filter((path) => allowed.has(path)));
+        }
+        selections.set(target.id, chosen());
+        drafts.set(target.id, draft());
+      });
     }
     if (target.mode === "amend" && receipt.verification === "matched") {
       commitMode.set("commit");

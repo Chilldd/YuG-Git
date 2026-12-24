@@ -50,7 +50,9 @@ pub(crate) fn run_pull_ff_only(
     execute_with_env(
         git,
         root,
-        &["pull", "--ff-only"],
+        // Git 对 remote.<name>.uploadpack 采用首次定义优先（first-wins），
+        // 仅靠 `-c` 无法覆盖仓库本地配置，必须通过命令行参数强制指定安全默认值。
+        &["pull", "--ff-only", "--upload-pack=git-upload-pack"],
         REMOTE_NON_INTERACTIVE_ENV,
         operation,
         &target,
@@ -66,7 +68,8 @@ pub(crate) fn run_push(
     execute_with_env(
         git,
         root,
-        &["push"],
+        // 同上，显式覆盖 first-wins 的 remote.<name>.receivepack。
+        &["push", "--receive-pack=git-receive-pack"],
         REMOTE_NON_INTERACTIVE_ENV,
         operation,
         &target,
@@ -138,7 +141,14 @@ pub(crate) fn run_push_set_upstream(
     execute_with_env(
         git,
         root,
-        &["push", "-u", "--end-of-options", remote, refspec.as_str()],
+        &[
+            "push",
+            "--receive-pack=git-receive-pack",
+            "-u",
+            "--end-of-options",
+            remote,
+            refspec.as_str(),
+        ],
         REMOTE_NON_INTERACTIVE_ENV,
         operation,
         &target,
@@ -154,7 +164,7 @@ pub(crate) fn run_fetch(
     execute_with_env(
         git,
         root,
-        &["fetch"],
+        &["fetch", "--upload-pack=git-upload-pack"],
         REMOTE_NON_INTERACTIVE_ENV,
         operation,
         &target,
@@ -174,7 +184,13 @@ pub(crate) fn run_fetch_ref(
     execute_with_env(
         git,
         root,
-        &["fetch", "--end-of-options", remote, remote_ref],
+        &[
+            "fetch",
+            "--upload-pack=git-upload-pack",
+            "--end-of-options",
+            remote,
+            remote_ref,
+        ],
         REMOTE_NON_INTERACTIVE_ENV,
         operation,
         &target,

@@ -2,13 +2,13 @@ import { Collapse, DirectionalLabel, interactionTransition } from "../ui/motion"
 import { cleanup, computed, effect, linkedSignal, signal, Scroll, untracked, View, Text, windowSize } from "nsh";
 import { formatHeadSummary, shortSha, type LocalBranch, type UpstreamTracking } from "../contracts/git";
 import { Badge, Btn, EmptyState, Flyout, FocusableRow, FormField, Icon, Search } from "../ui/controls";
-import { palette as c, row, fill, font, monoFont, controlSize, dim, textScale } from "../design/theme";
+import { palette as c, row, fill, font, monoFont, controlSize, dim, scalePx, textScale } from "../design/theme";
 import { shortcutLabel } from "../design/shortcuts";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
-import { createVirtualViewport, createVirtualWindow } from "../ui/virtualWindow";
+import { createRowNavigation, createVirtualViewport, createVirtualWindow } from "../ui/virtualWindow";
 
-const BRANCH_ROW_STEP = 50;
+const branchRowStep = () => scalePx(50);
 const BRANCH_LIST_MAX_HEIGHT = () =>
   Math.min(320, Math.max(120, windowSize().height - dim.overlayMargin * 2 - 220));
 
@@ -22,20 +22,20 @@ function upstreamHasDelta(upstream: UpstreamTracking | null): boolean {
   return !!upstream?.aheadBehind && (upstream.aheadBehind.ahead > 0 || upstream.aheadBehind.behind > 0);
 }
 
-function BranchRow(props: { s: State; b: LocalBranch; branchBlocked: () => boolean }) {
+function BranchRow(props: { navigation: import("../ui/virtualWindow").RowNavigation; s: State; b: () => LocalBranch; branchBlocked: () => boolean }) {
   const s = props.s;
   const b = props.b;
   const hovered = signal(false);
   const focused = signal(false);
   let focusToken = 0;
-  const isCurrent = () => b.isCurrent;
+  const isCurrent = () => b().isCurrent;
   const branchBlocked = () => props.branchBlocked();
   const showActions = () => hovered() || focused();
   return (
     <View
       style={{
         ...row,
-        minHeight: 48,
+        height: branchRowStep() - 2,
         marginBottom: 2,
         marginRight: 4,
         borderRadius: dim.radiusMd,
@@ -65,17 +65,18 @@ function BranchRow(props: { s: State; b: LocalBranch; branchBlocked: () => boole
       hoverStyle={{ backgroundColor: isCurrent() ? c().selectedSoft : c().hover }}
     >
       <FocusableRow
-        id={"branch-" + b.name}
+        navigation={props.navigation}
+        id={"branch-" + b().name}
         focusable={!branchBlocked()}
         disabled={branchBlocked() && !isCurrent()}
         selected={isCurrent()}
         role="button"
-        accessibilityLabel={`${b.name}${isCurrent() ? "，当前分支" : ""}，${branchUpstreamBadge(b.upstream, isCurrent())}`}
+        accessibilityLabel={`${b().name}${isCurrent() ? "，当前分支" : ""}，${branchUpstreamBadge(b().upstream, isCurrent())}`}
         tooltip={
           branchBlocked()
             ? s.activeOperation()!.label
             : s.capabilities.branchWrite || isCurrent()
-              ? `${b.name} · ${branchUpstreamBadge(b.upstream, isCurrent())}`
+              ? `${b().name} · ${branchUpstreamBadge(b().upstream, isCurrent())}`
               : "暂不支持切换分支"
         }
         onFocus={() => {
@@ -85,7 +86,7 @@ function BranchRow(props: { s: State; b: LocalBranch; branchBlocked: () => boole
         onPress={() => {
           if (branchBlocked()) return;
           if (isCurrent()) s.popup.set("");
-          else if (s.capabilities.branchWrite) void s.switchBranch(b.name);
+          else if (s.capabilities.branchWrite) void s.switchBranch(b().name);
         }}
         style={{
           ...row,
@@ -115,18 +116,19 @@ function BranchRow(props: { s: State; b: LocalBranch; branchBlocked: () => boole
               style={{
                 ...monoFont(12.5, isCurrent() || showActions() ? c().ink : c().ink2),
                 fontWeight: isCurrent() ? 500 : 400,
-                numberOfLines: 2,
+                numberOfLines: 1,
+                textOverflow: "ellipsis-middle",
                 flexShrink: 1,
               }}
             >
-              {b.name}
+              {b().name}
             </Text>
             {isCurrent() ? <Badge label="当前分支" tone="accent" /> : null}
           </View>
           <View style={{ ...row, gap: 4, minWidth: 0 }}>
             <Badge
-              label={branchUpstreamBadge(b.upstream, isCurrent())}
-              tone={upstreamHasDelta(b.upstream) ? "accent" : "neutral"}
+              label={branchUpstreamBadge(b().upstream, isCurrent())}
+              tone={upstreamHasDelta(b().upstream) ? "accent" : "neutral"}
               mono
               size={10.5}
               style={{ flexShrink: 1 }}
@@ -137,32 +139,32 @@ function BranchRow(props: { s: State; b: LocalBranch; branchBlocked: () => boole
       {!isCurrent() && s.capabilities.branchWrite && showActions() ? (
         <View style={{ ...row, gap: 4, flexShrink: 0 }}>
           <Btn
-            id={"updateBranch-" + b.name}
+            id={"updateBranch-" + b().name}
             label="更新并合入"
             size={11.5}
             main
             disabled={!!s.busy()}
             density="dense"
-            onPress={() => s.requestUpdateAndMergeBranch(b.name)}
+            onPress={() => s.requestUpdateAndMergeBranch(b().name)}
           />
           <Btn
-            id={"mergeBranch-" + b.name}
+            id={"mergeBranch-" + b().name}
             label="合并"
             size={11.5}
             framed
             disabled={!!s.busy()}
             density="dense"
             style={{ backgroundColor: c().surface }}
-            onPress={() => s.requestMergeBranch(b.name)}
+            onPress={() => s.requestMergeBranch(b().name)}
           />
           <Btn
             icon="trash"
-            tip={"删除分支 " + b.name}
+            tip={"删除分支 " + b().name}
             disabled={!!s.busy()}
             color={c().delInk}
             density="dense"
             style={{ width: controlSize.dense.height, paddingHorizontal: 0 }}
-            onPress={() => s.requestDeleteBranch(b.name)}
+            onPress={() => s.requestDeleteBranch(b().name)}
           />
         </View>
       ) : null}
@@ -192,18 +194,17 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
   const { scrollTop, viewportHeight } = viewport;
   const branchWindow = createVirtualWindow(
     () => localBranches().length,
-    () => BRANCH_ROW_STEP,
+    branchRowStep,
     scrollTop,
     () => viewportHeight() || BRANCH_LIST_MAX_HEIGHT(),
   );
+  const nav = createRowNavigation(viewport, branchWindow, () => localBranches().length, branchRowStep);
   const visibleBranches = computed(() => {
     const { start, end } = branchWindow();
     return localBranches().slice(start, end);
   });
   effect(() => {
     void q();
-    const opened = s.popup() === "branches";
-    void opened;
     let active = true;
     cleanup(() => {
       active = false;
@@ -212,6 +213,39 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
       if (!active) return;
       untracked(() => {
         if (scrollTop() !== 0) scrollTop.set(0);
+      });
+    });
+  });
+  let prevOpened = false;
+  let prevRepoId = "";
+  let prevBranchKey = "";
+  effect(() => {
+    const opened = s.popup() === "branches";
+    const repoId = s.repo();
+    const branchKey = s.overview()?.head.branch ?? "";
+    const closed = prevOpened && !opened;
+    const contextChanged =
+      (prevRepoId !== "" && repoId !== prevRepoId) ||
+      (prevBranchKey !== "" && branchKey !== prevBranchKey);
+    prevOpened = opened;
+    prevRepoId = repoId;
+    prevBranchKey = branchKey;
+    if (!closed && !contextChanged) return;
+    let active = true;
+    cleanup(() => {
+      active = false;
+    });
+    queueMicrotask(() => {
+      if (!active) return;
+      untracked(() => {
+        if (q() !== "") q.set("");
+        if (scrollTop() !== 0) scrollTop.set(0);
+        if (contextChanged) {
+          if (adding()) adding.set(false);
+          if (name() !== "") name.set("");
+        } else if (closed && !name().trim() && adding()) {
+          adding.set(false);
+        }
       });
     });
   });
@@ -239,7 +273,7 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
     return Math.max(minW, Math.min(maxW, windowSize().width - s.left() - 500));
   };
   return (
-    <Flyout
+    <Flyout label="分支管理"
       open={s.popup}
       id="branches"
       width={392}
@@ -369,16 +403,22 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
           <Badge label={s.capabilities.branchWrite ? "可切回分支" : "只读"} tone="neutral" />
         </View>
       ) : null}
+      <If when={!!q().trim() && localBranches().length > 0}>
+        <Text role="status" accessibilityLiveRegion="polite" style={font(12, c().ink2)}>
+          {"匹配 " + localBranches().length + " 项"}
+        </Text>
+      </If>
       <Scroll
+        ref={nav.attach}
         style={{ maxHeight: BRANCH_LIST_MAX_HEIGHT() }}
         smoothWheel
         onLayout={viewport.onLayout}
         onScroll={viewport.onScroll}
       >
         {branchWindow().topSpacer > 0 ? <View style={{ height: branchWindow().topSpacer }} /> : null}
-        {visibleBranches().map((b) => (
-          <BranchRow s={s} b={b} branchBlocked={branchBlocked} />
-        ))}
+        <Each of={visibleBranches()} key="index">
+          {(b, slot) => <BranchRow navigation={nav.bind(slot)} s={s} b={b} branchBlocked={branchBlocked} />}
+        </Each>
         {branchWindow().bottomSpacer > 0 ? <View style={{ height: branchWindow().bottomSpacer }} /> : null}
         {!localBranches().length && head()?.kind !== "unborn" ? (
           <EmptyState
