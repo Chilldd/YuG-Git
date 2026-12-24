@@ -32,7 +32,16 @@ pub(crate) fn watch_worktree_with_config(
         mode,
         config,
         write_state,
-        history_cache,
+        |dir| Box::new(history_cache.register_healthy_watcher(dir)),
         on_event,
     )
+}
+
+impl crate::watch::RefsObserver for crate::history::RefsWatchRegistration {
+    fn notify_refs_changed(&self) {
+        self.notify_refs_changed();
+    }
+    fn mark_degraded(&self) {
+        self.mark_degraded();
+    }
 }

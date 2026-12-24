@@ -11,3 +11,5 @@ pub(crate) use coalescer::{EventCoalescer, PollAction};
 pub(crate) use model::WatchPaths;
 pub use model::{WatchConfig, WatchEvent, WatchMode, MAX_TOUCHED_PATHS};
 pub use watcher::WorktreeWatcher;
+
+pub(crate) use watcher::RefsObserver;
