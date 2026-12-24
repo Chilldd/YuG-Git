@@ -1,6 +1,6 @@
 import { computed, Text, View, type JSX, type ViewStyle } from "nsh";
 import { DiffView, type DiffSeparator, type DiffStats } from "nsh/base";
-import { dim, fill, font, mono, palette as c, row } from "../design/theme";
+import { dim, fill, font, mono, palette as c, row, scaledDim } from "../design/theme";
 import { Banner, Skeleton } from "./feedback";
 
 export function CodeDiffView(p: {
@@ -22,7 +22,7 @@ export function CodeDiffView(p: {
       indicators="classic"
       fontFamily={mono}
       fontSize={dim.code}
-      lineHeight={dim.line}
+      lineHeight={scaledDim.line()}
       onStatsChange={p.onStatsChange ? (e) => p.onStatsChange!(e.stats) : undefined}
       renderSeparator={p.renderSeparator}
       styles={{

@@ -305,6 +305,8 @@ export function CreateWorktreeForm(props: { s: State }) {
               <Select
                 id="worktreeBaseSelect"
                 accessibilityLabel={field.accessibilityLabel}
+                accessibilityDescribedBy={field.accessibilityDescribedBy}
+                invalid={field.invalid}
                 items={baseItems()}
                 value={baseRef() || null}
                 placeholder="选择基分支"

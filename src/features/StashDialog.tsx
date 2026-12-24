@@ -4,7 +4,7 @@ import { delayedLoading } from "../ui/motion";
 import { hasTextPatch } from "../contracts/diff";
 import { splitGitPath, stashFileKey } from "../contracts/git";
 import type { State } from "../app/state";
-import { controlSize, dim, fill, font, palette as c, row } from "../design/theme";
+import { dim, fill, font, palette as c, row, scaledControlHeight, scaledDim } from "../design/theme";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import { Badge, Btn, Icon, ModalDialog, SectionHeading } from "../ui/controls";
 import type { DiffPreviewState } from "../ui/diff";
@@ -163,7 +163,7 @@ export function StashDialog(props: { s: State }) {
         <View
           style={{
             ...row,
-            height: dim.bar,
+            height: scaledDim.bar(),
             paddingHorizontal: 16,
             gap: 8,
             borderBottomWidth: 1,
@@ -182,7 +182,7 @@ export function StashDialog(props: { s: State }) {
             busy={st.loading()}
             disabled={st.loading() || (st.busy() || st.blocked())}
             density="sm"
-            style={{ width: controlSize.sm.height, paddingHorizontal: 0 }}
+            style={{ width: scaledControlHeight("sm"), paddingHorizontal: 0 }}
             onPress={() => void st.refreshList(false)}
           />
           <Btn
@@ -190,7 +190,7 @@ export function StashDialog(props: { s: State }) {
             icon="close"
             tip="关闭暂存箱"
             density="sm"
-            style={{ width: controlSize.sm.height, paddingHorizontal: 0 }}
+            style={{ width: scaledControlHeight("sm"), paddingHorizontal: 0 }}
             onPress={st.closeDialog}
           />
         </View>

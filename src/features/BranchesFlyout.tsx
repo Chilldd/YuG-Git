@@ -2,13 +2,13 @@ import { Collapse, DirectionalLabel, interactionTransition } from "../ui/motion"
 import { cleanup, computed, effect, linkedSignal, signal, Scroll, untracked, View, Text, windowSize } from "nsh";
 import { formatHeadSummary, shortSha, type LocalBranch, type UpstreamTracking } from "../contracts/git";
 import { Badge, Btn, EmptyState, Flyout, FocusableRow, FormField, Icon, Search } from "../ui/controls";
-import { palette as c, row, fill, font, monoFont, controlSize, dim, textScale } from "../design/theme";
+import { palette as c, row, fill, font, monoFont, controlSize, dim, scalePx, textScale } from "../design/theme";
 import { shortcutLabel } from "../design/shortcuts";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import { createVirtualViewport, createVirtualWindow } from "../ui/virtualWindow";
 
-const BRANCH_ROW_STEP = 50;
+const branchRowStep = () => scalePx(50);
 const BRANCH_LIST_MAX_HEIGHT = () =>
   Math.min(320, Math.max(120, windowSize().height - dim.overlayMargin * 2 - 220));
 
@@ -35,7 +35,7 @@ function BranchRow(props: { s: State; b: LocalBranch; branchBlocked: () => boole
     <View
       style={{
         ...row,
-        minHeight: 48,
+        height: branchRowStep() - 2,
         marginBottom: 2,
         marginRight: 4,
         borderRadius: dim.radiusMd,
@@ -115,7 +115,8 @@ function BranchRow(props: { s: State; b: LocalBranch; branchBlocked: () => boole
               style={{
                 ...monoFont(12.5, isCurrent() || showActions() ? c().ink : c().ink2),
                 fontWeight: isCurrent() ? 500 : 400,
-                numberOfLines: 2,
+                numberOfLines: 1,
+                textOverflow: "ellipsis-middle",
                 flexShrink: 1,
               }}
             >
@@ -192,7 +193,7 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
   const { scrollTop, viewportHeight } = viewport;
   const branchWindow = createVirtualWindow(
     () => localBranches().length,
-    () => BRANCH_ROW_STEP,
+    branchRowStep,
     scrollTop,
     () => viewportHeight() || BRANCH_LIST_MAX_HEIGHT(),
   );
@@ -202,8 +203,6 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
   });
   effect(() => {
     void q();
-    const opened = s.popup() === "branches";
-    void opened;
     let active = true;
     cleanup(() => {
       active = false;
@@ -212,6 +211,39 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
       if (!active) return;
       untracked(() => {
         if (scrollTop() !== 0) scrollTop.set(0);
+      });
+    });
+  });
+  let prevOpened = false;
+  let prevRepoId = "";
+  let prevBranchKey = "";
+  effect(() => {
+    const opened = s.popup() === "branches";
+    const repoId = s.repo();
+    const branchKey = s.overview()?.head.branch ?? "";
+    const closed = prevOpened && !opened;
+    const contextChanged =
+      (prevRepoId !== "" && repoId !== prevRepoId) ||
+      (prevBranchKey !== "" && branchKey !== prevBranchKey);
+    prevOpened = opened;
+    prevRepoId = repoId;
+    prevBranchKey = branchKey;
+    if (!closed && !contextChanged) return;
+    let active = true;
+    cleanup(() => {
+      active = false;
+    });
+    queueMicrotask(() => {
+      if (!active) return;
+      untracked(() => {
+        if (q() !== "") q.set("");
+        if (scrollTop() !== 0) scrollTop.set(0);
+        if (contextChanged) {
+          if (adding()) adding.set(false);
+          if (name() !== "") name.set("");
+        } else if (closed && !name().trim() && adding()) {
+          adding.set(false);
+        }
       });
     });
   });

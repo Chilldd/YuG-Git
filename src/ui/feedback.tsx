@@ -138,8 +138,8 @@ export function EmptyState(p: {
   return (
     <View
       testID={p.testID}
-      role={p.tone === "danger" ? "alert" : undefined}
-      accessibilityLiveRegion={p.tone === "danger" ? "assertive" : undefined}
+      role={p.tone === "danger" ? "alert" : "status"}
+      accessibilityLiveRegion={p.tone === "danger" ? "assertive" : "polite"}
       style={{
         alignItems: "center",
         justifyContent: "center",

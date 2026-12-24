@@ -183,6 +183,8 @@ export function Select(p: {
   placeholder?: string;
   disabled?: boolean;
   accessibilityLabel?: string;
+  accessibilityDescribedBy?: ViewRef | null;
+  invalid?: boolean;
   density?: "sm" | "md" | "lg";
   width?: number;
   style?: ViewStyle;
@@ -199,6 +201,8 @@ export function Select(p: {
       disabled={p.disabled}
       placeholder={p.placeholder}
       accessibilityLabel={p.accessibilityLabel ?? p.placeholder}
+      accessibilityDescribedBy={p.accessibilityDescribedBy}
+      accessibilityState={p.invalid ? { invalid: true } : undefined}
       onChange={(e) => {
         if (e.value !== null) p.onChange(e.value);
       }}
@@ -223,7 +227,7 @@ export function Select(p: {
       listStyle={{
         maxHeight: Math.min(280, Math.max(120, windowSize().height - dim.overlayMargin * 2 - 120)),
       }}
-      itemClass="group rounded-[6px] focus:bg-muted selected:bg-muted/70 disabled:opacity-45"
+      itemClass="group rounded-[6px] focus:bg-muted focus:outline-2 focus:outline-ring focus:-outline-offset-2 selected:bg-muted/70 disabled:opacity-45"
       itemStyle={{
         ...row,
         height: scalePx(30),
@@ -244,7 +248,7 @@ export function Select(p: {
             height: scaledControlHeight(p.density ?? "md"),
             paddingHorizontal: density().paddingHorizontal,
             gap: 6,
-            borderColor: c().controlBorder,
+            borderColor: p.invalid ? c().delInk : c().controlBorder,
             backgroundColor: p.disabled ? c().surface : c().canvas,
             opacity: p.disabled ? 0.55 : 1,
             cursor: p.disabled ? "not-allowed" : "pointer",

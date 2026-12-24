@@ -1,5 +1,5 @@
 import { interactionTransition, motionDuration } from "../ui/motion";
-import { computed, effect, reduceMotion, signal, Scroll, View, Text, untracked, windowSize, type ScrollRef } from "nsh";
+import { computed, effect, reduceMotion, signal, Scroll, View, Text, untracked, windowSize, type ScrollRef, type ViewRef } from "nsh";
 import { ActiveBar, Btn, EmptyState, Flyout, FocusableRow, Icon, Search, SectionHeading, SlidingUnderline, indicatorSelection } from "../ui/controls";
 import { palette as c, row, fill, font, monoFont, controlSize, dim, scaledDim, textScale } from "../design/theme";
 import { t } from "nsh/i18n";
@@ -23,6 +23,7 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
     s.switchRepo(id, reveal);
   });
   let scroller: ScrollRef | undefined;
+  const tabRefs = new Map<string, ViewRef>();
   const visible = computed((prev?: ReturnType<typeof s.pinnedRepos>) => {
     const pinned = s.pinnedRepos();
     const active = s.currentRepo();
@@ -42,6 +43,10 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
       return r ? Math.max(max, r.x + r.width) : max;
     }, 0),
   );
+  const canScrollLeft = computed(() => {
+    void scrollEdgeTick();
+    return currentScrollX > 2;
+  });
   const canScrollRight = computed(() => {
     void scrollEdgeTick();
     const total = totalWidth();
@@ -99,8 +104,11 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                 currentScrollX = e.offset.x;
                 const total = untracked(totalWidth);
                 const viewW = untracked(viewportWidth);
-                const next = total > 0 && viewW > 0 && currentScrollX + viewW + 2 < total;
-                if (next !== untracked(canScrollRight)) scrollEdgeTick.update((n) => n + 1);
+                const nextLeft = currentScrollX > 2;
+                const nextRight = total > 0 && viewW > 0 && currentScrollX + viewW + 2 < total;
+                if (nextLeft !== untracked(canScrollLeft) || nextRight !== untracked(canScrollRight)) {
+                  scrollEdgeTick.update((n) => n + 1);
+                }
               }}
               horizontal
               smoothWheel
@@ -135,10 +143,15 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                   const list = visible();
                   const pos = list.findIndex((entry) => entry.id === s.repo());
                   if (pos < 0 || list.length <= 1) return;
+                  let nextId: string | undefined;
                   if (e.key === "ArrowRight") {
-                    selection.select(list[(pos + 1) % list.length]!.id);
+                    nextId = list[(pos + 1) % list.length]!.id;
                   } else if (e.key === "ArrowLeft") {
-                    selection.select(list[(pos - 1 + list.length) % list.length]!.id);
+                    nextId = list[(pos - 1 + list.length) % list.length]!.id;
+                  }
+                  if (nextId) {
+                    selection.select(nextId);
+                    tabRefs.get(nextId)?.focus();
                   }
                 }}
                 style={{ ...row, gap: 2, height: scaledDim.bar() }}
@@ -161,6 +174,10 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                       >
                         <Btn
                           id={"repoTab-" + id}
+                          controlRef={(node) => {
+                            if (node) tabRefs.set(id, node);
+                            else tabRefs.delete(id);
+                          }}
                           role="tab"
                           selected={active()}
                           label={s.displayName(item())}
@@ -191,6 +208,19 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                 <SlidingUnderline activeKey={s.repo()} rect={activeRect()} inset={9} bottom={5} animate={selection.animate()} />
               </View>
             </Scroll>
+            <If when={canScrollLeft()}>
+              <View
+                style={{
+                  position: "absolute",
+                  left: 0,
+                  top: 0,
+                  bottom: 3,
+                  width: edgeFadeWidth,
+                  backgroundImage: `linear-gradient(to left, transparent, ${c().chrome})`,
+                  pointerEvents: "none",
+                }}
+              />
+            </If>
             <If when={canScrollRight()}>
               <View
                 style={{

@@ -42,7 +42,7 @@ export function installTheme() {
         padding: 1.5,
         backgroundColor: "transparent",
       },
-      thumbClass: "rounded-full bg-foreground/20 hover:bg-foreground/35 transition-colors duration-150",
+      thumbClass: "rounded-full bg-foreground/45 hover:bg-foreground/65 transition-colors duration-150",
     },
     horizontal: {
       style: {
@@ -54,7 +54,7 @@ export function installTheme() {
         padding: 1.5,
         backgroundColor: "transparent",
       },
-      thumbClass: "rounded-full bg-foreground/20 hover:bg-foreground/35 transition-colors duration-150",
+      thumbClass: "rounded-full bg-foreground/45 hover:bg-foreground/65 transition-colors duration-150",
     },
   });
 }

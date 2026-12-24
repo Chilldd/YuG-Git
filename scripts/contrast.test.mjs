@@ -70,8 +70,10 @@ function buildSurfaces(p) {
     accentSoftOnChrome: over("accentSoft", "chrome"),
     accentSoftOnOverlay: over("accentSoft", "overlayBg"),
     addBgOnCanvas: over("addBg", "canvas"),
+    addHiOnCanvas: over("addHi", "canvas"),
     addBadgeOnChrome: over("addBadgeBg", "chrome"),
     delBgOnCanvas: over("delBg", "canvas"),
+    delHiOnCanvas: over("delHi", "canvas"),
     delBadgeOnChrome: over("delBadgeBg", "chrome"),
     modBadgeOnChrome: over("modBadgeBg", "chrome"),
     warnBgOnCanvas: over("warnBg", "canvas"),
@@ -100,8 +102,8 @@ const TEXT_PAIRS = [
   ["synTy", ["canvas"]],
   ["synFn", ["canvas"]],
   ["synStr", ["canvas"]],
-  ["synCmt", ["canvas"]],
-  ["synPun", ["canvas"]],
+  ["synCmt", ["canvas", "addHiOnCanvas", "delHiOnCanvas"]],
+  ["synPun", ["canvas", "addHiOnCanvas", "delHiOnCanvas"]],
 ];
 
 const UI_BOUNDARY_PAIRS = [
