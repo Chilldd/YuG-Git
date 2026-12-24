@@ -486,7 +486,12 @@ test("文件树连续展开折叠与虚拟大列表快速滚动保持状态稳�
   expect(largeApp.shows("id:overviewFile-src/dir00/file-000.ts")).toBe(false);
   const deepTarget = Array.from({ length: 600 }, (_, i) =>
     `src/dir${String(i % 20).padStart(2, "0")}/file-${String(i).padStart(3, "0")}.ts`,
-  ).find((path, idx) => idx >= 25 && largeApp.shows("id:overviewFile-" + path));
+  ).find((path, idx) => {
+    // 虚拟列表还挂载视口外的预渲染行，实窗点击需选中完整可见的行。
+    if (idx < 25) return false;
+    const row = largeApp.layout("id:overviewFile-" + path);
+    return row && !row.hidden && !row.clipped;
+  });
   expect(deepTarget).toBeDefined();
   const deepIndex = Number(deepTarget!.match(/file-(\d+)\.ts$/)![1]);
   await largeApp.press("id:overviewFile-" + deepTarget!);
