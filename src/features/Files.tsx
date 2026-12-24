@@ -187,7 +187,11 @@ function FileList<T>(p: {
   const isTree = computed(() => tree());
 
   return (
-    <View style={fill}>
+    <View
+      style={fill}
+      onMouseUp={() => p.model.s.activeSearchTarget.set("list")}
+      onFocusIn={() => p.model.s.activeSearchTarget.set("list")}
+    >
       <PanelHeader style={{ paddingHorizontal: 14, gap: 8, rowGap: 4, flexWrap: "wrap" }}>
         {p.selectAll}
         <View style={{ ...row, gap: 7, flexShrink: 0 }}>

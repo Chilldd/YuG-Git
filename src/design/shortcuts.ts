@@ -11,6 +11,8 @@ export type ShortcutId =
   | "diffSplit"
   | "diffWrap"
   | "diffContext"
+  | "diffPrevHunk"
+  | "diffNextHunk"
   | "commit"
   | "commitPush"
   | "narrowSidebar"
@@ -32,15 +34,17 @@ const specs: readonly ShortcutSpec[] = [
   { id: "tabChanges", group: "导航与视图", title: "切换到改动视图", win: "ctrl+1", mac: "meta+1", winLabel: "Ctrl+1", macLabel: "⌘1" },
   { id: "tabHistory", group: "导航与视图", title: "切换到历史视图", win: "ctrl+2", mac: "meta+2", winLabel: "Ctrl+2", macLabel: "⌘2" },
   { id: "tabWorktrees", group: "导航与视图", title: "切换到工作树视图", win: "ctrl+3", mac: "meta+3", winLabel: "Ctrl+3", macLabel: "⌘3" },
-  { id: "search", group: "导航与视图", title: "聚焦当前列表搜索", win: "ctrl+f", mac: "meta+f", winLabel: "Ctrl+F", macLabel: "⌘F" },
+  { id: "search", group: "导航与视图", title: "聚焦当前区域搜索", win: "ctrl+f", mac: "meta+f", winLabel: "Ctrl+F", macLabel: "⌘F" },
   { id: "refresh", group: "仓库与分支", title: "刷新当前工作树", win: "ctrl+r", mac: "meta+r", winLabel: "Ctrl+R", macLabel: "⌘R" },
   { id: "branches", group: "仓库与分支", title: "打开分支切换面板", win: "ctrl+b", mac: "meta+b", winLabel: "Ctrl+B", macLabel: "⌘B" },
   { id: "stash", group: "仓库与分支", title: "打开暂存箱", win: "ctrl+shift+s", mac: "meta+shift+s", winLabel: "Ctrl+Shift+S", macLabel: "⌘⇧S" },
-  { id: "diffSplit", group: "差异与提交", title: "切换并排 / 统一视图", win: "ctrl+shift+v", mac: "meta+shift+v", winLabel: "Ctrl+Shift+V", macLabel: "⌘⇧V" },
-  { id: "diffWrap", group: "差异与提交", title: "切换自动换行", win: "ctrl+shift+w", mac: "meta+shift+w", winLabel: "Ctrl+Shift+W", macLabel: "⌘⇧W" },
-  { id: "diffContext", group: "差异与提交", title: "切换完整 / 默认上下文", win: "ctrl+shift+e", mac: "meta+shift+e", winLabel: "Ctrl+Shift+E", macLabel: "⌘⇧E" },
-  { id: "commit", group: "差异与提交", title: "预览提交（提交区内）", win: "ctrl+enter", mac: "meta+enter", winLabel: "Ctrl + Enter", macLabel: "⌘ ↩" },
-  { id: "commitPush", group: "差异与提交", title: "预览提交并推送（提交区内）", win: "ctrl+shift+enter", mac: "meta+shift+enter", winLabel: "Ctrl + Shift + Enter", macLabel: "⌘ ⇧ ↩" },
+  { id: "diffSplit", group: "差异视图", title: "切换并排 / 统一视图", win: "ctrl+shift+v", mac: "meta+shift+v", winLabel: "Ctrl+Shift+V", macLabel: "⌘⇧V" },
+  { id: "diffWrap", group: "差异视图", title: "切换自动换行", win: "ctrl+shift+w", mac: "meta+shift+w", winLabel: "Ctrl+Shift+W", macLabel: "⌘⇧W" },
+  { id: "diffContext", group: "差异视图", title: "切换完整 / 默认上下文", win: "ctrl+shift+e", mac: "meta+shift+e", winLabel: "Ctrl+Shift+E", macLabel: "⌘⇧E" },
+  { id: "diffPrevHunk", group: "差异视图", title: "跳到上一处更改", win: "alt+up", mac: "alt+up", winLabel: "Alt+↑", macLabel: "⌥↑" },
+  { id: "diffNextHunk", group: "差异视图", title: "跳到下一处更改", win: "alt+down", mac: "alt+down", winLabel: "Alt+↓", macLabel: "⌥↓" },
+  { id: "commit", group: "提交区", title: "预览提交", win: "ctrl+enter", mac: "meta+enter", winLabel: "Ctrl + Enter", macLabel: "⌘ ↩" },
+  { id: "commitPush", group: "提交区", title: "预览提交并推送", win: "ctrl+shift+enter", mac: "meta+shift+enter", winLabel: "Ctrl + Shift + Enter", macLabel: "⌘ ⇧ ↩" },
   { id: "narrowSidebar", group: "布局与帮助", title: "收窄侧边栏", win: "alt+shift+[", mac: "alt+shift+[", winLabel: "Alt+Shift+[", macLabel: "⌥⇧[" },
   { id: "widenSidebar", group: "布局与帮助", title: "加宽侧边栏", win: "alt+shift+]", mac: "alt+shift+]", winLabel: "Alt+Shift+]", macLabel: "⌥⇧]" },
   { id: "resetSidebar", group: "布局与帮助", title: "重置分栏尺寸", win: "alt+shift+0", mac: "alt+shift+0", winLabel: "Alt+Shift+0", macLabel: "⌥⇧0" },

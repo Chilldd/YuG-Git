@@ -233,23 +233,25 @@ export function Btn(p: {
   );
 }
 
-export function Kbd(p: { label: string }) {
+export function Kbd(p: { label: string; variant?: "inline" | "keycap" }) {
+  const keycap = p.variant === "keycap";
   return (
     <View
       style={{
-        paddingHorizontal: 5,
-        paddingVertical: 1.5,
-        borderRadius: dim.radiusSm,
+        paddingHorizontal: keycap ? 6 : 5,
+        paddingVertical: keycap ? 2 : 1.5,
+        borderRadius: keycap ? dim.radiusXs : dim.radiusSm,
         borderCurve: "continuous",
-        backgroundColor: "transparent",
+        backgroundColor: keycap ? c().pillBg : "transparent",
         borderWidth: 1,
-        borderColor: c().lineSoft,
+        borderColor: keycap ? c().line : c().lineSoft,
+        flexShrink: 0,
       }}
     >
       <Text
         style={{
           ...monoFont(10.5, c().ink3),
-          lineHeight: 12,
+          lineHeight: keycap ? 14 : 12,
           fontWeight: 400,
           numberOfLines: 1,
         }}
@@ -267,27 +269,39 @@ export function Search(p: {
   accessibilityLabel?: string;
   accessibilityDescribedBy?: ViewRef | null;
   invalid?: boolean;
+  density?: "sm" | "md" | "lg";
+  bare?: boolean;
   submit?: () => void;
+  onKeyDown?: (e: KeyEvent) => void;
   focus?: boolean;
 }) {
+  const size = () => controlSize[p.density ?? "lg"];
   return (
     <View
       style={{
         ...row,
-        ...border(dim.radiusMd),
-        height: scaledControlHeight("lg"),
-        borderColor: p.invalid ? c().delInk : c().controlBorder,
-        paddingHorizontal: 10,
-        gap: 8,
-        backgroundColor: c().canvas,
-        ...interactionTransition("field", "border-color, background-color"),
+        ...(p.bare
+          ? { paddingHorizontal: 4, gap: 6, backgroundColor: "transparent" }
+          : {
+              ...border(size().radius),
+              borderColor: p.invalid ? c().delInk : c().controlBorder,
+              paddingHorizontal: 10,
+              gap: 8,
+              backgroundColor: c().canvas,
+              ...interactionTransition("field", "border-color, background-color"),
+            }),
+        height: scaledControlHeight(p.density ?? "lg"),
       }}
-      focusWithinStyle={{
-        borderColor: p.invalid ? c().delInk : c().focusRing,
-        outlineWidth: 1,
-        outlineColor: p.invalid ? c().delInk : c().focusRing,
-        outlineOffset: 0,
-      }}
+      focusWithinStyle={
+        p.bare
+          ? undefined
+          : {
+              borderColor: p.invalid ? c().delInk : c().focusRing,
+              outlineWidth: 1,
+              outlineColor: p.invalid ? c().delInk : c().focusRing,
+              outlineOffset: 0,
+            }
+      }
     >
       <Icon name="search" size={13} color={c().ink3} />
       <Input
@@ -299,6 +313,7 @@ export function Search(p: {
         autoFocus={p.focus}
         placeholder={p.hint}
         onSubmit={p.submit}
+        onKeyDown={p.onKeyDown}
         onChange={(e) => p.value.set(e.value)}
         style={{
           ...fill,
@@ -315,7 +330,7 @@ export function Search(p: {
         }}
         focusVisibleStyle={{ outlineWidth: 0 }}
       />
-      {p.value() ? (
+      {!p.bare && p.value() ? (
         <Btn
           icon="close"
           tip="清空搜索"

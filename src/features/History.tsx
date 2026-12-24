@@ -166,6 +166,8 @@ export function History(props: { s: State; h: State["logState"] }) {
   return (
     <View
       style={{ ...fill, backgroundColor: c().chrome }}
+      onMouseUp={() => s.activeSearchTarget.set("list")}
+      onFocusIn={() => s.activeSearchTarget.set("list")}
       onLayout={(e) => {
         const next = e.bounds.size.width;
         if (next > 0 && Math.abs(next - paneWidth()) > 0.5) paneWidth.set(next);
@@ -178,7 +180,7 @@ export function History(props: { s: State; h: State["logState"] }) {
           items={scopeItems()}
           value={scopeValue()}
           width={132}
-          density="md"
+          density="lg"
           disabled={!s.capabilities.historyFilter}
           onChange={(val) => {
             if (val === "scope:allBranches") h.setScope("allBranches", null);

@@ -120,7 +120,10 @@ function Workspace(props: { s: State }) {
           if (s.capabilities.stash && s.repo() && !s.activeOperation()) s.stashState.openDialog();
         },
         [shortcutBinding("search")]: () => {
-          if (!fullCanvasState() && (s.tab() === "changes" || s.tab() === "history")) {
+          if (fullCanvasState()) return;
+          if (s.activeSearchTarget() === "diff") {
+            s.diffSearchRequestSeq.update((n) => n + 1);
+          } else if (s.tab() === "changes" || s.tab() === "history") {
             s.searchRequestSeq.update((n) => n + 1);
           }
         },
