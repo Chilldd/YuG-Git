@@ -948,3 +948,55 @@ fn limits_untracked_directory_symlink_diff_without_leaking_nested_null_file() {
         other => panic!("expected limited diff for untracked symlink, got {other:?}"),
     }
 }
+
+#[test]
+fn file_diff_excludes_same_name_directory_children_for_worktree_and_staged() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("same-name-dir-diff");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "item", "old-item-line\n", "init");
+    sandbox.commit_file(&repo, "中文", "旧中文内容\n", "init zh");
+
+    // 1. 删除 item，创建同名目录并暂存无关子文件。
+    fs::remove_file(repo.join("item")).expect("remove item");
+    fs::create_dir_all(repo.join("item")).expect("mkdir item");
+    fs::write(repo.join("item/other.txt"), "UNRELATED_CHILD_SECRET\n").expect("write child");
+    sandbox.git_ok(&repo, &["add", "--", "item/other.txt"]);
+    fs::write(repo.join("item/other.txt"), "UNRELATED_CHILD_WT\n").expect("edit child");
+
+    // 2. 纯非 ASCII 路径重命名到同名目录下，并存在无关兄弟文件。
+    fs::remove_file(repo.join("中文")).expect("remove zh");
+    fs::create_dir_all(repo.join("中文")).expect("mkdir zh");
+    fs::write(repo.join("中文/子文件"), "旧中文内容\n").expect("write zh renamed");
+    fs::write(repo.join("中文/无关兄弟"), "ZH_SIBLING_NOISE\n").expect("write zh sibling");
+    sandbox.git_ok(&repo, &["add", "--", "中文/子文件", "中文/无关兄弟"]);
+
+    let service = service_and_settings(&sandbox);
+    let wt = service.open_folder(&repo).expect("open repo");
+
+    for cmp in [
+        DiffComparison::HeadToWorktree,
+        DiffComparison::HeadToIndex,
+    ] {
+        let diff = service
+            .file_diff(&wt, "item", cmp, false)
+            .expect("exact diff for deleted item");
+        let patch = text(&diff.content);
+        assert!(patch.contains("-old-item-line"), "missing item diff for {cmp:?}: {patch}");
+        assert!(
+            !patch.contains("item/other.txt")
+                && !patch.contains("UNRELATED_CHILD_SECRET")
+                && !patch.contains("UNRELATED_CHILD_WT"),
+            "same-name directory child leaked into {cmp:?} diff: {patch}"
+        );
+    }
+
+    let zh_diff = service
+        .file_diff(&wt, "中文/子文件", DiffComparison::HeadToIndex, false)
+        .expect("exact diff for non-ascii nested rename");
+    let zh_patch = text(&zh_diff.content);
+    assert!(
+        !zh_patch.contains("ZH_SIBLING_NOISE") && !zh_patch.contains("无关兄弟"),
+        "non-ascii sibling leaked into staged diff: {zh_patch}"
+    );
+}

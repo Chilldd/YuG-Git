@@ -279,13 +279,28 @@ pub(crate) fn stash_file_diff(
         }
     };
 
+    let excluded_paths = if diff::needs_nested_exclusions(&paths) {
+        match &mode {
+            DiffMode::CommitToCommit { base, commit } => {
+                crate::git::history::read_changed_files(git, &ctx.root, base, commit, OP_DIFF)?
+                    .into_iter()
+                    .map(|item| item.path)
+                    .collect()
+            }
+            _ => Vec::new(),
+        }
+    } else {
+        Vec::new()
+    };
+
     let (inspect_res, diff_res) = std::thread::scope(|scope| {
         let diff_handle = scope.spawn(|| {
-            diff::diff_tracked(
+            diff::diff_tracked_exact(
                 git,
                 &ctx.root,
                 &mode,
                 &paths,
+                &excluded_paths,
                 full_context,
                 DIFF_PREVIEW_LIMIT_BYTES,
                 OP_DIFF,

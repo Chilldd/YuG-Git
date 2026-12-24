@@ -24,31 +24,6 @@ pub(crate) enum DiffMode {
     CommitToCommit { base: String, commit: String },
 }
 
-pub(crate) fn diff_tracked(
-    git: &GitCli,
-    root: &Path,
-    mode: &DiffMode,
-    paths: &[String],
-    full_context: bool,
-    max_bytes: usize,
-    operation: &'static str,
-) -> Result<RawDiff, CoreError> {
-    let patch_args = build_args(mode, paths, full_context);
-    let patch = run_diff_command_with_limit(git, root, &patch_args, false, max_bytes, operation)?;
-    if !patch.stdout_truncated && is_binary_patch(&patch.stdout) {
-        return Ok(RawDiff {
-            is_binary: true,
-            bytes: Vec::new(),
-            truncated: false,
-        });
-    }
-    Ok(RawDiff {
-        is_binary: false,
-        bytes: patch.stdout,
-        truncated: patch.stdout_truncated,
-    })
-}
-
 /// 仅按精确文件路径过滤差异，避免 Git 将与文件同名的目录 pathspec 展开为整棵子树。
 /// 由于关闭了全局 `--literal-pathspecs`，这里为每个路径构造只匹配该文件本身的 pathspec；
 /// 当纯非 ASCII 路径退回 `:(literal)` 且存在嵌套目标路径时，通过 `excluded_paths` 排除同目录下的无关兄弟路径。
@@ -270,10 +245,6 @@ pub(crate) fn empty_tree_oid_for_oid(oid: &str) -> Option<&'static str> {
     }
 }
 
-fn build_args(mode: &DiffMode, paths: &[String], full_context: bool) -> Vec<String> {
-    build_args_for_pathspecs(mode, paths, full_context, true)
-}
-
 fn build_args_for_pathspecs(
     mode: &DiffMode,
     paths: &[String],
@@ -309,7 +280,14 @@ fn build_no_index_args(relative_path: &str, full_context: bool) -> Vec<String> {
     args
 }
 
-fn exact_file_pathspecs(paths: &[String], excluded_paths: &[String]) -> Vec<String> {
+pub(crate) fn needs_nested_exclusions(paths: &[String]) -> bool {
+    paths.iter().any(|path| {
+        glob_exact_path(path).is_none()
+            && paths.iter().any(|other| is_nested_under(other, path))
+    })
+}
+
+pub(crate) fn exact_file_pathspecs(paths: &[String], excluded_paths: &[String]) -> Vec<String> {
     let mut specs = Vec::with_capacity(paths.len());
     for path in paths {
         if let Some(pattern) = glob_exact_path(path) {
@@ -342,7 +320,7 @@ fn exact_file_pathspecs(paths: &[String], excluded_paths: &[String]) -> Vec<Stri
     specs
 }
 
-fn is_nested_under(child: &str, parent: &str) -> bool {
+pub(crate) fn is_nested_under(child: &str, parent: &str) -> bool {
     child.len() > parent.len()
         && child.starts_with(parent)
         && child.as_bytes().get(parent.len()) == Some(&b'/')
@@ -375,7 +353,7 @@ fn shallowest_non_target_exclude(
     Some(candidate.to_owned())
 }
 
-fn glob_exact_path(path: &str) -> Option<String> {
+pub(crate) fn glob_exact_path(path: &str) -> Option<String> {
     // 字符类使 pathspec 成为 glob 模式，从而既不展开同名目录子树，也不做前缀匹配。
     let anchor = path
         .char_indices()

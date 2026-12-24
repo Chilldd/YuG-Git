@@ -85,13 +85,17 @@ pub(crate) fn discard_file(
         _ => Default::default(),
     };
 
-    // 在任何 Git 写操作前先校验磁盘元数据，避免 restore/删除覆盖或删除未选中的目录内容。
+    // 在任何 Git 写操作前先校验磁盘元数据与索引后代/祖先冲突，避免 restore/删除覆盖或清空无关路径。
     let canonical_root = &ctx.root;
     // 撤销非 HEAD 跟踪的目标文件时会先删除工作区目标路径，再恢复重命名的原路径。
     let removes_target_path = !head_entries.contains_key(&file.path);
     if is_untracked {
         preflight_worktree_path(canonical_root, &file.path, ExpectedDiskKind::File, None)?;
     } else if let Some(entry) = head_entries.get(&file.path) {
+        preflight_overlapping_status(&status.files, &file.path, None)?;
+        if index_lacks_path(&file) {
+            preflight_index_conflict(git, canonical_root, &file.path, None)?;
+        }
         preflight_worktree_path(
             canonical_root,
             &file.path,
@@ -103,11 +107,13 @@ pub(crate) fn discard_file(
     }
     if let Some(orig) = renamed_original {
         if let Some(entry) = head_entries.get(orig) {
+            let planned_removed = removes_target_path.then_some(file.path.as_str());
+            preflight_index_conflict(git, canonical_root, orig, planned_removed)?;
             preflight_worktree_path(
                 canonical_root,
                 orig,
                 expected_restore_kind(entry),
-                removes_target_path.then_some(file.path.as_str()),
+                planned_removed,
             )?;
         }
     }
@@ -128,6 +134,16 @@ pub(crate) fn discard_file(
     }
 
     Ok((file.path.clone(), ctx))
+}
+
+fn index_lacks_path(file: &ParsedFile) -> bool {
+    matches!(
+        file.state,
+        ParsedFileState::Changed {
+            index: ParsedCode::Deleted,
+            ..
+        }
+    )
 }
 
 fn is_renamed(file: &ParsedFile) -> bool {
@@ -343,6 +359,54 @@ fn canonicalize_worktree_root(root: &Path) -> Result<PathBuf, CoreError> {
             "确认工作树目录存在且可访问后重试",
         )
     })
+}
+
+fn preflight_overlapping_status(
+    status_files: &[ParsedFile],
+    target_path: &str,
+    excluded_path: Option<&str>,
+) -> Result<(), CoreError> {
+    for item in status_files {
+        if git_paths_equal(&item.path, target_path) {
+            continue;
+        }
+        if excluded_path.is_some_and(|excluded| git_paths_equal(&item.path, excluded)) {
+            continue;
+        }
+        if git_paths_overlap(&item.path, target_path) {
+            return Err(disk_type_conflict(
+                target_path,
+                format!(
+                    "路径 {} 与目标路径存在文件/目录冲突，暂不允许单文件撤销",
+                    item.path
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn preflight_index_conflict(
+    git: &GitCli,
+    canonical_root: &Path,
+    target_path: &str,
+    excluded_path: Option<&str>,
+) -> Result<(), CoreError> {
+    if let Some(conflict) = entries::find_conflicting_index_entry(
+        git,
+        canonical_root,
+        target_path,
+        excluded_path,
+        OPERATION,
+    )? {
+        return Err(disk_type_conflict(
+            target_path,
+            format!(
+                "暂存区存在与目标路径冲突的条目 {conflict}，已拒绝撤销以避免丢失未提交内容"
+            ),
+        ));
+    }
+    Ok(())
 }
 
 fn preflight_worktree_path(

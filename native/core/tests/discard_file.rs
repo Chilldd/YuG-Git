@@ -739,3 +739,65 @@ fn discard_staged_rename_replacing_committed_directory_with_file() {
         "index should be clean after discard, got: {staged}"
     );
 }
+
+#[test]
+fn discard_rejects_deleted_tracked_file_when_same_name_dir_has_staged_only_child() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo-staged-only-child");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "foo", "original-file\n", "init");
+
+    // 删除已跟踪文件 foo，在同名目录下暂存无关文件 foo/bar.txt 后删除工作区目录，使 foo/bar.txt 仅存于暂存区。
+    fs::remove_file(repo.join("foo")).unwrap();
+    fs::create_dir_all(repo.join("foo")).unwrap();
+    fs::write(repo.join("foo/bar.txt"), "precious-staged-only\n").unwrap();
+    sandbox.git_ok(&repo, &["add", "--", "foo/bar.txt"]);
+    fs::remove_file(repo.join("foo/bar.txt")).unwrap();
+    fs::remove_dir(repo.join("foo")).unwrap();
+
+    let svc = service(&sandbox);
+    let tree = svc.open_folder(&repo).expect("open repo");
+
+    let err = svc
+        .discard_file(&tree, "foo")
+        .expect_err("discarding foo must be rejected when foo/bar.txt is staged in index");
+    assert_eq!(err.kind(), ErrorKind::InvalidRequest);
+
+    // foo/bar.txt 的暂存条目与对象内容必须完好保留，不得被静默清空。
+    let stage_line = sandbox
+        .index_stage_line(&repo, "foo/bar.txt")
+        .expect("staged-only child must remain in index");
+    assert!(stage_line.contains("foo/bar.txt"));
+    let staged_blob = sandbox.git_ok(&repo, &["show", ":foo/bar.txt"]);
+    assert_eq!(staged_blob, "precious-staged-only\n");
+    assert!(
+        !repo.join("foo").exists(),
+        "foo must not be restored over conflicting index descendant"
+    );
+}
+
+#[test]
+fn discard_rejects_nested_file_when_ancestor_is_staged_only_file() {
+    let sandbox = TestSandbox::new();
+    let repo = sandbox.path("repo-staged-only-ancestor");
+    sandbox.init_repo(&repo);
+    sandbox.commit_file(&repo, "dir/child.txt", "original-child\n", "init");
+
+    // 删除 dir/child.txt，暂存同名上级文件 dir 后删除工作区文件 dir，使 dir 仅存于暂存区。
+    fs::remove_file(repo.join("dir/child.txt")).unwrap();
+    fs::remove_dir(repo.join("dir")).unwrap();
+    fs::write(repo.join("dir"), "precious-ancestor-staged\n").unwrap();
+    sandbox.git_ok(&repo, &["add", "--", "dir"]);
+    fs::remove_file(repo.join("dir")).unwrap();
+
+    let svc = service(&sandbox);
+    let tree = svc.open_folder(&repo).expect("open repo");
+
+    let err = svc
+        .discard_file(&tree, "dir/child.txt")
+        .expect_err("discarding dir/child.txt must be rejected when ancestor dir is staged");
+    assert_eq!(err.kind(), ErrorKind::InvalidRequest);
+
+    let staged_blob = sandbox.git_ok(&repo, &["show", ":dir"]);
+    assert_eq!(staged_blob, "precious-ancestor-staged\n");
+}

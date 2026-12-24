@@ -547,7 +547,7 @@ pub(crate) fn run_commit_with_preserved_modes(
     // 提交已写入历史，将真实索引中本次提交涉及的路径同步到新 HEAD，保持其他未选中暂存改动不动。
     if !all_paths.is_empty() {
         let input = encode_nul_paths(&all_paths);
-        let _ = execute_with_input(
+        let reset_output = execute_with_input(
             git,
             root,
             &[
@@ -561,7 +561,20 @@ pub(crate) fn run_commit_with_preserved_modes(
             &input,
             operation,
             &target,
-        );
+        )?;
+        if !reset_output.success {
+            return Err(CoreError::new(
+                ErrorKind::GitCommandFailed,
+                operation,
+                &target,
+                format!(
+                    "提交已写入新 HEAD，但同步真实暂存区失败（{}）",
+                    reset_output.exit_description()
+                ),
+                "请先刷新工作区核对 HEAD 与暂存区状态，确认无需重复提交",
+            )
+            .with_stderr(&reset_output.stderr));
+        }
     }
 
     Ok(commit_output)

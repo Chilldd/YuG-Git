@@ -148,6 +148,7 @@ fn build_content(
                 DiffComparison::HeadToIndex => tracked_diff_content(
                     git,
                     root,
+                    status,
                     file,
                     &DiffMode::HeadToIndex,
                     full_context,
@@ -160,11 +161,16 @@ fn build_content(
         }
         ParsedFileState::Changed { .. } => match comparison {
             DiffComparison::HeadToIndex => {
-                tracked_diff_content(git, root, file, &DiffMode::HeadToIndex, full_context)
+                tracked_diff_content(git, root, status, file, &DiffMode::HeadToIndex, full_context)
             }
-            DiffComparison::IndexToWorktree => {
-                tracked_diff_content(git, root, file, &DiffMode::IndexToWorktree, full_context)
-            }
+            DiffComparison::IndexToWorktree => tracked_diff_content(
+                git,
+                root,
+                status,
+                file,
+                &DiffMode::IndexToWorktree,
+                full_context,
+            ),
             DiffComparison::HeadToWorktree => {
                 let mode = match &status.head {
                     ParsedHead::Unborn { .. } => DiffMode::HeadToWorktree {
@@ -176,7 +182,7 @@ fn build_content(
                         }
                     }
                 };
-                tracked_diff_content(git, root, file, &mode, full_context)
+                tracked_diff_content(git, root, status, file, &mode, full_context)
             }
         },
     }
@@ -185,21 +191,53 @@ fn build_content(
 fn tracked_diff_content(
     git: &GitCli,
     root: &Path,
+    status: &ParsedStatus,
     file: &ParsedFile,
     mode: &DiffMode,
     full_context: bool,
 ) -> Result<DiffContent, CoreError> {
     let paths = diff_paths(file);
-    let raw = diff::diff_tracked(
+    let excluded_paths = if diff::needs_nested_exclusions(&paths) {
+        collect_worktree_nested_exclusions(git, root, status, &paths, OPERATION)?
+    } else {
+        Vec::new()
+    };
+    let raw = diff::diff_tracked_exact(
         git,
         root,
         mode,
         &paths,
+        &excluded_paths,
         full_context,
         DIFF_PREVIEW_LIMIT_BYTES,
         OPERATION,
     )?;
     Ok(raw_to_content(raw, file.original_path.is_some()))
+}
+
+fn collect_worktree_nested_exclusions(
+    git: &GitCli,
+    root: &Path,
+    status: &ParsedStatus,
+    targets: &[String],
+    operation: &'static str,
+) -> Result<Vec<String>, CoreError> {
+    let mut candidates: Vec<String> = status.files.iter().map(|item| item.path.clone()).collect();
+    for parent in targets {
+        if diff::glob_exact_path(parent).is_some() {
+            continue;
+        }
+        if !targets.iter().any(|other| diff::is_nested_under(other, parent)) {
+            continue;
+        }
+        let parent_status = status::read_status_for_path(git, root, parent, operation)?;
+        for item in parent_status.files {
+            if !candidates.contains(&item.path) {
+                candidates.push(item.path);
+            }
+        }
+    }
+    Ok(candidates)
 }
 
 fn added_file_content(
