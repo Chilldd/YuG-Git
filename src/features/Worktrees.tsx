@@ -1,9 +1,17 @@
-import { delayedLoading, interactionTransition } from "../ui/motion";
-import { computed, linkedSignal, signal, untracked, Scroll, Text, View } from "nsh";
+import {
+  FadeLabel,
+  animateNextLayout,
+  createHighlightMotion,
+  delayedLoading,
+  interactionTransition,
+  shouldAnimateListLayout,
+} from "../ui/motion";
+import { computed, effect, linkedSignal, signal, untracked, Scroll, Text, View, type ViewRef } from "nsh";
 import { repoName, type LinkedWorktree } from "../contracts/git";
 import type { State } from "../app/state";
 import { controlSize, dim, fill, font, monoFont, palette as c, row, scalePx, tabular } from "../design/theme";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
+import { VIRTUALIZE_MIN_ITEMS } from "../ui/virtualWindow";
 import {
   Badge,
   Banner,
@@ -58,24 +66,48 @@ export function WorktreeList(props: { s: State }) {
     if (!selected || w.creating()) return -1;
     return w.items().findIndex((item) => item.path === selected.path);
   });
+  let listContainer: ViewRef | undefined;
+  const worktreeKeys = computed(() => w.items().map((item) => item.path));
+  let prevRepo = "";
+  let prevWorktreeKeys: readonly string[] = [];
+  let lastAnimatedWorktreeChangeId = 0;
+  effect(() => {
+    const repoId = s.settledRepo();
+    const keys = worktreeKeys();
+    const sameRepo = prevRepo !== "" && prevRepo === repoId;
+    const before = prevWorktreeKeys;
+    prevRepo = repoId;
+    prevWorktreeKeys = keys;
+    if (!sameRepo) return;
+    const change = untracked(s.visualChange);
+    if (!change || change.id === lastAnimatedWorktreeChangeId || change.kind !== "worktree") return;
+    const diff = shouldAnimateListLayout(before, keys, { maxItems: VIRTUALIZE_MIN_ITEMS });
+    if (!diff) return;
+    lastAnimatedWorktreeChangeId = change.id;
+    if (listContainer) {
+      animateNextLayout({ target: listContainer, mode: "spring" });
+    }
+  });
 
   return (
     <View testID="worktreeList" style={fill}>
       <PanelHeader style={{ paddingHorizontal: dim.barInset, gap: 8 }}>
         <View style={{ ...row, ...fill, gap: 7, ...s.headerMotion }}>
           <SectionHeading level={2} style={{ ...font(12.5, c().ink2), lineHeight: 16, fontWeight: 500, numberOfLines: 1 }}>工作树</SectionHeading>
-          <Text
-            style={{
-              ...font(11.5, c().ink3),
-              ...tabular,
-              lineHeight: 16,
-              transform: "translateY(1px)",
-              fontWeight: 500,
-              numberOfLines: 1,
-            }}
-          >
-            {String(w.items().length)}
-          </Text>
+          <FadeLabel value={String(w.items().length)} style={{ height: 16, justifyContent: "center" }}>
+            <Text
+              style={{
+                ...font(11.5, c().ink3),
+                ...tabular,
+                lineHeight: 16,
+                transform: "translateY(1px)",
+                fontWeight: 500,
+                numberOfLines: 1,
+              }}
+            >
+              {String(w.items().length)}
+            </Text>
+          </FadeLabel>
         </View>
         <Btn
           id="refreshWorktrees"
@@ -140,69 +172,102 @@ export function WorktreeList(props: { s: State }) {
         />
       ) : (
         <Scroll style={{ ...fill, paddingTop: 6, paddingBottom: 8 }} smoothWheel>
-          <View>
-            {w.items().map((wt) => {
-              const active = () => !w.creating() && w.selected()?.path === wt.path;
-              const title = () => (wt.branch ? wt.branch : wt.detached ? "分离 HEAD" : "无分支");
-              const badges = () => worktreeStatusBadges(wt);
-              return (
-                <FocusableRow
-                  id={"worktreeItem-" + repoName(wt.path)}
-                  role="button"
-                  focusable
-                  selected={active()}
-                  accessibilityLabel={`${title()}，${repoName(wt.path)}${badges().length ? "，" + badges().map((b) => b.label).join("、") : ""}`}
-                  onPress={() => w.select(wt.path)}
-                  style={{
-                    height: worktreeRow().height,
-                    marginBottom: worktreeRow().marginBottom,
-                    marginHorizontal: 8,
-                    paddingHorizontal: 10,
-                    paddingVertical: 7,
-                    borderRadius: dim.radius,
-                    borderCurve: "continuous",
-                    justifyContent: "center",
-                    gap: 4,
-                    backgroundColor: active() ? c().selected : "transparent",
-                    ...interactionTransition("selection", "background-color"),
-                  }}
-                  hoverStyle={{ backgroundColor: active() ? c().selected : c().hover }}
-                >
-                  <View style={{ ...row, gap: 6, minWidth: 0 }}>
-                    <Icon name={wt.locked ? "lock" : "worktree"} size={12.5} color={active() ? c().ink : c().ink3} />
-                    <Text
+          <View
+            ref={(el) => {
+              listContainer = el;
+            }}
+          >
+            <Each of={w.items()} key={(wt) => wt.path}>
+              {(wt) => {
+                const active = () => !w.creating() && w.selected()?.path === wt().path;
+                const title = () => (wt().branch ? wt().branch : wt().detached ? "分离 HEAD" : "无分支");
+                const badges = () => worktreeStatusBadges(wt());
+                const highlightToken = computed(() => {
+                  const change = s.visualChange();
+                  if (!change || change.kind !== "worktree") return "";
+                  const path = wt().path;
+                  const matched = change.targets.some((target) => target.type === "worktree" && target.path === path);
+                  return matched ? `${change.id}:${path}` : "";
+                });
+                const rowHighlight = createHighlightMotion({
+                  token: highlightToken,
+                  active: () => highlightToken() !== "",
+                });
+                return (
+                  <View style={{ position: "relative", marginHorizontal: 8, marginBottom: worktreeRow().marginBottom }}>
+                    <FocusableRow
+                      id={"worktreeItem-" + repoName(wt().path)}
+                      role="button"
+                      focusable
+                      selected={active()}
+                      accessibilityLabel={`${title()}，${repoName(wt().path)}${badges().length ? "，" + badges().map((b) => b.label).join("、") : ""}`}
+                      onPress={() => w.select(wt().path)}
                       style={{
-                        ...fill,
-                        ...monoFont(12.5, active() ? c().ink : c().ink2),
-                        fontWeight: active() ? 600 : 500,
-                        numberOfLines: 1,
+                        height: worktreeRow().height,
+                        paddingHorizontal: 10,
+                        paddingVertical: 7,
+                        borderRadius: dim.radius,
+                        borderCurve: "continuous",
+                        justifyContent: "center",
+                        gap: 4,
+                        backgroundColor: active() ? c().selected : "transparent",
+                        ...interactionTransition("selection", "background-color"),
                       }}
+                      hoverStyle={{ backgroundColor: active() ? c().selected : c().hover }}
                     >
-                      {title()}
-                    </Text>
+                      <View style={{ ...row, gap: 6, minWidth: 0 }}>
+                        <Icon name={wt().locked ? "lock" : "worktree"} size={12.5} color={active() ? c().ink : c().ink3} />
+                        <Text
+                          style={{
+                            ...fill,
+                            ...monoFont(12.5, active() ? c().ink : c().ink2),
+                            fontWeight: active() ? 600 : 500,
+                            numberOfLines: 1,
+                          }}
+                        >
+                          {title()}
+                        </Text>
+                      </View>
+                      <View style={{ ...row, gap: 5, minWidth: 0 }}>
+                        <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 1, flexShrink: 1 }}>
+                          {repoName(wt().path)}
+                        </Text>
+                        {badges()
+                          .slice(0, 2)
+                          .map((badge) => (
+                            <Badge label={badge.label} tone={badge.tone} size={10} />
+                          ))}
+                        {badges().length > 2 ? (
+                          <Badge
+                            label={`+${badges().length - 2}`}
+                            tone="neutral"
+                            mono
+                            size={10}
+                            tooltip={badges().map((b) => b.label).join(" · ")}
+                          />
+                        ) : null}
+                      </View>
+                    </FocusableRow>
+                    <View
+                      style={{
+                        position: "absolute",
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        borderRadius: dim.radius,
+                        borderCurve: "continuous",
+                        borderWidth: 1,
+                        borderColor: c().successBorder,
+                        backgroundColor: c().successBg,
+                        opacity: rowHighlight.progress,
+                        pointerEvents: "none",
+                      }}
+                    />
                   </View>
-                  <View style={{ ...row, gap: 5, minWidth: 0 }}>
-                    <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 1, flexShrink: 1 }}>
-                      {repoName(wt.path)}
-                    </Text>
-                    {badges()
-                      .slice(0, 2)
-                      .map((badge) => (
-                        <Badge label={badge.label} tone={badge.tone} size={10} />
-                      ))}
-                    {badges().length > 2 ? (
-                      <Badge
-                        label={`+${badges().length - 2}`}
-                        tone="neutral"
-                        mono
-                        size={10}
-                        tooltip={badges().map((b) => b.label).join(" · ")}
-                      />
-                    ) : null}
-                  </View>
-                </FocusableRow>
-              );
-            })}
+                );
+              }}
+            </Each>
             <SlidingActiveBar index={activeIndex()} row={worktreeRow()} inset={10} />
           </View>
         </Scroll>

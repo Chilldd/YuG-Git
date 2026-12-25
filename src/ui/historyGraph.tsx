@@ -1,4 +1,5 @@
-import { Canvas, computed } from "nsh";
+import { Animated, Canvas, computed, reduceMotion, type AnimatedNode } from "nsh";
+import { motionFeedback } from "../design/motion";
 import { dim, palette as c } from "../design/theme";
 
 const GRAPH_BUCKET_SIZE = 32;
@@ -147,6 +148,9 @@ export function HistoryGraph(p: {
   start: number;
   end: number;
   activeSha?: string;
+  highlightShas?: ReadonlySet<string>;
+  highlightProgress?: AnimatedNode;
+  highlightPulse?: AnimatedNode;
   rowHeight?: number;
 }) {
   const step = () => p.rowHeight ?? dim.row;
@@ -163,10 +167,15 @@ export function HistoryGraph(p: {
         const start = p.start;
         const end = Math.min(p.end, layout.count);
         const activeSha = p.activeSha;
+        const highlightShas = p.highlightShas;
+        const highlightProgress = p.highlightProgress;
+        const highlightPulse = p.highlightPulse;
+        const hasHighlights = !!highlightShas && highlightShas.size > 0 && !!highlightProgress;
+        const reduced = reduceMotion();
         const rowHeight = step();
         if (end <= start) return;
 
-  const colors = [c().graphLane1, c().graphLane2, c().graphLane3, c().graphLane4];
+        const colors = [c().graphLane1, c().graphLane2, c().graphLane3, c().graphLane4];
         const dashPatterns: number[][] = [[], [6, 4], [1.5, 3.5], [7, 3, 1.5, 3]];
         const traceNode = (shape: number, cx: number, cy: number, r: number) => {
           if (shape === 1) {
@@ -193,6 +202,20 @@ export function HistoryGraph(p: {
         };
         const x = (lane: number) => 12 + lane * 16;
         const y = (i: number) => (i - start + 0.5) * rowHeight;
+        const glowAlpha = hasHighlights ? highlightProgress.mul(motionFeedback.graphRingMaxOpacity) : undefined;
+        const edgeGlowAlpha = hasHighlights ? highlightProgress.mul(0.38) : undefined;
+        const ringRadius =
+          hasHighlights && highlightPulse && !reduced
+            ? Animated.add(
+                highlightPulse.mul(motionFeedback.graphRingExpandRadius),
+                motionFeedback.graphRingBaseRadius,
+              )
+            : undefined;
+        const ringAlpha =
+          hasHighlights && highlightPulse && !reduced
+            ? Animated.multiply(highlightProgress, Animated.add(highlightPulse.mul(-1), 1))
+            : undefined;
+
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
         ctx.lineWidth = 1.75;
@@ -211,11 +234,25 @@ export function HistoryGraph(p: {
             const y1 = y(edge.fromIndex);
             const x2 = x(edge.toLane);
             const y2 = y(edge.toIndex);
+            const dy = Math.min(24, (y2 - y1) * 0.5);
+            const fromSha = layout.shas[edge.fromIndex];
+            if (edgeGlowAlpha && fromSha && highlightShas!.has(fromSha)) {
+              ctx.save();
+              ctx.globalAlpha = edgeGlowAlpha;
+              ctx.strokeStyle = colors[edge.laneIndex]!;
+              ctx.setLineDash([]);
+              ctx.lineWidth = 4;
+              ctx.beginPath();
+              ctx.moveTo(x1, y1);
+              ctx.bezierCurveTo(x1, y1 + dy, x2, y2 - dy, x2, y2);
+              ctx.stroke();
+              ctx.restore();
+            }
             ctx.strokeStyle = colors[edge.laneIndex]!;
             ctx.setLineDash(dashPatterns[edge.laneIndex]!);
+            ctx.lineWidth = 1.75;
             ctx.beginPath();
             ctx.moveTo(x1, y1);
-            const dy = Math.min(24, (y2 - y1) * 0.5);
             ctx.bezierCurveTo(x1, y1 + dy, x2, y2 - dy, x2, y2);
             ctx.stroke();
           }
@@ -228,7 +265,28 @@ export function HistoryGraph(p: {
           const cy = y(i);
           const laneIndex = lane % colors.length;
           const color = colors[laneIndex]!;
-          const isActive = layout.shas[i] === activeSha;
+          const sha = layout.shas[i]!;
+          const isActive = sha === activeSha;
+          const isHighlighted = hasHighlights && highlightShas!.has(sha);
+          if (isHighlighted && glowAlpha) {
+            ctx.save();
+            ctx.globalAlpha = glowAlpha;
+            ctx.beginPath();
+            ctx.fillStyle = color;
+            ctx.arc(cx, cy, 9.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+          if (isHighlighted && ringRadius && ringAlpha) {
+            ctx.save();
+            ctx.globalAlpha = ringAlpha;
+            ctx.beginPath();
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1.5;
+            ctx.arc(cx, cy, ringRadius, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          }
           if (isActive) {
             ctx.beginPath();
             ctx.fillStyle = c().accentSoft;

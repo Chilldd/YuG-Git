@@ -2,12 +2,14 @@ import {
   Animated,
   cleanup,
   computed,
+  createAnimatedValue,
   createMotion,
   effect,
   reduceMotion,
   View,
   windowSize,
   type AccessibilityRole,
+  type AnimatedNode,
   type CompositeAnimation,
   type JSX,
   type ViewStyle,
@@ -15,6 +17,8 @@ import {
 import { border, dim, palette } from "../../design/theme";
 import {
   curveTuple,
+  formatSpringTiming,
+  motionDistance,
   motionDuration,
   motionEasing,
   motionOpacity,
@@ -24,6 +28,7 @@ import {
 export type PresencePhase = "idle" | "entering" | "active" | "exiting";
 
 export type PopupOrigin = "top left" | "top right" | "bottom left" | "bottom right";
+export type PopupPlacement = "bottom" | "top";
 export type TooltipPlacement = "top" | "bottom" | "left" | "right";
 
 // 对话框卡片表面动画控制器：
@@ -158,9 +163,11 @@ export function DialogSurface(p: {
 
 export const dialogAnimation = () => (reduceMotion() ? "none" : "fade");
 
-// 浮层固定在触发锚点，仅轻微缩放和淡入。
-export function popupTransition(origin: PopupOrigin) {
+// 浮层沿触发方向轻滑并淡入，入场由高阻尼物理弹簧驱动，退场快速收起；不做 scale，保证文字始终 1:1 清晰。
+export function popupTransition(placement: PopupPlacement = "bottom") {
   const props = "opacity, transform";
+  const enterOffsetY = placement === "top" ? motionDistance.popup : -motionDistance.popup;
+  const exitOffsetY = placement === "top" ? motionDistance.small : -motionDistance.small;
 
   return {
     startingStyle: (): ViewStyle =>
@@ -168,16 +175,14 @@ export function popupTransition(origin: PopupOrigin) {
         ? {}
         : {
             opacity: motionOpacity.hidden,
-            transform: `scale(${motionScale.popupEnter})`,
-            transformOrigin: origin,
+            transform: `translateY(${enterOffsetY}px)`,
           },
     endingStyle: (): ViewStyle =>
       reduceMotion()
         ? {}
         : {
             opacity: motionOpacity.hidden,
-            transform: `scale(${motionScale.popupEnter})`,
-            transformOrigin: origin,
+            transform: `translateY(${exitOffsetY}px)`,
             transitionProperty: props,
             transitionDuration: motionDuration.popupExit,
             transitionTimingFunction: motionEasing.exit,
@@ -187,11 +192,9 @@ export function popupTransition(origin: PopupOrigin) {
         ? {}
         : {
             opacity: motionOpacity.visible,
-            transform: `scale(${motionScale.normal})`,
-            transformOrigin: origin,
+            transform: `translateY(${motionDistance.none}px)`,
             transitionProperty: props,
-            transitionDuration: motionDuration.popupEnter,
-            transitionTimingFunction: motionEasing.enter,
+            transitionTimingFunction: formatSpringTiming("popup"),
           },
   };
 }
@@ -263,4 +266,130 @@ export function Reveal(p: {
       {p.children}
     </View>
   );
+}
+
+// 业务操作确认后的短时语义高亮控制器（原生 UI 线程驱动）：
+// - 仅当 token 变化且 active() 为真时触发一次（0 -> 1 -> hold -> 0），绝不因重绘或滚动重复播放；
+// - 连续触发新 token 时中断旧动画并从新脉冲开始，不累积动画队列；
+// - reduceMotion() 开启时不播放过渡与脉冲，立即归位静默或短时静态可见后归 0。
+export function createHighlightMotion(options: {
+  token: () => string | number;
+  active?: () => boolean;
+  enterDuration?: number;
+  holdDuration?: number;
+  fadeDuration?: number;
+  reduced?: () => boolean;
+}) {
+  const progress = createAnimatedValue(0);
+  const pulse = createAnimatedValue(0);
+  const isReduced = options.reduced ?? reduceMotion;
+  let lastToken: string | number = "";
+  let generation = 0;
+  let running: CompositeAnimation | undefined;
+  let reducedTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function clearReducedTimer() {
+    if (reducedTimer !== undefined) {
+      clearTimeout(reducedTimer);
+      reducedTimer = undefined;
+    }
+  }
+
+  function stopRunning() {
+    clearReducedTimer();
+    running?.stop();
+    running = undefined;
+  }
+
+  function reset() {
+    generation++;
+    stopRunning();
+    progress.set(0);
+    pulse.set(0);
+  }
+
+  effect(() => {
+    const reduced = isReduced();
+    const token = options.token();
+    const active = options.active ? options.active() : !!token;
+
+    if (!active || token === "" || token === 0) {
+      if (lastToken !== "") {
+        lastToken = "";
+        reset();
+      }
+      return;
+    }
+
+    if (token === lastToken) {
+      if (reduced && running) {
+        stopRunning();
+        pulse.set(0);
+        progress.set(0);
+      }
+      return;
+    }
+
+    lastToken = token;
+    const ticket = ++generation;
+    stopRunning();
+
+    const enterDuration = options.enterDuration ?? motionDuration.highlightEnter;
+    const holdDuration = options.holdDuration ?? motionDuration.highlightHold;
+    const fadeDuration = options.fadeDuration ?? motionDuration.highlightFade;
+
+    if (reduced) {
+      // 减少动态效果时取消扩散脉冲和渐隐动画，仅保留短时静态高亮后直接归零。
+      pulse.set(0);
+      progress.set(1);
+      reducedTimer = setTimeout(() => {
+        if (ticket !== generation) return;
+        reducedTimer = undefined;
+        progress.set(0);
+      }, holdDuration);
+      return;
+    }
+
+    progress.set(0);
+    pulse.set(0);
+    const anim = Animated.parallel([
+      Animated.sequence([
+        Animated.timing(progress, {
+          toValue: 1,
+          duration: enterDuration,
+          easing: curveTuple("enter"),
+        }),
+        Animated.delay(holdDuration),
+        Animated.timing(progress, {
+          toValue: 0,
+          duration: fadeDuration,
+          easing: curveTuple("standard"),
+        }),
+      ]),
+      Animated.timing(pulse, {
+        toValue: 1,
+        duration: enterDuration + Math.round(holdDuration * 0.65),
+        easing: curveTuple("enter"),
+      }),
+    ]);
+    running = anim;
+    void anim.start().then(({ finished }) => {
+      if (ticket === generation && finished) {
+        running = undefined;
+        pulse.set(0);
+      }
+    });
+  });
+
+  cleanup(() => {
+    reset();
+    void progress.stop();
+    void pulse.stop();
+  });
+
+  return {
+    progress: progress as AnimatedNode,
+    pulse: pulse as AnimatedNode,
+    reset,
+  };
 }

@@ -6,7 +6,8 @@ import type {
   RemoveWorktreeResult,
 } from "../contracts/git";
 import { errorMessage } from "../contracts/result";
-import type { WriteCoordinator } from "./operations";
+import type { OperationKind, WriteCoordinator } from "./operations";
+import type { VisualTarget } from "./visualFeedback";
 
 export interface WorktreeStateOptions {
   service: GitService;
@@ -16,6 +17,7 @@ export interface WorktreeStateOptions {
   coordinator: WriteCoordinator;
   onOpenPath: (path: string) => Promise<void>;
   onRemoved: (result: RemoveWorktreeResult) => Promise<void>;
+  onVisualChange?: (repoId: string, kind: OperationKind, targets: readonly VisualTarget[]) => void;
   onStatus: (text: string) => void;
 }
 
@@ -169,6 +171,7 @@ export function createWorktrees(options: WorktreeStateOptions) {
       options.onStatus(errorMessage(result.error));
       return false;
     }
+    options.onVisualChange?.(id, "worktree", [{ type: "worktree", path: result.value.path }]);
     batch(() => {
       creating.set(false);
       selectedPath.set(result.value.path);
@@ -217,6 +220,7 @@ export function createWorktrees(options: WorktreeStateOptions) {
       return false;
     }
     dirtyConfirm.set(undefined);
+    options.onVisualChange?.(id, "worktree", [{ type: "worktree", path }]);
     const summaryParts: string[] = [result.value.pruned ? "已清理残留工作树记录" : "已清理工作树"];
     if (result.value.removedBranch) {
       summaryParts.push(`已安全删除分支 ${result.value.removedBranch}`);

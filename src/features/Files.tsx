@@ -3,6 +3,7 @@ import {
   FadeLabel,
   animateNextLayout,
   interactionTransition,
+  shouldAnimateListLayout,
 } from "../ui/motion";
 import {
   cleanup,
@@ -126,6 +127,45 @@ function FileList<T>(p: {
     if (tree()) return [];
     const { start, end } = win();
     return filtered().slice(start, end);
+  });
+  const isVirtualized = computed(() => totalRowCount() > VIRTUALIZE_MIN_ITEMS);
+  const renderedKeys = computed<readonly string[]>(() => {
+    if (isVirtualized()) return [];
+    return tree()
+      ? treeRows().map((item) => (item.kind === "dir" ? `dir:${item.key}` : `file:${p.path(item.item)}`))
+      : filtered().map((item) => `file:${p.path(item)}`);
+  });
+  const listLayoutScope = computed(() => `${model.scope}\0${tree() ? "t" : "f"}\0${appliedQ()}`);
+  let prevListScope = "";
+  let prevKeys: readonly string[] = [];
+  let lastAnimatedChangeId = 0;
+  effect(() => {
+    const scope = listLayoutScope();
+    const keys = renderedKeys();
+    const sameScope = prevListScope !== "" && prevListScope === scope;
+    const before = prevKeys;
+    prevListScope = scope;
+    prevKeys = keys;
+    if (!sameScope || model.readOnly) return;
+    const change = untracked(model.s.visualChange);
+    if (!change || change.id === lastAnimatedChangeId) return;
+    const hasFileEffect =
+      change.kind === "commit" ||
+      change.kind === "amend" ||
+      change.kind === "discard" ||
+      change.kind === "stash" ||
+      change.kind === "merge" ||
+      change.kind === "update" ||
+      change.kind === "abortMerge" ||
+      change.kind === "pull" ||
+      change.kind === "switch";
+    if (!hasFileEffect) return;
+    const diff = shouldAnimateListLayout(before, keys, { maxItems: VIRTUALIZE_MIN_ITEMS });
+    if (!diff) return;
+    lastAnimatedChangeId = change.id;
+    if (treeContainer) {
+      animateNextLayout({ target: treeContainer, mode: "spring" });
+    }
   });
   // 计数器只数文件，选中条的位置还要计入目录行。
   const visibleFiles = computed(() =>
@@ -283,51 +323,106 @@ function FileList<T>(p: {
             <If
               when={isTree()}
               else={
-                <Each of={visibleFlatItems()} key="index">
-                  {(f, slot) => p.entry(f, () => 0, nav.bind(slot))}
-                </Each>
+                <If
+                  when={isVirtualized()}
+                  else={
+                    <Each of={filtered()} key={(item) => p.path(item)}>
+                      {(f, slot) => p.entry(f, () => 0, nav.bind(slot))}
+                    </Each>
+                  }
+                >
+                  <Each of={visibleFlatItems()} key="index">
+                    {(f, slot) => p.entry(f, () => 0, nav.bind(slot))}
+                  </Each>
+                </If>
               }
             >
-              <Each of={visibleTreeRows()} key="index">
-                {(item, slot) => {
-                  const isDir = computed(() => item().kind === "dir");
-                  return (
-                    <If
-                      when={isDir()}
-                      else={p.entry(
-                        () => (item() as Extract<TreeRow<T>, { kind: "file" }>).item,
-                        () => item().depth,
-                        nav.bind(slot),
-                      )}
-                    >
-                      <TreeDirRow
-                        navigation={nav.bind(slot)}
-                        dirKey={(item() as Extract<TreeRow<T>, { kind: "dir" }>).key}
-                        name={(item() as Extract<TreeRow<T>, { kind: "dir" }>).name}
-                        depth={item().depth}
-                        collapsed={(item() as Extract<TreeRow<T>, { kind: "dir" }>).collapsed}
-                        onToggle={() => {
-                          const dirKey = (item() as Extract<TreeRow<T>, { kind: "dir" }>).key;
-                          const prevRows = treeRows().length;
-                          const next = new Set(collapsed());
-                          if (next.has(dirKey)) next.delete(dirKey);
-                          else next.add(dirKey);
-                          const root = fileTree();
-                          const nextRows = root ? flattenFileTree(root, next).length : prevRows;
-                          if (Math.max(prevRows, nextRows) <= VIRTUALIZE_MIN_ITEMS) {
-                            animateNextLayout({
-                              target: treeContainer,
-                              itemDelta: nextRows - prevRows,
-                              mode: "spring",
-                            });
-                          }
-                          collapsed.set(next);
-                        }}
-                      />
-                    </If>
-                  );
-                }}
-              </Each>
+              <If
+                when={isVirtualized()}
+                else={
+                  <Each of={treeRows()} key={(item) => (item.kind === "dir" ? `dir:${item.key}` : `file:${p.path(item.item)}`)}>
+                    {(item, slot) => {
+                      const isDir = computed(() => item().kind === "dir");
+                      return (
+                        <If
+                          when={isDir()}
+                          else={p.entry(
+                            () => (item() as Extract<TreeRow<T>, { kind: "file" }>).item,
+                            () => item().depth,
+                            nav.bind(slot),
+                          )}
+                        >
+                          <TreeDirRow
+                            navigation={nav.bind(slot)}
+                            dirKey={(item() as Extract<TreeRow<T>, { kind: "dir" }>).key}
+                            name={(item() as Extract<TreeRow<T>, { kind: "dir" }>).name}
+                            depth={item().depth}
+                            collapsed={(item() as Extract<TreeRow<T>, { kind: "dir" }>).collapsed}
+                            onToggle={() => {
+                              const dirKey = (item() as Extract<TreeRow<T>, { kind: "dir" }>).key;
+                              const prevRows = treeRows().length;
+                              const next = new Set(collapsed());
+                              if (next.has(dirKey)) next.delete(dirKey);
+                              else next.add(dirKey);
+                              const root = fileTree();
+                              const nextRows = root ? flattenFileTree(root, next).length : prevRows;
+                              if (Math.max(prevRows, nextRows) <= VIRTUALIZE_MIN_ITEMS) {
+                                animateNextLayout({
+                                  target: treeContainer,
+                                  itemDelta: nextRows - prevRows,
+                                  mode: "spring",
+                                });
+                              }
+                              collapsed.set(next);
+                            }}
+                          />
+                        </If>
+                      );
+                    }}
+                  </Each>
+                }
+              >
+                <Each of={visibleTreeRows()} key="index">
+                  {(item, slot) => {
+                    const isDir = computed(() => item().kind === "dir");
+                    return (
+                      <If
+                        when={isDir()}
+                        else={p.entry(
+                          () => (item() as Extract<TreeRow<T>, { kind: "file" }>).item,
+                          () => item().depth,
+                          nav.bind(slot),
+                        )}
+                      >
+                        <TreeDirRow
+                          navigation={nav.bind(slot)}
+                          dirKey={(item() as Extract<TreeRow<T>, { kind: "dir" }>).key}
+                          name={(item() as Extract<TreeRow<T>, { kind: "dir" }>).name}
+                          depth={item().depth}
+                          collapsed={(item() as Extract<TreeRow<T>, { kind: "dir" }>).collapsed}
+                          onToggle={() => {
+                            const dirKey = (item() as Extract<TreeRow<T>, { kind: "dir" }>).key;
+                            const prevRows = treeRows().length;
+                            const next = new Set(collapsed());
+                            if (next.has(dirKey)) next.delete(dirKey);
+                            else next.add(dirKey);
+                            const root = fileTree();
+                            const nextRows = root ? flattenFileTree(root, next).length : prevRows;
+                            if (Math.max(prevRows, nextRows) <= VIRTUALIZE_MIN_ITEMS) {
+                              animateNextLayout({
+                                target: treeContainer,
+                                itemDelta: nextRows - prevRows,
+                                mode: "spring",
+                              });
+                            }
+                            collapsed.set(next);
+                          }}
+                        />
+                      </If>
+                    );
+                  }}
+                </Each>
+              </If>
             </If>
             {win().bottomSpacer > 0 ? <View style={{ height: win().bottomSpacer }} /> : null}
             <SlidingActiveBar index={activeRow()} row={rowSpec()} inset={tree() ? 6 : 11} spring="fileSelection" />

@@ -10,6 +10,7 @@ import { createRepositoryOps, type RepositoryLoadOptions } from "./repositoryOps
 import { createSilentRefresh } from "./silentRefresh";
 import { createSessionGuard } from "./session";
 import { createStash } from "./stash";
+import { createVisualFeedback, type VisualTarget } from "./visualFeedback";
 import { createWorktrees } from "./worktrees";
 import {
   createOperationCoordinator,
@@ -246,6 +247,25 @@ export function createState(service: GitService) {
   let disposed = false;
   const sessionGuard = createSessionGuard();
   const { epochOf, bumpEpoch } = sessionGuard;
+  const visualFeedback = createVisualFeedback({
+    repo: settledRepo,
+    epochOf,
+  });
+
+  function recordVisualChange(
+    repoId: string,
+    kind: OperationKind,
+    targets: readonly VisualTarget[],
+    operationId?: number,
+  ) {
+    visualFeedback.record({
+      operationId,
+      repoId,
+      epoch: epochOf(repoId),
+      kind,
+      targets,
+    });
+  }
 
   function isCurrentRequest(id: string, epoch: number, ticket: number): boolean {
     return sessionGuard.isCurrent(id, epoch, ticket, {
@@ -806,6 +826,7 @@ export function createState(service: GitService) {
     }
     const { overview: nextOverview, refreshError } = result.value;
     if (nextOverview) {
+      recordVisualChange(id, "discard", [{ type: "file", path }], op.id);
       applyWorkspaceOverview(id, nextOverview, { clearSelectedPath: path });
       setOperationReport(id, { tone: "success", title: "已撤销改动 · " + path });
       status.set("已撤销改动 · " + path);
@@ -903,6 +924,7 @@ export function createState(service: GitService) {
     setStatus: (text) => status.set(text),
     setOperationReport,
     applyWorkspaceOverview,
+    onVisualChange: (repoId, kind, targets) => recordVisualChange(repoId, kind, targets),
     refresh,
     runRepoOperation,
   });
@@ -936,6 +958,7 @@ export function createState(service: GitService) {
     setOperationReport,
     refresh,
     applyRemoteOverview,
+    onVisualChange: (repoId, kind, targets) => recordVisualChange(repoId, kind, targets),
     runRepoOperation,
     submission,
   });
@@ -944,6 +967,7 @@ export function createState(service: GitService) {
   async function confirmCommit() {
     const target = submission.preview();
     if (!target || target.id !== repo() || busy() || refreshing() || loading()) return;
+    const prevOverviewFiles = overview()?.files ?? [];
     const opKind: OperationKind = target.mode === "amend" ? "amend" : "commit";
     const opLabel = target.mode === "amend" ? "正在追加提交…" : "正在提交…";
     const op = beginOperation(opKind, opLabel, { repoId: target.id });
@@ -985,7 +1009,24 @@ export function createState(service: GitService) {
     status.set(submission.report()!.title);
     if (receipt.overview) {
       markSynced();
+      const nextPaths = new Set(receipt.overview.files.map((f) => f.path));
+      const commitTargets: VisualTarget[] = [];
+      if (receipt.commitId) {
+        commitTargets.push({ type: "commit", sha: receipt.commitId });
+      }
+      if (receipt.overview.head.branch) {
+        commitTargets.push({ type: "ref", name: receipt.overview.head.branch });
+      }
+      commitTargets.push({ type: "ref", name: "HEAD" });
+      for (const file of prevOverviewFiles) {
+        if (!nextPaths.has(file.path)) {
+          commitTargets.push({ type: "file", path: file.path });
+        }
+      }
       batch(() => {
+        if (receipt.verification === "matched" && commitTargets.length > 0) {
+          recordVisualChange(target.id, opKind, commitTargets, op.id);
+        }
         overview.set(receipt.overview!);
         if (selected() && !receipt.overview!.files.some((f) => f.path === selected())) {
           selected.set("");
@@ -1045,7 +1086,17 @@ export function createState(service: GitService) {
         status.set(`本地提交已创建 (${receipt.commitId.slice(0, 7)})，但推送失败 · ${pushed.error.reason}`);
         return;
       }
-      if (pushed.value.overview) applyRemoteOverview(target.id, pushed.value.overview);
+      if (pushed.value.overview) {
+        if (!pushed.value.refreshError) {
+          const pushTargets: VisualTarget[] = [{ type: "ref", name: pushed.value.remoteBranch }];
+          if (pushed.value.overview.head.branch) {
+            pushTargets.push({ type: "ref", name: pushed.value.overview.head.branch });
+          }
+          if (receipt.commitId) pushTargets.push({ type: "commit", sha: receipt.commitId });
+          recordVisualChange(target.id, "push", pushTargets, pushOp.id);
+        }
+        applyRemoteOverview(target.id, pushed.value.overview);
+      }
       submission.reportPushSuccess(
         target.id,
         receipt.commitId,
@@ -1176,11 +1227,13 @@ export function createState(service: GitService) {
         drafts.delete(removedId);
         submission.forget(removedId);
         setOperationReport(removedId);
+        visualFeedback.clear(removedId);
         bumpEpoch(removedId);
       }
       await refreshRepositories();
       refsRefreshSeq.update((n) => n + 1);
     },
+    onVisualChange: (repoId, kind, targets) => recordVisualChange(repoId, kind, targets),
     onStatus: (text) => status.set(text),
   });
 
@@ -1199,6 +1252,7 @@ export function createState(service: GitService) {
       if (repo() !== id) return;
       setNotice(error, { label: "重新读取", run: () => void refresh() });
     },
+    onVisualChange: (repoId, kind, targets) => recordVisualChange(repoId, kind, targets),
     onStatus: (text) => status.set(text),
   });
 
@@ -1282,6 +1336,7 @@ export function createState(service: GitService) {
     isBranchBusy: computed(() => isBranchOperation(activeOperation()?.kind)),
     operationReport,
     dismissOperationReport,
+    visualChange: visualFeedback.current,
     busy,
     loading,
     skeleton,

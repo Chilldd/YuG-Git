@@ -1,7 +1,14 @@
 import { createConfirmFocus } from "../../ui/inputs";
-import { cleanup, computed, effect, Scroll, Text, untracked, View, type Signal } from "nsh";
+import { cleanup, computed, effect, Scroll, Text, untracked, View, type Signal, type ViewRef } from "nsh";
 import { dim, fill, font, monoFont, palette as c, row, scalePx, tabular } from "../../design/theme";
-import { Collapse, delayedLoading, interactionTransition } from "../../ui/motion";
+import {
+  Collapse,
+  animateNextLayout,
+  createHighlightMotion,
+  delayedLoading,
+  interactionTransition,
+  shouldAnimateListLayout,
+} from "../../ui/motion";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../../ui/diagnostics";
 import {
   Badge,
@@ -253,6 +260,12 @@ function StashConfirmBanner(p: {
   );
 }
 
+export interface StashVisualFeedbackView {
+  readonly id: number;
+  readonly kind: string;
+  readonly stashIds: readonly string[];
+}
+
 export function StashEntryList(p: {
   entries: () => StashEntryView[];
   loading: () => boolean;
@@ -260,6 +273,7 @@ export function StashEntryList(p: {
   selectedEntryCommitId: () => string | undefined;
   pendingAction: () => StashPendingActionView | undefined;
   confirmTarget: () => StashConfirmTargetView | undefined;
+  visualFeedback?: () => StashVisualFeedbackView | undefined;
   busy: () => boolean;
   blocked: () => boolean;
   width?: number;
@@ -296,7 +310,24 @@ export function StashEntryList(p: {
     const { start, end } = win();
     return p.entries().slice(start, end);
   });
-  const virtualized = () => p.entries().length > VIRTUALIZE_MIN_ITEMS;
+  const virtualized = computed(() => p.entries().length > VIRTUALIZE_MIN_ITEMS);
+  let listContainer: ViewRef | undefined;
+  const entryKeys = computed(() => (virtualized() ? [] : p.entries().map((entry) => entry.commitId)));
+  let prevEntryKeys: readonly string[] = [];
+  let lastAnimatedStashChangeId = 0;
+  effect(() => {
+    const keys = entryKeys();
+    const before = prevEntryKeys;
+    prevEntryKeys = keys;
+    const fb = untracked(() => p.visualFeedback?.());
+    if (!fb || fb.id === lastAnimatedStashChangeId || fb.kind !== "stash") return;
+    const diff = shouldAnimateListLayout(before, keys, { maxItems: VIRTUALIZE_MIN_ITEMS });
+    if (!diff) return;
+    lastAnimatedStashChangeId = fb.id;
+    if (listContainer) {
+      animateNextLayout({ target: listContainer, mode: "spring" });
+    }
+  });
   effect(() => {
     void p.entries();
     let mounted = true;
@@ -310,6 +341,137 @@ export function StashEntryList(p: {
       });
     });
   });
+
+  function renderStashCard(entry: () => StashEntryView, slot: () => number) {
+    const popFocus = createConfirmFocus(() => confirmingFor(entry())?.kind === "pop");
+    const dropFocus = createConfirmFocus(() => confirmingFor(entry())?.kind === "drop");
+    const highlightToken = computed(() => {
+      const fb = p.visualFeedback?.();
+      if (!fb || fb.kind !== "stash") return "";
+      const commitId = entry().commitId;
+      return fb.stashIds.includes(commitId) ? `${fb.id}:${commitId}` : "";
+    });
+    const cardHighlight = createHighlightMotion({
+      token: highlightToken,
+      active: () => highlightToken() !== "",
+    });
+    return (
+      <View
+        testID={"stashItem-" + entry().index}
+        style={{
+          position: "relative",
+          padding: 10,
+          minHeight: virtualized() ? stashEntryCardHeight() : undefined,
+          marginBottom: 4,
+          borderRadius: dim.radiusMd,
+          borderCurve: "continuous",
+          borderWidth: 1,
+          borderColor: active(entry()) ? c().accentBorder : "transparent",
+          backgroundColor: active(entry()) ? c().selected : "transparent",
+          gap: 6,
+          ...interactionTransition("selection", "background-color, border-color"),
+        }}
+        hoverStyle={{ backgroundColor: active(entry()) ? c().selected : c().hover }}
+      >
+        <FocusableRow
+          navigation={nav.bind(slot)}
+          role="button"
+          focusable
+          selected={active(entry())}
+          accessibilityLabel={`${entry().reference}，${entry().message || "无说明"}${entry().branch ? `，分支 ${entry().branch}` : ""}`}
+          onPress={() => p.onSelect(entry().commitId)}
+          style={{ gap: 3, borderRadius: dim.radiusSm }}
+        >
+          <View style={{ ...row, gap: 6, justifyContent: "space-between" }}>
+            <Text style={{ ...monoFont(11.5, c().accent), fontWeight: 600 }}>
+              {entry().reference}
+            </Text>
+            <Text style={{ ...monoFont(10.5, c().ink3), ...tabular }}>
+              {entry().createdLabel}
+            </Text>
+          </View>
+          <Text
+            style={{
+              ...font(12.5, active(entry()) ? c().ink : c().ink2),
+              fontWeight: active(entry()) ? 500 : 400,
+              numberOfLines: 2,
+              lineHeight: scalePx(17),
+            }}
+          >
+            {entry().message || "(无说明)"}
+          </Text>
+          {entry().branch ? (
+            <Text style={{ ...monoFont(10.5, c().ink3), numberOfLines: 1 }}>
+              分支 · {entry().branch}
+            </Text>
+          ) : null}
+        </FocusableRow>
+        <View style={{ ...row, gap: 4 }}>
+          <Btn
+            id={"applyStash-" + entry().index}
+            icon={isRowBusy(entry(), "apply") ? "refresh" : undefined}
+            busy={isRowBusy(entry(), "apply")}
+            label={isRowBusy(entry(), "apply") ? "应用中…" : "应用"}
+            framed
+            density="xs"
+            disabled={actionDisabled()}
+            style={{ backgroundColor: c().canvas }}
+            onPress={() => p.onApply(entry())}
+          />
+          <Btn
+            controlRef={popFocus.trigger}
+            id={"popStash-" + entry().index}
+            icon={isRowBusy(entry(), "pop") ? "refresh" : undefined}
+            busy={isRowBusy(entry(), "pop")}
+            label={isRowBusy(entry(), "pop") ? "弹出中…" : "弹出"}
+            framed
+            density="xs"
+            disabled={actionDisabled()}
+            style={{ backgroundColor: c().canvas }}
+            onPress={() => p.onRequestPop(entry())}
+          />
+          <View style={fill} />
+          <Btn
+            controlRef={dropFocus.trigger}
+            id={"dropStash-" + entry().index}
+            icon={isRowBusy(entry(), "drop") ? "refresh" : undefined}
+            busy={isRowBusy(entry(), "drop")}
+            label={isRowBusy(entry(), "drop") ? "删除中…" : "删除"}
+            color={c().delInk}
+            density="xs"
+            disabled={actionDisabled()}
+            onPress={() => p.onRequestDrop(entry())}
+          />
+        </View>
+        <StashConfirmBanner
+          focus={confirmingFor(entry())?.kind === "drop" ? dropFocus : popFocus}
+          entry={entry()}
+          confirm={confirmingFor(entry())}
+          disabled={actionDisabled()}
+          pendingAction={p.pendingAction}
+          onCancel={p.onCancelConfirm}
+          onConfirm={p.onConfirmAction}
+        />
+        <View
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            borderRadius: dim.radiusMd,
+            borderCurve: "continuous",
+            borderWidth: 1,
+            borderColor: c().successBorder,
+            backgroundColor: c().successBg,
+            opacity: cardHighlight.progress,
+            pointerEvents: "none",
+          }}
+        />
+      </View>
+    );
+  }
+
   return (
     <View
       style={{
@@ -341,112 +503,26 @@ export function StashEntryList(p: {
           onLayout={viewport.onLayout}
           onScroll={viewport.onScroll}
         >
-          {win().topSpacer > 0 ? <View style={{ height: win().topSpacer }} /> : null}
-          <Each of={visibleEntries()} key="index">
-            {(entry, slot) => {
-              const popFocus = createConfirmFocus(() => confirmingFor(entry())?.kind === "pop");
-              const dropFocus = createConfirmFocus(() => confirmingFor(entry())?.kind === "drop");
-              return (
-                <View
-                  testID={"stashItem-" + entry().index}
-                  style={{
-                    padding: 10,
-                    minHeight: virtualized() ? stashEntryCardHeight() : undefined,
-                    marginBottom: 4,
-                    borderRadius: dim.radiusMd,
-                    borderCurve: "continuous",
-                    borderWidth: 1,
-                    borderColor: active(entry()) ? c().accentBorder : "transparent",
-                    backgroundColor: active(entry()) ? c().selected : "transparent",
-                    gap: 6,
-                    ...interactionTransition("selection", "background-color, border-color"),
-                  }}
-                  hoverStyle={{ backgroundColor: active(entry()) ? c().selected : c().hover }}
-                >
-                  <FocusableRow
-                    navigation={nav.bind(slot)}
-                    role="button"
-                    focusable
-                    selected={active(entry())}
-                    accessibilityLabel={`${entry().reference}，${entry().message || "无说明"}${entry().branch ? `，分支 ${entry().branch}` : ""}`}
-                    onPress={() => p.onSelect(entry().commitId)}
-                    style={{ gap: 3, borderRadius: dim.radiusSm }}
-                  >
-                    <View style={{ ...row, gap: 6, justifyContent: "space-between" }}>
-                      <Text style={{ ...monoFont(11.5, c().accent), fontWeight: 600 }}>
-                        {entry().reference}
-                      </Text>
-                      <Text style={{ ...monoFont(10.5, c().ink3), ...tabular }}>
-                        {entry().createdLabel}
-                      </Text>
-                    </View>
-                    <Text
-                      style={{
-                        ...font(12.5, active(entry()) ? c().ink : c().ink2),
-                        fontWeight: active(entry()) ? 500 : 400,
-                        numberOfLines: 2,
-                        lineHeight: scalePx(17),
-                      }}
-                    >
-                      {entry().message || "(无说明)"}
-                    </Text>
-                    {entry().branch ? (
-                      <Text style={{ ...monoFont(10.5, c().ink3), numberOfLines: 1 }}>
-                        分支 · {entry().branch}
-                      </Text>
-                    ) : null}
-                  </FocusableRow>
-                  <View style={{ ...row, gap: 4 }}>
-                    <Btn
-                      id={"applyStash-" + entry().index}
-                      icon={isRowBusy(entry(), "apply") ? "refresh" : undefined}
-                      busy={isRowBusy(entry(), "apply")}
-                      label={isRowBusy(entry(), "apply") ? "应用中…" : "应用"}
-                      framed
-                      density="xs"
-                      disabled={actionDisabled()}
-                      style={{ backgroundColor: c().canvas }}
-                      onPress={() => p.onApply(entry())}
-                    />
-                    <Btn
-                      controlRef={popFocus.trigger}
-                      id={"popStash-" + entry().index}
-                      icon={isRowBusy(entry(), "pop") ? "refresh" : undefined}
-                      busy={isRowBusy(entry(), "pop")}
-                      label={isRowBusy(entry(), "pop") ? "弹出中…" : "弹出"}
-                      framed
-                      density="xs"
-                      disabled={actionDisabled()}
-                      style={{ backgroundColor: c().canvas }}
-                      onPress={() => p.onRequestPop(entry())}
-                    />
-                    <View style={fill} />
-                    <Btn
-                      controlRef={dropFocus.trigger}
-                      id={"dropStash-" + entry().index}
-                      icon={isRowBusy(entry(), "drop") ? "refresh" : undefined}
-                      busy={isRowBusy(entry(), "drop")}
-                      label={isRowBusy(entry(), "drop") ? "删除中…" : "删除"}
-                      color={c().delInk}
-                      density="xs"
-                      disabled={actionDisabled()}
-                      onPress={() => p.onRequestDrop(entry())}
-                    />
-                  </View>
-                  <StashConfirmBanner
-                    focus={confirmingFor(entry())?.kind === "drop" ? dropFocus : popFocus}
-                    entry={entry()}
-                    confirm={confirmingFor(entry())}
-                    disabled={actionDisabled()}
-                    pendingAction={p.pendingAction}
-                    onCancel={p.onCancelConfirm}
-                    onConfirm={p.onConfirmAction}
-                  />
-                </View>
-              );
+          <View
+            ref={(el) => {
+              listContainer = el;
             }}
-          </Each>
-          {win().bottomSpacer > 0 ? <View style={{ height: win().bottomSpacer }} /> : null}
+          >
+            {win().topSpacer > 0 ? <View style={{ height: win().topSpacer }} /> : null}
+            <If
+              when={virtualized()}
+              else={
+                <Each of={p.entries()} key={(entry) => entry.commitId}>
+                  {(entry, slot) => renderStashCard(entry, slot)}
+                </Each>
+              }
+            >
+              <Each of={visibleEntries()} key="index">
+                {(entry, slot) => renderStashCard(entry, slot)}
+              </Each>
+            </If>
+            {win().bottomSpacer > 0 ? <View style={{ height: win().bottomSpacer }} /> : null}
+          </View>
         </Scroll>
       )}
     </View>

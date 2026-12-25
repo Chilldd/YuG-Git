@@ -13,7 +13,8 @@ import {
 } from "../contracts/git";
 import { errorMessage } from "../contracts/result";
 import { BoundedLru } from "./historyModel";
-import type { WriteCoordinator } from "./operations";
+import type { OperationKind, WriteCoordinator } from "./operations";
+import type { VisualTarget } from "./visualFeedback";
 
 export interface StashStateOptions {
   service: GitService;
@@ -24,6 +25,7 @@ export interface StashStateOptions {
   coordinator: WriteCoordinator;
   onOverviewUpdated: (repoId: string, overview: WorkspaceOverview) => void;
   onRefreshError: (repoId: string, error: GitError) => void;
+  onVisualChange?: (repoId: string, kind: OperationKind, targets: readonly VisualTarget[]) => void;
   onStatus: (text: string) => void;
 }
 
@@ -161,7 +163,11 @@ export function createStash(options: StashStateOptions) {
     fileDiffLoading.set(false);
   }
 
-  async function refreshList(silent = false, usePrefetch = false) {
+  async function refreshList(
+    silent = false,
+    usePrefetch = false,
+    beforeApply?: (nextEntries: readonly StashEntry[]) => void,
+  ) {
     const id = repo();
     if (!id || !service.capabilities.stash) {
       clearListPrefetch();
@@ -188,6 +194,7 @@ export function createStash(options: StashStateOptions) {
       return;
     }
     batch(() => {
+      beforeApply?.(result.value);
       loading.set(false);
       error.set(undefined);
       entries.set(result.value);
@@ -567,6 +574,7 @@ export function createStash(options: StashStateOptions) {
       options.onStatus(errorMessage(result.error));
       return false;
     }
+    const prevCommitIds = new Set(entries().map((item) => item.commitId));
     const refreshWarning = reportRefreshError(id, result.value);
     if (result.value.overview) options.onOverviewUpdated(id, result.value.overview);
     feedback.set({
@@ -579,7 +587,12 @@ export function createStash(options: StashStateOptions) {
         ? `已暂存当前改动 (${result.value.reference})（状态刷新失败）`
         : `已暂存当前改动 (${result.value.reference})`,
     );
-    await refreshList(false);
+    await refreshList(false, false, (nextEntries) => {
+      const created = nextEntries.find((item) => !prevCommitIds.has(item.commitId));
+      if (created) {
+        options.onVisualChange?.(id, "stash", [{ type: "stash", id: created.commitId }]);
+      }
+    });
     return true;
   }
 
@@ -646,7 +659,12 @@ export function createStash(options: StashStateOptions) {
       });
       options.onStatus(refreshWarning ? `${label}（状态刷新失败）` : label);
     }
-    await refreshList(false);
+    await refreshList(false, false, (nextEntries) => {
+      // 仅当 pop 成功且确认该 commitId 已从真实列表消失时记录删除反馈；apply 不假设移除暂存。
+      if (kind === "pop" && !result.value.conflicted && !nextEntries.some((item) => item.commitId === entry.commitId)) {
+        options.onVisualChange?.(id, "stash", [{ type: "stash", id: entry.commitId }]);
+      }
+    });
     return true;
   }
 
@@ -693,7 +711,11 @@ export function createStash(options: StashStateOptions) {
         ? `已删除暂存 ${target.reference}（状态刷新失败）`
         : `已删除暂存 ${target.reference}`,
     );
-    await refreshList(false);
+    await refreshList(false, false, (nextEntries) => {
+      if (!nextEntries.some((item) => item.commitId === target.commitId)) {
+        options.onVisualChange?.(id, "stash", [{ type: "stash", id: target.commitId }]);
+      }
+    });
     return true;
   }
 

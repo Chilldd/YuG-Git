@@ -33,7 +33,7 @@ export function RowActionMenu(p: {
 }) {
   const activeItems = computed(() => p.items.filter((item): item is RowActionItem => !!item));
   const hasItems = computed(() => activeItems().length > 0);
-  const transition = popupTransition("top right");
+  const transition = popupTransition();
   const tip = createDelayedTip();
   return (
     <If when={hasItems()}>
@@ -205,15 +205,7 @@ export function Flyout(p: {
 }) {
   const viewportWidth = () => Math.max(0, windowSize().width - dim.overlayMargin * 2);
   const viewportHeight = () => Math.max(0, windowSize().height - dim.overlayMargin * 2);
-  const origin = () =>
-    (p.above
-      ? p.end
-        ? "bottom right"
-        : "bottom left"
-      : p.end
-        ? "top right"
-        : "top left") as "top left" | "top right" | "bottom left" | "bottom right";
-  const transition = () => popupTransition(origin());
+  const transition = () => popupTransition(p.above ? "top" : "bottom");
   return (
     <Popover
       open={p.open() === p.id}

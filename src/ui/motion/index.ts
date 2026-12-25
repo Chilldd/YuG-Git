@@ -9,6 +9,7 @@ export {
   motionDistance,
   motionDuration,
   motionEasing,
+  motionFeedback,
   motionLoading,
   motionOpacity,
   motionScale,
@@ -40,11 +41,13 @@ export {
   DialogSurface,
   Reveal,
   createDialogMotion,
+  createHighlightMotion,
   dialogAnimation,
   popupTransition,
   retainSnapshot,
   tooltipTransition,
   type PopupOrigin,
+  type PopupPlacement,
   type PresencePhase,
   type TooltipPlacement,
 } from "./presence";
@@ -53,6 +56,9 @@ export {
   Collapse,
   LAYOUT_ANIMATION_MAX_ITEMS,
   animateNextLayout,
+  diffStableKeys,
+  shouldAnimateListLayout,
+  type ListKeyDiff,
 } from "./layout";
 
 export {

@@ -1,12 +1,19 @@
-import { Collapse, FadeLabel, interactionTransition } from "../ui/motion";
-import { cleanup, computed, effect, linkedSignal, signal, Scroll, untracked, View, Text, windowSize } from "nsh";
+import {
+  Collapse,
+  FadeLabel,
+  animateNextLayout,
+  createHighlightMotion,
+  interactionTransition,
+  shouldAnimateListLayout,
+} from "../ui/motion";
+import { cleanup, computed, effect, linkedSignal, signal, Scroll, untracked, View, Text, windowSize, type ViewRef } from "nsh";
 import { formatHeadSummary, shortSha, type LocalBranch, type UpstreamTracking } from "../contracts/git";
 import { Badge, Btn, EmptyState, Flyout, FocusableRow, FormField, Icon, Search } from "../ui/controls";
 import { palette as c, row, fill, font, monoFont, controlSize, dim, scalePx, textScale } from "../design/theme";
 import { shortcutLabel } from "../design/shortcuts";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
-import { createRowNavigation, createVirtualViewport, createVirtualWindow } from "../ui/virtualWindow";
+import { createRowNavigation, createVirtualViewport, createVirtualWindow, VIRTUALIZE_MIN_ITEMS } from "../ui/virtualWindow";
 
 const branchRowStep = () => scalePx(50);
 const BRANCH_LIST_MAX_HEIGHT = () =>
@@ -31,10 +38,25 @@ function BranchRow(props: { navigation: import("../ui/virtualWindow").RowNavigat
   const isCurrent = () => b().isCurrent;
   const branchBlocked = () => props.branchBlocked();
   const showActions = () => hovered() || focused();
+  const highlightToken = computed(() => {
+    const change = s.visualChange();
+    if (!change) return "";
+    if (change.kind !== "create" && change.kind !== "switch" && change.kind !== "merge" && change.kind !== "update" && change.kind !== "fetch" && change.kind !== "pull" && change.kind !== "push") {
+      return "";
+    }
+    const branchName = b().name;
+    const matched = change.targets.some((target) => target.type === "ref" && target.name === branchName);
+    return matched ? `${change.id}:${branchName}` : "";
+  });
+  const rowHighlight = createHighlightMotion({
+    token: highlightToken,
+    active: () => highlightToken() !== "",
+  });
   return (
     <View
       style={{
         ...row,
+        position: "relative",
         height: branchRowStep() - 2,
         marginBottom: 2,
         marginRight: 4,
@@ -168,6 +190,22 @@ function BranchRow(props: { navigation: import("../ui/virtualWindow").RowNavigat
           />
         </View>
       ) : null}
+      <View
+        style={{
+          position: "absolute",
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          borderRadius: dim.radiusMd,
+          borderCurve: "continuous",
+          borderWidth: 1,
+          borderColor: c().accentBorder,
+          backgroundColor: c().accentSoft,
+          opacity: rowHighlight.progress,
+          pointerEvents: "none",
+        }}
+      />
     </View>
   );
 }
@@ -202,6 +240,31 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
   const visibleBranches = computed(() => {
     const { start, end } = branchWindow();
     return localBranches().slice(start, end);
+  });
+  const isVirtualized = computed(() => localBranches().length > VIRTUALIZE_MIN_ITEMS);
+  let listContainer: ViewRef | undefined;
+  const branchListScope = computed(() => `${s.settledRepo()}\0${q().trim().toLowerCase()}`);
+  const branchKeys = computed(() => (isVirtualized() ? [] : localBranches().map((b) => b.name)));
+  let prevBranchScope = "";
+  let prevBranchKeys: readonly string[] = [];
+  let lastAnimatedBranchChangeId = 0;
+  effect(() => {
+    const scope = branchListScope();
+    const keys = branchKeys();
+    const sameScope = prevBranchScope !== "" && prevBranchScope === scope;
+    const before = prevBranchKeys;
+    prevBranchScope = scope;
+    prevBranchKeys = keys;
+    if (!sameScope || untracked(() => s.popup() !== "branches")) return;
+    const change = untracked(s.visualChange);
+    if (!change || change.id === lastAnimatedBranchChangeId) return;
+    if (change.kind !== "create" && change.kind !== "delete" && change.kind !== "switch") return;
+    const diff = shouldAnimateListLayout(before, keys, { maxItems: VIRTUALIZE_MIN_ITEMS });
+    if (!diff) return;
+    lastAnimatedBranchChangeId = change.id;
+    if (listContainer) {
+      animateNextLayout({ target: listContainer, mode: "spring" });
+    }
   });
   effect(() => {
     void q();
@@ -415,19 +478,34 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
         onLayout={viewport.onLayout}
         onScroll={viewport.onScroll}
       >
-        {branchWindow().topSpacer > 0 ? <View style={{ height: branchWindow().topSpacer }} /> : null}
-        <Each of={visibleBranches()} key="index">
-          {(b, slot) => <BranchRow navigation={nav.bind(slot)} s={s} b={b} branchBlocked={branchBlocked} />}
-        </Each>
-        {branchWindow().bottomSpacer > 0 ? <View style={{ height: branchWindow().bottomSpacer }} /> : null}
-        {!localBranches().length && head()?.kind !== "unborn" ? (
-          <EmptyState
-            label={q().trim() && (s.overview()?.branches.length ?? 0) > 0 ? "没有匹配的分支" : "暂无本地分支"}
-            actionLabel={q().trim() && (s.overview()?.branches.length ?? 0) > 0 ? "重置筛选" : undefined}
-            onAction={q().trim() && (s.overview()?.branches.length ?? 0) > 0 ? () => q.set("") : undefined}
-            style={{ paddingVertical: 20 }}
-          />
-        ) : null}
+        <View
+          ref={(el) => {
+            listContainer = el;
+          }}
+        >
+          {branchWindow().topSpacer > 0 ? <View style={{ height: branchWindow().topSpacer }} /> : null}
+          <If
+            when={isVirtualized()}
+            else={
+              <Each of={localBranches()} key={(b) => b.name}>
+                {(b, slot) => <BranchRow navigation={nav.bind(slot)} s={s} b={b} branchBlocked={branchBlocked} />}
+              </Each>
+            }
+          >
+            <Each of={visibleBranches()} key="index">
+              {(b, slot) => <BranchRow navigation={nav.bind(slot)} s={s} b={b} branchBlocked={branchBlocked} />}
+            </Each>
+          </If>
+          {branchWindow().bottomSpacer > 0 ? <View style={{ height: branchWindow().bottomSpacer }} /> : null}
+          {!localBranches().length && head()?.kind !== "unborn" ? (
+            <EmptyState
+              label={q().trim() && (s.overview()?.branches.length ?? 0) > 0 ? "没有匹配的分支" : "暂无本地分支"}
+              actionLabel={q().trim() && (s.overview()?.branches.length ?? 0) > 0 ? "重置筛选" : undefined}
+              onAction={q().trim() && (s.overview()?.branches.length ?? 0) > 0 ? () => q.set("") : undefined}
+              style={{ paddingVertical: 20 }}
+            />
+          ) : null}
+        </View>
       </Scroll>
     </Flyout>
   );

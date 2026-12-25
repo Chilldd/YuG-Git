@@ -456,6 +456,7 @@ export function Check(p: {
 
 export function FocusableRow(p: {
   id?: string;
+  controlRef?: (node: ViewRef | null) => void;
   navigation?: import("./virtualWindow").RowNavigation;
   role?: AccessibilityRole;
   focusable?: boolean;
@@ -484,7 +485,10 @@ export function FocusableRow(p: {
   return (
     <View
       testID={p.id}
-      ref={p.navigation?.controlRef}
+      ref={(node) => {
+        p.navigation?.controlRef(node ?? null);
+        p.controlRef?.(node ?? null);
+      }}
       role={p.role ?? "button"}
       focusable={p.focusable ?? !p.disabled}
       accessibilityLabel={p.accessibilityLabel}

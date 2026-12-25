@@ -26,13 +26,16 @@ export const motionDuration = {
   label: 200,
   tooltip: 160,
   tooltipExit: 110,
-  popupEnter: 240,
-  popupExit: 150,
+  popupEnter: 160,
+  popupExit: 110,
   dialogEnter: 200,
   dialogFade: 90,
   dialogExit: 180,
   layout: 280,
   status: 200,
+  highlightEnter: 180,
+  highlightHold: 1100,
+  highlightFade: 520,
 } as const;
 
 // 曲线数值元组为唯一源头，motionEasing 自动由此派生，避免 CSS 与原生驱动曲线漂移。
@@ -55,6 +58,7 @@ export const motionSpring = {
   fileSelection: { stiffness: 880, damping: 50, mass: 1 } as SpringSpec,
   responsive: { stiffness: 480, damping: 42, mass: 1 } as SpringSpec,
   snappy: { stiffness: 400, damping: 38, mass: 1 } as SpringSpec,
+  popup: { stiffness: 420, damping: 34, mass: 1 } as SpringSpec,
   gentle: { stiffness: 320, damping: 28, mass: 1 } as SpringSpec,
   layout: { stiffness: 340, damping: 36, mass: 1 } as SpringSpec,
 } as const;
@@ -63,6 +67,7 @@ export const motionDistance = {
   none: 0,
   micro: 2,
   small: 4,
+  popup: 6,
   medium: 8,
   large: 12,
 } as const;
@@ -71,7 +76,6 @@ export const motionScale = {
   indicatorHidden: 0.25,
   pressSubtle: 0.98,
   pressIcon: 0.94,
-  popupEnter: 0.985,
   dialogEnter: 0.97,
   normal: 1,
 } as const;
@@ -102,6 +106,15 @@ export const motionScrollbar = {
   exit: 240,
 } as const;
 
+// 业务语义视觉反馈参数（Motion V2.1）：集中控制反馈有效期与局部强调幅度。
+export const motionFeedback = {
+  ttl: 4500,
+  graphRingBaseRadius: 5.5,
+  graphRingExpandRadius: 6,
+  graphRingMaxOpacity: 0.44,
+  rowHighlightMaxOpacity: 0.85,
+} as const;
+
 export const motionTokens = {
   duration: motionDuration,
   easing: motionEasing,
@@ -112,4 +125,5 @@ export const motionTokens = {
   opacity: motionOpacity,
   loading: motionLoading,
   scrollbar: motionScrollbar,
+  feedback: motionFeedback,
 } as const;

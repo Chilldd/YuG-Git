@@ -94,7 +94,7 @@ export type RowNavigation = {
   onBlur: () => void;
 };
 
-// 行节点按槽位复用。先将目标逻辑行滚入窗口，重新布局后再用新窗口的起点定位槽位。
+// 行节点支持按槽位复用或按稳定业务 key 渲染。先将目标逻辑行滚入窗口，重新布局后再用新窗口起点定位对应行。
 export function createRowNavigation(
   viewport: ReturnType<typeof createVirtualViewport>,
   window: () => VirtualWindow,
@@ -102,24 +102,45 @@ export function createRowNavigation(
   step: () => number,
   inset = () => 0,
 ) {
-  const rows = new Map<number, ViewRef>();
+  type RegisteredRow = {
+    slot: () => number;
+    getNode: () => ViewRef | null;
+  };
+  const rows = new Set<RegisteredRow>();
   let scroll: ScrollRef | null = null;
   let request = 0;
+
+  function findBySlot(targetSlot: number): ViewRef | null {
+    for (const entry of rows) {
+      if (entry.slot() === targetSlot) {
+        const node = entry.getNode();
+        if (node) return node;
+      }
+    }
+    return null;
+  }
+
   function bind(slot: () => number): RowNavigation {
-    const index = slot();
     let current: ViewRef | null = null;
     let unbind: (() => void) | undefined;
+    const entry: RegisteredRow = {
+      slot,
+      getNode: () => current,
+    };
     function onBlur() {
       unbind?.();
       unbind = undefined;
     }
-    cleanup(onBlur);
+    cleanup(() => {
+      onBlur();
+      rows.delete(entry);
+    });
     return {
       focus: () => current?.focus(),
       controlRef(node) {
-        if (node) rows.set(index, node);
-        else if (rows.get(index) === current) rows.delete(index);
         current = node;
+        if (node) rows.add(entry);
+        else rows.delete(entry);
       },
       onBlur,
       onFocus() {
@@ -154,7 +175,7 @@ export function createRowNavigation(
       const token = ++request;
       queueMicrotask(() => {
         if (token !== request || next >= count()) return;
-        const target = rows.get(next - window().start);
+        const target = findBySlot(next - window().start);
         target?.focus();
         target?.reveal({ vertical: "nearest", animated: false });
       });

@@ -1,6 +1,6 @@
 import { formatLocalDateTime } from "../../contracts/history";
 import { computed, signal, View, windowSize } from "nsh";
-import { delayedLoading } from "../../ui/motion";
+import { FadeLabel, delayedLoading } from "../../ui/motion";
 import { hasTextPatch } from "../../contracts/diff";
 import { splitGitPath, stashFileKey } from "../../contracts/git";
 import type { State } from "../../app/state";
@@ -88,6 +88,16 @@ export function StashDialog(props: { s: State }) {
     return entry ? { kind: target.kind, entry } : undefined;
   });
 
+  const stashVisualFeedback = computed(() => {
+    const change = s.visualChange();
+    if (!change || change.kind !== "stash") return undefined;
+    const stashIds = change.targets
+      .filter((target): target is { readonly type: "stash"; readonly id: string } => target.type === "stash")
+      .map((target) => target.id);
+    if (!stashIds.length) return undefined;
+    return { id: change.id, kind: change.kind, stashIds };
+  });
+
   const previewState = (): DiffPreviewState => {
     if (st.fileDiffLoading()) return showFileDiffSkeleton() ? { kind: "loading" } : { kind: "idle" };
     if (diffError()) {
@@ -173,7 +183,9 @@ export function StashDialog(props: { s: State }) {
         >
           <Icon name="stash" size={14} color={c().ink} />
           <SectionHeading level={2} style={{ ...font(14, c().ink), fontWeight: 600 }}>暂存箱</SectionHeading>
-          <Badge label={String(st.count())} mono />
+          <FadeLabel value={String(st.count())}>
+            <Badge label={String(st.count())} mono />
+          </FadeLabel>
           <View style={fill} />
           <Btn
             id="refreshStashes"
@@ -213,6 +225,7 @@ export function StashDialog(props: { s: State }) {
             selectedEntryCommitId={() => st.selectedEntry()?.commitId}
             pendingAction={st.pendingAction}
             confirmTarget={confirmTargetView}
+            visualFeedback={stashVisualFeedback}
             busy={st.busy}
             blocked={st.blocked}
             width={listWidth()}

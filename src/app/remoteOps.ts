@@ -1,8 +1,9 @@
 import type { GitError, GitService, WorkspaceOverview } from "../contracts/git";
 import { errorMessage } from "../contracts/result";
 import type { CommitReportData } from "./commit";
-import type { RepositoryOperationRunner } from "./operations";
+import type { OperationKind, RepositoryOperationRunner } from "./operations";
 import type { ConfirmDialog } from "./state";
+import type { VisualTarget } from "./visualFeedback";
 
 export interface RemoteOpsDeps {
   capabilities: GitService["capabilities"];
@@ -25,6 +26,7 @@ export interface RemoteOpsDeps {
     overview: WorkspaceOverview,
     options?: { refreshDiff?: boolean; refreshRefs?: boolean },
   ) => void;
+  onVisualChange?: (repoId: string, kind: OperationKind, targets: readonly VisualTarget[]) => void;
   runRepoOperation: RepositoryOperationRunner;
   submission: {
     report: () => CommitReportData | undefined;
@@ -93,6 +95,11 @@ export function createRemoteOps(deps: RemoteOpsDeps) {
         },
         onSuccess: (value, id) => {
           const { overview: nextOverview, refreshError, updated, afterHead, branch } = value;
+          if (updated && nextOverview && !refreshError) {
+            const targets: VisualTarget[] = [{ type: "ref", name: branch }, { type: "ref", name: "HEAD" }];
+            if (afterHead) targets.push({ type: "commit", sha: afterHead });
+            deps.onVisualChange?.(id, "pull", targets);
+          }
           if (nextOverview) deps.applyRemoteOverview(id, nextOverview, { refreshDiff: updated });
           if (refreshError) deps.setNotice(refreshError, { label: "重新读取", run: () => void deps.refresh() });
           const summary = updated
@@ -116,6 +123,12 @@ export function createRemoteOps(deps: RemoteOpsDeps) {
       },
       onSuccess: (value, id) => {
         const { overview: nextOverview, refreshError, published, remoteBranch } = value;
+        if (nextOverview && !refreshError) {
+          const targets: VisualTarget[] = [{ type: "ref", name: remoteBranch }];
+          if (nextOverview.head.branch) targets.push({ type: "ref", name: nextOverview.head.branch });
+          if (nextOverview.head.commit) targets.push({ type: "commit", sha: nextOverview.head.commit });
+          deps.onVisualChange?.(id, "push", targets);
+        }
         if (nextOverview) deps.applyRemoteOverview(id, nextOverview);
         if (refreshError) deps.setNotice(refreshError, { label: "重新读取", run: () => void deps.refresh() });
         const summary = published
@@ -130,6 +143,12 @@ export function createRemoteOps(deps: RemoteOpsDeps) {
 
   async function fetchRemote() {
     if (!capabilities.remoteSync || blocked()) return;
+    const prevBranches = new Map(
+      (deps.overview()?.branches ?? []).map((b) => [
+        b.name,
+        `${b.upstream?.name ?? ""}:${b.upstream?.aheadBehind?.ahead ?? "?"}:${b.upstream?.aheadBehind?.behind ?? "?"}`,
+      ]),
+    );
     await deps.runRepoOperation({
       kind: "fetch",
       label: "正在获取远端状态…",
@@ -143,6 +162,19 @@ export function createRemoteOps(deps: RemoteOpsDeps) {
         deps.setStatus(errorMessage(error));
       },
       onSuccess: (value, id) => {
+        if (value.overview && !value.refreshError) {
+          const changedRefs: VisualTarget[] = [];
+          for (const branch of value.overview.branches) {
+            const nextKey = `${branch.upstream?.name ?? ""}:${branch.upstream?.aheadBehind?.ahead ?? "?"}:${branch.upstream?.aheadBehind?.behind ?? "?"}`;
+            if (prevBranches.get(branch.name) !== nextKey) {
+              changedRefs.push({ type: "ref", name: branch.name });
+              if (branch.upstream?.name) changedRefs.push({ type: "ref", name: branch.upstream.name });
+            }
+          }
+          if (changedRefs.length > 0) {
+            deps.onVisualChange?.(id, "fetch", changedRefs);
+          }
+        }
         if (value.overview) deps.applyRemoteOverview(id, value.overview);
         if (value.refreshError) {
           deps.setNotice(value.refreshError, { label: "重新读取", run: () => void deps.refresh() });
@@ -184,6 +216,12 @@ export function createRemoteOps(deps: RemoteOpsDeps) {
         deps.setStatus(`本地提交已创建 (${commitId.slice(0, 7)})，推送仍失败 · ${error.reason}`);
       },
       onSuccess: (pushed, repoId) => {
+        if (pushed.overview && !pushed.refreshError) {
+          const targets: VisualTarget[] = [{ type: "ref", name: pushed.remoteBranch }];
+          if (pushed.overview.head.branch) targets.push({ type: "ref", name: pushed.overview.head.branch });
+          if (commitId) targets.push({ type: "commit", sha: commitId });
+          deps.onVisualChange?.(repoId, "push", targets);
+        }
         if (pushed.overview) deps.applyRemoteOverview(repoId, pushed.overview);
         deps.submission.reportPushSuccess(
           repoId,

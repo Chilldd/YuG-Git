@@ -21,6 +21,7 @@ import { createState, type State } from "./src/app/state";
 import { commitRows, CommitRowStore } from "./src/app/historyModel";
 import { branchesEqual, filesEqual, overviewEquals } from "./src/app/refresh";
 import { createWorktrees, type WorktreeState } from "./src/app/worktrees";
+import { createVisualFeedback } from "./src/app/visualFeedback";
 import type { WriteCoordinator } from "./src/app/operations";
 
 interface Deferred<T> {
@@ -2561,6 +2562,161 @@ test("单文件撤销、提交版本漂移自动刷新与静默刷新从工作�
     await flushMicrotasks();
     expect(commitCalls).toBe(1);
     expect(overviewCalls).toBeGreaterThan(ovBefore);
+  } finally {
+    dispose();
+  }
+});
+
+test("createVisualFeedback 按仓库与代际严格隔离并支持覆盖与清理", () => {
+  const repo = signal("repo-a");
+  const epochs = new Map<string, number>([
+    ["repo-a", 1],
+    ["repo-b", 1],
+  ]);
+  const dispose = mount(() => {
+    const fb = createVisualFeedback({
+      repo,
+      epochOf: (id) => epochs.get(id) ?? 0,
+      ttl: 0,
+    });
+    expect(fb.current()).toBeUndefined();
+
+    // 记录 repo-a 的已确认变化
+    const first = fb.record({
+      operationId: 10,
+      repoId: "repo-a",
+      epoch: 1,
+      kind: "commit",
+      targets: [{ type: "commit", sha: "a".repeat(40) }],
+    });
+    expect(first).toBeDefined();
+    expect(fb.current()?.id).toBe(first!.id);
+
+    // 切到 repo-b 时不可见 repo-a 的反馈
+    repo.set("repo-b");
+    expect(fb.current()).toBeUndefined();
+
+    // 切回 repo-a 若代际未变仍可见，代际递增后立即隔离
+    repo.set("repo-a");
+    expect(fb.current()?.id).toBe(first!.id);
+    epochs.set("repo-a", 2);
+    // 重新触发计算（切仓再切回或新记录）后旧代际反馈不可见
+    repo.set("repo-b");
+    repo.set("repo-a");
+    expect(fb.current()).toBeUndefined();
+
+    // 新反馈覆盖旧反馈
+    const second = fb.record({
+      operationId: 11,
+      repoId: "repo-a",
+      epoch: 2,
+      kind: "discard",
+      targets: [{ type: "file", path: "src/index.ts" }],
+    });
+    expect(fb.current()?.id).toBe(second!.id);
+    expect(fb.current()?.kind).toBe("discard");
+
+    fb.clear("repo-a");
+    expect(fb.current()).toBeUndefined();
+    return <View />;
+  });
+  dispose();
+});
+
+test("业务视觉反馈仅在主动操作确认成功时产生，静默刷新与刷新失败不误触发", async () => {
+  const commitSha = "9".repeat(40);
+  const initialOverview = makeOverview("main", "1".repeat(40), [makeFile("a.txt"), makeFile("b.txt")]);
+  const afterDiscard = makeOverview("main", "1".repeat(40), [makeFile("b.txt")]);
+  const afterCommit = makeOverview("main", commitSha, []);
+  let currentOverview = initialOverview;
+  let commitRefreshFail = false;
+
+  const { state, dispose } = createTestHarness(
+    [{ id: "repo-a", path: "/repos/a", pinned: true }],
+    {
+      overview: async () => succeeded(currentOverview),
+      discardFile: async (_id, path) => {
+        currentOverview = afterDiscard;
+        return succeeded({ path, overview: afterDiscard, refreshError: null });
+      },
+      previewCommit: async (_id, draft) =>
+        succeeded({
+          token: "tok-vf",
+          root: "/repos/a",
+          branch: "main",
+          head: "1".repeat(40),
+          amend: false,
+          rewritePublishedWarning: false,
+          message: draft.message,
+          files: [{ path: "b.txt", originalPath: null, action: "M" }],
+        }),
+      commit: async () => {
+        if (commitRefreshFail) {
+          return succeeded({
+            commitId: commitSha,
+            branch: "main",
+            parentIds: ["1".repeat(40)],
+            verification: "matched",
+            differences: [],
+            verificationError: null,
+            overview: null,
+            refreshError: makeError("刷新工作树", "repo-a", "刷新失败"),
+          });
+        }
+        currentOverview = afterCommit;
+        return succeeded({
+          commitId: commitSha,
+          branch: "main",
+          parentIds: ["1".repeat(40)],
+          verification: "matched",
+          differences: [],
+          verificationError: null,
+          overview: afterCommit,
+          refreshError: null,
+        });
+      },
+    },
+  );
+  try {
+    await flushMicrotasks();
+    // 初始加载与静默刷新不得产生成功视觉反馈
+    expect(state.visualChange()).toBeUndefined();
+    state.onSystemWake();
+    await flushMicrotasks(20);
+    expect(state.visualChange()).toBeUndefined();
+
+    // 主动撤销单文件确认成功：产生 discard + file 反馈
+    await state.discardFile("a.txt");
+    await flushMicrotasks();
+    const discardChange = state.visualChange();
+    expect(discardChange?.kind).toBe("discard");
+    expect(discardChange?.targets).toEqual([{ type: "file", path: "a.txt" }]);
+
+    // 提交但刷新失败：不得覆盖为新的成功提交反馈
+    commitRefreshFail = true;
+    state.submission.setSelection(["b.txt"]);
+    state.submission.setMessage("feat: refresh fail");
+    await state.submit();
+    await flushMicrotasks();
+    await state.confirmCommit();
+    await flushMicrotasks();
+    expect(state.visualChange()?.id).toBe(discardChange!.id);
+
+    // 手动刷新解除阻塞后，再次提交且概览确认就绪：产生 commit + sha + file + ref 反馈
+    commitRefreshFail = false;
+    await state.refresh();
+    await flushMicrotasks();
+    state.submission.setSelection(["b.txt"]);
+    state.submission.setMessage("feat: confirmed commit");
+    await state.submit();
+    await flushMicrotasks();
+    await state.confirmCommit();
+    await flushMicrotasks();
+    const commitChange = state.visualChange();
+    expect(commitChange?.kind).toBe("commit");
+    expect(commitChange?.targets).toContainEqual({ type: "commit", sha: commitSha });
+    expect(commitChange?.targets).toContainEqual({ type: "file", path: "b.txt" });
+    expect(commitChange?.targets).toContainEqual({ type: "ref", name: "HEAD" });
   } finally {
     dispose();
   }

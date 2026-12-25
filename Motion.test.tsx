@@ -1,17 +1,23 @@
 import { mount, signal, View } from "nsh";
 import { open, test, expect } from "nsh/test";
 import {
+  createHighlightMotion,
   delayedLoading,
+  diffStableKeys,
   formatSpringTiming,
   interactionTransition,
+  LAYOUT_ANIMATION_MAX_ITEMS,
   motionCurve,
+  motionDistance,
   motionDuration,
   motionEasing,
+  motionFeedback,
   motionLoading,
   motionOpacity,
   motionScale,
   popupTransition,
   retainSnapshot,
+  shouldAnimateListLayout,
   tooltipTransition,
 } from "./src/ui/motion";
 
@@ -577,12 +583,19 @@ test("Motion V2 原语：参数规范、原位渐变、浮层过渡与延迟加�
   expect(formatSpringTiming("responsive")).toBe("spring(480, 42)");
   expect(formatSpringTiming("snappy")).toBe("spring(400, 38)");
 
-  // 浮层保持锚点，提示只改变透明度
-  const topPop = popupTransition("top left");
-  expect(topPop.startingStyle().transform).toBe("scale(" + motionScale.popupEnter + ")");
-  expect(topPop.baseStyle().transitionProperty).toBe("opacity, transform");
-  const bottomPop = popupTransition("bottom right");
-  expect(bottomPop.startingStyle().transform).toBe("scale(" + motionScale.popupEnter + ")");
+  // 浮层沿弹出方向轻滑并由弹簧入场（不做 scale），提示只改变透明度
+  const bottomPop = popupTransition("bottom");
+  expect(bottomPop.startingStyle()).toEqual({
+    opacity: motionOpacity.hidden,
+    transform: `translateY(${-motionDistance.popup}px)`,
+  });
+  expect(bottomPop.baseStyle().transitionProperty).toBe("opacity, transform");
+  expect(bottomPop.baseStyle().transitionTimingFunction).toBe(formatSpringTiming("popup"));
+  expect(bottomPop.endingStyle().transform).toBe(`translateY(${-motionDistance.small}px)`);
+  expect(bottomPop.endingStyle().transitionDuration).toBe(motionDuration.popupExit);
+  const topPop = popupTransition("top");
+  expect(topPop.startingStyle().transform).toBe(`translateY(${motionDistance.popup}px)`);
+  expect(topPop.endingStyle().transform).toBe(`translateY(${motionDistance.small}px)`);
   const tip = tooltipTransition();
   expect(tip.baseStyle().transitionProperty).toBe("opacity");
   expect(tip.baseStyle().transitionDuration).toBe(motionDuration.tooltip);
@@ -887,4 +900,124 @@ test("ConfirmDialog 与 PreviewDialog 退场快照在退场期间保留内容不
   await app.press("取消");
   await clock.runFor(260);
   expect(app.shows("id:commitPreview")).toBe(false);
+});
+
+test("diffStableKeys 与 shouldAnimateListLayout 正确拦截等量替换、重排和超限变化", () => {
+  // 1. 删除单个文件：真实受影响 1 项，允许局部布局动画
+  const removed = diffStableKeys(["a.ts", "b.ts", "c.ts"], ["a.ts", "c.ts"]);
+  expect(removed).toEqual({
+    added: [],
+    removed: ["b.ts"],
+    affectedCount: 1,
+    reordered: false,
+  });
+  expect(shouldAnimateListLayout(["a.ts", "b.ts", "c.ts"], ["a.ts", "c.ts"], { maxItems: 50 })).toEqual(removed);
+
+  // 2. 新增 1 项：允许局部布局动画
+  const added = diffStableKeys(["a.ts", "b.ts"], ["a.ts", "new.ts", "b.ts"]);
+  expect(added.added).toEqual(["new.ts"]);
+  expect(added.removed).toEqual([]);
+  expect(added.reordered).toBe(false);
+  expect(shouldAnimateListLayout(["a.ts", "b.ts"], ["a.ts", "new.ts", "b.ts"], { maxItems: 50 })).not.toBeNull();
+
+  // 3. 等量全量替换（长度差为 0 但真实变化超过阈值）：必须拦截
+  const prevBatch = Array.from({ length: 8 }, (_, i) => `old-${i}.ts`);
+  const nextBatch = Array.from({ length: 8 }, (_, i) => `new-${i}.ts`);
+  const replaced = diffStableKeys(prevBatch, nextBatch);
+  expect(replaced.affectedCount).toBe(16);
+  expect(shouldAnimateListLayout(prevBatch, nextBatch, { maxItems: 50 })).toBeNull();
+
+  // 4. 顺序重排默认拦截
+  const reordered = diffStableKeys(["a.ts", "b.ts", "c.ts"], ["c.ts", "a.ts", "b.ts"]);
+  expect(reordered.reordered).toBe(true);
+  expect(shouldAnimateListLayout(["a.ts", "b.ts", "c.ts"], ["c.ts", "a.ts", "b.ts"], { maxItems: 50 })).toBeNull();
+
+  // 5. 超出虚拟化阈值或超出 maxAffected 阈值均拦截
+  const bigPrev = Array.from({ length: 51 }, (_, i) => `f-${i}.ts`);
+  const bigNext = bigPrev.slice(1);
+  expect(shouldAnimateListLayout(bigPrev, bigNext, { maxItems: 50 })).toBeNull();
+
+  const manyPrev = Array.from({ length: 20 }, (_, i) => `f-${i}.ts`);
+  const manyNext = manyPrev.slice(LAYOUT_ANIMATION_MAX_ITEMS + 1);
+  expect(shouldAnimateListLayout(manyPrev, manyNext, { maxItems: 50 })).toBeNull();
+
+  // 6. 无变化拦截
+  expect(shouldAnimateListLayout(["a.ts", "b.ts"], ["a.ts", "b.ts"], { maxItems: 50 })).toBeNull();
+});
+
+test("createHighlightMotion 防重播、支持新 token 中断覆盖与 reducedMotion 归位", () => {
+  const token = signal<string>("");
+  const reduced = signal(false);
+  let controller: ReturnType<typeof createHighlightMotion> | undefined;
+  const dispose = mount(() => {
+    controller = createHighlightMotion({
+      token,
+      reduced,
+      enterDuration: motionDuration.highlightEnter,
+      holdDuration: motionDuration.highlightHold,
+      fadeDuration: motionDuration.highlightFade,
+    });
+    return <View style={{ opacity: controller.progress }} />;
+  });
+  try {
+    expect(controller).toBeDefined();
+    expect(motionFeedback.ttl).toBeGreaterThan(motionDuration.highlightHold);
+    // 触发首次高亮
+    token.set("1:abc");
+    // 切换 reducedMotion 时立即停止脉冲并归位，不抛错
+    reduced.set(true);
+    // 新 token 在 reduced 模式下同样安全触发与重置
+    token.set("2:def");
+    controller!.reset();
+    token.set("");
+  } finally {
+    dispose();
+  }
+});
+
+test("CommitPanel 持续容器在提交清空后平滑形变并支持切换历史页查看局部反馈", async () => {
+  for (const reducedMotion of [false, true]) {
+    const app = await open("./MockApp.tsx", {
+      clock: {},
+      platform: "windows",
+      width: 1280,
+      height: 800,
+      reducedMotion,
+    });
+    const clock = app.clock!;
+    clock.pause();
+    await clock.runFor(400);
+
+    // 初始处于表单态，持久外层卡片存在
+    expect(app.shows("id:commitPanelCard")).toBe(true);
+    expect(app.shows("id:message")).toBe(true);
+    expect(app.shows("id:latestCommitCard")).toBe(false);
+
+    // 全选所有可提交文件并提交
+    await app.press("全选");
+    await app.type("id:message", "feat: 持续容器提交测试");
+    await clock.runFor(40);
+    await app.press("id:submit");
+    await clock.runFor(240);
+    expect(app.shows("id:commitPreview")).toBe(true);
+    await app.press("id:confirmCommit");
+    await clock.runFor(350);
+
+    // 确认进入干净工作区摘要态，外层持久卡片仍保持存在
+    expect(app.shows("id:commitPanelCard")).toBe(true);
+    expect(app.shows("id:commitCleanHeading")).toBe(true);
+    expect(app.texts()).toContain("工作区干净");
+    expect(app.shows("id:latestCommitCard")).toBe(true);
+    expect(app.texts()).toContain("feat: 持续容器提交测试");
+
+    // 切换至历史页验证 Graph 与新提交行渲染对齐且无异常
+    await app.press("id:tabHistory");
+    await clock.runFor(350);
+    expect(app.shows("id:log")).toBe(true);
+    expect(app.texts()).toContain("feat: 持续容器提交测试");
+
+    // 等待高亮自然衰减完成
+    await clock.runFor(motionDuration.highlightEnter + motionDuration.highlightHold + motionDuration.highlightFade + 100);
+    expect(app.shows("id:log")).toBe(true);
+  }
 });

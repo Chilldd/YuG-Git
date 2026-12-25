@@ -1,4 +1,4 @@
-import { interactionTransition } from "../ui/motion";
+import { FadeLabel, interactionTransition } from "../ui/motion";
 import { cleanup, computed, effect, keymap, lifecycle, signal, wakeCount, Text, View, type ViewRef } from "nsh";
 import { ResizablePanelGroup, ResizablePanel, type ResizeHandleContext } from "../ui/controls";
 import { Window } from "nsh/desktop";
@@ -83,12 +83,14 @@ function Workspace(props: { s: State }) {
       onPress={s.stashState.openDialog}
     >
       <If when={hasStash()}>
-        <Text
-          testID="stashCount"
-          style={{ ...font(11, c().accent), ...tabular, lineHeight: 14, fontWeight: 600, numberOfLines: 1 }}
-        >
-          {String(s.stashState.count())}
-        </Text>
+        <FadeLabel value={String(s.stashState.count())}>
+          <Text
+            testID="stashCount"
+            style={{ ...font(11, c().accent), ...tabular, lineHeight: 14, fontWeight: 600, numberOfLines: 1 }}
+          >
+            {String(s.stashState.count())}
+          </Text>
+        </FadeLabel>
       </If>
     </Btn>
   ) : null;

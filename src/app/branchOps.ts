@@ -1,7 +1,8 @@
 import type { GitService, WorkspaceOverview } from "../contracts/git";
 import { errorMessage } from "../contracts/result";
-import type { RepositoryOperationRunner } from "./operations";
+import type { OperationKind, RepositoryOperationRunner } from "./operations";
 import type { ConfirmDialog } from "./state";
+import type { VisualTarget } from "./visualFeedback";
 
 export interface BranchOpsDeps {
   capabilities: GitService["capabilities"];
@@ -23,6 +24,7 @@ export interface BranchOpsDeps {
     overview: WorkspaceOverview,
     options?: { focusPath?: string; clearSelectedPath?: string; refreshDiff?: boolean; refreshRefs?: boolean },
   ) => void;
+  onVisualChange?: (repoId: string, kind: OperationKind, targets: readonly VisualTarget[]) => void;
   refresh: () => Promise<void> | void;
   runRepoOperation: RepositoryOperationRunner;
 }
@@ -50,6 +52,11 @@ export function createBranchOps(deps: BranchOpsDeps) {
         deps.setStatus(errorMessage(error));
       },
       onSuccess: ({ overview: nextOverview, refreshError }, id) => {
+        if (nextOverview && !refreshError) {
+          const targets: VisualTarget[] = [{ type: "ref", name: branch }, { type: "ref", name: "HEAD" }];
+          if (nextOverview.head.commit) targets.push({ type: "commit", sha: nextOverview.head.commit });
+          deps.onVisualChange?.(id, "switch", targets);
+        }
         if (nextOverview) deps.applyWorkspaceOverview(id, nextOverview);
         if (refreshError) deps.setNotice(refreshError, { label: "重新读取", run: () => void deps.refresh() });
         const summary = refreshError
@@ -81,6 +88,11 @@ export function createBranchOps(deps: BranchOpsDeps) {
       },
       onSuccess: ({ branch: created, overview: nextOverview, refreshError }, id) => {
         deps.clearPopup();
+        if (nextOverview && !refreshError) {
+          const targets: VisualTarget[] = [{ type: "ref", name: created }, { type: "ref", name: "HEAD" }];
+          if (nextOverview.head.commit) targets.push({ type: "commit", sha: nextOverview.head.commit });
+          deps.onVisualChange?.(id, "create", targets);
+        }
         if (nextOverview) deps.applyWorkspaceOverview(id, nextOverview, { refreshDiff: false });
         if (refreshError) deps.setNotice(refreshError, { label: "重新读取", run: () => void deps.refresh() });
         const summary = refreshError
@@ -126,6 +138,16 @@ export function createBranchOps(deps: BranchOpsDeps) {
           overview: nextOverview,
           refreshError,
         } = value;
+        if (nextOverview && !refreshError && !conflicted) {
+          if (!alreadyUpToDate) {
+            const targets: VisualTarget[] = [{ type: "ref", name: currentBranch }, { type: "ref", name: "HEAD" }];
+            if (nextOverview.head.commit) targets.push({ type: "commit", sha: nextOverview.head.commit });
+            if (updatedTarget) targets.push({ type: "ref", name: targetBranch });
+            deps.onVisualChange?.(id, updateFirst ? "update" : "merge", targets);
+          } else if (updatedTarget) {
+            deps.onVisualChange?.(id, "update", [{ type: "ref", name: targetBranch }]);
+          }
+        }
         if (nextOverview) {
           deps.applyWorkspaceOverview(id, nextOverview, {
             focusPath: conflicted ? conflictedPaths[0] : undefined,
@@ -286,6 +308,9 @@ export function createBranchOps(deps: BranchOpsDeps) {
         deps.setStatus(errorMessage(error));
       },
       onSuccess: ({ overview: nextOverview, refreshError }, id) => {
+        if (nextOverview && !refreshError) {
+          deps.onVisualChange?.(id, "delete", [{ type: "ref", name: branch }]);
+        }
         if (nextOverview) deps.applyWorkspaceOverview(id, nextOverview, { refreshDiff: false });
         if (refreshError) deps.setNotice(refreshError, { label: "重新读取", run: () => void deps.refresh() });
         const summary = force ? `已强制删除分支 ${branch}` : `已删除分支 ${branch}`;

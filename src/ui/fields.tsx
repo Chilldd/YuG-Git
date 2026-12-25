@@ -192,7 +192,7 @@ export function Select(p: {
   const density = () => controlSize[p.density ?? "md"];
   const selectedItem = computed(() => p.items.find((item) => item.value === p.value));
   const label = () => selectedItem()?.title ?? p.placeholder ?? "请选择";
-  const transition = popupTransition("top left");
+  const transition = popupTransition();
   return (
     <BaseSelect
       testID={p.id}
