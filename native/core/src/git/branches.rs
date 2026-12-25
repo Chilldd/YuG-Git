@@ -3,7 +3,9 @@ use std::path::Path;
 use crate::error::CoreError;
 
 use super::executor::GitCli;
+use super::refs_fast;
 use super::status::{validate_oid, ParseError, ParsedUpstream};
+use super::worktree::WorktreeContext;
 use super::{execute, invalid_output, run_in_worktree, short_ref_name, CommandOutput};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +37,34 @@ pub(crate) fn read_local_branches(
     )?;
     parse_branch_output(&output.stdout)
         .map_err(|error| invalid_output(OPERATION, &target, error.message))
+}
+
+/// 在已知工作树上下文下优先走 files 后端纯 Rust 直读本地分支，不可确定时回退 `git for-each-ref`。
+pub(crate) fn try_read_local_branches_fast(
+    git: &GitCli,
+    ctx: &WorktreeContext,
+) -> Option<Vec<ParsedBranch>> {
+    if !git.allows_direct_git_fast_path() {
+        return None;
+    }
+    refs_fast::read_local_branches(&ctx.git_dir, &ctx.git_common_dir)
+}
+
+/// 在已知工作树上下文下定向解析本地分支提交 OID，优先走 files 后端直读。
+pub(crate) fn resolve_local_branch_commit_in_context(
+    git: &GitCli,
+    ctx: &WorktreeContext,
+    branch: &str,
+    operation: &'static str,
+) -> Result<Option<String>, CoreError> {
+    if git.allows_direct_git_fast_path() {
+        if let Some(resolved) =
+            refs_fast::resolve_local_branch_commit(&ctx.git_dir, &ctx.git_common_dir, branch)
+        {
+            return Ok(resolved);
+        }
+    }
+    resolve_local_branch_commit(git, &ctx.root, branch, operation)
 }
 
 /// 定向检查指定本地分支是否存在并返回其提交 OID，不枚举其他本地分支。
@@ -433,7 +463,7 @@ pub(crate) fn parse_branch_output(stdout: &[u8]) -> Result<Vec<ParsedBranch>, Pa
 
 /// 解析上游引用短名：标准命名空间去掉固定前缀，其他自定义命名空间去掉 `refs/` 前缀，
 /// 与 Git 概览中的上游名称保持一致（如 `refs/pr/42` 显示为 `pr/42`）。
-fn short_upstream_name(full_ref: &str) -> Option<&str> {
+pub(crate) fn short_upstream_name(full_ref: &str) -> Option<&str> {
     short_ref_name(full_ref).or_else(|| {
         full_ref
             .strip_prefix("refs/")

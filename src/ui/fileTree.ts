@@ -27,8 +27,26 @@ export type TreeRow<T> =
 
 const nameCollator = new Intl.Collator(undefined, { sensitivity: "base" });
 
+function asciiAlnumFold(code: number): number {
+  if (code >= 48 && code <= 57) return code; // 0-9
+  if (code >= 65 && code <= 90) return code + 32; // A-Z -> a-z
+  if (code >= 97 && code <= 122) return code; // a-z
+  return -1;
+}
+
 function compareNames(a: string, b: string): number {
-  return nameCollator.compare(a, b);
+  if (a === b) return 0;
+  const minLen = a.length < b.length ? a.length : b.length;
+  for (let i = 0; i < minLen; i += 1) {
+    const ca = a.charCodeAt(i);
+    const cb = b.charCodeAt(i);
+    if (ca === cb) continue;
+    const fa = asciiAlnumFold(ca);
+    const fb = asciiAlnumFold(cb);
+    if (fa < 0 || fb < 0) return nameCollator.compare(a, b);
+    if (fa !== fb) return fa < fb ? -1 : 1;
+  }
+  return a.length < b.length ? -1 : a.length > b.length ? 1 : 0;
 }
 
 function compactDir<T>(node: TreeDirNode<T>, isRoot: boolean): CompactDirNode<T> {

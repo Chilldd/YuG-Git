@@ -157,6 +157,49 @@ pub(crate) fn parse_refs_output(stdout: &[u8]) -> Result<ParsedRefs, ParseError>
     Ok(refs)
 }
 
+pub(crate) fn parse_single_commit_with_name_status(
+    stdout: &[u8],
+) -> Result<(ParsedCommit, Vec<ParsedCommitFile>), ParseError> {
+    // 格式为 6 个 NUL 终止字段（与 LOG_FORMAT 相同），随后若有改动文件，紧跟 `\n` + `-z --name-status` 输出。
+    let mut nul_positions = [0usize; LOG_FIELD_COUNT];
+    let mut found = 0usize;
+    for (idx, &byte) in stdout.iter().enumerate() {
+        if byte == 0 {
+            nul_positions[found] = idx;
+            found += 1;
+            if found == LOG_FIELD_COUNT {
+                break;
+            }
+        }
+    }
+    if found < LOG_FIELD_COUNT {
+        return Err(ParseError::new("提交详情输出字段不完整，可能被截断"));
+    }
+    let header_end = nul_positions[LOG_FIELD_COUNT - 1] + 1;
+    let mut commits = parse_log_output(&stdout[..header_end])?;
+    if commits.len() != 1 {
+        return Err(ParseError::new("无法解析单条提交元数据"));
+    }
+    let commit = commits.remove(0);
+    let mut rest = &stdout[header_end..];
+    if rest.is_empty() {
+        return Ok((commit, Vec::new()));
+    }
+    if let Some(stripped) = rest.strip_prefix(b"\n") {
+        rest = stripped;
+    } else if let Some(stripped) = rest.strip_prefix(b"\0") {
+        rest = stripped;
+        if let Some(nl_stripped) = rest.strip_prefix(b"\n") {
+            rest = nl_stripped;
+        }
+    }
+    if rest.is_empty() {
+        return Ok((commit, Vec::new()));
+    }
+    let files = parse_name_status_output(rest)?;
+    Ok((commit, files))
+}
+
 pub(crate) fn parse_name_status_output(stdout: &[u8]) -> Result<Vec<ParsedCommitFile>, ParseError> {
     if stdout.is_empty() {
         return Ok(Vec::new());

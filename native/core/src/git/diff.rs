@@ -1,4 +1,6 @@
 use std::collections::BTreeSet;
+use std::fs::File;
+use std::io::Read;
 use std::path::Path;
 
 use crate::error::{CoreError, ErrorKind};
@@ -75,6 +77,115 @@ pub(crate) fn diff_added_file(
         is_binary: false,
         bytes: patch.stdout,
         truncated: patch.stdout_truncated,
+    })
+}
+
+/// 纯 Rust 流式生成未跟踪普通文件的 unified diff，免去 `git diff --no-index` 子进程派生，
+/// 并严格按预览字节上限截断读取，避免将大文件完整加载进内存。
+pub(crate) fn diff_added_file_fast(
+    full_path: &Path,
+    relative_path: &str,
+    max_bytes: usize,
+) -> std::io::Result<RawDiff> {
+    const BINARY_SNIFF_LIMIT: usize = 8000;
+    let mut file = File::open(full_path)?;
+    // 最多读取 max_bytes + 8 KiB 原文（含冗余余量以判断截断与行尾换行），绝不整文件读入。
+    let read_cap = max_bytes.saturating_add(8192);
+    let mut raw = Vec::new();
+    let mut limited = file.by_ref().take((read_cap + 1) as u64);
+    limited.read_to_end(&mut raw)?;
+    let input_truncated = raw.len() > read_cap;
+    if input_truncated {
+        raw.truncate(read_cap);
+    }
+
+    let sniff_len = raw.len().min(BINARY_SNIFF_LIMIT);
+    if raw[..sniff_len].contains(&0) {
+        return Ok(RawDiff {
+            is_binary: true,
+            bytes: Vec::new(),
+            truncated: false,
+        });
+    }
+
+    let mut out = Vec::with_capacity(raw.len().min(max_bytes).saturating_add(256));
+    let header_path = relative_path;
+    let push_capped = |buf: &mut Vec<u8>, chunk: &[u8], cap: usize| -> bool {
+        if buf.len() >= cap {
+            return true;
+        }
+        let remain = cap - buf.len();
+        if chunk.len() > remain {
+            buf.extend_from_slice(&chunk[..remain]);
+            true
+        } else {
+            buf.extend_from_slice(chunk);
+            false
+        }
+    };
+
+    if raw.is_empty() {
+        let header = format!(
+            "diff --git a/{header_path} b/{header_path}\nnew file mode 100644\nindex 0000000..e69de29\n"
+        );
+        let truncated = push_capped(&mut out, header.as_bytes(), max_bytes);
+        return Ok(RawDiff {
+            is_binary: false,
+            bytes: out,
+            truncated,
+        });
+    }
+
+    let mut line_count = raw.iter().filter(|&&b| b == b'\n').count();
+    let ends_with_newline = raw.last() == Some(&b'\n');
+    if !ends_with_newline {
+        line_count += 1;
+    }
+
+    let header = if line_count == 1 {
+        format!(
+            "diff --git a/{header_path} b/{header_path}\nnew file mode 100644\n--- /dev/null\n+++ b/{header_path}\n@@ -0,0 +1 @@\n"
+        )
+    } else {
+        format!(
+            "diff --git a/{header_path} b/{header_path}\nnew file mode 100644\n--- /dev/null\n+++ b/{header_path}\n@@ -0,0 +1,{line_count} @@\n"
+        )
+    };
+
+    let mut truncated = input_truncated;
+    if push_capped(&mut out, header.as_bytes(), max_bytes) {
+        return Ok(RawDiff {
+            is_binary: false,
+            bytes: out,
+            truncated: true,
+        });
+    }
+
+    let mut start = 0usize;
+    while start < raw.len() {
+        let end = match raw[start..].iter().position(|&b| b == b'\n') {
+            Some(rel) => start + rel + 1,
+            None => raw.len(),
+        };
+        if push_capped(&mut out, b"+", max_bytes)
+            || push_capped(&mut out, &raw[start..end], max_bytes)
+        {
+            truncated = true;
+            break;
+        }
+        start = end;
+    }
+
+    if !truncated && !ends_with_newline {
+        if push_capped(&mut out, b"\n\\ No newline at end of file\n", max_bytes) {
+            truncated = true;
+        }
+    }
+
+    Ok(RawDiff {
+        is_binary: false,
+        bytes: out,
+        truncated,
     })
 }
 

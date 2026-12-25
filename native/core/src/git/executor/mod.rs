@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::ops::ControlFlow;
@@ -8,7 +8,10 @@ use std::path::Path;
 use std::process::{Child, ChildStderr, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
+use crate::changes::{DiffComparison, DiffContent, FileDiff};
 use crate::git::history::ParsedCommitFile;
+use crate::git::refs_fast;
+use crate::git::status::{ParsedFile, ParsedHead};
 use crate::git::worktree::GitWorktreePaths;
 use crate::paths::path_key;
 
@@ -19,6 +22,52 @@ pub(crate) use output::{CommandOutput, ExecutorError, StreamCommandOutput};
 
 const MAX_CACHED_WORKTREE_PATHS: usize = 64;
 const MAX_CACHED_STAGED_STATUS: usize = 8;
+const MAX_CACHED_OVERVIEW_STATUS: usize = 2;
+const MAX_OVERVIEW_SNAPSHOT_FILES: usize = 2048;
+const MAX_CACHED_WORKTREE_DIFFS: usize = 6;
+const MAX_CACHED_WORKTREE_DIFF_TOTAL_BYTES: usize = 256 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WorktreeFileDiffStamp {
+    overview: OverviewStatusStamp,
+    gitattributes: Option<safe_config::FileMetaStamp>,
+    target_file: Option<safe_config::FileMetaStamp>,
+}
+
+#[derive(Debug)]
+struct CachedWorktreeDiff {
+    root_key: String,
+    path: String,
+    comparison: DiffComparison,
+    full_context: bool,
+    stamp: WorktreeFileDiffStamp,
+    diff: FileDiff,
+    approx_bytes: usize,
+}
+
+#[derive(Debug, Default)]
+struct WorktreeDiffCacheState {
+    entries: VecDeque<CachedWorktreeDiff>,
+    total_bytes: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OverviewStatusStamp {
+    head_raw: Vec<u8>,
+    head_oid: Option<String>,
+    index: Option<safe_config::FileMetaStamp>,
+    local_config: Option<safe_config::FileMetaStamp>,
+    worktree_config: Option<safe_config::FileMetaStamp>,
+    global_config: Option<safe_config::FileMetaStamp>,
+    env_ctx: safe_config::EnvConfigContext,
+}
+
+#[derive(Debug)]
+struct CachedOverviewStatus {
+    stamp: OverviewStatusStamp,
+    head: ParsedHead,
+    files: HashMap<String, ParsedFile>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StagedScanStamp {
@@ -123,6 +172,8 @@ pub struct GitCli {
     local_config_cache: Arc<safe_config::LocalOverrideConfigCache>,
     worktree_paths_cache: Arc<Mutex<HashMap<String, GitWorktreePaths>>>,
     staged_scan_cache: Arc<Mutex<HashMap<String, CachedStagedScan>>>,
+    overview_status_cache: Arc<Mutex<HashMap<String, CachedOverviewStatus>>>,
+    worktree_diff_cache: Arc<Mutex<WorktreeDiffCacheState>>,
     #[cfg(test)]
     inject_safe_config: bool,
 }
@@ -142,6 +193,8 @@ impl GitCli {
             local_config_cache: Arc::new(safe_config::LocalOverrideConfigCache::default()),
             worktree_paths_cache: Arc::new(Mutex::new(HashMap::new())),
             staged_scan_cache: Arc::new(Mutex::new(HashMap::new())),
+            overview_status_cache: Arc::new(Mutex::new(HashMap::new())),
+            worktree_diff_cache: Arc::new(Mutex::new(WorktreeDiffCacheState::default())),
             #[cfg(test)]
             inject_safe_config: true,
         }
@@ -155,6 +208,8 @@ impl GitCli {
             local_config_cache: Arc::new(safe_config::LocalOverrideConfigCache::default()),
             worktree_paths_cache: Arc::new(Mutex::new(HashMap::new())),
             staged_scan_cache: Arc::new(Mutex::new(HashMap::new())),
+            overview_status_cache: Arc::new(Mutex::new(HashMap::new())),
+            worktree_diff_cache: Arc::new(Mutex::new(WorktreeDiffCacheState::default())),
             #[cfg(test)]
             inject_safe_config: true,
         }
@@ -168,6 +223,8 @@ impl GitCli {
             local_config_cache: Arc::new(safe_config::LocalOverrideConfigCache::default()),
             worktree_paths_cache: Arc::new(Mutex::new(HashMap::new())),
             staged_scan_cache: Arc::new(Mutex::new(HashMap::new())),
+            overview_status_cache: Arc::new(Mutex::new(HashMap::new())),
+            worktree_diff_cache: Arc::new(Mutex::new(WorktreeDiffCacheState::default())),
             inject_safe_config: false,
         }
     }
@@ -259,6 +316,268 @@ impl GitCli {
 
     pub(crate) fn program_display(&self) -> String {
         self.program.to_string_lossy().into_owned()
+    }
+
+    /// 判断当前执行器是否使用标准本机 `git` 可执行文件且未覆写仓库定位环境变量。
+    /// 测试注入自定义包装脚本/假程序时自动禁用纯 Rust 直读快路径，保证注入语义完全生效。
+    pub(crate) fn allows_direct_git_fast_path(&self) -> bool {
+        let raw = self.program.to_string_lossy();
+        let file_name = Path::new(raw.as_ref())
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or(raw.as_ref());
+        if !(file_name.eq_ignore_ascii_case("git") || file_name.eq_ignore_ascii_case("git.exe")) {
+            return false;
+        }
+        for (key, _) in &self.env {
+            let k = key.to_string_lossy();
+            if REPOSITORY_ENV_VARS
+                .iter()
+                .any(|blocked| k.eq_ignore_ascii_case(blocked))
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub(crate) fn capture_overview_status_stamp(
+        &self,
+        git_dir: &Path,
+        git_common_dir: &Path,
+    ) -> Option<OverviewStatusStamp> {
+        if !self.allows_direct_git_fast_path() {
+            return None;
+        }
+        let head_oid = refs_fast::resolve_head_commit(git_dir, git_common_dir)?;
+        let head_raw = std::fs::read(git_dir.join("HEAD")).ok()?;
+        if head_raw.len() > 4096 {
+            return None;
+        }
+        let index = safe_config::FileMetaStamp::capture_path(&git_dir.join("index"))?;
+        let local_config_path = git_common_dir.join("config");
+        let worktree_config_path = git_dir.join("config.worktree");
+        let global_config_path = self.resolve_global_config_path();
+        if Self::config_file_has_includes(&local_config_path)
+            || Self::config_file_has_includes(&worktree_config_path)
+            || global_config_path
+                .as_deref()
+                .is_some_and(Self::config_file_has_includes)
+        {
+            return None;
+        }
+        let local_config = safe_config::FileMetaStamp::capture_path(&local_config_path)?;
+        let worktree_config = safe_config::FileMetaStamp::capture_path(&worktree_config_path)?;
+        let global_config = match global_config_path {
+            Some(path) => safe_config::FileMetaStamp::capture_path(&path)?,
+            None => None,
+        };
+        let env_ctx = safe_config::EnvConfigContext::resolve(&self.env, &[]);
+        Some(OverviewStatusStamp {
+            head_raw,
+            head_oid,
+            index,
+            local_config,
+            worktree_config,
+            global_config,
+            env_ctx,
+        })
+    }
+
+    fn resolve_global_config_path(&self) -> Option<std::path::PathBuf> {
+        for (key, value) in self.env.iter().rev() {
+            if key.to_string_lossy().eq_ignore_ascii_case("GIT_CONFIG_GLOBAL") {
+                return (!value.is_empty()).then(|| std::path::PathBuf::from(value));
+            }
+        }
+        if let Some(val) = std::env::var_os("GIT_CONFIG_GLOBAL") {
+            return (!val.is_empty()).then(|| std::path::PathBuf::from(val));
+        }
+        let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+        Some(std::path::PathBuf::from(home).join(".gitconfig"))
+    }
+
+    fn config_file_has_includes(path: &Path) -> bool {
+        let Ok(meta) = std::fs::metadata(path) else {
+            return false;
+        };
+        if !meta.is_file() {
+            return false;
+        }
+        if meta.len() > 256 * 1024 {
+            return true;
+        }
+        let Ok(bytes) = std::fs::read(path) else {
+            return true;
+        };
+        let lower = bytes.to_ascii_lowercase();
+        lower.windows(8).any(|w| w == b"[include")
+    }
+
+    pub(crate) fn cache_overview_status(
+        &self,
+        root: &Path,
+        stamp: OverviewStatusStamp,
+        head: ParsedHead,
+        files: &[ParsedFile],
+    ) {
+        if files.len() > MAX_OVERVIEW_SNAPSHOT_FILES {
+            return;
+        }
+        let key = path_key(root);
+        let mut map = HashMap::with_capacity(files.len());
+        for file in files {
+            map.insert(file.path.clone(), file.clone());
+        }
+        let mut cache = self
+            .overview_status_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let changed = cache
+            .get(&key)
+            .is_some_and(|prev| prev.head != head || prev.files != map);
+        if !cache.contains_key(&key) && cache.len() >= MAX_CACHED_OVERVIEW_STATUS {
+            cache.clear();
+        }
+        cache.insert(
+            key.clone(),
+            CachedOverviewStatus {
+                stamp,
+                head,
+                files: map,
+            },
+        );
+        drop(cache);
+        if changed {
+            let mut diff_cache = self
+                .worktree_diff_cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut removed_bytes = 0usize;
+            diff_cache.entries.retain(|entry| {
+                if entry.root_key == key {
+                    removed_bytes = removed_bytes.saturating_add(entry.approx_bytes);
+                    false
+                } else {
+                    true
+                }
+            });
+            diff_cache.total_bytes = diff_cache.total_bytes.saturating_sub(removed_bytes);
+        }
+    }
+
+    pub(crate) fn cached_overview_file(
+        &self,
+        root: &Path,
+        stamp: &OverviewStatusStamp,
+        path: &str,
+    ) -> Option<(ParsedHead, ParsedFile)> {
+        let key = path_key(root);
+        let cache = self
+            .overview_status_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let entry = cache.get(&key)?;
+        if entry.stamp != *stamp {
+            return None;
+        }
+        let file = entry.files.get(path)?.clone();
+        Some((entry.head.clone(), file))
+    }
+
+    pub(crate) fn capture_worktree_diff_stamp(
+        &self,
+        root: &Path,
+        git_dir: &Path,
+        git_common_dir: &Path,
+        target_full_path: &Path,
+    ) -> Option<WorktreeFileDiffStamp> {
+        let overview = self.capture_overview_status_stamp(git_dir, git_common_dir)?;
+        let gitattributes = safe_config::FileMetaStamp::capture_path(&root.join(".gitattributes"))?;
+        let target_file = safe_config::FileMetaStamp::capture_path(target_full_path)?;
+        Some(WorktreeFileDiffStamp {
+            overview,
+            gitattributes,
+            target_file,
+        })
+    }
+
+    pub(crate) fn cached_worktree_diff(
+        &self,
+        root: &Path,
+        path: &str,
+        comparison: DiffComparison,
+        full_context: bool,
+        stamp: &WorktreeFileDiffStamp,
+    ) -> Option<FileDiff> {
+        let root_key = path_key(root);
+        let mut state = self
+            .worktree_diff_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let pos = state.entries.iter().position(|entry| {
+            entry.root_key == root_key
+                && entry.path == path
+                && entry.comparison == comparison
+                && entry.full_context == full_context
+                && entry.stamp == *stamp
+        })?;
+        let entry = state.entries.remove(pos)?;
+        let cloned = entry.diff.clone();
+        state.entries.push_back(entry);
+        Some(cloned)
+    }
+
+    pub(crate) fn cache_worktree_diff(
+        &self,
+        root: &Path,
+        comparison: DiffComparison,
+        full_context: bool,
+        stamp: WorktreeFileDiffStamp,
+        diff: FileDiff,
+    ) {
+        let approx_bytes = match &diff.content {
+            DiffContent::Text { patch, .. } => patch.len().saturating_add(128),
+            DiffContent::Binary { summary } => summary.len().saturating_add(128),
+            DiffContent::Limited { reason } => reason.len().saturating_add(128),
+        };
+        if approx_bytes > MAX_CACHED_WORKTREE_DIFF_TOTAL_BYTES / 2 {
+            return;
+        }
+        let root_key = path_key(root);
+        let path = diff.path.clone();
+        let mut state = self
+            .worktree_diff_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(pos) = state.entries.iter().position(|entry| {
+            entry.root_key == root_key
+                && entry.path == path
+                && entry.comparison == comparison
+                && entry.full_context == full_context
+        }) {
+            if let Some(removed) = state.entries.remove(pos) {
+                state.total_bytes = state.total_bytes.saturating_sub(removed.approx_bytes);
+            }
+        }
+        while state.entries.len() >= MAX_CACHED_WORKTREE_DIFFS
+            || state.total_bytes.saturating_add(approx_bytes) > MAX_CACHED_WORKTREE_DIFF_TOTAL_BYTES
+        {
+            let Some(evicted) = state.entries.pop_front() else {
+                break;
+            };
+            state.total_bytes = state.total_bytes.saturating_sub(evicted.approx_bytes);
+        }
+        state.total_bytes = state.total_bytes.saturating_add(approx_bytes);
+        state.entries.push_back(CachedWorktreeDiff {
+            root_key,
+            path,
+            comparison,
+            full_context,
+            stamp,
+            diff,
+            approx_bytes,
+        });
     }
 
     pub(crate) fn run<S: AsRef<OsStr>>(

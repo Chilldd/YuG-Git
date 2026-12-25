@@ -8,6 +8,7 @@ pub(crate) mod history;
 mod history_parse;
 pub(crate) mod ignore;
 pub(crate) mod operations;
+pub(crate) mod refs_fast;
 pub(crate) mod remote;
 pub(crate) mod stash;
 pub(crate) mod status;

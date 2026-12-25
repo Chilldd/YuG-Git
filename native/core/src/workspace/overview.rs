@@ -46,17 +46,31 @@ pub(crate) fn read_overview_with_context(
     git: &GitCli,
     ctx: &WorktreeContext,
 ) -> Result<WorkspaceOverview, CoreError> {
-    let (status_res, branches_res) = std::thread::scope(|scope| {
-        let branches_handle = scope.spawn(|| branches::read_local_branches(git, &ctx.root));
-        let status_res = status::read_status(git, &ctx.root);
-        let branches_res = match branches_handle.join() {
-            Ok(res) => res,
-            Err(payload) => std::panic::resume_unwind(payload),
-        };
-        (status_res, branches_res)
-    });
-    let status = status_res?;
-    let branch_list = branches_res?;
+    let stamp_before = git.capture_overview_status_stamp(&ctx.git_dir, &ctx.git_common_dir);
+    let (status, branch_list) = if let Some(fast_branches) =
+        branches::try_read_local_branches_fast(git, ctx)
+    {
+        let status = status::read_status(git, &ctx.root)?;
+        (status, fast_branches)
+    } else {
+        let (status_res, branches_res) = std::thread::scope(|scope| {
+            let branches_handle = scope.spawn(|| branches::read_local_branches(git, &ctx.root));
+            let status_res = status::read_status(git, &ctx.root);
+            let branches_res = match branches_handle.join() {
+                Ok(res) => res,
+                Err(payload) => std::panic::resume_unwind(payload),
+            };
+            (status_res, branches_res)
+        });
+        (status_res?, branches_res?)
+    };
+    if let Some(before) = stamp_before {
+        if let Some(after) = git.capture_overview_status_stamp(&ctx.git_dir, &ctx.git_common_dir) {
+            if before == after {
+                git.cache_overview_status(&ctx.root, after, status.head.clone(), &status.files);
+            }
+        }
+    }
     let operation = operations::detect_operation(git, &ctx.root, &ctx.git_dir);
     Ok(assemble_overview(status, branch_list, operation))
 }

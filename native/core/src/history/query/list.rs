@@ -7,12 +7,12 @@ use crate::git::worktree::WorktreeContext;
 use crate::git::GitCli;
 
 use super::super::cache::{
-    CachedSearchOids, CommitMetadataStamp, HistoryCache, SearchCacheKey, TopoCacheKey,
-    MAX_TOPO_OIDS_PER_ENTRY,
+    CachedSearchOids, CommitMetadataStamp, CompactOidList, HistoryCache, SearchCacheKey,
+    TopoCacheKey, MAX_TOPO_OIDS_PER_ENTRY,
 };
 use super::super::model::HistoryPage;
 use super::shared::{
-    map_summary, read_all_branches_window_commits_and_refs, read_page_commits_and_refs,
+    load_refs, map_summary, read_all_branches_window_commits_and_refs, read_page_commits_and_refs,
     read_window_commits_and_refs,
 };
 use super::topo::{empty_page, finish_topological_page, load_topo_oids, window_page};
@@ -49,7 +49,7 @@ fn search_history_page(
                 MAX_HISTORY_SEARCH_SCAN,
                 OPERATION_HISTORY,
             )?;
-            let oids = Arc::new(oids);
+            let oids = Arc::new(CompactOidList::from_hex_strings(oids));
             if let Some(key) = cache_key {
                 cache.put_search_oids(
                     &ctx.root,
@@ -73,7 +73,7 @@ fn search_history_page(
     let page_oids = if offset >= total {
         Vec::new()
     } else {
-        result.oids[offset..end].to_vec()
+        result.oids.slice_to_strings(offset, end)
     };
     if page_oids.is_empty() {
         return Ok(empty_page(start_commit, scan_truncated));
@@ -100,9 +100,12 @@ pub(super) fn read_all_branches_history(
     limit: usize,
     next_offset: usize,
 ) -> Result<HistoryPage, CoreError> {
-    let head = history::resolve_head_commit(git, &ctx.root, OPERATION_HISTORY)?;
+    let head = history::resolve_head_commit_in_context(git, ctx, OPERATION_HISTORY)?;
     if head.is_none() {
-        let local_branches = branches::read_local_branches(git, &ctx.root)?;
+        let local_branches = match branches::try_read_local_branches_fast(git, ctx) {
+            Some(list) => list,
+            None => branches::read_local_branches(git, &ctx.root)?,
+        };
         if local_branches.is_empty() {
             return Ok(empty_page(None, false));
         }
@@ -146,7 +149,26 @@ pub(super) fn read_all_branches_history(
             .and_then(|key| cache.get_topo_oids(&ctx.root, &ctx.git_common_dir, key))
             .is_none()
     {
-        let (parsed, refs) = read_all_branches_window_commits_and_refs(
+        if let Some(key) = cache_key.as_ref() {
+            if let Some(cached_page) =
+                cache.get_first_page(&ctx.root, &ctx.git_common_dir, key, limit)
+            {
+                let refs = load_refs(git, cache, ctx, OPERATION_HISTORY)?;
+                let commits = cached_page
+                    .commits
+                    .iter()
+                    .cloned()
+                    .map(|commit| map_summary(commit, &refs))
+                    .collect();
+                return Ok(HistoryPage {
+                    start_commit: head,
+                    commits,
+                    next_offset: cached_page.has_more.then_some(next_offset),
+                    scan_truncated: false,
+                });
+            }
+        }
+        let (mut parsed, refs) = read_all_branches_window_commits_and_refs(
             git,
             cache,
             ctx,
@@ -154,13 +176,36 @@ pub(super) fn read_all_branches_history(
             0,
             limit + 1,
         )?;
-        if parsed.len() <= limit {
-            if let Some(key) = cache_key {
-                let oids = Arc::new(parsed.iter().map(|commit| commit.id.clone()).collect());
-                cache.put_topo_oids(&ctx.root, &ctx.git_common_dir, key, oids, true);
-            }
+        let has_more = parsed.len() > limit;
+        if has_more {
+            parsed.truncate(limit);
         }
-        return Ok(window_page(parsed, &refs, limit, next_offset, head));
+        if let Some(key) = cache_key {
+            if !has_more {
+                let oids = Arc::new(CompactOidList::from_hex_strings(
+                    parsed.iter().map(|commit| commit.id.clone()).collect(),
+                ));
+                cache.put_topo_oids(&ctx.root, &ctx.git_common_dir, key.clone(), oids, true);
+            }
+            cache.put_first_page(
+                &ctx.root,
+                &ctx.git_common_dir,
+                key,
+                limit,
+                Arc::new(parsed.clone()),
+                has_more,
+            );
+        }
+        let commits = parsed
+            .into_iter()
+            .map(|commit| map_summary(commit, &refs))
+            .collect();
+        return Ok(HistoryPage {
+            start_commit: head,
+            commits,
+            next_offset: has_more.then_some(next_offset),
+            scan_truncated: false,
+        });
     }
 
     let (topo, from_cache) = load_topo_oids(cache, ctx, cache_key.as_ref(), || {
@@ -245,24 +290,71 @@ pub(super) fn read_single_start_history(
             .and_then(|key| cache.get_topo_oids(&ctx.root, &ctx.git_common_dir, key))
             .is_none()
     {
+        if let Some(key) = cache_key.as_ref() {
+            if let Some(cached_page) =
+                cache.get_first_page(&ctx.root, &ctx.git_common_dir, key, limit)
+            {
+                let refs = load_refs(git, cache, ctx, OPERATION_HISTORY)?;
+                let commits = cached_page
+                    .commits
+                    .iter()
+                    .cloned()
+                    .map(|commit| map_summary(commit, &refs))
+                    .collect();
+                return Ok(HistoryPage {
+                    start_commit: Some(start_commit),
+                    commits,
+                    next_offset: cached_page.has_more.then_some(next_offset),
+                    scan_truncated: false,
+                });
+            }
+        }
         if caller_supplied_start {
             history::ensure_commit(git, &ctx.root, &start_commit, OPERATION_HISTORY)?;
         }
-        let (parsed, refs) =
+        let (mut parsed, refs) =
             read_window_commits_and_refs(git, cache, ctx, &start_commit, 0, limit + 1)?;
-        if parsed.len() <= limit {
-            if let Some(key) = cache_key {
-                let oids = Arc::new(parsed.iter().map(|commit| commit.id.clone()).collect());
-                cache.put_topo_oids(&ctx.root, &ctx.git_common_dir, key, oids, true);
+        let has_more = parsed.len() > limit;
+        if has_more {
+            parsed.truncate(limit);
+        }
+        if let Some(key) = cache_key {
+            if !has_more {
+                let oids = Arc::new(CompactOidList::from_hex_strings(
+                    parsed.iter().map(|commit| commit.id.clone()).collect(),
+                ));
+                cache.put_topo_oids(&ctx.root, &ctx.git_common_dir, key.clone(), oids, true);
+            }
+            cache.put_first_page(
+                &ctx.root,
+                &ctx.git_common_dir,
+                key,
+                limit,
+                Arc::new(parsed.clone()),
+                has_more,
+            );
+        }
+        if let Some(stamp) = metadata_stamp {
+            // 顺手预热前若干条提交元数据，减少紧邻点击提交详情时的重复查询。
+            for commit in parsed.iter().take(32) {
+                cache.put_commit_metadata(
+                    &ctx.git_common_dir,
+                    commit.id.clone(),
+                    stamp,
+                    Arc::new(commit.clone()),
+                );
             }
         }
-        return Ok(window_page(
-            parsed,
-            &refs,
-            limit,
-            next_offset,
-            Some(start_commit),
-        ));
+        let commits = parsed
+            .into_iter()
+            .map(|commit| map_summary(commit, &refs))
+            .collect();
+        return Ok(HistoryPage {
+            start_commit: Some(start_commit),
+            commits,
+            next_offset: has_more.then_some(next_offset),
+            scan_truncated: false,
+        });
     }
 
     let (topo, from_cache) = load_topo_oids(cache, ctx, cache_key.as_ref(), || {

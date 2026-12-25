@@ -4,7 +4,9 @@ use std::path::Path;
 use crate::error::{CoreError, ErrorKind};
 
 use super::super::executor::GitCli;
-use super::super::history_parse::parse_log_output;
+use super::super::history_parse::{
+    parse_log_output, parse_single_commit_with_name_status, ParsedCommitFile,
+};
 use super::super::status::validate_oid;
 use super::super::{
     execute_stream_nul, invalid_output, run_in_worktree, run_in_worktree_with_input,
@@ -222,4 +224,52 @@ pub(crate) fn read_single_commit(
         ));
     }
     Ok(commit)
+}
+
+/// 单次 `git log` 同时读取提交元数据与相对第一父提交（或根提交空树）的改动文件列表，
+/// 消除冷读提交详情时 `git log` + `git diff --name-status` 的双子进程开销。
+pub(crate) fn read_single_commit_with_first_parent_files(
+    git: &GitCli,
+    root: &Path,
+    commit_id: &str,
+    operation: &'static str,
+) -> Result<(ParsedCommit, Vec<ParsedCommitFile>), CoreError> {
+    let target = root.display().to_string();
+    let format_arg = format!("--format={LOG_FORMAT}");
+    let args = [
+        "-c",
+        "i18n.logOutputEncoding=UTF-8",
+        "-c",
+        "core.quotePath=false",
+        "--no-optional-locks",
+        "log",
+        "--no-color",
+        "--no-show-signature",
+        "--no-decorate",
+        "--no-notes",
+        "--encoding=UTF-8",
+        "-z",
+        format_arg.as_str(),
+        "--no-walk=unsorted",
+        "-m",
+        "--first-parent",
+        "--root",
+        "--name-status",
+        "--find-renames",
+        "--no-ext-diff",
+        "--no-textconv",
+        commit_id,
+        "--",
+    ];
+    let output = run_in_worktree(git, root, &args, operation)?;
+    let (commit, files) = parse_single_commit_with_name_status(&output.stdout)
+        .map_err(|error| invalid_output(operation, &target, error.message))?;
+    if commit.id != commit_id {
+        return Err(invalid_output(
+            operation,
+            &target,
+            "读取到的提交 ID 与请求不一致",
+        ));
+    }
+    Ok((commit, files))
 }

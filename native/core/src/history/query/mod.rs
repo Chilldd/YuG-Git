@@ -83,9 +83,9 @@ pub(crate) fn read_history(
             let fixed_start = match start_commit.as_deref() {
                 Some(raw) => Some(validated_commit_id(raw, OPERATION_HISTORY)?),
                 None => {
-                    let oid = branches::resolve_local_branch_commit(
+                    let oid = branches::resolve_local_branch_commit_in_context(
                         git,
-                        &ctx.root,
+                        &ctx,
                         trimmed_branch,
                         OPERATION_HISTORY,
                     )?;
@@ -117,7 +117,7 @@ pub(crate) fn read_history(
         HistoryScope::CurrentHead => {
             let fixed_start = match start_commit.as_deref() {
                 Some(raw) => Some(validated_commit_id(raw, OPERATION_HISTORY)?),
-                None => history::resolve_head_commit(git, &ctx.root, OPERATION_HISTORY)?,
+                None => history::resolve_head_commit_in_context(git, &ctx, OPERATION_HISTORY)?,
             };
             read_single_start_history(
                 git,

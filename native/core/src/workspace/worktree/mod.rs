@@ -106,6 +106,9 @@ pub(crate) fn list_worktrees(
     }
 
     let base_branch = merged_base_branch(&items);
+    let has_merge_candidates = items
+        .iter()
+        .any(|item| !item.is_main && !item.is_current && item.branch.is_some() && !item.prunable);
     let probe_indices: Vec<usize> = probe_paths
         .iter()
         .enumerate()
@@ -114,13 +117,13 @@ pub(crate) fn list_worktrees(
     let cursor = AtomicUsize::new(0);
 
     let (dirty_results, merged_result) = std::thread::scope(|scope| {
-        let merged_handle =
-            scope.spawn(|| -> Result<Option<(String, HashSet<String>)>, CoreError> {
-                match base_branch.as_deref() {
-                    Some(branch) => load_merged_branches(git, ctx, branch),
-                    None => Ok(None),
-                }
-            });
+        let merged_handle = if has_merge_candidates {
+            base_branch
+                .as_deref()
+                .map(|branch| scope.spawn(move || load_merged_branches(git, ctx, branch)))
+        } else {
+            None
+        };
         let mut dirty_results: Vec<Option<bool>> = vec![None; probe_paths.len()];
         if !probe_indices.is_empty() {
             let worker_count = std::thread::available_parallelism()
@@ -163,9 +166,12 @@ pub(crate) fn list_worktrees(
                 }
             }
         }
-        let merged_result = match merged_handle.join() {
-            Ok(result) => result,
-            Err(payload) => std::panic::resume_unwind(payload),
+        let merged_result = match merged_handle {
+            Some(handle) => match handle.join() {
+                Ok(result) => result,
+                Err(payload) => std::panic::resume_unwind(payload),
+            },
+            None => Ok(None),
         };
         (dirty_results, merged_result)
     });

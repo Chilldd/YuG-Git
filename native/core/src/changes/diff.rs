@@ -25,6 +25,59 @@ pub(crate) fn read_file_diff(
     if path.is_empty() {
         return Err(invalid_request(path, "未指定文件路径"));
     }
+    let target_full_path = join_relative_path(&ctx.root, path);
+    let diff_stamp_before = git.capture_worktree_diff_stamp(
+        &ctx.root,
+        &ctx.git_dir,
+        &ctx.git_common_dir,
+        &target_full_path,
+    );
+    if let Some(stamp) = diff_stamp_before.as_ref() {
+        if let Some(cached) =
+            git.cached_worktree_diff(&ctx.root, path, comparison, full_context, stamp)
+        {
+            return Ok(cached);
+        }
+    }
+    let result = if let Some(fast) = try_read_file_diff_from_overview_snapshot(
+        git,
+        &ctx,
+        path,
+        comparison,
+        full_context,
+    )? {
+        fast
+    } else {
+        read_file_diff_via_status(git, &ctx, path, comparison, full_context)?
+    };
+    if let Some(before) = diff_stamp_before {
+        if let Some(after) = git.capture_worktree_diff_stamp(
+            &ctx.root,
+            &ctx.git_dir,
+            &ctx.git_common_dir,
+            &target_full_path,
+        ) {
+            if before == after {
+                git.cache_worktree_diff(
+                    &ctx.root,
+                    comparison,
+                    full_context,
+                    after,
+                    result.clone(),
+                );
+            }
+        }
+    }
+    Ok(result)
+}
+
+fn read_file_diff_via_status(
+    git: &GitCli,
+    ctx: &WorktreeContext,
+    path: &str,
+    comparison: DiffComparison,
+    full_context: bool,
+) -> Result<FileDiff, CoreError> {
     let status = status::read_status_for_path(git, &ctx.root, path, OPERATION)?;
     let mut file = status
         .files
@@ -32,7 +85,7 @@ pub(crate) fn read_file_diff(
         .find(|file| file.path == path)
         .cloned()
         .ok_or_else(|| invalid_request(path, "当前工作树状态中没有该文件"))?;
-    reconcile_staged_rename(git, &ctx, &status.head, &mut file, true, OPERATION)?;
+    reconcile_staged_rename(git, ctx, &status.head, &mut file, true, OPERATION)?;
     let content = build_content(git, &ctx.root, &status, &file, comparison, full_context)?;
     Ok(FileDiff {
         path: file.path,
@@ -40,6 +93,104 @@ pub(crate) fn read_file_diff(
         comparison,
         content,
     })
+}
+
+/// 当工作树刚刚执行过 `overview()` 且 `(HEAD, index, config)` 元数据指纹完全未变时，
+/// 直接复用概览已解析出的文件状态，免去每次点击文件重复派生 `git status -- <path>`
+/// 与 `status.renames` 配置查询子进程。
+///
+/// 若复用快照读取出的差异为空文本，或未跟踪文件在磁盘上已变动为非普通文件/不存在，
+/// 立即回退标准 `read_status_for_path` 复核，保证文件恢复干净或被删除后的错误语义 100% 一致。
+fn try_read_file_diff_from_overview_snapshot(
+    git: &GitCli,
+    ctx: &WorktreeContext,
+    path: &str,
+    comparison: DiffComparison,
+    full_context: bool,
+) -> Result<Option<FileDiff>, CoreError> {
+    let Some(stamp) = git.capture_overview_status_stamp(&ctx.git_dir, &ctx.git_common_dir) else {
+        return Ok(None);
+    };
+    let Some((head, file)) = git.cached_overview_file(&ctx.root, &stamp, path) else {
+        return Ok(None);
+    };
+    if file.submodule || file.path.ends_with('/') {
+        return Ok(None);
+    }
+    match &file.state {
+        ParsedFileState::Unmerged { .. } => return Ok(None),
+        ParsedFileState::Changed {
+            worktree: ParsedCode::Untracked,
+            ..
+        } => return Ok(None),
+        ParsedFileState::Untracked => {
+            if comparison == DiffComparison::HeadToIndex {
+                // 即使未跟踪文件被删，若文件已不存在应走 status 报错；先确认磁盘文件仍存在。
+                let full_path = join_relative_path(&ctx.root, &file.path);
+                let Ok(meta) = fs::symlink_metadata(&full_path) else {
+                    return Ok(None);
+                };
+                if !meta.file_type().is_file() {
+                    return Ok(None);
+                }
+                return Ok(Some(FileDiff {
+                    path: file.path,
+                    original_path: file.original_path,
+                    comparison,
+                    content: empty_text(),
+                }));
+            }
+            let full_path = join_relative_path(&ctx.root, &file.path);
+            let Ok(meta) = fs::symlink_metadata(&full_path) else {
+                return Ok(None);
+            };
+            if !meta.file_type().is_file() {
+                return Ok(None);
+            }
+            let raw = diff::diff_added_file_fast(&full_path, &file.path, DIFF_PREVIEW_LIMIT_BYTES)
+                .map_err(|error| {
+                    CoreError::new(
+                        ErrorKind::GitCommandFailed,
+                        OPERATION,
+                        &file.path,
+                        format!("无法读取未跟踪文件内容：{error}"),
+                        "确认文件权限或路径可访问后重试",
+                    )
+                })?;
+            return Ok(Some(FileDiff {
+                path: file.path,
+                original_path: file.original_path,
+                comparison,
+                content: raw_to_content(raw, false),
+            }));
+        }
+        ParsedFileState::Changed { .. } => {
+            let synthetic_status = ParsedStatus {
+                head,
+                files: vec![file.clone()],
+            };
+            let content =
+                build_content(git, &ctx.root, &synthetic_status, &file, comparison, full_context)?;
+            if matches!(&content, DiffContent::Text { patch, .. } if patch.is_empty()) {
+                // 若返回空补丁，可能文件在工作区已被还原为干净状态；回退 status 复核确保不误返回空文本。
+                return Ok(None);
+            }
+            Ok(Some(FileDiff {
+                path: file.path,
+                original_path: file.original_path,
+                comparison,
+                content,
+            }))
+        }
+    }
+}
+
+fn join_relative_path(root: &Path, relative: &str) -> PathBuf {
+    let mut full_path = PathBuf::from(root);
+    for segment in relative.split('/') {
+        full_path.push(segment);
+    }
+    full_path
 }
 
 /// 单路径 `git status -- <path>` 无法跨路径匹配暂存区重命名/复制；
@@ -296,6 +447,13 @@ fn added_file_content(
         return Ok(DiffContent::Limited {
             reason: "未跟踪非普通文件不提供文本差异预览".to_owned(),
         });
+    }
+    if git.allows_direct_git_fast_path() {
+        if let Ok(raw) =
+            diff::diff_added_file_fast(&full_path, &file.path, DIFF_PREVIEW_LIMIT_BYTES)
+        {
+            return Ok(raw_to_content(raw, false));
+        }
     }
     let raw = diff::diff_added_file(
         git,

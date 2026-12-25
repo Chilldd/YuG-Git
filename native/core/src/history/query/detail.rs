@@ -29,8 +29,69 @@ pub(crate) fn read_commit_detail(
     let fingerprint = cache.capture_refs_fingerprint(&ctx.git_common_dir);
     let cached_refs = fingerprint
         .as_ref()
-        .and_then(|fp| cache.get_refs(&ctx.git_common_dir, fp));
+        .and_then(|fp| cache.get_refs(&ctx.git_common_dir, fp))
+        .or_else(|| {
+            if !git.allows_direct_git_fast_path() {
+                return None;
+            }
+            let fast = Arc::new(crate::git::refs_fast::read_refs(
+                &ctx.git_dir,
+                &ctx.git_common_dir,
+            )?);
+            if let Some(fp) = fingerprint.as_ref() {
+                cache.put_refs(&ctx.git_common_dir, fp.clone(), Arc::clone(&fast));
+            }
+            Some(fast)
+        });
     let metadata_stamp = CommitMetadataStamp::capture(&ctx.git_common_dir);
+
+    let cached_meta = metadata_stamp
+        .and_then(|stamp| cache.get_commit_metadata(&ctx.git_common_dir, &commit_id, stamp));
+
+    // 默认首父比较且元数据未命中时，单次 `git log -m --first-parent --root --name-status` 同时获取元数据与改动文件，
+    // 直接省去 1 次 `git diff --name-status` 子进程派生。
+    if parent_id.is_none() && cached_meta.is_none() {
+        let (combined_res, fresh_refs_res) = std::thread::scope(|scope| {
+            let refs_handle = if cached_refs.is_none() {
+                Some(scope.spawn(|| history::read_refs(git, &ctx.root, OPERATION_DETAIL)))
+            } else {
+                None
+            };
+            let combined_res = load_commit_and_first_parent_files(
+                git,
+                cache,
+                &ctx,
+                &commit_id,
+                metadata_stamp,
+                OPERATION_DETAIL,
+            );
+            let fresh_refs_res = refs_handle.map(|handle| match handle.join() {
+                Ok(res) => res,
+                Err(payload) => std::panic::resume_unwind(payload),
+            });
+            (combined_res, fresh_refs_res)
+        });
+
+        let (parsed, parsed_files) = combined_res?;
+        let refs = match cached_refs {
+            Some(refs) => refs,
+            None => {
+                let fresh =
+                    Arc::new(fresh_refs_res.expect("refs handle spawned on cache miss")?);
+                if let Some(fp) = fingerprint {
+                    cache.put_refs(&ctx.git_common_dir, fp, Arc::clone(&fresh));
+                }
+                fresh
+            }
+        };
+        let base = select_base(None, &parsed.parent_ids, OPERATION_DETAIL)?;
+        let files = parsed_files.iter().map(map_file_change).collect();
+        return Ok(CommitDetail {
+            commit: map_summary((*parsed).clone(), &refs),
+            base,
+            files,
+        });
+    }
 
     let (parsed_res, fresh_refs_res) = std::thread::scope(|scope| {
         let refs_handle = if cached_refs.is_none() {
@@ -38,8 +99,17 @@ pub(crate) fn read_commit_detail(
         } else {
             None
         };
-        let parsed_res =
-            load_commit_metadata(git, cache, &ctx, &commit_id, metadata_stamp, OPERATION_DETAIL);
+        let parsed_res = match cached_meta {
+            Some(meta) => Ok(meta),
+            None => load_commit_metadata(
+                git,
+                cache,
+                &ctx,
+                &commit_id,
+                metadata_stamp,
+                OPERATION_DETAIL,
+            ),
+        };
         let fresh_refs_res = refs_handle.map(|handle| match handle.join() {
             Ok(res) => res,
             Err(payload) => std::panic::resume_unwind(payload),
@@ -60,7 +130,7 @@ pub(crate) fn read_commit_detail(
     };
 
     let base = select_base(parent_id, &parsed.parent_ids, OPERATION_DETAIL)?;
-    let base_oid = base_object_id(git, &ctx.root, &base, OPERATION_DETAIL)?;
+    let base_oid = base_object_id(git, &ctx.root, &commit_id, &base, OPERATION_DETAIL)?;
     let parsed_files = load_changed_files(
         git,
         cache,
@@ -107,7 +177,7 @@ pub(crate) fn read_commit_file_diff(
         OPERATION_DIFF,
     )?;
     let base = select_base(parent_id, &parsed.parent_ids, OPERATION_DIFF)?;
-    let base_oid = base_object_id(git, &ctx.root, &base, OPERATION_DIFF)?;
+    let base_oid = base_object_id(git, &ctx.root, &commit_id, &base, OPERATION_DIFF)?;
     let files = load_changed_files(
         git,
         cache,
@@ -128,6 +198,24 @@ pub(crate) fn read_commit_file_diff(
                 "从提交改动列表中选择文件后重试",
             )
         })?;
+    if let Some(stamp) = metadata_stamp {
+        if let Some(cached_content) = cache.get_commit_file_diff(
+            &ctx.git_common_dir,
+            &commit_id,
+            &base_oid,
+            &file.path,
+            full_context,
+            stamp,
+        ) {
+            return Ok(CommitFileDiff {
+                commit_id,
+                base,
+                path: file.path.clone(),
+                original_path: file.original_path.clone(),
+                content: cached_content,
+            });
+        }
+    }
     let mut paths = vec![file.path.clone()];
     if let Some(original_path) = &file.original_path {
         if original_path != &file.path {
@@ -136,7 +224,7 @@ pub(crate) fn read_commit_file_diff(
     }
     let excluded_paths = collect_nested_sibling_paths(&paths, &files);
     let mode = DiffMode::CommitToCommit {
-        base: base_oid,
+        base: base_oid.clone(),
         commit: commit_id.clone(),
     };
     let raw = diff::diff_tracked_exact(
@@ -150,6 +238,17 @@ pub(crate) fn read_commit_file_diff(
         OPERATION_DIFF,
     )?;
     let content = changes::raw_to_content(raw, file.original_path.is_some());
+    if let Some(stamp) = metadata_stamp {
+        cache.put_commit_file_diff(
+            &ctx.git_common_dir,
+            commit_id.clone(),
+            base_oid,
+            file.path.clone(),
+            full_context,
+            stamp,
+            content.clone(),
+        );
+    }
     Ok(CommitFileDiff {
         commit_id,
         base,
@@ -157,6 +256,50 @@ pub(crate) fn read_commit_file_diff(
         original_path: file.original_path.clone(),
         content,
     })
+}
+
+fn load_commit_and_first_parent_files(
+    git: &GitCli,
+    cache: &HistoryCache,
+    ctx: &WorktreeContext,
+    commit_id: &str,
+    metadata_stamp: Option<CommitMetadataStamp>,
+    operation: &'static str,
+) -> Result<(Arc<ParsedCommit>, Arc<Vec<ParsedCommitFile>>), CoreError> {
+    match history::read_single_commit_with_first_parent_files(git, &ctx.root, commit_id, operation)
+    {
+        Ok((parsed, files)) => {
+            let parsed = Arc::new(parsed);
+            let files = Arc::new(files);
+            if let Some(stamp) = metadata_stamp {
+                cache.put_commit_metadata(
+                    &ctx.git_common_dir,
+                    commit_id.to_owned(),
+                    stamp,
+                    Arc::clone(&parsed),
+                );
+                if let Ok(base) = select_base(None, &parsed.parent_ids, operation) {
+                    if let Ok(base_oid) =
+                        base_object_id(git, &ctx.root, commit_id, &base, operation)
+                    {
+                        cache.put_commit_files(
+                            &ctx.root,
+                            &ctx.git_common_dir,
+                            commit_id.to_owned(),
+                            base_oid,
+                            stamp,
+                            Arc::clone(&files),
+                        );
+                    }
+                }
+            }
+            Ok((parsed, files))
+        }
+        Err(read_error) => match history::ensure_commit(git, &ctx.root, commit_id, operation) {
+            Ok(()) => Err(read_error),
+            Err(ensure_error) => Err(ensure_error),
+        },
+    }
 }
 
 fn load_commit_metadata(

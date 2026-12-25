@@ -5,7 +5,9 @@ use crate::git::history::{self, ParsedCommit, ParsedRefs};
 use crate::git::worktree::WorktreeContext;
 use crate::git::GitCli;
 
-use super::super::cache::{CachedTopoOids, HistoryCache, TopoCacheKey, MAX_TOPO_OIDS_PER_ENTRY};
+use super::super::cache::{
+    CachedTopoOids, CompactOidList, HistoryCache, TopoCacheKey, MAX_TOPO_OIDS_PER_ENTRY,
+};
 use super::super::model::HistoryPage;
 use super::shared::{
     map_summary, read_all_branches_window_commits_and_refs, read_page_commits_and_refs,
@@ -58,7 +60,7 @@ pub(super) fn load_topo_oids(
         }
     }
     let (raw_oids, complete) = load()?;
-    let fresh = Arc::new(raw_oids);
+    let fresh = Arc::new(CompactOidList::from_hex_strings(raw_oids));
     if let Some(key) = cache_key {
         cache.put_topo_oids(
             &ctx.root,
@@ -108,7 +110,7 @@ pub(super) fn retry_cached_page(
             OPERATION_HISTORY,
         )?
     };
-    let fresh = Arc::new(raw_oids);
+    let fresh = Arc::new(CompactOidList::from_hex_strings(raw_oids));
     cache.put_topo_oids(
         &ctx.root,
         &ctx.git_common_dir,
@@ -135,7 +137,7 @@ pub(super) fn retry_cached_page(
     if retry_oids.is_empty() {
         return Ok(empty_page(start_commit, false));
     }
-    let (retry_parsed, retry_refs) = read_page_commits_and_refs(git, cache, ctx, retry_oids)?;
+    let (retry_parsed, retry_refs) = read_page_commits_and_refs(git, cache, ctx, &retry_oids)?;
     let commits = retry_parsed
         .into_iter()
         .map(|commit| map_summary(commit, &retry_refs))
@@ -166,7 +168,7 @@ pub(super) fn finish_topological_page(
     if page_oids.is_empty() {
         return Ok(empty_page(start_commit, false));
     }
-    let (parsed, refs) = match read_page_commits_and_refs(git, cache, ctx, page_oids) {
+    let (parsed, refs) = match read_page_commits_and_refs(git, cache, ctx, &page_oids) {
         Ok(result) => result,
         Err(err) if from_cache => {
             let Some(key) = cache_key else {

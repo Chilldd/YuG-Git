@@ -205,7 +205,7 @@ pub(super) fn load_merged_branches(
     base_branch: &str,
 ) -> Result<Option<(String, HashSet<String>)>, CoreError> {
     let Some(base_commit) =
-        branches::resolve_local_branch_commit(git, &ctx.root, base_branch, OP_LIST)?
+        branches::resolve_local_branch_commit_in_context(git, ctx, base_branch, OP_LIST)?
     else {
         return Ok(None);
     };

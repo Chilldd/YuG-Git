@@ -51,12 +51,28 @@ function isWordBoundary(text: string, start: number, end: number): boolean {
   return (!before || !WORD_CHAR_RE.test(before)) && (!after || !WORD_CHAR_RE.test(after));
 }
 
-function parsePatchLines(patch: string): {
+interface ParsedPatch {
   lines: ParsedLine[];
   totalSplitRows: number;
   totalUnifiedRows: number;
   totalSeparators: number;
-} {
+}
+
+// 单槽缓存当前活跃 patch 的行结构，切文件即覆盖，零常驻内存增长，避免连续键入搜索词重复解析整份 diff。
+let cachedPatchSource: string | null = null;
+let cachedPatchParsed: ParsedPatch | null = null;
+
+function getParsedPatchLines(patch: string): ParsedPatch {
+  if (cachedPatchSource === patch && cachedPatchParsed) {
+    return cachedPatchParsed;
+  }
+  const parsed = parsePatchLines(patch);
+  cachedPatchSource = patch;
+  cachedPatchParsed = parsed;
+  return parsed;
+}
+
+function parsePatchLines(patch: string): ParsedPatch {
   const rawLines = patch.split(/\r?\n/);
   const lines: ParsedLine[] = [];
   let inHunk = false;
@@ -171,7 +187,7 @@ export function searchPatch(
   const caseSensitive = !!opts.caseSensitive;
   const wholeWord = !!opts.wholeWord;
   const useRegex = !!opts.regex;
-  const parsed = parsePatchLines(patch);
+  const parsed = getParsedPatchLines(patch);
   if (!query) {
     return {
       matches: [],

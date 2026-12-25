@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::changes::DiffContent;
 use crate::git::history::{ParsedCommit, ParsedCommitFile, ParsedRefs};
 use crate::git::worktree::GitWorktreePaths;
 use crate::paths::path_key;
@@ -20,6 +21,10 @@ const MAX_COMMIT_FILES_CACHE_ENTRIES: usize = 32;
 const MAX_TOTAL_CACHED_COMMIT_FILES: usize = 50_000;
 const MAX_WORKTREE_CONTEXT_CACHE_ENTRIES: usize = 16;
 const MAX_COMMIT_METADATA_CACHE_ENTRIES: usize = 64;
+const MAX_FIRST_PAGE_CACHE_ENTRIES: usize = 4;
+const MAX_FIRST_PAGE_COMMITS_PER_ENTRY: usize = 100;
+const MAX_COMMIT_FILE_DIFF_ENTRIES: usize = 8;
+const MAX_COMMIT_FILE_DIFF_TOTAL_BYTES: usize = 256 * 1024;
 const LOOSE_REF_CONTENT_THRESHOLD: usize = 64;
 const PACKED_REFS_HASH_LIMIT_BYTES: u64 = 256 * 1024;
 const RECENT_MTIME_WINDOW: Duration = Duration::from_secs(2);
@@ -42,6 +47,9 @@ struct HistoryCacheInner {
     total_cached_commit_files: usize,
     worktree_entries: VecDeque<WorktreeContextCacheEntry>,
     commit_metadata_entries: VecDeque<CommitMetadataCacheEntry>,
+    first_page_entries: VecDeque<FirstPageCacheEntry>,
+    commit_file_diff_entries: VecDeque<CommitFileDiffCacheEntry>,
+    total_cached_diff_bytes: usize,
     watch_states: HashMap<String, RepoWatchState>,
     next_refs_epoch: u64,
 }
@@ -82,7 +90,7 @@ impl Drop for RefsWatchRegistration {
 
 #[derive(Debug, Clone)]
 pub(crate) struct CachedTopoOids {
-    pub(crate) oids: Arc<Vec<String>>,
+    pub(crate) oids: Arc<CompactOidList>,
     /// `true` 表示包含从 `start_commit` 可达的全部提交；`false` 表示仅缓存了前 `MAX_TOPO_OIDS_PER_ENTRY` 条前缀。
     pub(crate) complete: bool,
 }
@@ -113,7 +121,7 @@ struct TopoCacheEntry {
     worktree_key: String,
     key: TopoCacheKey,
     git_common_dir_key: String,
-    oids: Arc<Vec<String>>,
+    oids: Arc<CompactOidList>,
     complete: bool,
 }
 
@@ -166,7 +174,7 @@ fn normalize_search_query(query: &str) -> String {
 
 #[derive(Debug, Clone)]
 pub(crate) struct CachedSearchOids {
-    pub(crate) oids: Arc<Vec<String>>,
+    pub(crate) oids: Arc<CompactOidList>,
     pub(crate) scan_truncated: bool,
 }
 
@@ -175,7 +183,7 @@ struct SearchCacheEntry {
     worktree_key: String,
     key: SearchCacheKey,
     git_common_dir_key: String,
-    oids: Arc<Vec<String>>,
+    oids: Arc<CompactOidList>,
     scan_truncated: bool,
 }
 
@@ -210,7 +218,37 @@ struct CommitMetadataCacheEntry {
     commit: Arc<ParsedCommit>,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct CachedFirstPage {
+    pub(crate) commits: Arc<Vec<ParsedCommit>>,
+    pub(crate) has_more: bool,
+}
+
+#[derive(Debug)]
+struct FirstPageCacheEntry {
+    worktree_key: String,
+    git_common_dir_key: String,
+    key: TopoCacheKey,
+    limit: usize,
+    commits: Arc<Vec<ParsedCommit>>,
+    has_more: bool,
+}
+
+#[derive(Debug)]
+struct CommitFileDiffCacheEntry {
+    git_common_dir_key: String,
+    commit_oid: String,
+    base_oid: String,
+    path: String,
+    full_context: bool,
+    stamp: CommitMetadataStamp,
+    content: DiffContent,
+    approx_bytes: usize,
+}
+
+mod compact_oids;
 mod fingerprint;
+pub(crate) use compact_oids::CompactOidList;
 #[cfg(test)]
 use fingerprint::ShallowStamp;
 pub(crate) use fingerprint::{CommitMetadataStamp, RefsFingerprint};
@@ -256,7 +294,7 @@ impl HistoryCache {
         root: &Path,
         git_common_dir: &Path,
         key: TopoCacheKey,
-        oids: Arc<Vec<String>>,
+        oids: Arc<CompactOidList>,
         complete: bool,
     ) {
         if oids.len() > MAX_TOTAL_CACHED_OIDS {
@@ -339,7 +377,7 @@ impl HistoryCache {
         root: &Path,
         git_common_dir: &Path,
         key: SearchCacheKey,
-        oids: Arc<Vec<String>>,
+        oids: Arc<CompactOidList>,
         scan_truncated: bool,
     ) {
         if oids.len() > MAX_TOTAL_CACHED_SEARCH_OIDS {
@@ -648,10 +686,151 @@ impl HistoryCache {
         }
     }
 
+    pub(crate) fn get_first_page(
+        &self,
+        root: &Path,
+        git_common_dir: &Path,
+        key: &TopoCacheKey,
+        limit: usize,
+    ) -> Option<CachedFirstPage> {
+        let worktree_key = path_key(root);
+        let common_key = path_key(git_common_dir);
+        let mut inner = self.lock();
+        let pos = inner.first_page_entries.iter().position(|entry| {
+            entry.worktree_key == worktree_key
+                && entry.git_common_dir_key == common_key
+                && entry.key == *key
+                && entry.limit == limit
+        })?;
+        let entry = promote(&mut inner.first_page_entries, pos)?;
+        Some(CachedFirstPage {
+            commits: Arc::clone(&entry.commits),
+            has_more: entry.has_more,
+        })
+    }
+
+    pub(crate) fn put_first_page(
+        &self,
+        root: &Path,
+        git_common_dir: &Path,
+        key: TopoCacheKey,
+        limit: usize,
+        commits: Arc<Vec<ParsedCommit>>,
+        has_more: bool,
+    ) {
+        if commits.len() > MAX_FIRST_PAGE_COMMITS_PER_ENTRY {
+            return;
+        }
+        let worktree_key = path_key(root);
+        let common_key = path_key(git_common_dir);
+        let mut inner = self.lock();
+        if let Some(pos) = inner.first_page_entries.iter().position(|entry| {
+            entry.worktree_key == worktree_key
+                && entry.git_common_dir_key == common_key
+                && entry.key == key
+                && entry.limit == limit
+        }) {
+            inner.first_page_entries.remove(pos);
+        }
+        while inner.first_page_entries.len() >= MAX_FIRST_PAGE_CACHE_ENTRIES {
+            inner.first_page_entries.pop_front();
+        }
+        inner.first_page_entries.push_back(FirstPageCacheEntry {
+            worktree_key,
+            git_common_dir_key: common_key,
+            key,
+            limit,
+            commits,
+            has_more,
+        });
+    }
+
+    pub(crate) fn get_commit_file_diff(
+        &self,
+        git_common_dir: &Path,
+        commit_oid: &str,
+        base_oid: &str,
+        path: &str,
+        full_context: bool,
+        stamp: CommitMetadataStamp,
+    ) -> Option<DiffContent> {
+        let common_key = path_key(git_common_dir);
+        let mut inner = self.lock();
+        let pos = inner.commit_file_diff_entries.iter().position(|entry| {
+            entry.git_common_dir_key == common_key
+                && entry.commit_oid == commit_oid
+                && entry.base_oid == base_oid
+                && entry.path == path
+                && entry.full_context == full_context
+                && entry.stamp == stamp
+        })?;
+        let entry = promote(&mut inner.commit_file_diff_entries, pos)?;
+        Some(entry.content.clone())
+    }
+
+    pub(crate) fn put_commit_file_diff(
+        &self,
+        git_common_dir: &Path,
+        commit_oid: String,
+        base_oid: String,
+        path: String,
+        full_context: bool,
+        stamp: CommitMetadataStamp,
+        content: DiffContent,
+    ) {
+        let approx_bytes = diff_content_approx_bytes(&content);
+        if approx_bytes > MAX_COMMIT_FILE_DIFF_TOTAL_BYTES / 2 {
+            return;
+        }
+        let common_key = path_key(git_common_dir);
+        let mut inner = self.lock();
+        if let Some(pos) = inner.commit_file_diff_entries.iter().position(|entry| {
+            entry.git_common_dir_key == common_key
+                && entry.commit_oid == commit_oid
+                && entry.base_oid == base_oid
+                && entry.path == path
+                && entry.full_context == full_context
+                && entry.stamp == stamp
+        }) {
+            if let Some(removed) = inner.commit_file_diff_entries.remove(pos) {
+                inner.total_cached_diff_bytes = inner
+                    .total_cached_diff_bytes
+                    .saturating_sub(removed.approx_bytes);
+            }
+        }
+        while inner.commit_file_diff_entries.len() >= MAX_COMMIT_FILE_DIFF_ENTRIES
+            || inner.total_cached_diff_bytes.saturating_add(approx_bytes)
+                > MAX_COMMIT_FILE_DIFF_TOTAL_BYTES
+        {
+            let Some(evicted) = inner.commit_file_diff_entries.pop_front() else {
+                break;
+            };
+            inner.total_cached_diff_bytes = inner
+                .total_cached_diff_bytes
+                .saturating_sub(evicted.approx_bytes);
+        }
+        inner.total_cached_diff_bytes = inner.total_cached_diff_bytes.saturating_add(approx_bytes);
+        inner
+            .commit_file_diff_entries
+            .push_back(CommitFileDiffCacheEntry {
+                git_common_dir_key: common_key,
+                commit_oid,
+                base_oid,
+                path,
+                full_context,
+                stamp,
+                content,
+                approx_bytes,
+            });
+    }
+
     /// 写入操作完成后清理所有 ref 快照与全分支拓扑缓存，确保后续读取立即反映最新分支与标签状态。
     pub(crate) fn invalidate_refs(&self) {
         let mut inner = self.lock();
         inner.refs_entries.clear();
+        inner
+            .first_page_entries
+            .retain(|entry| !matches!(entry.key, TopoCacheKey::AllBranches { .. }));
         let mut removed_oids = 0usize;
         inner.topo_entries.retain(|entry| {
             if matches!(entry.key, TopoCacheKey::AllBranches { .. }) {
@@ -682,6 +861,14 @@ impl HistoryCache {
     }
 }
 
+fn diff_content_approx_bytes(content: &DiffContent) -> usize {
+    match content {
+        DiffContent::Text { patch, .. } => patch.len().saturating_add(64),
+        DiffContent::Binary { summary } => summary.len().saturating_add(64),
+        DiffContent::Limited { reason } => reason.len().saturating_add(64),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -700,7 +887,10 @@ mod tests {
         let cache = HistoryCache::default();
         let root = Path::new("repo-a");
         let common = Path::new("repo-a/.git");
-        let oids = Arc::new(vec!["a".repeat(40), "b".repeat(40)]);
+        let oids = Arc::new(CompactOidList::from_hex_strings(vec![
+            "a".repeat(40),
+            "b".repeat(40),
+        ]));
         let key = TopoCacheKey::single_commit("a".repeat(40), metadata_stamp());
         cache.put_topo_oids(root, common, key.clone(), Arc::clone(&oids), false);
 
@@ -832,12 +1022,15 @@ mod tests {
         let common = Path::new("repo-search/.git");
         let single_key =
             SearchCacheKey::single_commit("a".repeat(40), "  Needle  ", metadata_stamp());
-        let matched = Arc::new(vec!["b".repeat(40), "c".repeat(40)]);
+        let matched = Arc::new(CompactOidList::from_hex_strings(vec![
+            "b".repeat(40),
+            "c".repeat(40),
+        ]));
         cache.put_search_oids(root, common, single_key.clone(), Arc::clone(&matched), true);
         let hit = cache
             .get_search_oids(root, common, &single_key)
             .expect("single search result should be cached");
-        assert_eq!(hit.oids.as_ref(), matched.as_ref());
+        assert_eq!(hit.oids.to_strings(), matched.to_strings());
         assert!(hit.scan_truncated);
 
         let fp = RefsFingerprint::Full {
@@ -847,14 +1040,20 @@ mod tests {
         };
         let all_key = SearchCacheKey::all_branches(fp, None, "needle");
         assert_ne!(single_key, all_key);
-        cache.put_search_oids(root, common, all_key.clone(), Arc::new(Vec::new()), false);
+        cache.put_search_oids(
+            root,
+            common,
+            all_key.clone(),
+            Arc::new(CompactOidList::Empty),
+            false,
+        );
         cache.invalidate_refs();
         assert!(cache.get_search_oids(root, common, &all_key).is_none());
         assert!(cache.get_search_oids(root, common, &single_key).is_some());
 
         for idx in 0..=MAX_SEARCH_CACHE_ENTRIES {
             let key = SearchCacheKey::single_commit(format!("{idx:040x}"), "q", metadata_stamp());
-            cache.put_search_oids(root, common, key, Arc::new(Vec::new()), false);
+            cache.put_search_oids(root, common, key, Arc::new(CompactOidList::Empty), false);
         }
         let first = SearchCacheKey::single_commit(format!("{:040x}", 0), "q", metadata_stamp());
         let second = SearchCacheKey::single_commit(format!("{:040x}", 1), "q", metadata_stamp());

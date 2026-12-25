@@ -3,7 +3,9 @@ use std::path::Path;
 use crate::error::{CoreError, ErrorKind};
 
 use super::executor::GitCli;
+use super::refs_fast;
 use super::status::validate_oid;
+use super::worktree::WorktreeContext;
 use super::{execute, invalid_output, run_in_worktree};
 
 use super::history_parse::{parse_name_status_output, parse_refs_output};
@@ -16,7 +18,7 @@ mod rev_list;
 
 pub(crate) use log::{
     read_all_branches_commits_window, read_commits_by_oids, read_commits_window,
-    read_single_commit, search_history_oids,
+    read_single_commit, read_single_commit_with_first_parent_files, search_history_oids,
 };
 pub(crate) use rev_list::{read_all_branches_topo_commit_ids, read_topo_commit_ids};
 
@@ -56,6 +58,20 @@ pub(crate) fn ensure_commit(
         ));
     }
     Ok(())
+}
+
+/// 在已知工作树上下文下读取当前 HEAD 提交，优先走 files 后端直读。
+pub(crate) fn resolve_head_commit_in_context(
+    git: &GitCli,
+    ctx: &WorktreeContext,
+    operation: &'static str,
+) -> Result<Option<String>, CoreError> {
+    if git.allows_direct_git_fast_path() {
+        if let Some(resolved) = refs_fast::resolve_head_commit(&ctx.git_dir, &ctx.git_common_dir) {
+            return Ok(resolved);
+        }
+    }
+    resolve_head_commit(git, &ctx.root, operation)
 }
 
 /// 读取当前 HEAD 指向的提交；尚无提交的分支返回 `None`。
@@ -144,6 +160,19 @@ pub(crate) fn resolve_head_commit(
         "查看诊断信息并确认仓库状态后重试",
     )
     .with_stderr(&exists.stderr))
+}
+
+pub(crate) fn read_refs_in_context(
+    git: &GitCli,
+    ctx: &WorktreeContext,
+    operation: &'static str,
+) -> Result<ParsedRefs, CoreError> {
+    if git.allows_direct_git_fast_path() {
+        if let Some(fast) = refs_fast::read_refs(&ctx.git_dir, &ctx.git_common_dir) {
+            return Ok(fast);
+        }
+    }
+    read_refs(git, &ctx.root, operation)
 }
 
 pub(crate) fn read_refs(

@@ -8,7 +8,7 @@ use crate::git::status::validate_oid;
 use crate::git::worktree::{self, WorktreeContext};
 use crate::git::GitCli;
 
-use super::super::cache::HistoryCache;
+use super::super::cache::{CompactOidList, HistoryCache};
 use super::super::model::{CommitBase, CommitSummary};
 use super::OPERATION_HISTORY;
 
@@ -24,6 +24,26 @@ pub(super) fn resolve_worktree_context(
     Ok(ctx)
 }
 
+pub(super) fn load_refs(
+    git: &GitCli,
+    cache: &HistoryCache,
+    ctx: &WorktreeContext,
+    operation: &'static str,
+) -> Result<Arc<ParsedRefs>, CoreError> {
+    let fingerprint = cache.capture_refs_fingerprint(&ctx.git_common_dir);
+    if let Some(cached_refs) = fingerprint
+        .as_ref()
+        .and_then(|fp| cache.get_refs(&ctx.git_common_dir, fp))
+    {
+        return Ok(cached_refs);
+    }
+    let fresh = Arc::new(history::read_refs_in_context(git, ctx, operation)?);
+    if let Some(fp) = fingerprint {
+        cache.put_refs(&ctx.git_common_dir, fp, Arc::clone(&fresh));
+    }
+    Ok(fresh)
+}
+
 fn read_with_refs(
     git: &GitCli,
     cache: &HistoryCache,
@@ -36,6 +56,17 @@ fn read_with_refs(
         .and_then(|fp| cache.get_refs(&ctx.git_common_dir, fp))
     {
         return Ok((read_commits()?, cached_refs));
+    }
+    if git.allows_direct_git_fast_path() {
+        if let Some(fast_refs) =
+            crate::git::refs_fast::read_refs(&ctx.git_dir, &ctx.git_common_dir)
+        {
+            let refs = Arc::new(fast_refs);
+            if let Some(fp) = fingerprint {
+                cache.put_refs(&ctx.git_common_dir, fp, Arc::clone(&refs));
+            }
+            return Ok((read_commits()?, refs));
+        }
     }
     let (commits_res, refs_res) = std::thread::scope(|scope| {
         let refs_handle = scope.spawn(|| history::read_refs(git, &ctx.root, OPERATION_HISTORY));
@@ -106,16 +137,17 @@ pub(super) fn read_page_commits_and_refs(
 }
 
 pub(super) fn slice_oids(
-    oids: &[String],
+    oids: &CompactOidList,
     offset: usize,
     limit: usize,
     complete: bool,
-) -> (&[String], bool) {
-    if offset >= oids.len() {
-        return (&[], false);
+) -> (Vec<String>, bool) {
+    let total = oids.len();
+    if offset >= total {
+        return (Vec::new(), false);
     }
-    let end = offset.saturating_add(limit).min(oids.len());
-    (&oids[offset..end], end < oids.len() || !complete)
+    let end = offset.saturating_add(limit).min(total);
+    (oids.slice_to_strings(offset, end), end < total || !complete)
 }
 
 pub(super) fn map_summary(commit: ParsedCommit, refs: &ParsedRefs) -> CommitSummary {
@@ -185,11 +217,18 @@ pub(super) fn select_base(
 pub(super) fn base_object_id(
     git: &GitCli,
     root: &Path,
+    commit_id: &str,
     base: &CommitBase,
     operation: &'static str,
 ) -> Result<String, CoreError> {
     match base {
-        CommitBase::EmptyTree => diff::empty_tree_oid(git, root, operation),
+        CommitBase::EmptyTree => {
+            if let Some(oid) = diff::empty_tree_oid_for_oid(commit_id) {
+                Ok(oid.to_owned())
+            } else {
+                diff::empty_tree_oid(git, root, operation)
+            }
+        }
         CommitBase::Parent { commit_id } => Ok(commit_id.clone()),
     }
 }

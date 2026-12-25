@@ -5,6 +5,7 @@ use crate::changes::{self, DiffContent, DIFF_PREVIEW_LIMIT_BYTES};
 use crate::error::{CoreError, ErrorKind};
 use crate::git::diff::{self, DiffMode};
 use crate::git::history;
+use crate::git::refs_fast;
 use crate::git::stash as git_stash;
 use crate::git::worktree::{self, WorktreeContext};
 use crate::git::GitCli;
@@ -84,6 +85,11 @@ pub(crate) fn list_stashes(
     git: &GitCli,
     ctx: &WorktreeContext,
 ) -> Result<Vec<StashEntry>, CoreError> {
+    if git.allows_direct_git_fast_path()
+        && refs_fast::definitely_has_no_stash(&ctx.git_dir, &ctx.git_common_dir)
+    {
+        return Ok(Vec::new());
+    }
     let parsed = git_stash::list_stashes(git, &ctx.root, OP_LIST)?;
     Ok(parsed.into_iter().map(map_entry).collect())
 }
