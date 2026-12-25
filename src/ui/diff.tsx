@@ -1,6 +1,6 @@
 import { computed, Text, View, type JSX, type Point, type Size, type ViewStyle } from "nsh";
 import { DiffView, type DiffDecoration, type DiffHunk, type DiffHunkBounds, type DiffSeparator, type DiffStats, type DiffViewRef } from "nsh/base";
-import { dim, fill, font, mono, palette as c, row, scaledDim } from "../design/theme";
+import { dim, fill, font, measure, mono, palette as c, row, scaledDim, typeScale } from "../design/theme";
 import { Banner, Skeleton } from "./feedback";
 
 export function CodeDiffView(p: {
@@ -152,16 +152,15 @@ export function DiffPreview(p: {
             role={isError() ? "alert" : "status"}
             accessibilityLiveRegion={isError() ? "assertive" : "polite"}
             style={{
-              ...font(15, isError() ? c().dangerInk : c().ink),
+              ...font(typeScale.heading, isError() ? c().dangerInk : c().ink, "heading"),
               fontWeight: 500,
-              letterSpacing: -0.15,
               textAlign: "center",
             }}
           >
             {title()}
           </Text>
           {detail() ? (
-            <Text style={{ ...font(12.5, c().ink2), lineHeight: 18, maxWidth: 460, textAlign: "center" }}>
+            <Text style={{ ...font(typeScale.body, c().ink2, "body"), maxWidth: measure.compact, textAlign: "center" }}>
               {detail()}
             </Text>
           ) : null}

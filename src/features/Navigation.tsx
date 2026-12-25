@@ -2,7 +2,7 @@ import { DirectionalLabel, interactionTransition, numericDirection } from "../ui
 import { computed, platform, signal, View, Text, windowSize, type JSX, type Signal, type ViewRef } from "nsh";
 import { titleBar } from "nsh/desktop";
 import { BrandLogo, Btn, Icon, SlidingUnderline, TitleBarSurface, indicatorSelection } from "../ui/controls";
-import { palette as c, row, fill, focusRingStyle, font, dim, scaledDim, tabular, textScale } from "../design/theme";
+import { palette as c, row, fill, focusRingStyle, font, dim, scaledDim, tabular, textScale, typeScale } from "../design/theme";
 import { shortcutLabel } from "../design/shortcuts";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
@@ -153,9 +153,8 @@ export function TopBar(props: {
                     >
                       <Text
                         style={{
-                          ...font(11.5, active() ? c().accent : c().ink3),
+                          ...font(typeScale.xs, active() ? c().accent : c().ink3, "ui"),
                           ...tabular,
-                          lineHeight: 17,
                           fontWeight: active() ? 600 : 500,
                           numberOfLines: 1,
                         }}

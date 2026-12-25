@@ -2,8 +2,8 @@ import {
   Collapse,
   DirectionalLabel,
   animateNextLayout,
-  indexDirection,
   interactionTransition,
+  numericDirection,
 } from "../ui/motion";
 import {
   cleanup,
@@ -24,7 +24,7 @@ import { pathOf, splitGitPath, type Change, type FileStatus } from "../contracts
 import { fileStatusDisplay } from "../contracts/fileStatus";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
-import { palette as c, font, monoFont, row, fill, dim, tabular, controlSize, scaledControlHeight } from "../design/theme";
+import { palette as c, font, monoFont, row, fill, dim, tabular, controlSize, scaledControlHeight, typeScale } from "../design/theme";
 import { shortcutLabel } from "../design/shortcuts";
 import { type RowNavigation, createRowNavigation, createVirtualViewport, createVirtualWindow, VIRTUALIZE_MIN_ITEMS } from "../ui/virtualWindow";
 import { buildFileTree, flattenFileTree, TREE_BASE_PAD, TREE_INDENT_STEP, scaledTreeRow, scaledFlatRow, type TreeRow } from "../ui/fileTree";
@@ -135,11 +135,6 @@ function FileList<T>(p: {
           .map((item) => item.item)
       : filtered(),
   );
-  const activeVisibleIndex = computed(() => {
-    if (!model.active) return -1;
-    const path = p.path(model.active);
-    return visibleFiles().findIndex((file) => p.path(file) === path);
-  });
   const activeRow = computed(() => {
     if (!model.active) return -1;
     return tree()
@@ -179,9 +174,9 @@ function FileList<T>(p: {
   const counterLabel = computed(() =>
     model.loading && model.items.length === 0
       ? " "
-      : formatVisibleCounter(activeVisibleIndex(), visibleFiles().length, model.items.length),
+      : formatVisibleCounter(visibleFiles().length, model.items.length),
   );
-  const counterDirection = indexDirection(visibleFiles, activeVisibleIndex);
+  const counterDirection = numericDirection(() => visibleFiles().length);
   const emptyLabel = () => (model.items.length ? "未匹配到相关文件" : p.empty);
   const showEmpty = computed(() => !filtered().length && !!emptyLabel());
   const filtering = () => model.items.length > 0 && !!q().trim();
@@ -196,22 +191,21 @@ function FileList<T>(p: {
       <PanelHeader style={{ paddingHorizontal: 14, gap: 8, rowGap: 4, flexWrap: "wrap" }}>
         {p.selectAll}
         <View style={{ ...row, gap: 7, flexShrink: 0 }}>
-          <SectionHeading level={2} style={{ ...font(12.5, c().ink2), lineHeight: 16, fontWeight: 500, numberOfLines: 1 }}>
+          <SectionHeading level={2} style={{ ...font(typeScale.body, c().ink2, "ui"), fontWeight: 500, numberOfLines: 1 }}>
             改动文件
           </SectionHeading>
           <DirectionalLabel
             value={counterLabel()}
             direction={counterDirection()}
-            style={{ flexShrink: 1, minWidth: 0, height: 16, justifyContent: "center", marginBottom: 2 }}
+            style={{ flexShrink: 1, minWidth: 0, height: 16, justifyContent: "center", marginBottom: 1 }}
           >
             <Text
               testID="fileCounter"
               role="status"
               accessibilityLiveRegion="polite"
               style={{
-                ...font(11.5, c().ink3),
+                ...font(typeScale.sm, c().ink3, "ui"),
                 ...tabular,
-                lineHeight: 16,
                 fontWeight: 500,
                 numberOfLines: 1,
               }}
@@ -221,7 +215,12 @@ function FileList<T>(p: {
           </DirectionalLabel>
         </View>
         <View style={{ ...row, gap: 2, marginLeft: "auto", flexShrink: 0 }}>
-          {!model.readOnly ? (model.headerExtra ?? null) : null}
+          {!model.readOnly && model.headerExtra ? (
+            <>
+              {model.headerExtra}
+              <View style={{ width: 1, height: 14, backgroundColor: c().line, marginHorizontal: 3, flexShrink: 0 }} />
+            </>
+          ) : null}
           {p.toolbarExtra ?? null}
           <Btn
             tip="切换目录树 / 扁平列表"
@@ -344,6 +343,9 @@ export function Files(p: FileListProps<Change>) {
   function entry(f: () => Change, depth: () => number, navigation: RowNavigation) {
     const path = () => pathOf(f());
     const active = () => isActive(f());
+    const hovered = signal(false);
+    const menuFocused = signal(false);
+    const showMenu = () => hovered() || menuFocused();
     const badgeTone = () => (f().status === "D" ? "del" : f().status === "A" ? "add" : "accent");
     const showSubtitle = computed(() => !tree() && !!(f().originalPath || f().dir));
 
@@ -354,7 +356,7 @@ export function Files(p: FileListProps<Change>) {
           ...(tree() ? scaledTreeRow() : scaledFlatRow()),
           marginHorizontal: 8,
           paddingLeft: tree() ? TREE_BASE_PAD + depth() * TREE_INDENT_STEP + 6 : 10,
-          paddingRight: 10,
+          paddingRight: 6,
           borderRadius: dim.radius,
           borderCurve: "continuous",
           gap: 8,
@@ -362,6 +364,8 @@ export function Files(p: FileListProps<Change>) {
           ...interactionTransition("selection", "background-color"),
         }}
         hoverStyle={{ backgroundColor: active() ? c().selected : c().hover }}
+        onMouseEnter={() => hovered.set(true)}
+        onMouseLeave={() => hovered.set(false)}
         onContextMenu={(e) =>
           void Menu.popup([{ label: t("copy"), onSelect: () => void s.copy(path()) }], e.pagePosition)
         }
@@ -386,8 +390,8 @@ export function Files(p: FileListProps<Change>) {
           <View style={{ ...fill, gap: 2, justifyContent: "center" }}>
             <Text
               style={{
-                ...monoFont(13, c().ink),
-                fontWeight: active() ? 600 : 500,
+                ...font(typeScale.body, c().ink, "ui"),
+                fontWeight: active() ? 600 : 400,
                 numberOfLines: 1,
               }}
             >
@@ -399,13 +403,27 @@ export function Files(p: FileListProps<Change>) {
               </Text>
             </If>
           </View>
-          <StatusCodeMark label={f().status} tone={badgeTone()} />
+          <View style={{ opacity: showMenu() ? 0 : 1, ...interactionTransition("hover", "opacity") }}>
+            <StatusCodeMark label={f().status} tone={badgeTone()} />
+          </View>
         </FocusableRow>
-        <RowActionMenu
-          id={"fileMenu-" + f().name}
-          accessibilityLabel={"更多操作 · " + path()}
-          items={[{ label: t("copy"), onSelect: () => void s.copy(path()) }]}
-        />
+        <View
+          style={{
+            position: "absolute",
+            right: 5,
+            top: 0,
+            bottom: 0,
+            justifyContent: "center",
+          }}
+        >
+          <RowActionMenu
+            id={"fileMenu-" + f().name}
+            accessibilityLabel={"更多操作 · " + path()}
+            reveal={showMenu()}
+            onFocusChange={(focused) => menuFocused.set(focused)}
+            items={[{ label: t("copy"), onSelect: () => void s.copy(path()) }]}
+          />
+        </View>
       </View>
     );
   }
@@ -462,6 +480,9 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
     const status = computed(() => fileStatusDisplay(f()));
     const on = () => s.chosenSet().has(f().path);
     const active = () => isActive(f());
+    const hovered = signal(false);
+    const menuFocused = signal(false);
+    const showMenu = () => hovered() || menuFocused();
     const subtitle = () => {
       const cur = f();
       return cur.originalPath ? `${cur.originalPath} → ${cur.path}` : display().dir || "根目录";
@@ -496,7 +517,7 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
           ...(tree() ? scaledTreeRow() : scaledFlatRow()),
           marginHorizontal: 8,
           paddingLeft: tree() ? TREE_BASE_PAD + depth() * TREE_INDENT_STEP : 6,
-          paddingRight: 10,
+          paddingRight: 6,
           borderRadius: dim.radius,
           borderCurve: "continuous",
           gap: 4,
@@ -504,6 +525,8 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
           ...interactionTransition("selection", "background-color, opacity"),
         }}
         hoverStyle={{ backgroundColor: active() ? c().selected : c().hover }}
+        onMouseEnter={() => hovered.set(true)}
+        onMouseLeave={() => hovered.set(false)}
         onContextMenu={(e) => {
           const cur = f();
           const blocked = s.discardBlockReason(cur);
@@ -554,8 +577,8 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
           <View style={{ ...fill, gap: 2, justifyContent: "center" }}>
             <Text
               style={{
-                ...monoFont(13, c().ink),
-                fontWeight: active() ? 600 : 500,
+                ...font(typeScale.body, c().ink, "ui"),
+                fontWeight: active() ? 600 : 400,
                 numberOfLines: 1,
               }}
             >
@@ -565,31 +588,45 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
               <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 1 }}>{subtitle()}</Text>
             </If>
           </View>
-          <StatusCodeMark
-            label={status().label}
-            tone={status().tone}
-            emphasize={f().state.kind === "unmerged"}
-            blocked={!f().eligibility.allowed}
-            accessibilityLabel={restriction() ? `${status().summary}，${restriction()}` : status().summary}
-          />
+          <View style={{ opacity: showMenu() ? 0 : 1, ...interactionTransition("hover", "opacity") }}>
+            <StatusCodeMark
+              label={status().label}
+              tone={status().tone}
+              emphasize={f().state.kind === "unmerged"}
+              blocked={!f().eligibility.allowed}
+              accessibilityLabel={restriction() ? `${status().summary}，${restriction()}` : status().summary}
+            />
+          </View>
         </FocusableRow>
-        <RowActionMenu
-          id={"overviewFileMenu-" + f().path}
-          accessibilityLabel={"更多操作 · " + f().path}
-          items={[
-            { label: t("copy"), onSelect: () => void s.copy(f().path) },
-            s.capabilities.discard ? { type: "separator" as const } : null,
-            s.capabilities.discard
-              ? {
-                  label: "撤销改动",
-                  destructive: true,
-                  disabled: !!s.discardBlockReason(f()) || !!s.busy(),
-                  tip: s.discardBlockReason(f()) ?? undefined,
-                  onSelect: () => s.requestDiscard(f().path),
-                }
-              : null,
-          ]}
-        />
+        <View
+          style={{
+            position: "absolute",
+            right: 5,
+            top: 0,
+            bottom: 0,
+            justifyContent: "center",
+          }}
+        >
+          <RowActionMenu
+            id={"overviewFileMenu-" + f().path}
+            accessibilityLabel={"更多操作 · " + f().path}
+            reveal={showMenu()}
+            onFocusChange={(focused) => menuFocused.set(focused)}
+            items={[
+              { label: t("copy"), onSelect: () => void s.copy(f().path) },
+              s.capabilities.discard ? { type: "separator" as const } : null,
+              s.capabilities.discard
+                ? {
+                    label: "撤销改动",
+                    destructive: true,
+                    disabled: !!s.discardBlockReason(f()) || !!s.busy(),
+                    tip: s.discardBlockReason(f()) ?? undefined,
+                    onSelect: () => s.requestDiscard(f().path),
+                  }
+                : null,
+            ]}
+          />
+        </View>
       </View>
     );
   }

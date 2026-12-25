@@ -5,7 +5,7 @@ import { formatHeadSummary, pathOf, splitGitPath, type Change, type FileStatus, 
 import { cleanup, computed, effect, keymap, linkedSignal, Text, untracked, View, signal, windowSize, type JSX } from "nsh";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
-import { palette as c, controlSize, font, monoFont, dim, row, fill, scalePx, tabular, textScale } from "../design/theme";
+import { palette as c, controlSize, font, inlineMonoSize, monoFont, dim, row, fill, scalePx, scaledDim, tabular, textScale, typeScale } from "../design/theme";
 import { shortcutBinding, shortcutLabel } from "../design/shortcuts";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import {
@@ -81,9 +81,9 @@ function PathButton(p: { s: State; path: string; maxShrink?: boolean }) {
       }}
       hoverStyle={p.path ? { backgroundColor: c().hover } : undefined}
     >
-      <Text style={{ ...monoFont(12, c().ink3), lineHeight: scalePx(17), numberOfLines: 1, textOverflow: "ellipsis-middle", flexShrink: 1 }}>
+      <Text style={{ ...monoFont(inlineMonoSize(typeScale.body), c().ink3, "ui"), numberOfLines: 1, textOverflow: "ellipsis-middle", flexShrink: 1 }}>
         {parts().dir ? parts().dir + "/" : ""}
-        <Text style={{ ...font(13, c().ink), lineHeight: scalePx(17), fontWeight: 600 }}>{parts().name}</Text>
+        <Text style={{ ...font(typeScale.body, c().ink, "ui"), fontWeight: 600 }}>{parts().name}</Text>
       </Text>
       {copyFeedback.copied() ? (
         <View style={{ ...row, gap: 3, flexShrink: 0 }}>
@@ -247,6 +247,25 @@ export function Diff(p: {
     stats = signal<DiffStats>({ added: 0, deleted: 0, hunks: 0 });
   const hasFile = computed(() => !!p.file);
   const fileKey = computed(() => (p.file ? pathOf(p.file) : ""));
+  const peerFiles = computed(() =>
+    p.readOnly ? s.logState.files().map(pathOf) : s.overviewFiles().map((item) => item.path),
+  );
+  const peerIndex = computed(() => {
+    const current = fileKey();
+    return current ? peerFiles().indexOf(current) : -1;
+  });
+  const canStepFile = (delta: -1 | 1) => {
+    const idx = peerIndex();
+    const list = peerFiles();
+    return idx >= 0 && idx + delta >= 0 && idx + delta < list.length;
+  };
+  const stepFile = (delta: -1 | 1) => {
+    const idx = peerIndex();
+    const nextPath = peerFiles()[idx + delta];
+    if (!nextPath) return;
+    if (p.readOnly) s.logState.path.set(nextPath);
+    else s.selected.set(nextPath);
+  };
   const activeHunk = linkedSignal<number | null>(() => {
     fileKey();
     return null;
@@ -563,30 +582,30 @@ export function Diff(p: {
               const total = () => hunkCount();
               const active = () => activeHunk() === hunk.index;
               return (
-                <If when={total() > 1}>
+                <If when={total() > 1 && active()}>
                   <View
                     testID={`diffHunkBadge-${hunk.index}`}
                     style={{
                       ...row,
-                      height: 18,
-                      paddingHorizontal: 6,
+                      height: scaledDim.line() - 2,
+                      paddingHorizontal: 7,
                       borderRadius: dim.radiusSm,
                       borderCurve: "continuous",
                       borderWidth: 1,
-                      borderColor: active() ? c().accent : c().line,
-                      backgroundColor: active() ? c().accent : c().overlayBg,
+                      borderColor: c().accentBorder,
+                      backgroundColor: c().overlayBg,
                       pointerEvents: "none",
                     }}
                   >
                     <Text
                       style={{
-                        ...font(10.5, active() ? c().ctaInk : c().ink3),
+                        ...font(typeScale.xs, c().accent, "ui"),
                         ...tabular,
-                        fontWeight: active() ? 600 : 500,
+                        fontWeight: 600,
                         numberOfLines: 1,
                       }}
                     >
-                      {active() ? `${hunk.index + 1}/${total()}` : `#${hunk.index + 1}`}
+                      {`${hunk.index + 1}/${total()}`}
                     </Text>
                   </View>
                 </If>
@@ -817,6 +836,7 @@ export function Diff(p: {
           const compactLoading = computed(() => showLoading() && paneWidth() < 560 * textScale());
           const showHunkNav = computed(() => hasHunks() && paneWidth() >= 360 * textScale());
           const showHunkCounter = computed(() => hasHunks() && paneWidth() >= 520 * textScale());
+          const showFileNav = computed(() => peerFiles().length > 1 && paneWidth() >= 640 * textScale());
           const showSearchBtn = computed(() => paneWidth() >= 420 * textScale());
           const showSplitSegmented = computed(() => supportsSplit() && !compactLayout());
           const showExpandBtn = computed(() => canExpand() && !compactToggles());
@@ -853,6 +873,45 @@ export function Diff(p: {
                   style={{ paddingHorizontal: 0, flexShrink: 0 }}
                   onPress={() => (searchOpen() ? closeSearch() : openSearch())}
                 />
+              </If>
+              <If when={showFileNav()}>
+                <View
+                  testID="diffFileNav"
+                  style={{
+                    ...row,
+                    gap: 1,
+                    flexShrink: 0,
+                  }}
+                >
+                  <Btn
+                    id="diffPrevFile"
+                    icon="left"
+                    density="sm"
+                    tip={
+                      peerIndex() > 0
+                        ? `上一个文件（${peerIndex()}/${peerFiles().length}）`
+                        : "已是第一个文件"
+                    }
+                    accessibilityLabel="上一个文件"
+                    disabled={!canStepFile(-1)}
+                    style={{ paddingHorizontal: 0, width: dim.minTarget }}
+                    onPress={() => stepFile(-1)}
+                  />
+                  <Btn
+                    id="diffNextFile"
+                    icon="right"
+                    density="sm"
+                    tip={
+                      peerIndex() >= 0 && peerIndex() < peerFiles().length - 1
+                        ? `下一个文件（${peerIndex() + 2}/${peerFiles().length}）`
+                        : "已是最后一个文件"
+                    }
+                    accessibilityLabel="下一个文件"
+                    disabled={!canStepFile(1)}
+                    style={{ paddingHorizontal: 0, width: dim.minTarget }}
+                    onPress={() => stepFile(1)}
+                  />
+                </View>
               </If>
               <If when={showHunkNav()}>
                 <View

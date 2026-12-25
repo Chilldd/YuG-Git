@@ -2,6 +2,7 @@ import { Text, View, type JSX, type TextStyle, type ViewStyle } from "nsh";
 import { dim, fill, font, palette as c, row, scaledDim } from "../design/theme";
 import { Reveal, pulse } from "./motion";
 import { Icon } from "./icons";
+import { tipBubble } from "./tooltip";
 import { Btn } from "./inputs";
 
 export type BannerTone = "success" | "info" | "warn" | "danger";
@@ -184,7 +185,7 @@ export function SectionHeading(p: {
       role="header"
       accessibilityLevel={p.level ?? 2}
       accessibilityLabel={p.accessibilityLabel}
-      tooltip={p.tooltip}
+      tooltip={tipBubble(p.tooltip)}
       style={p.style}
     >
       {p.children}

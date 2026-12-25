@@ -1,7 +1,7 @@
 import { delayedLoading, DirectionalLabel, interactionTransition, pulse } from "../ui/motion";
 import { colorScheme, Text, View } from "nsh";
 import { formatHeadSummary, type GitError } from "../contracts/git";
-import { dim, fill, font, monoFont, palette as c, row, border, scaledDim, tabular } from "../design/theme";
+import { dim, fill, font, inlineMonoSize, measure, monoFont, palette as c, row, border, scaledDim, tabular, typeScale } from "../design/theme";
 import { BrandLogo, Btn, Flyout, Icon, SectionHeading } from "../ui/controls";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import { t } from "nsh/i18n";
@@ -60,7 +60,7 @@ export function Footer(props: { s: State }) {
         >
           <Text
             tooltip={footerHeadLabel(s)}
-            style={{ ...font(11.5, c().ink3), fontWeight: 500, numberOfLines: 1 }}
+            style={{ ...font(typeScale.xs, c().ink3, "ui"), fontWeight: 500, numberOfLines: 1 }}
           >
             {footerHeadLabel(s)}
           </Text>
@@ -68,7 +68,7 @@ export function Footer(props: { s: State }) {
         <View style={{ width: 1, height: 12, backgroundColor: c().line, flexShrink: 0 }} />
         <Text
           accessibilityLiveRegion="polite"
-          style={{ ...fill, ...font(11.5, c().ink2), numberOfLines: 1, ...tabular }}
+          style={{ ...fill, ...font(typeScale.sm, c().ink2, "ui"), numberOfLines: 1, ...tabular }}
         >
           {s.status()}
         </Text>
@@ -253,15 +253,15 @@ export function ErrorPanel(props: {
           borderColor: c().line,
         }}
       >
-        <SectionHeading level={2} style={{ ...font(14.5, c().ink), fontWeight: 600 }}>
+        <SectionHeading level={2} style={{ ...font(typeScale.title, c().ink, "ui"), fontWeight: 600 }}>
           {props.error.operation}失败
         </SectionHeading>
-        <Text style={{ ...font(13, c().ink2), lineHeight: 20 }}>{props.error.reason}</Text>
+        <Text style={{ ...font(typeScale.body, c().ink2, "body") }}>{props.error.reason}</Text>
         {props.error.target ? (
-          <Text style={{ ...monoFont(11.5, c().ink3), numberOfLines: 2 }}>{props.error.target}</Text>
+          <Text style={{ ...monoFont(inlineMonoSize(typeScale.body), c().ink3, "ui"), numberOfLines: 2 }}>{props.error.target}</Text>
         ) : null}
         {props.error.nextStep ? (
-          <Text style={{ ...font(12, c().ink3), lineHeight: 18 }}>{props.error.nextStep}</Text>
+          <Text style={{ ...font(typeScale.sm, c().ink3, "body") }}>{props.error.nextStep}</Text>
         ) : null}
         <View style={{ ...row, flexWrap: "wrap", gap: 8, paddingTop: 4 }}>
           <Btn id="retryAction" main label={props.retryLabel} onPress={props.onRetry} />
@@ -306,10 +306,10 @@ export function EmptyRepoPanel(props: { s: State }) {
     <View style={{ ...fill, alignItems: "center", justifyContent: "center", gap: 12, padding: 36 }}>
       <BrandLogo size={28} color={c().ink} />
       <View style={{ width: 28, height: 1, backgroundColor: c().lineStrong, marginVertical: 2 }} />
-      <SectionHeading level={2} style={{ ...font(17, c().ink), fontWeight: 500, letterSpacing: -0.25 }}>
+      <SectionHeading level={2} style={{ ...font(typeScale.heading, c().ink, "heading"), fontWeight: 500 }}>
         尚未打开本地 Git 仓库
       </SectionHeading>
-      <Text style={{ ...font(12.5, c().ink3), lineHeight: 19, maxWidth: 320, textAlign: "center" }}>
+      <Text style={{ ...font(typeScale.body, c().ink3, "body"), maxWidth: measure.empty, textAlign: "center" }}>
         选择任意本地工作树目录或其子目录以开始查看状态
       </Text>
       <View style={{ paddingTop: 6 }}>

@@ -1,7 +1,7 @@
 import { interactionTransition, motionDuration } from "../ui/motion";
 import { computed, effect, reduceMotion, signal, Scroll, View, Text, untracked, windowSize, type ScrollRef, type ViewRef } from "nsh";
 import { ActiveBar, Btn, EmptyState, Flyout, FocusableRow, Icon, Search, SectionHeading, SlidingUnderline, indicatorSelection } from "../ui/controls";
-import { palette as c, row, fill, font, monoFont, controlSize, dim, scaledDim, textScale } from "../design/theme";
+import { palette as c, row, fill, font, monoFont, controlSize, dim, scaledDim, textScale, typeScale } from "../design/theme";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) {
@@ -181,9 +181,8 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                           role="tab"
                           selected={active()}
                           label={s.displayName(item())}
-                          labelLineHeight={18}
                           weight={500}
-                          size={12.5}
+                          size={typeScale.body}
                           color={active() ? c().ink : c().ink3}
                           disabled={!active() && !!s.activeOperation()?.blocksRepoSwitch}
                           tip={
@@ -205,7 +204,7 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                     );
                   }}
                 </Each>
-                <SlidingUnderline activeKey={s.repo()} rect={activeRect()} inset={9} bottom={5} animate={selection.animate()} />
+                <SlidingUnderline activeKey={s.repo()} rect={activeRect()} inset={9} bottom={0} animate={selection.animate()} />
               </View>
             </Scroll>
             <If when={canScrollLeft()}>

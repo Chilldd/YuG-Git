@@ -4,7 +4,7 @@ import { computed, linkedSignal, Scroll, Text, View } from "nsh";
 import { repoName } from "../contracts/git";
 import { CreateWorktreeForm, worktreeStatusBadges } from "../features/Worktrees";
 import type { State } from "./state";
-import { border, dim, fill, font, monoFont, palette as c, row, tabular } from "../design/theme";
+import { border, dim, fill, font, inlineMonoSize, measure, monoFont, palette as c, row, tabular, typeScale } from "../design/theme";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import { Badge, Banner, Btn, Check, createCopyFeedback, EmptyState, Icon, PanelHeader, SectionHeading, Skeleton } from "../ui/controls";
 
@@ -63,7 +63,7 @@ export function WorktreeDetail(props: { s: State }) {
             <View testID="worktreeDetail" style={{ ...fill, backgroundColor: c().canvas }}>
               <PanelHeader>
                 <Icon name={wt().locked ? "lock" : "worktree"} size={14} color={c().ink} />
-                <SectionHeading level={2} style={{ ...monoFont(13.5, c().ink), fontWeight: 600, numberOfLines: 1, flexShrink: 1, minWidth: 0 }}>
+                <SectionHeading level={2} style={{ ...monoFont(inlineMonoSize(typeScale.title), c().ink, "ui"), fontWeight: 600, numberOfLines: 1, flexShrink: 1, minWidth: 0 }}>
                   {wt().branch ?? (wt().detached ? "分离 HEAD" : repoName(wt().path))}
                 </SectionHeading>
                 <View style={fill} />
@@ -92,7 +92,7 @@ export function WorktreeDetail(props: { s: State }) {
                 />
               </PanelHeader>
               <Scroll style={{ ...fill, padding: 24 }} smoothWheel>
-                <View style={{ maxWidth: 640, gap: 16 }}>
+                <View style={{ maxWidth: measure.prose, gap: 16 }}>
                   {worktreeStatusBadges(wt()).length ? (
                     <View style={{ ...row, flexWrap: "wrap", gap: 6 }}>
                       {worktreeStatusBadges(wt()).map((badge) => (

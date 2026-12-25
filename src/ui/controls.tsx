@@ -7,6 +7,7 @@ export { FormField, TextArea, TextField, Select } from "./fields";
 export { CodeDiffView, DiffPreview, DiffTruncatedNotice, type DiffPreviewState } from "./diff";
 export { buildSearchDecorations, searchPatch, type DiffSearchMatch, type DiffSearchScope } from "./diffSearch";
 export { Flyout, ModalDialog, RowActionMenu, TitleBarSurface, type RowActionItem } from "./overlay";
+export { tipBubble } from "./tooltip";
 export {
   Badge,
   DiffStat,

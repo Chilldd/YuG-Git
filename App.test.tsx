@@ -72,8 +72,8 @@ test("过滤不改变勾选，提交后历史和领先数同步", async () => {
   expect(app.texts()).toContain("已选 1/6");
   await app.press("id:按文件名过滤");
   await app.type("id:filter", "Legacy");
-  await app.waitFor("–/1 · 共 6");
-  expect(app.texts()).toContain("–/1 · 共 6");
+  await app.waitFor("1 / 共 6");
+  expect(app.texts()).toContain("1 / 共 6");
   expect(app.texts()).toContain("已选 1/6");
   await app.type("id:filter", "");
   await app.type("id:message", "调整提交校验");
@@ -203,24 +203,24 @@ test("全选切换与仓库置顶星标实时响应", async () => {
   expect(app.shows("id:repoTab-bid-report-svc")).toBe(false);
 });
 
-test("文件列表序号与提交区已选计数区分当前与勾选，过滤与空状态口径准确，历史可复制 SHA", async () => {
+test("文件列表总数与提交区已选计数口径清晰，过滤与空状态准确，历史可复制 SHA", async () => {
   const app = await start();
-  expect(app.texts()).toContain("1/6");
+  expect(app.texts()).toContain("6");
   expect(app.texts()).toContain("已选 0/6");
   await app.press("id:overviewFile-" + CONTROLLER);
-  expect(app.texts()).toContain("2/6");
+  expect(app.texts()).toContain("6");
   await app.press("勾选 " + CONTROLLER);
   expect(app.texts()).toContain("已选 1/6");
   await app.press("id:按文件名过滤");
   await app.type("id:filter", "Legacy");
-  await app.waitFor("–/1 · 共 6");
-  expect(app.texts()).toContain("–/1 · 共 6");
+  await app.waitFor("1 / 共 6");
+  expect(app.texts()).toContain("1 / 共 6");
   expect(app.texts()).toContain("已选 1/6");
   await app.press("id:overviewFile-src/Application/Obsolete/LegacyBidHelper.cs");
-  expect(app.texts()).toContain("1/1 · 共 6");
+  expect(app.texts()).toContain("1 / 共 6");
   await app.type("id:filter", "NoSuchFile");
-  await app.waitFor("0/0 · 共 6");
-  expect(app.texts()).toContain("0/0 · 共 6");
+  await app.waitFor("0 / 共 6");
+  expect(app.texts()).toContain("0 / 共 6");
   await app.press("id:按文件名过滤");
   await app.press("id:tabHistory");
   await app.waitFor("id:copyCommitSha");
@@ -240,20 +240,20 @@ test("文件筛选输入防抖，清空输入立即恢复完整列表", async ()
   const clock = app.clock!;
   clock.pause();
   await clock.runFor(400);
-  expect(app.texts()).toContain("3/6");
+  expect(app.texts()).toContain("6");
   await app.press("id:按文件名过滤");
   await clock.runFor(200);
   await app.type("id:filter", "Legacy");
-  expect(app.texts()).toContain("3/6");
-  expect(app.texts()).not.toContain("–/1 · 共 6");
+  expect(app.texts()).toContain("6");
+  expect(app.texts()).not.toContain("1 / 共 6");
   await clock.runFor(100);
-  expect(app.texts()).toContain("3/6");
+  expect(app.texts()).toContain("6");
   await clock.runFor(100);
-  expect(app.texts()).toContain("–/1 · 共 6");
+  expect(app.texts()).toContain("1 / 共 6");
   await app.press("id:清空搜索");
   await clock.runFor(0);
-  expect(app.texts()).toContain("3/6");
-  expect(app.texts()).not.toContain("–/1 · 共 6");
+  expect(app.texts()).toContain("6");
+  expect(app.texts()).not.toContain("1 / 共 6");
 });
 
 test("新增与删除文件使用全宽差异布局，路径按钮可复制完整路径", async () => {
@@ -279,8 +279,8 @@ test("文件、分支、仓库与历史搜索支持清空和空结果重置", as
   // 文件过滤：清空按钮恢复列表，空结果可重置筛选
   await app.press("id:按文件名过滤");
   await app.type("id:filter", "Legacy");
-  await app.waitFor("–/1 · 共 6");
-  expect(app.texts()).toContain("–/1 · 共 6");
+  await app.waitFor("1 / 共 6");
+  expect(app.texts()).toContain("1 / 共 6");
   await app.waitFor("id:清空搜索");
   await app.press("id:清空搜索");
   await app.waitUntil(() => app.value("id:filter") === "");

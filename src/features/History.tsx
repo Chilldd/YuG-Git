@@ -3,7 +3,7 @@ import { cleanup, computed, effect, fontScale, linkedSignal, Scroll, Text, View,
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import { shortSha, splitCommitMessage, type GitError } from "../contracts/git";
-import { border, dim, fill, font, monoFont, palette as c, row, scaledDim, tabular, textScale } from "../design/theme";
+import { border, dim, fill, font, inlineMonoSize, measure, monoFont, palette as c, row, scaledDim, tabular, textScale, typeScale } from "../design/theme";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import { createIncrementalGraphLayout, HistoryGraph } from "../ui/historyGraph";
 import type { IconName } from "../ui/icons";
@@ -545,18 +545,18 @@ export function SidebarCommitCard(props: { s: State }) {
               hoverStyle={{ backgroundColor: c().hover }}
             >
               <View style={{ ...row, gap: 6, justifyContent: "space-between" }}>
-                <Text style={{ ...fill, ...font(13.5, c().ink), fontWeight: 600, lineHeight: 19 }}>
+                <Text style={{ ...fill, ...font(typeScale.title, c().ink, "ui"), fontWeight: 600, maxWidth: measure.prose }}>
                   {message().subject || "(无提交说明)"}
                 </Text>
                 <If when={msgCopy.copied()}>
                   <View style={{ ...row, gap: 3, flexShrink: 0 }}>
                     <Icon name="check" size={10} color={c().addInk} />
-                    <Text style={{ ...font(11, c().addInk), fontWeight: 500 }}>已复制</Text>
+                    <Text style={{ ...font(typeScale.xs, c().addInk), fontWeight: 500 }}>已复制</Text>
                   </View>
                 </If>
               </View>
               <If when={hasBody()}>
-                <Text style={{ ...font(12, c().ink2), lineHeight: 18 }}>{message().body}</Text>
+                <Text style={{ ...font(typeScale.sm, c().ink2, "body"), maxWidth: measure.prose }}>{message().body}</Text>
               </If>
             </FocusableRow>
           </Scroll>
@@ -598,21 +598,27 @@ export function SidebarCommitCard(props: { s: State }) {
                     提交元数据
                   </SectionHeading>
                   <Scroll style={{ maxHeight: metaMaxHeight() }} smoothWheel>
-                    <View style={{ gap: 8, paddingRight: 4 }}>
-                      <Text style={{ ...font(12.5, c().ink), lineHeight: 18 }}>{message().subject || "(无提交说明)"}</Text>
-                      <If when={hasBody()}>
-                        <Text style={{ ...font(12, c().ink2), lineHeight: 18 }}>{message().body}</Text>
-                      </If>
-                      <Text style={{ ...font(11.5, c().ink2) }}>作者：{h.current()!.author}</Text>
-                      <Text style={{ ...monoFont(11.5, c().ink2) }}>时间：{h.current()!.date}</Text>
-                      <Text style={{ ...monoFont(11.5, c().ink2), userSelect: "text" }}>
-                        SHA：{h.current()!.fullSha}
-                      </Text>
-                      <If when={hasRefs()}>
-                        <Text style={{ ...monoFont(11.5, c().ink2) }}>
-                          引用：{h.current()!.refs.join("、")}
+                    <View style={{ gap: 12, paddingRight: 4 }}>
+                      <View style={{ gap: 4 }}>
+                        <Text style={{ ...font(typeScale.body, c().ink, "body"), fontWeight: 500 }}>
+                          {message().subject || "(无提交说明)"}
                         </Text>
-                      </If>
+                        <If when={hasBody()}>
+                          <Text style={{ ...font(typeScale.sm, c().ink2, "body") }}>{message().body}</Text>
+                        </If>
+                      </View>
+                      <View style={{ gap: 4 }}>
+                        <Text style={{ ...font(typeScale.sm, c().ink2) }}>作者：{h.current()!.author}</Text>
+                        <Text style={{ ...monoFont(inlineMonoSize(typeScale.sm), c().ink2) }}>时间：{h.current()!.date}</Text>
+                        <Text style={{ ...monoFont(inlineMonoSize(typeScale.sm), c().ink2), userSelect: "text" }}>
+                          SHA：{h.current()!.fullSha}
+                        </Text>
+                        <If when={hasRefs()}>
+                          <Text style={{ ...monoFont(inlineMonoSize(typeScale.sm), c().ink2) }}>
+                            引用：{h.current()!.refs.join("、")}
+                          </Text>
+                        </If>
+                      </View>
                     </View>
                   </Scroll>
                   <View

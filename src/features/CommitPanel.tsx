@@ -1,6 +1,6 @@
 import { interactionTransition } from "../ui/motion";
 import { cleanup, computed, keymap, signal, Text, View, type JSX, type ViewRef } from "nsh";
-import { palette as c, border, row, fill, font, monoFont, dim, controlSize, scaledControlHeight, tabular, textScale } from "../design/theme";
+import { palette as c, border, row, fill, font, monoFont, dim, controlSize, scaledControlHeight, tabular, textScale, typeScale } from "../design/theme";
 import { shortcutBinding, shortcutLabel } from "../design/shortcuts";
 import { Badge, Btn, createCopyFeedback, Flyout, FocusableRow, Icon, Kbd, TextArea } from "../ui/controls";
 import { t } from "nsh/i18n";
@@ -137,7 +137,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
           <View
             style={{
               ...border(dim.radiusLg),
-              borderColor: c().controlBorder,
+              borderColor: c().lineStrong,
               padding: 10,
               gap: 7,
               backgroundColor: c().canvas,
@@ -155,15 +155,13 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
               style={{
                 ...row,
                 justifyContent: "space-between",
-                paddingBottom: 5,
-                borderBottomWidth: 1,
-                borderColor: c().lineSoft,
+                paddingBottom: 2,
               }}
             >
               <Text
                 testID="commitSelectionCount"
                 style={{
-                  ...monoFont(11, chosenCount() > 0 ? c().ink2 : c().ink3),
+                  ...monoFont(typeScale.xs, chosenCount() > 0 ? c().ink2 : c().ink3, "ui"),
                   fontWeight: 500,
                   numberOfLines: 1,
                 }}
@@ -171,7 +169,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                 {selectionSummary()}
               </Text>
               <If when={isAmendMode()}>
-                <Badge label="Amend 模式" tone="accent" size={10.5} />
+                <Badge label="Amend 模式" tone="accent" size={typeScale.xs} />
               </If>
             </View>
             <TextArea
@@ -193,20 +191,22 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
               <View
                 style={{
                   ...row,
-                  backgroundColor: c().ctaBg,
+                  backgroundColor: s.commitGate.canSubmit() && !s.commitGate.commitBusy() ? c().ctaBg : c().surface,
                   borderRadius: dim.radius,
                   borderCurve: "continuous",
                   borderWidth: 1,
-                  borderColor: c().ctaBorder,
-                  boxShadow: c().ctaShadow,
+                  borderColor: s.commitGate.canSubmit() && !s.commitGate.commitBusy() ? c().ctaBorder : c().lineStrong,
+                  boxShadow: s.commitGate.canSubmit() && !s.commitGate.commitBusy() ? c().ctaShadow : undefined,
+                  ...interactionTransition("field", "background-color, border-color"),
                 }}
               >
                 <Btn
-                  main
+                  main={s.commitGate.canSubmit() && !s.commitGate.commitBusy()}
                   id="submit"
-                  tip={s.commitGate.submitBlockReason() || "先预览选中的文件"}
-                  icon={isSubmitting() || s.submission.preparing() ? "refresh" : undefined}
+                  tip={s.commitGate.submitBlockReason() || "打开提交预览并确认"}
+                  icon={isSubmitting() || s.submission.preparing() ? "refresh" : "check"}
                   busy={isSubmitting() || s.submission.preparing()}
+                  color={s.commitGate.canSubmit() && !s.commitGate.commitBusy() ? undefined : c().ink3}
                   style={{
                     borderWidth: 0,
                     borderTopLeftRadius: dim.radius - 1,
@@ -224,11 +224,12 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                   s={s}
                   trigger={
                     <Btn
-                      main
+                      main={s.commitGate.canSubmit() && !s.commitGate.commitBusy()}
                       icon="down"
                       tip={s.capabilities.commit ? "更多提交方式" : "暂不支持其他提交方式"}
                       hasPopup
                       expanded={s.popup() === "commit"}
+                      color={s.commitGate.canSubmit() && !s.commitGate.commitBusy() ? undefined : c().ink2}
                       disabled={!s.capabilities.commit || s.commitGate.commitBusy() || s.submission.preparing()}
                       style={{
                         height: scaledControlHeight("sm"),
@@ -241,7 +242,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                         borderBottomRightRadius: dim.radius - 1,
                         boxShadow: undefined,
                         borderLeftWidth: 1,
-                        borderColor: c().ctaHi,
+                        borderColor: s.commitGate.canSubmit() && !s.commitGate.commitBusy() ? c().ctaHi : c().line,
                       }}
                     />
                   }
@@ -268,7 +269,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                 />
                 <Text
                   testID="commitBlockReason"
-                  style={{ ...font(11.5, c().ink2), lineHeight: 16, flexShrink: 1 }}
+                  style={{ ...font(typeScale.xs, c().ink3, "ui"), flexShrink: 1 }}
                 >
                   {s.commitGate.submitBlockReason()}
                 </Text>
@@ -280,7 +281,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
         <View
           style={{
             ...border(dim.radiusLg),
-            borderColor: c().controlBorder,
+            borderColor: c().lineStrong,
             padding: 10,
             gap: 8,
             backgroundColor: c().canvas,
@@ -288,9 +289,9 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
           }}
         >
           <View style={{ ...row, gap: 8 }}>
-            <Text style={{ ...font(12.5, c().ink2), fontWeight: 500 }}>工作区干净</Text>
+            <Text style={{ ...font(typeScale.body, c().ink2, "ui"), fontWeight: 500 }}>工作区干净</Text>
             <If when={panelWidth() >= SHORTCUT_MIN_PANEL * textScale()}>
-              <Text style={{ ...font(11.5, c().ink3), numberOfLines: 1, flexShrink: 1 }}>
+              <Text style={{ ...font(typeScale.sm, c().ink3, "ui"), numberOfLines: 1, flexShrink: 1 }}>
                 暂无未提交改动
               </Text>
             </If>

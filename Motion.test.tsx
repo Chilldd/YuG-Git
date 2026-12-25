@@ -258,7 +258,7 @@ test("上下切文件时表头保持固定，遵循 reduceMotion 且无关操作
     const clock = app.clock!;
     clock.pause();
     await clock.runFor(400);
-    expect(app.texts()).toContain("1/6");
+    expect(app.texts()).toContain("6");
     const wrap = app.layout("换行");
     const counter = app.layout("id:fileCounter");
     expect(wrap).not.toBeNull();
@@ -268,25 +268,24 @@ test("上下切文件时表头保持固定，遵循 reduceMotion 且无关操作
     await clock.runFor(60);
     expect(app.layout("换行")).toEqual(wrap);
     expect(app.layout("id:fileCounter")!.y).toBe(counter!.y);
-    expect(app.texts()).toContain("2/6");
+    expect(app.accessibility("id:overviewFile-src/WebApi/Controllers/BidController.cs")?.selected).toBe(true);
 
     await app.press("id:overviewFile-src/Infrastructure/Export/BidPdfExporter.cs");
     await clock.runFor(40);
-    expect(app.texts()).toContain("3/6");
     expect(app.texts()).toContain("新增文件 · 展示完整内容");
 
     await app.press("id:overviewFile-src/Application/Services/TenderSubmissionService.cs");
     await clock.runFor(220);
-    expect(app.texts()).toContain("1/6");
+    expect(app.accessibility("id:overviewFile-src/Application/Services/TenderSubmissionService.cs")?.selected).toBe(true);
     expect(app.layout("换行")).toEqual(wrap);
     expect(app.shows("新增文件 · 展示完整内容")).toBe(false);
     expect(app.shows("修改前 · HEAD")).toBe(true);
 
-    // 勾选和换行等无关操作不改变当前文件与序号
+    // 勾选和换行等无关操作不改变当前文件与总数
     await app.press("勾选 src/WebApi/Controllers/BidController.cs");
     await app.press("换行");
     await clock.runFor(220);
-    expect(app.texts()).toContain("1/6");
+    expect(app.texts()).toContain("6");
     expect(app.texts()).toContain("已选 1/6");
     expect(app.shows("修改前 · HEAD")).toBe(true);
   }
@@ -456,11 +455,11 @@ test("文件树连续展开折叠与虚拟大列表快速滚动保持状态稳�
   await treeClock.runFor(250);
   expect(treeApp.shows("id:overviewFile-src/app/Shell.tsx")).toBe(true);
 
-  // 折叠后文件隐藏且计数反映可见列表（目录排在前，package.json 位于第 3 位）
+  // 折叠后文件隐藏且计数反映可见列表
   await treeApp.press("id:treeDir-src");
   await treeClock.runFor(220);
   expect(treeApp.shows("id:overviewFile-src/app/Shell.tsx")).toBe(false);
-  expect(treeApp.texts()).toContain("3/3 · 共 5");
+  expect(treeApp.texts()).toContain("3 / 共 5");
 
   // 2. 600 文件大列表真实虚拟滚动 + 选中滚入视口的文件加载 Diff
   const largeApp = await open("./WorkspaceHarness.tsx", {
@@ -474,10 +473,10 @@ test("文件树连续展开折叠与虚拟大列表快速滚动保持状态稳�
   const largeClock = largeApp.clock!;
   largeClock.pause();
   await largeClock.runFor(500);
-  expect(largeApp.texts()).toContain("1/600");
+  expect(largeApp.texts()).toContain("600");
   await largeApp.press("id:overviewFile-src/dir01/file-001.ts");
   await largeClock.runFor(250);
-  expect(largeApp.texts()).toContain("2/600");
+  expect(largeApp.accessibility("id:overviewFile-src/dir01/file-001.ts")?.selected).toBe(true);
   expect(largeApp.texts()).toContain("src/dir01/file-001.ts");
 
   // 大幅向下滚动虚拟列表，验证旧顶部项滚出、深处文件滚入且可直接点击预览
@@ -493,10 +492,9 @@ test("文件树连续展开折叠与虚拟大列表快速滚动保持状态稳�
     return row && !row.hidden && !row.clipped;
   });
   expect(deepTarget).toBeDefined();
-  const deepIndex = Number(deepTarget!.match(/file-(\d+)\.ts$/)![1]);
   await largeApp.press("id:overviewFile-" + deepTarget!);
   await largeClock.runFor(250);
-  expect(largeApp.texts()).toContain(`${deepIndex + 1}/600`);
+  expect(largeApp.accessibility("id:overviewFile-" + deepTarget!)?.selected).toBe(true);
   expect(largeApp.texts()).toContain(deepTarget!);
 
   // 连续再次大幅滚动并回滚顶部，确认虚拟窗口无残留、首项恢复可点
@@ -507,7 +505,7 @@ test("文件树连续展开折叠与虚拟大列表快速滚动保持状态稳�
   expect(largeApp.shows("id:overviewFile-src/dir00/file-000.ts")).toBe(true);
   await largeApp.press("id:overviewFile-src/dir00/file-000.ts");
   await largeClock.runFor(200);
-  expect(largeApp.texts()).toContain("1/600");
+  expect(largeApp.accessibility("id:overviewFile-src/dir00/file-000.ts")?.selected).toBe(true);
 });
 
 test("窗口调整大小、连续调整侧栏宽度与主题切换后布局对齐稳定", async () => {

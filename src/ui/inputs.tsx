@@ -31,6 +31,7 @@ import {
 } from "../design/theme";
 import { interactionTransition, pressStyle, springTransition } from "./motion";
 import { Icon, type IconName } from "./icons";
+import { createDelayedTip, tipBubble } from "./tooltip";
 
 export function createCopyFeedback(durationMs = 1500) {
   const copied = signal(false);
@@ -111,6 +112,7 @@ export function Btn(p: {
       ...(p.pressed !== undefined ? { pressed: p.pressed } : {}),
     };
   };
+  const tip = createDelayedTip();
   return (
     <Button
       testID={p.id ?? p.tip}
@@ -122,8 +124,15 @@ export function Btn(p: {
       expanded={p.expanded}
       hasPopup={p.hasPopup}
       accessibilityState={resolvedState()}
-      tooltip={p.tip}
-      onPress={p.onPress}
+      tooltip={tipBubble(p.tip, "top", tip.open())}
+      onMouseEnter={() => {
+        if (p.tip) tip.enter();
+      }}
+      onMouseLeave={() => tip.leave()}
+      onPress={() => {
+        tip.leave();
+        p.onPress?.();
+      }}
       disabled={p.disabled}
       ref={p.controlRef}
       onFocusIn={p.onFocusIn}
@@ -218,8 +227,8 @@ export function Btn(p: {
         <Text
           style={{
             numberOfLines: 1,
-            ...font(p.size ?? 12.5, ink()),
-            lineHeight: p.labelLineHeight ?? Math.round((p.size ?? 12.5) * 1.2),
+            ...font(p.size ?? 12.5, ink(), "ui"),
+            ...(p.labelLineHeight !== undefined ? { lineHeight: p.labelLineHeight } : {}),
             textAlignVertical: "center",
             fontWeight: p.weight ?? (p.main || p.selected ? 500 : 400),
             flexShrink: 1,
@@ -251,8 +260,8 @@ export function Kbd(p: { label: string; variant?: "inline" | "keycap" }) {
     >
       <Text
         style={{
-          ...monoFont(10.5, c().ink3),
-          lineHeight: keycap ? 14 : 12,
+          ...monoFont(11, c().ink3, "ui"),
+          lineHeight: scalePx(keycap ? 15 : 14),
           fontWeight: 400,
           numberOfLines: 1,
         }}
@@ -366,7 +375,7 @@ export function Check(p: {
     <Checkbox
       testID={p.label}
       accessibilityLabel={p.label}
-      tooltip={p.tip}
+      tooltip={tipBubble(p.tip)}
       checked={p.on}
       indeterminate={p.partial}
       disabled={p.disabled}
@@ -481,7 +490,7 @@ export function FocusableRow(p: {
       accessibilityLabel={p.accessibilityLabel}
       accessibilityHint={p.accessibilityHint}
       accessibilityState={state()}
-      tooltip={p.tooltip}
+      tooltip={tipBubble(p.tooltip)}
       onPress={p.onPress ? () => {
         p.navigation?.focus();
         p.onPress?.();

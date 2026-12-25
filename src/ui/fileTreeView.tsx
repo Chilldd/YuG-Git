@@ -1,6 +1,6 @@
 import { interactionTransition } from "./motion";
 import { computed, Text, View } from "nsh";
-import { dim, monoFont, palette as c, row } from "../design/theme";
+import { dim, monoFont, palette as c, row, typeScale } from "../design/theme";
 import { FocusableRow, Icon } from "./controls";
 import { TREE_BASE_PAD, TREE_INDENT_STEP, scaledTreeRow } from "./fileTree";
 
@@ -26,11 +26,9 @@ export function TreeGuides(p: { depth: number }) {
   );
 }
 
-export function formatVisibleCounter(activeIndex: number, visibleCount: number, totalCount: number): string {
-  if (totalCount === 0) return "0/0";
-  if (visibleCount === 0) return `0/0 · 共 ${totalCount}`;
-  const base = activeIndex >= 0 ? `${activeIndex + 1}/${visibleCount}` : `–/${visibleCount}`;
-  return visibleCount !== totalCount ? `${base} · 共 ${totalCount}` : base;
+export function formatVisibleCounter(visibleCount: number, totalCount: number): string {
+  if (totalCount === 0) return "0";
+  return visibleCount !== totalCount ? `${visibleCount} / 共 ${totalCount}` : String(totalCount);
 }
 
 export function TreeDirRow(p: {
@@ -56,6 +54,7 @@ export function TreeDirRow(p: {
         marginHorizontal: 8,
         paddingLeft: TREE_BASE_PAD + p.depth * TREE_INDENT_STEP,
         paddingRight: 10,
+        paddingTop: 3,
         borderRadius: dim.radiusXs,
         borderCurve: "continuous",
         gap: 6,
@@ -65,8 +64,8 @@ export function TreeDirRow(p: {
     >
       <TreeGuides depth={p.depth} />
       <Icon name="down" size={11} color={c().ink3} rotate={p.collapsed} />
-      <Icon name="folder" size={13} color={c().ink3} />
-      <Text style={{ ...monoFont(12, c().ink3), numberOfLines: 1, flex: 1 }}>{p.name}</Text>
+      <Icon name="folder" size={12} color={c().ink3} />
+      <Text style={{ ...monoFont(typeScale.xs, c().ink3, "ui"), numberOfLines: 1, flex: 1 }}>{p.name}</Text>
     </FocusableRow>
   );
 }

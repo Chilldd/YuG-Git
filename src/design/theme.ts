@@ -127,19 +127,51 @@ export const focusRingStyle = (offset = 1) => ({
   outlineOffset: offset,
   outlineColor: palette().focusRing,
 });
-export const font = (size = 13, color = palette().ink) => ({
+// 桌面端紧凑字号阶梯（1px 步进为主）与舒适阅读行宽令牌。
+export const typeScale = {
+  xs: 11,
+  sm: 12,
+  body: 13,
+  title: 14,
+  heading: 16,
+  display: 20,
+} as const;
+
+export const measure = {
+  prose: 640,
+  compact: 460,
+  empty: 340,
+} as const;
+
+export type TextRole = "ui" | "body" | "heading";
+
+// 行高按场景分档并跟随系统字号缩放：单行控件至少留出 4px 下伸笔画余量，多行正文更透气，标题适度收紧。
+export const leadingFor = (size: number, role: TextRole = size >= typeScale.heading ? "heading" : "ui") => {
+  const base =
+    role === "heading"
+      ? Math.round(size * 1.25)
+      : role === "body"
+        ? Math.round(size * 1.5)
+        : Math.max(Math.round(size * 1.35), Math.ceil(size + 4));
+  return scalePx(base);
+};
+
+// 等宽字体视觉 x-height 偏大，与正文同级混排时默认缩小 1px 对齐视觉大小。
+export const inlineMonoSize = (bodySize: number = typeScale.body) => Math.max(typeScale.xs, bodySize - 1);
+
+export const font = (size: number = typeScale.body, color = palette().ink, role?: TextRole) => ({
   fontFamily: size >= 15 ? display : sans,
   fontSize: size,
-  lineHeight: Math.round(size * 1.3),
+  lineHeight: leadingFor(size, role),
   textAlignVertical: "center" as const,
   fontSmoothing: "antialiased" as const,
-  letterSpacing: size >= 15 ? -0.15 : size <= 11.5 ? 0.12 : 0.02,
+  letterSpacing: size >= typeScale.heading ? -0.2 : size >= 15 ? -0.15 : size <= 11.5 ? 0.12 : 0.02,
   color,
 });
-export const monoFont = (size = 12, color = palette().ink2) => ({
+export const monoFont = (size: number = typeScale.sm, color = palette().ink2, role: "ui" | "body" = "ui") => ({
   fontFamily: mono,
   fontSize: size,
-  lineHeight: Math.round(size * 1.3),
+  lineHeight: leadingFor(size, role),
   textAlignVertical: "center" as const,
   fontSmoothing: "antialiased" as const,
   fontVariant: "tabular-nums" as const,

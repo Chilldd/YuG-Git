@@ -33,7 +33,7 @@ test("首次启动空列表、打开子目录去重、尚无提交、主动刷�
   await app.waitFor("id:overviewFile-src/new name.ts");
   await app.waitFor("差异过长，仅显示前 128 KiB，统计仅包含预览部分");
   await app.waitFor("修改前 · HEAD");
-  expect(app.texts()).toContain("1/2");
+  expect(app.texts()).toContain("2");
   expect(app.texts()).toContain("已选 0/1 · 共 2");
   expect(app.texts()).toContain("R");
   expect(app.texts()).toContain("MM");
@@ -43,7 +43,8 @@ test("首次启动空列表、打开子目录去重、尚无提交、主动刷�
   expect(app.texts()).toContain("old");
   await app.waitFor("暂存区和工作区都有变化，请先在外部整理暂存内容");
   expect(app.texts()).not.toContain("src/new name.ts");
-  expect(app.texts()).toContain("2/2");
+  expect(app.accessibility("id:overviewFile-two-layer.txt")?.selected).toBe(true);
+  expect(app.texts()).toContain("2");
   expect(app.texts()).toContain("暂不可按文件提交");
 
   await app.press("已暂存");
@@ -189,10 +190,10 @@ test("历史翻页失败保留已有记录，切换提交丢弃迟到的详情�
   expect(app.texts()).toContain("合并主题");
   await app.press("重试加载历史");
   await app.waitFor("首次提交");
-  expect(app.texts()).toContain("1/1");
+  expect(app.texts()).toContain("1");
   await app.press("修改说明");
-  // 切换提交异步读取期间保留原文件计数，不闪跳 0/0
-  expect(app.texts()).not.toContain("0/0");
+  // 切换提交异步读取期间保留原文件计数，不闪跳 0
+  expect(app.texts()).not.toContain("0");
   await app.press("首次提交");
   await app.waitFor("空目录 → 首次提交.txt");
   await app.waitFor("空目录 → 首次提交.txt");
@@ -1334,7 +1335,7 @@ test("手动滚动文件列表离开激活项后，静默刷新同路径数据�
   await app.clock!.fastForward(1600);
   await app.setLifecycle("inactive");
   await app.setLifecycle("active");
-  await app.waitFor("121/601");
+  await app.waitFor("601");
   await app.wait(60);
   expect(app.shows("id:overviewFile-src/file-120.ts")).toBe(false);
   expect(app.shows(visibleSelector)).toBe(true);

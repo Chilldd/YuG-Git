@@ -8,6 +8,7 @@ import {
 } from "./motion";
 import { Icon, type IconName } from "./icons";
 import { Btn } from "./inputs";
+import { tipBubble } from "./tooltip";
 
 type Tone = "neutral" | "accent" | "add" | "del";
 
@@ -48,7 +49,7 @@ export function Badge(p: {
       testID={p.testID}
       accessible={p.accessibilityLabel ? true : undefined}
       accessibilityLabel={p.accessibilityLabel}
-      tooltip={p.tooltip ?? p.label}
+      tooltip={tipBubble(p.tooltip ?? p.label)}
       style={{
         flexDirection: "row",
         gap: p.icon ? 3 : 0,
@@ -71,7 +72,6 @@ export function Badge(p: {
         accessibilityElementsHidden={p.accessibilityLabel ? true : undefined}
         style={{
           ...textStyle(),
-          lineHeight: Math.round((p.size ?? 11) * 1.2),
           fontWeight: p.weight ?? 500,
           numberOfLines: 1,
           flexShrink: 1,
@@ -86,7 +86,6 @@ export function Badge(p: {
 
 export function DiffStat(p: { added: number; deleted: number; size?: number; accessibilityLabel?: string }) {
   const size = () => p.size ?? 12;
-  const lineHeight = () => Math.max(17, Math.round(size() * 1.3));
   return (
     <View
       accessible
@@ -95,13 +94,13 @@ export function DiffStat(p: { added: number; deleted: number; size?: number; acc
     >
       <Text
         accessibilityElementsHidden
-        style={{ ...monoFont(size(), c().addInk), lineHeight: lineHeight(), fontWeight: 500, numberOfLines: 1 }}
+        style={{ ...monoFont(size(), c().addInk, "ui"), fontWeight: 500, numberOfLines: 1 }}
       >
         {"+" + p.added}
       </Text>
       <Text
         accessibilityElementsHidden
-        style={{ ...monoFont(size(), c().delInk), lineHeight: lineHeight(), fontWeight: 500, numberOfLines: 1 }}
+        style={{ ...monoFont(size(), c().delInk, "ui"), fontWeight: 500, numberOfLines: 1 }}
       >
         {"−" + p.deleted}
       </Text>
@@ -174,8 +173,7 @@ export function StatusCodeMark(p: {
       <Text
         accessibilityElementsHidden
         style={{
-          ...monoFont(11, fg()),
-          lineHeight: 13,
+          ...monoFont(11, fg(), "ui"),
           fontWeight: 600,
           textAlign: "center",
           numberOfLines: 1,

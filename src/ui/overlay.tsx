@@ -10,6 +10,7 @@ import {
 } from "./motion";
 import { SectionHeading } from "./feedback";
 import { Icon } from "./icons";
+import { createDelayedTip, tipBubble } from "./tooltip";
 
 export type RowActionItem =
   | { type: "separator" }
@@ -27,10 +28,13 @@ export function RowActionMenu(p: {
   id?: string;
   accessibilityLabel: string;
   items: (RowActionItem | null | undefined)[];
+  reveal?: boolean;
+  onFocusChange?: (focused: boolean) => void;
 }) {
   const activeItems = computed(() => p.items.filter((item): item is RowActionItem => !!item));
   const hasItems = computed(() => activeItems().length > 0);
   const transition = popupTransition("top right");
+  const tip = createDelayedTip();
   return (
     <If when={hasItems()}>
         <Menu
@@ -56,7 +60,9 @@ export function RowActionMenu(p: {
               role="button"
               focusable
               accessibilityLabel={p.accessibilityLabel}
-              tooltip="更多操作"
+              tooltip={tipBubble("更多操作", "top", tip.open())}
+              onMouseEnter={() => tip.enter()}
+              onMouseLeave={() => tip.leave()}
               style={{
                 width: dim.minTarget,
                 height: dim.minTarget,
@@ -67,11 +73,18 @@ export function RowActionMenu(p: {
                 borderRadius: dim.radiusSm,
                 borderCurve: "continuous",
                 flexShrink: 0,
-                ...interactionTransition("release", "background-color, transform"),
+                opacity: p.reveal === false ? 0 : 1,
+                ...interactionTransition("release", "background-color, transform, opacity"),
               }}
-              hoverStyle={{ backgroundColor: c().hover, ...interactionTransition("hover", "background-color") }}
-              activeStyle={pressStyle("icon")}
-              focusVisibleStyle={focusRingStyle()}
+              hoverStyle={{
+                opacity: 1,
+                backgroundColor: c().hover,
+                ...interactionTransition("hover", "background-color, opacity"),
+              }}
+              activeStyle={{ opacity: 1, ...pressStyle("icon") }}
+              focusVisibleStyle={{ opacity: 1, ...focusRingStyle() }}
+              onFocus={() => p.onFocusChange?.(true)}
+              onBlur={() => p.onFocusChange?.(false)}
             >
               <Icon name="more" size={14} color={c().ink3} />
             </View>
@@ -86,7 +99,7 @@ export function RowActionMenu(p: {
                   testID={item.id}
                   destructive={item.destructive}
                   disabled={item.disabled}
-                  tooltip={item.tip}
+                  tooltip={tipBubble(item.tip)}
                   onSelect={item.onSelect}
                   style={{
                     ...row,
@@ -150,7 +163,7 @@ export function ModalDialog(p: {
     >
       <DialogSurface open={p.open} style={p.surfaceStyle}>
         {p.hideHeading ? null : (
-          <SectionHeading level={2} style={{ ...font(16, c().ink), fontWeight: 600 }}>
+          <SectionHeading level={2} style={{ ...font(16, c().ink, "heading"), fontWeight: 600 }}>
             {p.title}
           </SectionHeading>
         )}
