@@ -1446,3 +1446,33 @@ test("长列表键盘导航可跨越渲染窗口并返回首行", async () => {
   await app.waitFor(first);
   expect(app.shows(last)).toBe(false);
 });
+
+test("切换包含多文件的历史提交时，树状文件列表滚动条保持并重置在最顶部", async () => {
+  const curSha = (index: number) => (index + 1).toString(16).padStart(40, "a");
+  const app = await openScenario("largeLists", {
+    preferences: JSON.stringify({ historyTree: true }),
+  });
+  await app.waitFor("id:submit");
+  await app.press("历史");
+  await app.waitFor("id:historyRow-" + curSha(1));
+
+  // 选中包含根目录 AGENTS.md（位于树最底）+ 35 个子目录文件的提交，滚动条应停在最顶部而非被拉到底部。
+  await app.press("id:historyRow-" + curSha(1));
+  await app.waitFor("id:treeDir-src");
+  await app.wait(60);
+  const viewport = app.layout("id:fileListScroll")!;
+  const topDir = app.layout("id:treeDir-src")!;
+  expect(topDir.y).toBeGreaterThanOrEqual(viewport.y - 1);
+  expect(topDir.y).toBeLessThanOrEqual(viewport.y + 20);
+  expect(topDir.clipped).toBe(false);
+
+  // 手动向下滚到底部看到 AGENTS.md 后，再切换到另一条多文件提交，滚动条必须回到最顶部。
+  await app.scroll("id:fileListScroll", 2000);
+  await app.waitUntil(() => app.layout("id:file-AGENTS.md")?.clipped === false);
+  await app.press("id:historyRow-" + curSha(2));
+  await app.wait(60);
+  await app.waitUntil(() => {
+    const dir = app.layout("id:treeDir-src");
+    return !!dir && !dir.clipped && dir.y >= viewport.y - 1 && dir.y <= viewport.y + 20;
+  });
+});

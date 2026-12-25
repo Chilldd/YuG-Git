@@ -1686,9 +1686,20 @@ function createScenarioClient(): NativeGitClient {
           branches: [],
           tags: [],
         };
+        const isManyFilesCommit =
+          id === (2).toString(16).padStart(40, "a") || id === (3).toString(16).padStart(40, "a");
+        const files = isManyFilesCommit
+          ? [
+              { path: "AGENTS.md", status: "M" },
+              ...Array.from({ length: 35 }, (_, i) => ({
+                path: `src/mod${String(Math.floor(i / 5)).padStart(2, "0")}/item-${String(i).padStart(2, "0")}.ts`,
+                status: "M",
+              })),
+            ]
+          : [{ path: "src/dir00/file-000.ts", status: "M" }];
         return {
           ok: true,
-          detail: { commit, parentId: null, files: [{ path: "src/dir00/file-000.ts", status: "M" }] },
+          detail: { commit, parentId: null, files },
           error: null,
         };
       }

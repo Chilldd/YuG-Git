@@ -181,25 +181,51 @@ function FileList<T>(p: {
       ? treeRows().findIndex((item) => item.kind === "file" && p.isActive(item.item))
       : filtered().findIndex(p.isActive);
   });
-  // 程序化切换激活文件（如冲突导航）时让虚拟列表跟随滚动；用户手动滚动不触发回弹。
+  const scrollContextKey = computed(() => `${model.scope}\0${model.revision ?? ""}`);
+  let lastScrollContext = untracked(scrollContextKey);
+  effect(() => {
+    const contextKey = scrollContextKey();
+    if (contextKey === lastScrollContext) return;
+    lastScrollContext = contextKey;
+    scroller?.scrollTo({ y: 0, animated: false });
+    let active = true;
+    cleanup(() => {
+      active = false;
+    });
+    queueMicrotask(() => {
+      if (!active) return;
+      if (untracked(scrollTop) !== 0) scrollTop.set(0);
+      scroller?.scrollTo({ y: 0, animated: false });
+    });
+  });
+
+  // 同一提交/工作区上下文内程序化切换激活文件（如冲突导航）时让虚拟列表跟随滚动；
+  // 切换提交历史、切换仓库或初次载入默认文件时保持列表停在顶部，不把滚动条自动拉向下方，用户手动滚动也不触发回弹。
+  let revealedContext = "";
   let revealedActiveKey = "";
-  let revealedActiveRow = -1;
   let activeRevealed = false;
   effect(() => {
+    const contextKey = scrollContextKey();
     const active = model.active;
     const index = activeRow();
     const rowHeight = rowSpec().height;
     const step = rowStep();
     const viewHeight = viewportHeight();
     if (!active || index < 0 || step <= 0 || rowHeight <= 0 || viewHeight <= 0 || !scroller) {
-      if (index < 0 || !active) activeRevealed = false;
+      if (!active || index < 0) {
+        activeRevealed = false;
+        revealedContext = contextKey;
+        revealedActiveKey = "";
+      }
       return;
     }
     const key = p.path(active);
-    const activeChanged = key !== revealedActiveKey || index !== revealedActiveRow;
+    const sameContext = activeRevealed && revealedContext === contextKey;
+    const keyChanged = key !== revealedActiveKey;
+    revealedContext = contextKey;
     revealedActiveKey = key;
-    revealedActiveRow = index;
-    if (activeRevealed && !activeChanged) return;
+    activeRevealed = true;
+    if (!sameContext || !keyChanged) return;
     const top = LIST_PADDING_TOP + index * step;
     const bottom = top + rowHeight;
     const offset = untracked(scrollTop);
@@ -209,7 +235,6 @@ function FileList<T>(p: {
     if (target !== null) {
       scroller.scrollTo({ y: Math.max(0, Math.round(target)), animated: !reduceMotion() });
     }
-    activeRevealed = true;
   });
   const waiting = computed(() => !!model.loading && model.items.length === 0);
   const counterLabel = computed(() =>

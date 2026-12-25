@@ -211,13 +211,12 @@ export function SlidingUnderline(p: {
         bottom: p.bottom ?? 0,
         left: p.left ?? 0,
         width: 100,
-        height: 18,
-        backgroundImage: `linear-gradient(to bottom, transparent, ${c().accentSoft})`,
+        height: 2,
+        borderRadius: 1,
+        backgroundColor: c().accent,
         ...indicator.style,
       }}
-    >
-      <View style={{ position: "absolute", bottom: 0, width: "100%", height: 2, borderRadius: 1, backgroundColor: c().accent }} />
-    </View>
+    />
   );
 }
 

@@ -165,7 +165,7 @@ export function TopBar(props: {
               </View>
             );
           })}
-          <SlidingUnderline activeKey={s.tab()} rect={activeTabRect()} animate={tabSelection.animate()} />
+          <SlidingUnderline activeKey={s.tab()} rect={activeTabRect()} inset={6} animate={tabSelection.animate()} />
         </View>
         <View
           testID="titleResize"
