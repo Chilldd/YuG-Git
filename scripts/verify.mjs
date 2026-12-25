@@ -38,7 +38,7 @@ export async function acquire(name, waiting) {
 // 仅同步构建输入。索引中的已删除文件、未跟踪的新文件都以磁盘内容为准。
 export function snapshot(root) {
   const paths = execFileSync("git", ["ls-files", "-co", "--exclude-standard", "-z", "--",
-    ".cargo", "assets", "ext", "locales", "native", "scripts", "src",
+    ".cargo", "assets", "ext", "locales", "native", "scripts", "src", "tests",
     ":(top,glob)*.ts", ":(top,glob)*.tsx", "nsh.json", "nsh.lock", "package.json",
     "rust-toolchain.toml", "tsconfig.json"], { cwd: root, env, encoding: "utf8" });
   const files = new Map();
@@ -124,8 +124,11 @@ function run(args, executable = process.execPath) {
 
 export function confirmTests(output, tests) {
   const summary = output.match(/\b([1-9]\d*) tests?: (\d+) passed, 0 failed/);
+  const passedFiles = new Set(
+    [...output.matchAll(/✓ ([^\r\n]+?) ›/g)].map(m => m[1].replaceAll("\\", "/").toLowerCase()),
+  );
   if (!summary || summary[1] !== summary[2] || !tests.length ||
-      !tests.every(file => output.includes("✓ " + file + " ›"))) {
+      !tests.every(file => passedFiles.has(file.replaceAll("\\", "/").toLowerCase()))) {
     throw new Error("未确认目标测试实际执行 " + tests.join(", "));
   }
   return summary[0];
@@ -148,8 +151,9 @@ export function parseTargets(args) {
       }
       const manifest = arg === "--native" ? "ext/yug-git-native/Cargo.toml" : "native/core/Cargo.toml";
       rust.push(["test", "--locked", "--manifest-path", manifest, integration ? "--test" : "--lib", target]);
-    } else if (/^[\w.-]+\.test\.tsx$/.test(arg)) {
-      tests.add(arg);
+    } else if (/^(?:tests[/\\])?[\w.-]+\.test\.tsx$/.test(arg)) {
+      const normalized = arg.replaceAll("\\", "/");
+      tests.add(normalized.startsWith("tests/") ? normalized : "tests/" + normalized);
     } else {
       throw new Error("未知验证目标 " + arg);
     }
@@ -191,7 +195,7 @@ async function verify(args) {
   }) : null;
   try {
     const files = snapshot(project);
-    if (targets.all) targets.tests = [...files.keys()].filter(n => /^[^/]+\.test\.tsx$/.test(n));
+    if (targets.all) targets.tests = [...files.keys()].filter(n => /^tests\/[^/]+\.test\.tsx$/.test(n));
     for (const name of targets.tests) if (!files.has(name)) throw new Error("测试文件不存在 " + name);
     if (shared) {
       const changes = sync(worker, files);

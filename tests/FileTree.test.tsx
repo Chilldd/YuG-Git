@@ -1,10 +1,10 @@
 import { expect, test } from "nsh/test";
-import type { CompactDirNode } from "./src/ui/fileTree";
+import type { CompactDirNode } from "../src/ui/fileTree";
 
 function allFilePaths<T>(
   root: CompactDirNode<T>,
   getPath: (item: T) => string,
-  flatten: typeof import("./src/ui/fileTree").flattenFileTree,
+  flatten: typeof import("../src/ui/fileTree").flattenFileTree,
 ): string[] {
   return flatten(root, new Set())
     .filter((row) => row.kind === "file")
@@ -31,10 +31,10 @@ test("文件树名称排序与带选项的 localeCompare 保持一致且复用�
     }
   }
   Intl.Collator = SpyCollator as unknown as typeof Intl.Collator;
-  let buildFileTree: typeof import("./src/ui/fileTree").buildFileTree;
-  let flattenFileTree: typeof import("./src/ui/fileTree").flattenFileTree;
+  let buildFileTree: typeof import("../src/ui/fileTree").buildFileTree;
+  let flattenFileTree: typeof import("../src/ui/fileTree").flattenFileTree;
   try {
-    ({ buildFileTree, flattenFileTree } = await import("./src/ui/fileTree"));
+    ({ buildFileTree, flattenFileTree } = await import("../src/ui/fileTree"));
     expect(constructed).toBe(1);
   } finally {
     Intl.Collator = realCollator;
@@ -66,7 +66,7 @@ test("文件树名称排序与带选项的 localeCompare 保持一致且复用�
 });
 
 test("文件树压缩单子目录链并保持稳定排序平局顺序", async () => {
-  const { buildFileTree } = await import("./src/ui/fileTree");
+  const { buildFileTree } = await import("../src/ui/fileTree");
   const root = buildFileTree([
     "a/b/c/one.txt",
     "a/b/c/two.txt",

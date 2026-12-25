@@ -12,7 +12,7 @@
 ## 测试与界面验证
 
 - **按影响范围验证**：日常开发和提 PR 默认只跑能覆盖改动及受影响调用方的检查与用例。仅改文档时核对内容和差异即可。默认无窗口验证，不为跑测试启动开发窗口。
-- **统一入口**：`npm.cmd run verify` 不带参数只做前端基础检查。定向测试用 `npm.cmd run verify -- Contracts.test.tsx`，传入受影响的一个或多个测试文件名，已含基础检查。
+- **统一入口**：`npm.cmd run verify` 不带参数只做前端基础检查。测试位于 `tests/` 目录，定向测试用 `npm.cmd run verify -- tests/Contracts.test.tsx`（也支持简写 `Contracts.test.tsx`），传入受影响的一个或多个测试文件，已含基础检查。
 - **Rust 定向验证**：仅传 Rust 目标时跳过前端检查。核心库单测用 `--core watch`，核心集成测试用 `--core-test watch_worktree`（文件名不含 `.rs`），原生扩展单测用 `--native git_version`。替换为实际模块或用例，零匹配按失败处理。
 - **混合改动**：先验证 Rust，再验证前端。可合并执行，如 `npm.cmd run verify -- --core watch --core-test watch_worktree App.test.tsx`。Rust 失败时先修复再继续；桥接契约变化须覆盖前端调用链。
 - **格式化与还原**：仅格式化本次修改的文件或片段，不对整个 crate 执行写入式格式化。先核对已有差异，只逐块撤销自己引入的无关改动，禁止按差异列表批量还原或覆盖他人修改。

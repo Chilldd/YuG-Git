@@ -19,7 +19,7 @@ import {
   retainSnapshot,
   shouldAnimateListLayout,
   tooltipTransition,
-} from "./src/ui/motion";
+} from "../src/ui/motion";
 
 test("慢速切换文件时保留上一份代码和表头，迟到的差异不会覆盖当前选择", async () => {
   const app = await open("./WorkspaceHarness.tsx", {

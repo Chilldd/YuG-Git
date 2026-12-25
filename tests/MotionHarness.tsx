@@ -1,7 +1,7 @@
 import { mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
-import { installTheme } from "./src/design/theme";
-import { Btn } from "./src/ui/controls";
+import { installTheme } from "../src/design/theme";
+import { Btn } from "../src/ui/controls";
 import {
   createDialogMotion,
   createFadeMotion,
@@ -10,7 +10,7 @@ import {
   motionDuration,
   motionOpacity,
   type HorizontalRect,
-} from "./src/ui/motion";
+} from "../src/ui/motion";
 
 installTheme();
 

@@ -10,9 +10,9 @@ import type {
   WatchModeDto,
   WorkspaceOverviewDto,
 } from "yug-git-native";
-import { Shell } from "./src/app/Shell";
-import { installTheme } from "./src/design/theme";
-import { createNativeService, type NativeGitClient } from "./src/services/native/service";
+import { Shell } from "../src/app/Shell";
+import { installTheme } from "../src/design/theme";
+import { createNativeService, type NativeGitClient } from "../src/services/native/service";
 
 setLocale("zh-CN");
 installTheme();

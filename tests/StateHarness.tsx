@@ -1,13 +1,13 @@
 import { setLocale } from "nsh/i18n";
 import { mount, Storage, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
-import { createState, type State } from "./src/app/state";
-import { Btn } from "./src/ui/controls";
-import { installTheme } from "./src/design/theme";
-import { pathOf, type GitError, type GitService, type ServiceResult, type WorkspaceOverview } from "./src/contracts/git";
-import { failed, succeeded } from "./src/contracts/result";
-import type { Commit, Summary } from "./src/contracts/history";
-import type { Receipt } from "./src/contracts/commit";
+import { createState, type State } from "../src/app/state";
+import { Btn } from "../src/ui/controls";
+import { installTheme } from "../src/design/theme";
+import { pathOf, type GitError, type GitService, type ServiceResult, type WorkspaceOverview } from "../src/contracts/git";
+import { failed, succeeded } from "../src/contracts/result";
+import type { Commit, Summary } from "../src/contracts/history";
+import type { Receipt } from "../src/contracts/commit";
 
 setLocale("zh-CN");
 installTheme();

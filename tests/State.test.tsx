@@ -1,7 +1,7 @@
 import { effect, mount, signal, Storage, View, type Signal } from "nsh";
 import { expect, test } from "nsh/test";
-import type { Draft, Preview } from "./src/contracts/commit";
-import type { DiffContent } from "./src/contracts/diff";
+import type { Draft, Preview } from "../src/contracts/commit";
+import type { DiffContent } from "../src/contracts/diff";
 import type {
   FileStatus,
   GitCapabilities,
@@ -14,15 +14,15 @@ import type {
   StashEntry,
   StashFileChange,
   WorkspaceOverview,
-} from "./src/contracts/git";
-import type { Detail, HistoryPage, Summary } from "./src/contracts/history";
-import { failed, succeeded } from "./src/contracts/result";
-import { createState, type State } from "./src/app/state";
-import { commitRows, CommitRowStore } from "./src/app/historyModel";
-import { branchesEqual, filesEqual, overviewEquals } from "./src/app/refresh";
-import { createWorktrees, type WorktreeState } from "./src/app/worktrees";
-import { createVisualFeedback } from "./src/app/visualFeedback";
-import type { WriteCoordinator } from "./src/app/operations";
+} from "../src/contracts/git";
+import type { Detail, HistoryPage, Summary } from "../src/contracts/history";
+import { failed, succeeded } from "../src/contracts/result";
+import { createState, type State } from "../src/app/state";
+import { commitRows, CommitRowStore } from "../src/app/historyModel";
+import { branchesEqual, filesEqual, overviewEquals } from "../src/app/refresh";
+import { createWorktrees, type WorktreeState } from "../src/app/worktrees";
+import { createVisualFeedback } from "../src/app/visualFeedback";
+import type { WriteCoordinator } from "../src/app/operations";
 
 interface Deferred<T> {
   promise: Promise<T>;

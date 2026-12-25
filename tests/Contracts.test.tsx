@@ -4,11 +4,11 @@ import {
   mergeWatchEvents,
   type GitService,
   type WatchEvent,
-} from "./src/contracts/git";
-import { shouldRefreshDiffForWatch } from "./src/app/refresh";
-import contractSamples from "./src/contracts/samples.json";
-import { mockService } from "./src/services/mock/service";
-import { createNativeService, type NativeGitClient } from "./src/services/native/service";
+} from "../src/contracts/git";
+import { shouldRefreshDiffForWatch } from "../src/app/refresh";
+import contractSamples from "../src/contracts/samples.json";
+import { mockService } from "../src/services/mock/service";
+import { createNativeService, type NativeGitClient } from "../src/services/native/service";
 
 interface ContractSamples {
   gitVersionPrefix: string;
@@ -638,7 +638,7 @@ test("桥接调用异常转换为通信错误", async () => {
 });
 
 test("生产入口使用真实服务，不显示模拟数据和演示控件", async () => {
-  const app = await open("./App.tsx", {
+  const app = await open("../App.tsx", {
     width: 1280,
     height: 800,
     platform: "windows",

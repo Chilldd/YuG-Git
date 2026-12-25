@@ -6,7 +6,7 @@ const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
 // 放置于 bench/ 目录，不纳入日常 headless verify 套件，保证可复现对比 A/B/C。
 
 test("bench-1: 高频切文件与统一并排 Diff 布局切换", async () => {
-  const app = await open("../MockApp.tsx", {
+  const app = await open("../tests/MockApp.tsx", {
     platform: "windows",
     width: 1280,
     height: 800,
@@ -39,7 +39,7 @@ test("bench-1: 高频切文件与统一并排 Diff 布局切换", async () => {
 });
 
 test("bench-2: 高频切页签、历史提交、仓库与弹层开关", async () => {
-  const app = await open("../MockApp.tsx", {
+  const app = await open("../tests/MockApp.tsx", {
     platform: "windows",
     width: 1280,
     height: 800,
@@ -83,7 +83,7 @@ test("bench-2: 高频切页签、历史提交、仓库与弹层开关", async ()
 });
 
 test("bench-3: 改动和历史视图连续切换仓库", async () => {
-  const app = await open("../MockApp.tsx", {
+  const app = await open("../tests/MockApp.tsx", {
     platform: "windows",
     width: 1280,
     height: 800,

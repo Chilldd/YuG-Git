@@ -1,7 +1,7 @@
 import { expect, open, test } from "nsh/test";
 
 test("连续切仓和反向切回时，首份差异已就绪就保持代码区可见", async () => {
-  const app = await open("../MockApp.tsx", {
+  const app = await open("../tests/MockApp.tsx", {
     clock: {}, platform: "windows", width: 1280, height: 800, reducedMotion: false,
   });
   const clock = app.clock!;

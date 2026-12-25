@@ -9,7 +9,7 @@ const passed = "test result: ok. 1 passed; 0 failed; 0 ignored";
 
 test("混合验证先执行核心单测、集成测试和原生扩展单测，最后执行前端", () => {
   const calls = [];
-  const targets = parseTargets(["App.test.tsx", "--core", "watch", "--core-test", "watch_worktree", "--native", "git_version"]);
+  const targets = parseTargets(["tests/App.test.tsx", "--core", "watch", "--core-test", "watch_worktree", "--native", "git_version"]);
   runTargets(targets, (args, executable) => {
     assert.equal(executable, "cargo");
     calls.push(args.slice(-3));
@@ -19,8 +19,9 @@ test("混合验证先执行核心单测、集成测试和原生扩展单测，�
     ["native/core/Cargo.toml", "--lib", "watch"],
     ["native/core/Cargo.toml", "--test", "watch_worktree"],
     ["ext/yug-git-native/Cargo.toml", "--lib", "git_version"],
-    ["App.test.tsx"],
+    ["tests/App.test.tsx"],
   ]);
+  assert.deepEqual(parseTargets(["App.test.tsx"]).tests, ["tests/App.test.tsx"]);
 });
 
 test("纯 Rust 不启动前端，Rust 失败或未命中用例时终止混合验证", () => {
@@ -71,11 +72,12 @@ test("拒绝清理未标记的目录", t => {
 });
 
 test("无用例、漏跑文件和部分通过均不能报验证成功", () => {
-  const output = "✓ App.test.tsx › 启动 (1ms)\n✓ 1 test: 1 passed, 0 failed";
-  const tests = ["App.test.tsx"];
+  const output = "✓ Tests\\App.test.tsx › 启动 (1ms)\n✓ 1 test: 1 passed, 0 failed";
+  const tests = ["tests/App.test.tsx"];
   assert.match(confirmTests(output, tests), /1 passed/);
+  assert.match(confirmTests(output.replace("Tests\\", "tests/"), tests), /1 passed/);
   assert.throws(() => confirmTests("", tests));
-  assert.throws(() => confirmTests(output, [...tests, "State.test.tsx"]));
+  assert.throws(() => confirmTests(output, [...tests, "tests/State.test.tsx"]));
   assert.throws(() => confirmTests(output.replace("1 passed", "0 passed"), tests));
 });
 
