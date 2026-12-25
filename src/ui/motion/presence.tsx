@@ -15,7 +15,6 @@ import {
 import { border, dim, palette } from "../../design/theme";
 import {
   curveTuple,
-  motionDistance,
   motionDuration,
   motionEasing,
   motionOpacity,
@@ -37,7 +36,8 @@ export function createDialogMotion(options: {
 }) {
   const surface = createMotion();
   const isReduced = options.reduced ?? reduceMotion;
-  let phase: PresencePhase = options.open() ? "active" : "idle";
+  // 原生对话框可能在打开时才挂载卡片，首次挂载也应执行入场。
+  let phase: PresencePhase = "idle";
   let generation = 0;
   let running: CompositeAnimation | undefined;
 
@@ -67,14 +67,13 @@ export function createDialogMotion(options: {
       phase = "entering";
       if (fromIdle) {
         surface.opacity.set(motionOpacity.dialogStart);
-        surface.translateY.set(motionDistance.medium);
         surface.scale.set(motionScale.dialogEnter);
       }
       const easing = curveTuple("enter");
       const duration = motionDuration.dialogEnter;
       const anim = Animated.parallel([
-        Animated.timing(surface.opacity, { toValue: motionOpacity.visible, duration, easing }),
-        Animated.timing(surface.translateY, { toValue: motionDistance.none, duration, easing }),
+        // 先让卡片遮住底层代码，再完成缩放，缩短两层文字重叠的时间。
+        Animated.timing(surface.opacity, { toValue: motionOpacity.visible, duration: motionDuration.dialogFade, easing }),
         Animated.timing(surface.scale, { toValue: motionScale.normal, duration, easing }),
       ]);
       running = anim;
@@ -95,7 +94,6 @@ export function createDialogMotion(options: {
     const duration = motionDuration.dialogExit;
     const anim = Animated.parallel([
       Animated.timing(surface.opacity, { toValue: motionOpacity.hidden, duration, easing }),
-      Animated.timing(surface.translateY, { toValue: motionDistance.small, duration, easing }),
       Animated.timing(surface.scale, { toValue: motionScale.dialogEnter, duration, easing }),
     ]);
     running = anim;
@@ -160,12 +158,8 @@ export function DialogSurface(p: {
 
 export const dialogAnimation = () => (reduceMotion() ? "none" : "fade");
 
-// 浮层（Popover / Menu / Select）统一使用原生 opacity + transform (translateY + scale) + transformOrigin。
-// 相比 clip-path 裁剪方案：无每帧圆角裁剪路径重绘与边缘阴影闪烁，方向与弹出锚点一致。
+// 浮层固定在触发锚点，仅轻微缩放和淡入。
 export function popupTransition(origin: PopupOrigin) {
-  const fromBottom = origin.startsWith("bottom");
-  const enterOffsetY = fromBottom ? motionDistance.small : -motionDistance.small;
-  const exitOffsetY = fromBottom ? motionDistance.micro : -motionDistance.micro;
   const props = "opacity, transform";
 
   return {
@@ -174,7 +168,7 @@ export function popupTransition(origin: PopupOrigin) {
         ? {}
         : {
             opacity: motionOpacity.hidden,
-            transform: `translateY(${enterOffsetY}px) scale(${motionScale.popupEnter})`,
+            transform: `scale(${motionScale.popupEnter})`,
             transformOrigin: origin,
           },
     endingStyle: (): ViewStyle =>
@@ -182,7 +176,7 @@ export function popupTransition(origin: PopupOrigin) {
         ? {}
         : {
             opacity: motionOpacity.hidden,
-            transform: `translateY(${exitOffsetY}px) scale(${motionScale.popupEnter})`,
+            transform: `scale(${motionScale.popupEnter})`,
             transformOrigin: origin,
             transitionProperty: props,
             transitionDuration: motionDuration.popupExit,
@@ -193,7 +187,7 @@ export function popupTransition(origin: PopupOrigin) {
         ? {}
         : {
             opacity: motionOpacity.visible,
-            transform: `translateY(${motionDistance.none}px) scale(${motionScale.normal})`,
+            transform: `scale(${motionScale.normal})`,
             transformOrigin: origin,
             transitionProperty: props,
             transitionDuration: motionDuration.popupEnter,
@@ -202,17 +196,9 @@ export function popupTransition(origin: PopupOrigin) {
   };
 }
 
-// Tooltip 轻量出现与退场过渡，方向跟随锚点。
-export function tooltipTransition(placement: TooltipPlacement = "top") {
-  const offset =
-    placement === "bottom"
-      ? `translateY(${-motionDistance.micro}px)`
-      : placement === "left"
-        ? `translateX(${motionDistance.micro}px)`
-        : placement === "right"
-          ? `translateX(${-motionDistance.micro}px)`
-          : `translateY(${motionDistance.micro}px)`;
-  const props = "opacity, transform";
+// 提示文字在最终位置淡入。
+export function tooltipTransition() {
+  const props = "opacity";
 
   return {
     startingStyle: (): ViewStyle =>
@@ -220,14 +206,12 @@ export function tooltipTransition(placement: TooltipPlacement = "top") {
         ? {}
         : {
             opacity: motionOpacity.hidden,
-            transform: offset,
           },
     endingStyle: (): ViewStyle =>
       reduceMotion()
         ? {}
         : {
             opacity: motionOpacity.hidden,
-            transform: offset,
             transitionProperty: props,
             transitionDuration: motionDuration.tooltipExit,
             transitionTimingFunction: motionEasing.exit,
@@ -237,7 +221,6 @@ export function tooltipTransition(placement: TooltipPlacement = "top") {
         ? {}
         : {
             opacity: motionOpacity.visible,
-            transform: `translate(${motionDistance.none}px, ${motionDistance.none}px)`,
             transitionProperty: props,
             transitionDuration: motionDuration.tooltip,
             transitionTimingFunction: motionEasing.enter,
@@ -245,7 +228,7 @@ export function tooltipTransition(placement: TooltipPlacement = "top") {
   };
 }
 
-// 条件出现的横幅/通知入场容器：轻微上浮并淡入，不用于常驻工作区或大列表。
+// 条件出现的横幅/通知入场容器：原位淡入，不用于常驻工作区或大列表。
 // 运行中途开启 reducedMotion 时立即归位终态。
 export function Reveal(p: {
   style?: ViewStyle;
@@ -253,16 +236,14 @@ export function Reveal(p: {
   accessibilityLiveRegion?: "none" | "polite" | "assertive";
   children: JSX.Element | (JSX.Element | null)[];
 }) {
-  const shift = motionDistance.small;
   const fade = createMotion(
     reduceMotion()
       ? undefined
       : {
-          initial: { opacity: motionOpacity.hidden, translateY: shift },
+          initial: { opacity: motionOpacity.hidden },
           enter: {
             keyframes: {
               opacity: [motionOpacity.hidden, motionOpacity.visible],
-              translateY: [shift, motionDistance.none],
             },
             duration: motionDuration.popupEnter,
             easing: curveTuple("enter"),
@@ -277,7 +258,7 @@ export function Reveal(p: {
     <View
       role={p.role}
       accessibilityLiveRegion={p.accessibilityLiveRegion}
-      style={{ ...p.style, ...fade.style }}
+      style={{ ...p.style, opacity: fade.opacity }}
     >
       {p.children}
     </View>

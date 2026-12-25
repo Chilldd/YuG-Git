@@ -211,12 +211,13 @@ export function SlidingUnderline(p: {
         bottom: p.bottom ?? 0,
         left: p.left ?? 0,
         width: 100,
-        height: 2,
-        borderRadius: 1,
-        backgroundColor: c().accent,
+        height: 18,
+        backgroundImage: `linear-gradient(to bottom, transparent, ${c().accentSoft})`,
         ...indicator.style,
       }}
-    />
+    >
+      <View style={{ position: "absolute", bottom: 0, width: "100%", height: 2, borderRadius: 1, backgroundColor: c().accent }} />
+    </View>
   );
 }
 
@@ -344,6 +345,7 @@ export function ActiveBar(p: { inset?: number }) {
 
 // 列表共享单根滑动指示条，仅驱动原生 UI 线程 AnimatedValue transform / opacity，支持随时中断反向且缩放零漂移。
 export function SlidingActiveBar(p: {
+  spring?: "fileSelection" | "responsive";
   index: number;
   row: { height: number; marginBottom?: number };
   inset: number;
@@ -354,7 +356,7 @@ export function SlidingActiveBar(p: {
     rowHeight: () => p.row.height,
     rowGap: () => p.row.marginBottom ?? 0,
     inset: () => p.inset,
-    spring: "responsive",
+    spring: p.spring ?? "responsive",
   });
   return (
     <View

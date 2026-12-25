@@ -212,12 +212,14 @@ export function PanelHeader(p: { style?: ViewStyle; children: JSX.Element | (JSX
   );
 }
 
-export function Skeleton(p: { code?: boolean; log?: boolean; worktree?: boolean }) {
+// 首帧就铺好目标布局，慢请求只启动脉冲，不替换节点或清空面板。
+export function Skeleton(p: { code?: boolean; log?: boolean; worktree?: boolean; animate?: boolean }) {
+  const motion = () => p.animate === false ? {} : pulse("skeleton");
   if (p.worktree) {
     return (
       <View
-        testID="worktreeSkeleton"
-        style={{ ...fill, padding: 24, gap: 16, overflow: "hidden", ...pulse("skeleton") }}
+        testID={p.animate === false ? "worktreePlaceholder" : "worktreeSkeleton"}
+        style={{ ...fill, padding: 24, gap: 16, overflow: "hidden", ...motion() }}
       >
         <View style={{ ...row, gap: 10 }}>
           <View style={{ width: 16, height: 16, borderRadius: dim.radiusSkeleton, backgroundColor: c().pillBg }} />
@@ -259,7 +261,7 @@ export function Skeleton(p: { code?: boolean; log?: boolean; worktree?: boolean 
     );
   }
   return (
-    <View style={{ ...fill, padding: dim.pad, overflow: "hidden", gap: p.code ? 11 : 18, ...pulse("skeleton") }}>
+    <View style={{ ...fill, padding: dim.pad, overflow: "hidden", gap: p.code ? 11 : 18, ...motion() }}>
       {Array.from({ length: p.code ? 22 : 6 }, (_, i) => (
         <View style={{ ...row, gap: 12 }}>
           <View

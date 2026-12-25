@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, signal, untracked } from "nsh";
+import { cleanup, computed, effect, linkedSignal, signal, untracked } from "nsh";
 import type { Change, FileStatus, GitService, ServiceResult, StatusCode } from "../contracts/git";
 import { hasTextPatch, type Comparison, type DiffContent } from "../contracts/diff";
 
@@ -6,7 +6,7 @@ export type PrefetchedDiff =
   | { ready: true; result: ServiceResult<DiffContent> }
   | { ready: false; promise: Promise<ServiceResult<DiffContent>> };
 
-export type TakePrefetchedDiff = (
+type ReadPrefetchedDiff = (
   repoId: string,
   path: string,
   comparison: Comparison,
@@ -76,8 +76,9 @@ export function createPatchReader(
   service: GitService,
   repo: () => string,
   file: () => FileStatus | undefined,
-  takePrefetched?: TakePrefetchedDiff,
+  prefetch: { peek: ReadPrefetchedDiff; take: ReadPrefetchedDiff },
   refreshSeq?: () => number,
+  visible: () => boolean = () => true,
 ) {
   // 概览刷新会为所有文件重建状态对象；内容未变时沿用上一份引用，避免触发无意义的差异重读。
   const currentFile = computed<FileStatus | undefined>((prev: FileStatus | undefined) => {
@@ -106,15 +107,29 @@ export function createPatchReader(
     return current ? fileDiffStatus(current, comparison()) : "M";
   });
   const layered = computed(() => isLayeredFile(currentFile()));
-  // 等待下一份差异时，文件、比较方式和正文必须来自同一次读取。
-  const result = signal<{
+  // 仅切仓时重置预览。首份差异已就绪时，与仓库和文件列表在同一批更新中展示。
+  // 同仓库换文件仍保留上一份正文，预读请求统一由下方读取逻辑消费。
+  const result = linkedSignal<{
     repoId: string;
     file: FileStatus;
     comparison: Comparison;
     status: Change["status"];
     fullContext: boolean;
     response: ServiceResult<DiffContent>;
-  }>();
+  } | undefined>(() => {
+    const id = repo();
+    return untracked(() => {
+      const target = currentFile();
+      if (!id || !target || fullContext() || !visible()) return undefined;
+      const mode = comparison();
+      const entry = prefetch.peek(id, target.path, mode);
+      if (!entry?.ready) return undefined;
+      return {
+        repoId: id, file: target, comparison: mode, status: fileDiffStatus(target, mode),
+        fullContext: false, response: entry.result,
+      };
+    });
+  });
   const retry = signal(0);
   let lastRetry = 0;
   effect(() => {
@@ -128,7 +143,11 @@ export function createPatchReader(
     cleanup(() => {
       current = false;
     });
-    if (!target || !id) {
+    if (!target || !id || !visible()) {
+      // 页签隐藏时停止读取。只保留同仓库、同一文件的有效预览，返回时仍重新读取。
+      const last = untracked(result);
+      if (target && id && last?.repoId === id && last.response.ok &&
+          fileStatusEquals(last.file, target) && last.comparison === mode && last.fullContext === full) return;
       queueMicrotask(() => {
         if (current) result.set(undefined);
       });
@@ -142,11 +161,9 @@ export function createPatchReader(
       prev.file.path === target.path &&
       prev.comparison === mode &&
       prev.fullContext === full;
-    const prefetched =
-      !isRetry && !isSameTarget && !full && takePrefetched
-        ? takePrefetched(id, target.path, mode)
-        : undefined;
+    const prefetched = !isRetry && !full ? prefetch.take(id, target.path, mode) : undefined;
     if (prefetched?.ready) {
+      if (isSameTarget && prev.file === target && prev.response === prefetched.result) return;
       queueMicrotask(() => {
         if (!current) return;
         result.set({

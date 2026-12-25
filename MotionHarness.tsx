@@ -4,10 +4,11 @@ import { installTheme } from "./src/design/theme";
 import { Btn } from "./src/ui/controls";
 import {
   createDialogMotion,
-  createDirectionalMotion,
   createFadeMotion,
   createSlidingBar,
   createSlidingIndicator,
+  motionDuration,
+  motionOpacity,
   type HorizontalRect,
 } from "./src/ui/motion";
 
@@ -19,7 +20,6 @@ function MotionHarnessApp() {
   const tabRect = signal<HorizontalRect | undefined>({ x: 0, width: 60 });
   const barIndex = signal(0);
   const label = signal("1/6");
-  const labelDir = signal(1);
   const fadeKey = signal("detail:a");
   const fadeReady = signal(true);
   const dialogOpen = signal(false);
@@ -39,14 +39,22 @@ function MotionHarnessApp() {
     inset: () => 8,
     reduced,
   });
-  const labelMotion = createDirectionalMotion({
+  const labelMotion = createFadeMotion({
     value: label,
-    direction: labelDir,
+    duration: motionDuration.label,
+    startOpacity: motionOpacity.labelStart,
     reduced,
   });
   const fadeMotion = createFadeMotion({
     value: fadeKey,
     ready: fadeReady,
+    reduced,
+  });
+  const header = createFadeMotion({
+    value: fadeKey,
+    tab: tabKey,
+    duration: motionDuration.repository,
+    startOpacity: motionOpacity.headingStart,
     reduced,
   });
   const dialogMotion = createDialogMotion({
@@ -62,6 +70,8 @@ function MotionHarnessApp() {
       labelOpacity,
       labelY,
       fadeOpacity,
+      headerX,
+      headerOpacity,
       dialogOpacity,
       dialogY,
       dialogScale,
@@ -72,6 +82,8 @@ function MotionHarnessApp() {
       labelMotion.opacity.getValue(),
       labelMotion.translateY.getValue(),
       fadeMotion.opacity.getValue(),
+      header.translateX.getValue(),
+      header.opacity.getValue(),
       dialogMotion.opacity.getValue(),
       dialogMotion.translateY.getValue(),
       dialogMotion.scale.getValue(),
@@ -84,6 +96,8 @@ function MotionHarnessApp() {
         labelOpacity,
         labelY,
         fadeOpacity,
+        headerX,
+        headerOpacity,
         dialogOpacity,
         dialogY,
         dialogScale,
@@ -140,7 +154,6 @@ function MotionHarnessApp() {
           label="labelNext"
           onPress={() => {
             const cur = Number(label().split("/")[0] || "1");
-            labelDir.set(1);
             label.set(`${cur + 1}/6`);
           }}
         />
@@ -167,6 +180,9 @@ function MotionHarnessApp() {
       </View>
       <View testID="fadeProbe" style={fadeMotion.style}>
         <Text>{fadeKey()}</Text>
+      </View>
+      <View testID="headerProbe" style={header.style}>
+        <Text>{tabKey()}</Text>
       </View>
       <View testID="dialogProbe" style={dialogMotion.style}>
         <Text>{dialogOpen() ? "open" : "closed"}</Text>

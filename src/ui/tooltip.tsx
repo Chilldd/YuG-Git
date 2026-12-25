@@ -49,7 +49,7 @@ export function tipBubble(
 ): JSX.Element | undefined {
   const content = text?.trim();
   if (!content) return undefined;
-  const transition = tooltipTransition(placement);
+  const transition = tooltipTransition();
   const controlled = open !== undefined;
   const parts = splitTipShortcut(content);
   const rowHeight = scalePx(17);

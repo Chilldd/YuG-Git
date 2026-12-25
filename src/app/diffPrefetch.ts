@@ -22,7 +22,7 @@ export function createDiffPrefetch(service: GitService, isCurrent: (id: string, 
     return promise;
   }
 
-  function takePrefetchedDiff(
+  function peek(
     repoId: string,
     path: string,
     comparison: Comparison,
@@ -31,9 +31,14 @@ export function createDiffPrefetch(service: GitService, isCurrent: (id: string, 
     if (!cached || cached.repoId !== repoId || cached.path !== path || cached.comparison !== comparison) {
       return undefined;
     }
-    prefetchedDiff = undefined;
     return cached.entry;
   }
 
-  return { startPrefetchFirstDiff, takePrefetchedDiff, clear: () => { prefetchedDiff = undefined; } };
+  function take(repoId: string, path: string, comparison: Comparison) {
+    const entry = peek(repoId, path, comparison);
+    if (entry) prefetchedDiff = undefined;
+    return entry;
+  }
+
+  return { startPrefetchFirstDiff, peek, take, clear: () => { prefetchedDiff = undefined; } };
 }

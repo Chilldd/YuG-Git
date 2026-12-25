@@ -51,7 +51,8 @@ export function WorktreeList(props: { s: State }) {
   const s = props.s;
   const w = s.worktreeState;
   const showRawListError = createDiagnosticsToggle(() => w.error());
-  const showListSkeleton = delayedLoading(() => w.loading() && !w.items().length);
+  const waiting = computed(() => !w.items().length && w.loading());
+  const showListSkeleton = delayedLoading(waiting);
   const activeIndex = computed(() => {
     const selected = w.selected();
     if (!selected || w.creating()) return -1;
@@ -61,7 +62,7 @@ export function WorktreeList(props: { s: State }) {
   return (
     <View testID="worktreeList" style={fill}>
       <PanelHeader style={{ paddingHorizontal: dim.barInset, gap: 8 }}>
-        <View style={{ ...row, ...fill, gap: 7 }}>
+        <View style={{ ...row, ...fill, gap: 7, ...s.headerMotion }}>
           <SectionHeading level={2} style={{ ...font(12.5, c().ink2), lineHeight: 16, fontWeight: 500, numberOfLines: 1 }}>工作树</SectionHeading>
           <Text
             style={{
@@ -98,12 +99,10 @@ export function WorktreeList(props: { s: State }) {
           onPress={w.startCreate}
         />
       </PanelHeader>
-      {showListSkeleton() ? (
-        <View testID="worktreeListSkeleton" style={fill}>
-          <Skeleton />
+      {waiting() ? (
+        <View testID={showListSkeleton() ? "worktreeListSkeleton" : "worktreeListPlaceholder"} style={fill}>
+          <Skeleton animate={showListSkeleton()} />
         </View>
-      ) : w.loading() && !w.items().length ? (
-        <View style={fill} />
       ) : w.error() ? (
         <EmptyState
           testID="worktreeListError"

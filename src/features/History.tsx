@@ -1,4 +1,4 @@
-import { delayedLoading, interactionTransition } from "../ui/motion";
+import { createFadeMotion, delayedLoading, interactionTransition, motionDuration, motionOpacity } from "../ui/motion";
 import { cleanup, computed, effect, fontScale, linkedSignal, Scroll, Text, View, signal, untracked, windowSize, type JSX, type ScrollRef } from "nsh";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
@@ -83,7 +83,9 @@ export function History(props: { s: State; h: State["logState"] }) {
   const { scrollTop, viewportHeight } = viewport;
   let scroller: ScrollRef | undefined;
   const graphLayout = createIncrementalGraphLayout(h.commits);
-  const showListSkeleton = delayedLoading(() => h.pending() && !h.commits().length);
+  // 翻页也会改变 pending，只有没有可显示行时才允许替换滚动容器。
+  const waiting = computed(() => !h.commits().length && h.pending());
+  const showListSkeleton = delayedLoading(waiting);
   const listContextKey = computed(() => {
     const currentScope = h.scope();
     const currentBranch = currentScope === "branch" ? (h.branch() ?? "") : "";
@@ -91,7 +93,7 @@ export function History(props: { s: State; h: State["logState"] }) {
   });
   let lastListContextKey = untracked(listContextKey);
   effect(() => {
-    const skeleton = showListSkeleton();
+    const skeleton = waiting();
     const contextKey = listContextKey();
     const contextChanged = contextKey !== lastListContextKey;
     lastListContextKey = contextKey;
@@ -103,7 +105,7 @@ export function History(props: { s: State; h: State["logState"] }) {
     queueMicrotask(() => {
       if (!active) return;
       if (untracked(scrollTop) !== 0) scrollTop.set(0);
-      if (contextChanged && !untracked(showListSkeleton)) {
+      if (contextChanged && !untracked(waiting)) {
         scroller?.scrollTo({ y: 0, animated: false });
       }
     });
@@ -174,7 +176,7 @@ export function History(props: { s: State; h: State["logState"] }) {
         if (next > 0 && Math.abs(next - paneWidth()) > 0.5) paneWidth.set(next);
       }}
     >
-      <PanelHeader style={{ paddingHorizontal: 14, gap: 10 }}>
+      <PanelHeader style={{ paddingHorizontal: 14, gap: 10, ...s.headerMotion }}>
         <Select
           id="historyScopeSelect"
           accessibilityLabel="历史范围"
@@ -193,9 +195,9 @@ export function History(props: { s: State; h: State["logState"] }) {
           <Search value={h.query} focus={focusSearch()} id="historySearch" hint="搜索提交说明、作者或 SHA" accessibilityLabel="搜索提交历史" />
         </View>
       </PanelHeader>
-      {showListSkeleton() ? (
-        <View testID="historyListSkeleton" role="status" accessibilityLabel="正在读取历史" style={fill}>
-          <Skeleton log />
+      {waiting() ? (
+        <View testID={showListSkeleton() ? "historyListSkeleton" : "historyListPlaceholder"} role="status" accessibilityLabel="正在读取历史" style={fill}>
+          <Skeleton log animate={showListSkeleton()} />
         </View>
       ) : (
         <Scroll
@@ -493,6 +495,11 @@ export function History(props: { s: State; h: State["logState"] }) {
 
 export function SidebarCommitCard(props: { s: State }) {
   const h = props.s.logState;
+  const summaryMotion = createFadeMotion({
+    value: () => h.current()?.fullSha ?? "",
+    duration: motionDuration.historyDetail,
+    startOpacity: motionOpacity.detailStart,
+  });
   const shaCopy = createCopyFeedback();
   const msgCopy = createCopyFeedback();
   const metaMaxHeight = () =>
@@ -516,6 +523,7 @@ export function SidebarCommitCard(props: { s: State }) {
         <View
           testID="historyCommitCard"
           style={{
+            opacity: summaryMotion.opacity,
             paddingHorizontal: dim.barInset,
             paddingTop: 11,
             paddingBottom: 11,

@@ -129,7 +129,7 @@ export function createRepositoryOps(deps: RepositoryOpsDeps) {
     if (deps.activeOperation()?.blocksRepoSwitch) return;
     deps.counters.bumpNavigation();
     if (id === repo()) {
-      if (loading() || workspaceError()) void deps.load(id);
+      if (!loading() && workspaceError()) void deps.load(id);
       return;
     }
     void deps.load(id, { reveal });

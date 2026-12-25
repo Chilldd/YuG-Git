@@ -3,6 +3,7 @@ import { canAmendWorkspace, canPrepareCommit, createCommit } from "./commit";
 import { createBranchOps } from "./branchOps";
 import { createHistory } from "./history";
 import { createPatchReader } from "./changes";
+import { createFadeMotion, motionDuration, motionOpacity } from "../ui/motion";
 import { createPreferences, type UiPreferences } from "./preferences";
 import { createRemoteOps } from "./remoteOps";
 import { createRepositoryOps, type RepositoryLoadOptions } from "./repositoryOps";
@@ -86,12 +87,17 @@ export function createState(service: GitService) {
   const pinOrder = signal<string[]>([]);
   const repo = signal("");
   const settledRepo = signal("");
-  const repoDirection = signal(1);
   const overview = signal<WorkspaceOverview | undefined>(undefined);
   const diffPrefetch = createDiffPrefetch(service, (id, ticket, epoch) =>
     !disposed && ticket === version && epoch === epochOf(id));
-  const { startPrefetchFirstDiff, takePrefetchedDiff } = diffPrefetch;
   const tab = signal<WorkspaceTab>("changes");
+  // 两栏共用同一条过渡，切换页签重建标题时仍从当前帧继续。
+  const headerMotion = createFadeMotion({
+    value: settledRepo,
+    tab,
+    duration: motionDuration.repository,
+    startOpacity: motionOpacity.headingStart,
+  });
   const history = computed(() => tab() === "history");
   const worktreesTab = computed(() => tab() === "worktrees");
   const gitVersion = signal("");
@@ -456,7 +462,7 @@ export function createState(service: GitService) {
     const firstFile = !isRefresh && tab() === "changes" ? ovResult.value.files[0] : undefined;
     diffPrefetch.clear();
     const preview = firstFile
-      ? startPrefetchFirstDiff(id, firstFile.path, ticket, epoch)
+      ? diffPrefetch.startPrefetchFirstDiff(id, firstFile.path, ticket, epoch)
       : history() ? historyPreview : undefined;
     if (reveal && preview) {
       await Promise.race([preview, reveal]);
@@ -478,6 +484,8 @@ export function createState(service: GitService) {
     let cleared = false;
     batch(() => {
       if (!isRefresh) {
+        // A → B → A 时 B 可能尚未显示，仓库和文件状态都没变，仍需接收新预览。
+        if (firstFile && settledRepo() === id) diffRefreshSeq.update((n) => n + 1);
         selected.set("");
         logState.commitPrefetched(id, epoch, nextHeadKey, ovResult.value.head.commit ?? null);
       }
@@ -528,14 +536,9 @@ export function createState(service: GitService) {
       selections.set(prevSettled, chosen());
       drafts.set(prevSettled, draft());
     }
-    const order = pinOrder().length ? pinOrder() : repos().map((r) => r.id);
-    const prevIdx = order.indexOf(repo());
-    const nextIdx = order.indexOf(id);
-    const nextDirection = prevIdx >= 0 && nextIdx >= 0 && prevIdx !== nextIdx ? (nextIdx > prevIdx ? 1 : -1) : undefined;
     const hasContent = !workspaceError() && !!overview();
     batch(() => {
       watchDegraded.set(undefined);
-      if (nextDirection !== undefined) repoDirection.set(nextDirection);
       repo.set(id);
       commitMode.set("commit");
       loading.set(true);
@@ -1241,7 +1244,7 @@ export function createState(service: GitService) {
     measured,
     repo,
     settledRepo,
-    repoDirection,
+    headerMotion: { opacity: headerMotion.opacity },
     repos,
     currentRepo,
     settledRepoEntry,
@@ -1259,7 +1262,7 @@ export function createState(service: GitService) {
     shortcutsOpen,
     activeOverviewFile,
     createPatchReader: () =>
-      createPatchReader(service, settledRepo, activeOverviewFile, takePrefetchedDiff, diffRefreshSeq),
+      createPatchReader(service, settledRepo, activeOverviewFile, diffPrefetch, diffRefreshSeq, () => tab() === "changes"),
     tab,
     setTab,
     history,

@@ -6,7 +6,7 @@
 - **设计规范读取时机**：设计、开发、排查或审查界面与交互前，先读[设计规范](docs/design-system.md)相关章节。新增页面或整体改版时通读全文；局部修改按需阅读，涉及动效必读第 5 节，界面验收参照第 7 节。仅改 Git 后端、构建脚本或其他不影响界面的逻辑时可跳过。
 - **产品交互依据**：涉及产品定位或核心操作流程时，再查阅[客户端设计](docs/agent-git-client-design.md)对应章节。
 - **分层实现**：遵循 NSH 官方的组件封装、响应式状态管理与本仓库模块边界（`scripts/boundaries.mjs`）。优先在 `src/design/` 完善 Design Tokens / Motion Tokens、在 `src/ui/` 沉淀基础 UI 组件，再在 `src/features/` 与 `src/app/` 实现业务页面。
-- **统一动效**：内容切换按场景使用 `src/ui/motion.tsx` 导出的 `Motion`，原生控件复用同模块的反馈函数。参数由 `motionTokens` 统一维护，始终遵循 `reduceMotion()`。
+- **统一动效**：从 `src/ui/motion/index.ts` 复用动效。内容原位更新，标题和标签只做局部渐变，选中指示器跟随目标移动。参数由 `motionTokens` 统一维护，始终遵循 `reduceMotion()`。
 - **冲突处理**：NSH 官方规范与项目设计要求存在冲突时，先说明具体冲突原因并给出调整建议，确认后再修改。
 
 ## 测试与界面验证

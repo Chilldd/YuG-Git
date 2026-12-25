@@ -173,7 +173,7 @@ function DiffChrome(p: {
     >
       <If when={showHeader()}>
         <>
-          <PanelHeader style={{ overflow: "hidden" }}>
+          <PanelHeader style={{ overflow: "hidden", ...s.headerMotion }}>
             <PathButton s={s} path={p.path} />
             <If when={showConflictBadgeComputed()}>
               <Badge label="冲突" tone="del" size={10.5} style={{ flexShrink: 0 }} />
@@ -371,7 +371,7 @@ export function Diff(p: {
   });
   const showLoading = delayedLoading(() => !!p.switching);
   const asking = computed(() => !p.readOnly && !!fileKey() && s.discardTarget() === fileKey());
-  const supportsSplit = computed(() => !!p.file && p.file.status !== "A" && p.file.status !== "D");
+  const supportsSplit = computed(() => !!p.file && supportsSplitDiff(p.file.status));
   const split = computed(() => supportsSplit() && s.pref().split);
   const isExpanded = computed(() => (p.onToggleFullContext ? !!p.fullContext : false));
   const canExpand = computed(() => p.onToggleFullContext ? !!p.canExpandContext : false);
@@ -1170,6 +1170,10 @@ export function Diff(p: {
 }
 
 
+function supportsSplitDiff(status: Change["status"]) {
+  return status !== "A" && status !== "D";
+}
+
 export function Patch(p: {
   s: State; path: string; switching: boolean; fileStatus?: FileStatus; readOnly?: boolean;
   result?: ServiceResult<DiffContent>; retry: () => void; labels: string[]; emptyHint?: EmptyPatchHint;
@@ -1290,7 +1294,11 @@ export function Patch(p: {
           showHeader={!isReadOnly() && !!p.path}
           headerExtra={() => <View style={fill} />}
         >
-          <DiffPreview state={previewState} header={stateHeader} />
+          <DiffPreview
+            state={previewState}
+            header={stateHeader}
+            layout={() => supportsSplitDiff(status()) && p.s.pref().split ? "split" : "unified"}
+          />
         </DiffChrome>
       )}
     </View>

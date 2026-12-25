@@ -64,6 +64,7 @@ function SplitHandle(ctx: ResizeHandleContext) {
 function Workspace(props: { s: State }) {
   const s = props.s;
   const h = s.logState;
+  const reader = s.createPatchReader();
   const hasRepo = computed(() => !!s.repo());
   const hasInitError = computed(() => !!s.initError());
   const hasWorkspaceError = computed(() => !!s.workspaceError());
@@ -307,7 +308,7 @@ function Workspace(props: { s: State }) {
                   </ResizablePanel>
                 </ResizablePanelGroup>
             ) : (
-              <OverviewDetail s={s} file={s.activeOverviewFile()} />
+              <OverviewDetail s={s} file={s.activeOverviewFile()} reader={reader} />
             )}
           </View>
         </ResizablePanel>

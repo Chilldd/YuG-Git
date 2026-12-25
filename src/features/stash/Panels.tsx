@@ -273,7 +273,8 @@ export function StashEntryList(p: {
 }) {
   const active = (entry: StashEntryView) => p.selectedEntryCommitId() === entry.commitId;
   const actionDisabled = () => p.busy() || p.blocked();
-  const showSkeleton = delayedLoading(() => p.loading() && !p.entries().length);
+  const waiting = computed(() => !p.entries().length && p.loading());
+  const showSkeleton = delayedLoading(waiting);
   const isRowBusy = (entry: StashEntryView, kind: "apply" | "pop" | "drop") => {
     const pending = p.pendingAction();
     return !!pending && pending.kind === kind && pending.commitId === entry.commitId;
@@ -319,10 +320,8 @@ export function StashEntryList(p: {
         borderColor: c().line,
       }}
     >
-      {showSkeleton() ? (
-        <Skeleton />
-      ) : p.loading() && !p.entries().length ? (
-        <View style={fill} />
+      {waiting() ? (
+        <Skeleton animate={showSkeleton()} />
       ) : p.errorReason() ? (
         <EmptyState
           tone="danger"
@@ -511,7 +510,7 @@ export function StashDetailPanel(p: {
       {!p.hasSelection() ? (
         <EmptyState label="选择左侧暂存记录以预览改动文件" style={fill} />
       ) : p.detailLoading() ? (
-        showDetailSkeleton() ? <Skeleton code /> : <View style={fill} />
+        <Skeleton code animate={showDetailSkeleton()} />
       ) : p.detailError?.() ? (
         <EmptyState
           tone="danger"

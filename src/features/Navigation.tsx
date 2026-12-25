@@ -1,4 +1,4 @@
-import { DirectionalLabel, interactionTransition, numericDirection } from "../ui/motion";
+import { FadeLabel, interactionTransition } from "../ui/motion";
 import { computed, platform, signal, View, Text, windowSize, type JSX, type Signal, type ViewRef } from "nsh";
 import { titleBar } from "nsh/desktop";
 import { BrandLogo, Btn, Icon, SlidingUnderline, TitleBarSurface, indicatorSelection } from "../ui/controls";
@@ -40,7 +40,6 @@ export function TopBar(props: {
   const compactStrip = () => effectiveStripWidth() < 520 * textScale();
   const changesNum = () => (s.workspaceError() || !s.repo() ? 0 : s.overviewFiles().length);
   const changesCount = () => String(changesNum());
-  const changesDirection = numericDirection(changesNum);
   const tabs: { key: "changes" | "history" | "worktrees"; id: string; label: string }[] = [
     { key: "changes", id: "tabChanges", label: t("changes") },
     { key: "history", id: "tabHistory", label: t("history") },
@@ -146,9 +145,8 @@ export function TopBar(props: {
                   onPress={() => tabSelection.select(item.key)}
                 >
                   {item.key === "changes" ? (
-                    <DirectionalLabel
+                    <FadeLabel
                       value={changesCount()}
-                      direction={changesDirection()}
                       style={{ height: 17, justifyContent: "center", marginTop: 1.5 }}
                     >
                       <Text
@@ -161,7 +159,7 @@ export function TopBar(props: {
                       >
                         {changesCount()}
                       </Text>
-                    </DirectionalLabel>
+                    </FadeLabel>
                   ) : null}
                 </Btn>
               </View>

@@ -3,16 +3,13 @@ import { open, test, expect } from "nsh/test";
 import {
   delayedLoading,
   formatSpringTiming,
-  indexDirection,
   interactionTransition,
   motionCurve,
-  motionDistance,
   motionDuration,
   motionEasing,
   motionLoading,
   motionOpacity,
   motionScale,
-  numericDirection,
   popupTransition,
   retainSnapshot,
   tooltipTransition,
@@ -45,6 +42,16 @@ test("慢速切换文件时保留上一份代码和表头，迟到的差异不�
   expect(app.texts()).not.toContain("正在读取差异…");
   expect(app.layout("换行")).toEqual(toolbar);
 
+  // 离开再返回时，重新读取需要 260ms，原文件的高亮预览应立即可用。
+  await app.press("id:tabHistory");
+  await clock.runFor(80);
+  await app.press("id:tabChanges");
+  await clock.runFor(20);
+  expect(app.shows("id:diffViewport")).toBe(true);
+  expect(app.texts()).toContain("new src/features/Files.tsx");
+  expect(app.layout("换行")).toEqual(toolbar);
+  await clock.runFor(260);
+
   await app.press("id:overviewFile-package.json");
   await clock.runFor(40);
   await app.press("id:overviewFile-src/features/Files.tsx");
@@ -66,8 +73,7 @@ test("慢速切换文件时保留上一份代码和表头，迟到的差异不�
   expect(app.texts()).not.toContain("正在读取差异…");
 });
 
-test("延迟骨架屏：快速加载不闪烁、慢加载显示骨架，差异未返回前保持静默等待", async () => {
-  // 1. 历史列表与详情补丁：首屏列表 300ms、首个文件差异 300ms 时，120ms 前保持静默，超时后才显示对应骨架.
+test("历史、差异和工作树首帧保留布局，慢加载才启动脉冲", async () => {
   const hist = await open("./WorkspaceHarness.tsx", {
     clock: {},
     platform: "windows",
@@ -80,21 +86,27 @@ test("延迟骨架屏：快速加载不闪烁、慢加载显示骨架，差异�
   histClock.pause();
   await histClock.runFor(400);
   await hist.press("id:tabHistory");
-  await histClock.runFor(300);
+  await histClock.runFor(20);
+  expect(hist.shows("id:historyListPlaceholder")).toBe(true);
+  expect(hist.shows("id:historyDetailPlaceholder")).toBe(true);
+  expect(hist.shows("id:fileListPlaceholder")).toBe(true);
+  await histClock.runFor(280);
   await histClock.runFor(20);
   expect(hist.shows("id:historyListSkeleton")).toBe(false);
-  expect(hist.shows("id:diffPreviewIdle")).toBe(true);
+  expect(hist.shows("id:fileListPlaceholder")).toBe(false);
+  const placeholder = hist.layout("id:diffPreviewPlaceholder");
+  expect(placeholder).not.toBeNull();
   expect(hist.shows("id:diffPreviewSkeleton")).toBe(false);
   expect(hist.texts()).not.toContain("选择文件以查看差异");
   await histClock.runFor(140);
-  expect(hist.shows("id:diffPreviewIdle")).toBe(false);
+  expect(hist.layout("id:diffPreviewSkeleton")).toEqual(placeholder);
   expect(hist.shows("id:diffPreviewSkeleton")).toBe(true);
   await histClock.runFor(200);
   expect(hist.shows("id:diffPreviewSkeleton")).toBe(false);
-  expect(hist.shows("id:diffPreviewIdle")).toBe(false);
+  expect(hist.shows("id:diffPreviewPlaceholder")).toBe(false);
   expect(hist.texts()).toContain("合并主题.txt");
 
-  // 2. 工作树列表与详情：60ms 快速加载全程不显示骨架，260ms 慢加载在 120ms 后才显示骨架.
+  // 60ms 快速加载全程静止，260ms 慢加载在 120ms 后才启动脉冲。
   for (const scenario of ["worktreeFastLoad", "worktreeSlowLoad"] as const) {
     const app = await open("./WorkspaceHarness.tsx", {
       clock: {},
@@ -109,6 +121,8 @@ test("延迟骨架屏：快速加载不闪烁、慢加载显示骨架，差异�
     await clock.runFor(300);
     await app.press("id:tabWorktrees");
     await clock.runFor(20);
+    expect(app.shows("id:worktreeListPlaceholder")).toBe(true);
+    expect(app.shows("id:worktreePlaceholder")).toBe(true);
     expect(app.shows("id:worktreeListSkeleton")).toBe(false);
     expect(app.shows("id:worktreeSkeleton")).toBe(false);
     expect(app.texts()).not.toContain("暂无关联工作树");
@@ -127,6 +141,7 @@ test("延迟骨架屏：快速加载不闪烁、慢加载显示骨架，差异�
     expect(app.shows("id:worktreeListSkeleton")).toBe(false);
     expect(app.shows("id:worktreeSkeleton")).toBe(false);
     expect(app.shows("id:worktreeItem-demo-merged")).toBe(true);
+    expect(app.shows("id:worktreePlaceholder")).toBe(false);
     expect(app.texts()).toContain("D:/Repos/demo");
   }
 });
@@ -550,7 +565,7 @@ test("窗口调整大小、连续调整侧栏宽度与主题切换后布局对�
   expect(JSON.parse(app.storage().preferences ?? "{}").theme).toBe("light");
 });
 
-test("Motion V2 原语：参数规范、方向推导、浮层过渡与延迟加载卸载清理", async () => {
+test("Motion V2 原语：参数规范、原位渐变、浮层过渡与延迟加载卸载清理", async () => {
   // 参数来源统一与格式检查
   expect(motionDuration.press).toBeLessThan(motionDuration.hover);
   expect(motionDuration.popupExit).toBeLessThan(motionDuration.popupEnter);
@@ -562,38 +577,20 @@ test("Motion V2 原语：参数规范、方向推导、浮层过渡与延迟加�
   expect(formatSpringTiming("responsive")).toBe("spring(480, 42)");
   expect(formatSpringTiming("snappy")).toBe("spring(400, 38)");
 
-  // 浮层与 Tooltip 方向语义
+  // 浮层保持锚点，提示只改变透明度
   const topPop = popupTransition("top left");
-  expect(topPop.startingStyle().transform).toContain("translateY(-");
+  expect(topPop.startingStyle().transform).toBe("scale(" + motionScale.popupEnter + ")");
   expect(topPop.baseStyle().transitionProperty).toBe("opacity, transform");
   const bottomPop = popupTransition("bottom right");
-  expect(bottomPop.startingStyle().transform).toContain("translateY(4px)");
-  const tip = tooltipTransition("top");
+  expect(bottomPop.startingStyle().transform).toBe("scale(" + motionScale.popupEnter + ")");
+  const tip = tooltipTransition();
+  expect(tip.baseStyle().transitionProperty).toBe("opacity");
   expect(tip.baseStyle().transitionDuration).toBe(motionDuration.tooltip);
   expect(interactionTransition("press").transitionDuration).toBe(motionDuration.press);
 
-  // 方向推导与组件卸载资源清理
+  // 组件卸载资源清理
   let shown!: () => boolean;
   const dispose = mount(() => {
-    const count = signal(2);
-    const dir = numericDirection(count);
-    expect(dir()).toBe(0);
-    count.set(5);
-    expect(dir()).toBe(1);
-    count.set(3);
-    expect(dir()).toBe(-1);
-
-    const list = signal(["a", "b", "c"]);
-    const idx = signal(0);
-    const idxDir = indexDirection(list, idx);
-    expect(idxDir()).toBe(0);
-    idx.set(2);
-    expect(idxDir()).toBe(1);
-    idx.set(1);
-    expect(idxDir()).toBe(-1);
-    list.set(["a", "b"]);
-    expect(idxDir()).toBe(0);
-
     const pending = signal(true);
     shown = delayedLoading(pending, 30);
     expect(shown()).toBe(false);
@@ -612,6 +609,8 @@ type MotionSnapshot = {
   labelOpacity: number;
   labelY: number;
   fadeOpacity: number;
+  headerX: number;
+  headerOpacity: number;
   dialogOpacity: number;
   dialogY: number;
   dialogScale: number;
@@ -677,6 +676,42 @@ test("动画中途重新设置目标与重复布局测量：保持显示值连�
   expectNear((await readSnapshot(app)).indX, 120, 2);
 });
 
+test("切仓标题原位渐入，页签保持原位，快速改选不反复变暗", async () => {
+  const app = await open("./MotionHarness.tsx", { clock: {}, platform: "windows", reducedMotion: false });
+  const clock = app.clock!;
+  clock.pause();
+  await clock.runFor(32);
+  expectNear((await readSnapshot(app)).headerOpacity, 1);
+  await app.press("id:fadeNext");
+  await clock.runFor(48);
+  const repo = await readSnapshot(app);
+  expectNear(repo.headerX, 0);
+  expect(repo.headerOpacity).toBeGreaterThan(motionOpacity.headingStart);
+  expect(repo.headerOpacity).toBeLessThan(0.95);
+  await app.press("id:fadeNext");
+  expect((await readSnapshot(app)).headerOpacity).toBeGreaterThanOrEqual(repo.headerOpacity - 0.01);
+  await clock.runFor(motionDuration.repository);
+  await app.press("id:tabToC");
+  await clock.runFor(48);
+  const right = await readSnapshot(app);
+  expectNear(right.headerX, 0);
+  expect(right.headerOpacity).toBeLessThan(1);
+  await app.press("id:tabToB");
+  const reverse = await readSnapshot(app);
+  expectNear(reverse.headerX, 0);
+  expect(reverse.headerOpacity).toBeGreaterThanOrEqual(right.headerOpacity - 0.01);
+  await clock.runFor(motionDuration.content);
+  await app.press("id:tabToC");
+  await clock.runFor(motionDuration.content + 32);
+  await app.press("id:tabToB");
+  await clock.runFor(48);
+  expectNear((await readSnapshot(app)).headerX, 0);
+  await app.press("id:reducedOn");
+  const rest = await readSnapshot(app);
+  expectNear(rest.headerX, 0);
+  expectNear(rest.headerOpacity, 1);
+});
+
 test("连续数字与内容更新：首次入场后连续更新不重置透明度与位移，避免视觉跳变", async () => {
   const app = await open("./MotionHarness.tsx", {
     clock: {},
@@ -689,24 +724,24 @@ test("连续数字与内容更新：首次入场后连续更新不重置透明�
   clock.pause();
   await clock.runFor(32);
 
-  // 1. DirectionalLabel 首次更新进入方向入场
+  // 1. 标签首次更新保持原位
   await app.press("id:labelNext");
   await clock.runFor(motionDuration.label / 2);
   const first = await readSnapshot(app);
   expect(first.labelOpacity).toBeGreaterThan((motionOpacity.labelStart + 1) / 2);
   expect(first.labelOpacity).toBeLessThan(1);
-  expect(first.labelY).toBeLessThan(motionDistance.small - 0.3);
+  expectNear(first.labelY, 0);
 
   // 动画进行中连续更新时，透明度与位移不得跳回起点
   await app.press("id:labelNext");
   const second = await readSnapshot(app);
   expect(second.labelOpacity).toBeGreaterThanOrEqual(first.labelOpacity - 0.05);
-  expect(second.labelY).toBeLessThanOrEqual(first.labelY + 0.3);
+  expectNear(second.labelY, 0);
 
   await app.press("id:labelNext");
   const third = await readSnapshot(app);
   expect(third.labelOpacity).toBeGreaterThanOrEqual(second.labelOpacity - 0.05);
-  expect(third.labelY).toBeLessThanOrEqual(second.labelY + 0.3);
+  expectNear(third.labelY, 0);
 
   await clock.runFor(160);
   const settledLabel = await readSnapshot(app);
@@ -755,6 +790,8 @@ test("动画运行期间动态开启 reducedMotion：所有动画立即停止并
   await clock.runFor(48);
 
   const mid = await readSnapshot(app);
+  expectNear(mid.dialogY, 0);
+  expect(mid.dialogOpacity).toBeGreaterThan(0.8);
   expect(mid.dialogOpacity).toBeLessThan(0.99);
   expect(mid.indX).toBeGreaterThan(2);
   expect(mid.indX).toBeLessThan(118);

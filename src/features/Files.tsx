@@ -1,9 +1,8 @@
 import {
   Collapse,
-  DirectionalLabel,
+  FadeLabel,
   animateNextLayout,
   interactionTransition,
-  numericDirection,
 } from "../ui/motion";
 import {
   cleanup,
@@ -39,6 +38,7 @@ import {
   RowActionMenu,
   Search,
   SectionHeading,
+  Skeleton,
   SlidingActiveBar,
   StatusCodeMark,
 } from "../ui/controls";
@@ -171,12 +171,10 @@ function FileList<T>(p: {
     }
     activeRevealed = true;
   });
+  const waiting = computed(() => !!model.loading && model.items.length === 0);
   const counterLabel = computed(() =>
-    model.loading && model.items.length === 0
-      ? " "
-      : formatVisibleCounter(visibleFiles().length, model.items.length),
+    waiting() ? " " : formatVisibleCounter(visibleFiles().length, model.items.length),
   );
-  const counterDirection = numericDirection(() => visibleFiles().length);
   const emptyLabel = () => (model.items.length ? "未匹配到相关文件" : p.empty);
   const showEmpty = computed(() => !filtered().length && !!emptyLabel());
   const filtering = () => model.items.length > 0 && !!q().trim();
@@ -191,12 +189,13 @@ function FileList<T>(p: {
       <PanelHeader style={{ paddingHorizontal: 14, gap: 8, rowGap: 4, flexWrap: "wrap" }}>
         {p.selectAll}
         <View style={{ ...row, gap: 7, flexShrink: 0 }}>
-          <SectionHeading level={2} style={{ ...font(typeScale.body, c().ink2, "ui"), fontWeight: 500, numberOfLines: 1 }}>
-            改动文件
-          </SectionHeading>
-          <DirectionalLabel
+          <View style={model.s.headerMotion}>
+            <SectionHeading level={2} style={{ ...font(typeScale.body, c().ink2, "ui"), fontWeight: 500, numberOfLines: 1 }}>
+              改动文件
+            </SectionHeading>
+          </View>
+          <FadeLabel
             value={counterLabel()}
-            direction={counterDirection()}
             style={{ flexShrink: 1, minWidth: 0, height: 16, justifyContent: "center", marginBottom: 1 }}
           >
             <Text
@@ -212,7 +211,7 @@ function FileList<T>(p: {
             >
               {counterLabel()}
             </Text>
-          </DirectionalLabel>
+          </FadeLabel>
         </View>
         <View style={{ ...row, gap: 2, marginLeft: "auto", flexShrink: 0 }}>
           {!model.readOnly && model.headerExtra ? (
@@ -268,6 +267,11 @@ function FileList<T>(p: {
             role={tree() ? "tree" : "list"}
             accessibilityLabel="改动文件列表"
           >
+            <If when={waiting()}>
+              <View testID="fileListPlaceholder">
+                <Skeleton animate={false} />
+              </View>
+            </If>
             <If when={showEmpty()}>
               <EmptyState
                 label={emptyLabel()}
@@ -326,7 +330,7 @@ function FileList<T>(p: {
               </Each>
             </If>
             {win().bottomSpacer > 0 ? <View style={{ height: win().bottomSpacer }} /> : null}
-            <SlidingActiveBar index={activeRow()} row={rowSpec()} inset={tree() ? 6 : 11} />
+            <SlidingActiveBar index={activeRow()} row={rowSpec()} inset={tree() ? 6 : 11} spring="fileSelection" />
           </View>
         </Scroll>
         {model.footer ?? null}

@@ -20,12 +20,16 @@ export const motionDuration = {
   selection: 180,
   release: 180,
   content: 200,
+  repository: 220,
+  historyDetail: 150,
+  worktreeDetail: 180,
   label: 200,
   tooltip: 160,
   tooltipExit: 110,
   popupEnter: 240,
   popupExit: 150,
-  dialogEnter: 280,
+  dialogEnter: 200,
+  dialogFade: 90,
   dialogExit: 180,
   layout: 280,
   status: 200,
@@ -47,7 +51,8 @@ export const motionEasing = {
 
 // 桌面生产力工具默认高阻尼收敛，避免明显弹跳与多次振荡。
 export const motionSpring = {
-  underline: { stiffness: 760, damping: 51, mass: 1 } as SpringSpec,
+  underline: { stiffness: 640, damping: 43, mass: 1 } as SpringSpec,
+  fileSelection: { stiffness: 880, damping: 50, mass: 1 } as SpringSpec,
   responsive: { stiffness: 480, damping: 42, mass: 1 } as SpringSpec,
   snappy: { stiffness: 400, damping: 38, mass: 1 } as SpringSpec,
   gentle: { stiffness: 320, damping: 28, mass: 1 } as SpringSpec,
@@ -74,8 +79,10 @@ export const motionScale = {
 export const motionOpacity = {
   hidden: 0,
   contentStart: 0.85,
+  headingStart: 0.6,
+  detailStart: 0.72,
   labelStart: 0.85,
-  dialogStart: 0.01,
+  dialogStart: 0.45,
   visible: 1,
 } as const;
 

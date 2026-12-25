@@ -126,12 +126,14 @@ export function DiffPreview(p: {
   };
   return (
     <View style={{ ...fill, ...p.style }}>
-      {kind() === "loading" ? (
-        <View testID="diffPreviewSkeleton" style={fill}>
-          <Skeleton code />
+      {kind() === "loading" || kind() === "idle" ? (
+        <View
+          testID={kind() === "loading" ? "diffPreviewSkeleton" : "diffPreviewPlaceholder"}
+          style={{ ...fill, flexDirection: "row" }}
+        >
+          <Skeleton code animate={kind() === "loading"} />
+          {p.layout?.() === "split" ? <Skeleton code animate={kind() === "loading"} /> : null}
         </View>
-      ) : kind() === "idle" ? (
-        <View testID="diffPreviewIdle" style={fill} />
       ) : kind() === "patch" ? (
         <View style={fill}>
           {truncated() ? (

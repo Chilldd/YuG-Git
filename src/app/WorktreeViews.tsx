@@ -1,6 +1,6 @@
 import { createConfirmFocus } from "../ui/inputs";
-import { ContentFade, delayedLoading } from "../ui/motion";
-import { computed, linkedSignal, Scroll, Text, View } from "nsh";
+import { createFadeMotion, delayedLoading, motionDuration, motionOpacity } from "../ui/motion";
+import { linkedSignal, Scroll, Text, View } from "nsh";
 import { repoName } from "../contracts/git";
 import { CreateWorktreeForm, worktreeStatusBadges } from "../features/Worktrees";
 import type { State } from "./state";
@@ -25,18 +25,22 @@ export function WorktreeDetail(props: { s: State }) {
   const showRawError = createDiagnosticsToggle(() => w.actionError());
   const pathCopy = createCopyFeedback();
   const showDetailSkeleton = delayedLoading(() => w.loading());
-
-  const viewKey = computed(() => (w.creating() ? "create" : `detail:${w.selected()?.path ?? "empty"}`));
+  const detailMotion = createFadeMotion({
+    value: () => w.creating() ? "create" : w.selected()?.path ?? "",
+    ready: () => w.creating() || !!w.selected(),
+    duration: motionDuration.worktreeDetail,
+    startOpacity: motionOpacity.detailStart,
+  });
 
   return (
-    <ContentFade value={viewKey()} style={{ ...fill, backgroundColor: c().canvas }}>
+    <View style={{ ...fill, backgroundColor: c().canvas }}>
       {w.creating() ? (
-        <CreateWorktreeForm s={s} />
+        <View style={{ ...fill, opacity: detailMotion.opacity }}>
+          <CreateWorktreeForm s={s} />
+        </View>
       ) : !w.selected() ? (
-        showDetailSkeleton() ? (
-          <Skeleton worktree />
-        ) : w.loading() ? (
-          <View style={fill} />
+        w.loading() ? (
+          <Skeleton worktree animate={showDetailSkeleton()} />
         ) : (
           <EmptyState
             label="选择左侧工作树查看详情，或新建关联工作树"
@@ -61,7 +65,7 @@ export function WorktreeDetail(props: { s: State }) {
           };
           return (
             <View testID="worktreeDetail" style={{ ...fill, backgroundColor: c().canvas }}>
-              <PanelHeader>
+              <PanelHeader style={s.headerMotion}>
                 <Icon name={wt().locked ? "lock" : "worktree"} size={14} color={c().ink} />
                 <SectionHeading level={2} style={{ ...monoFont(inlineMonoSize(typeScale.title), c().ink, "ui"), fontWeight: 600, numberOfLines: 1, flexShrink: 1, minWidth: 0 }}>
                   {wt().branch ?? (wt().detached ? "分离 HEAD" : repoName(wt().path))}
@@ -92,7 +96,7 @@ export function WorktreeDetail(props: { s: State }) {
                 />
               </PanelHeader>
               <Scroll style={{ ...fill, padding: 24 }} smoothWheel>
-                <View style={{ maxWidth: measure.prose, gap: 16 }}>
+                <View style={{ maxWidth: measure.prose, gap: 16, opacity: detailMotion.opacity }}>
                   {worktreeStatusBadges(wt()).length ? (
                     <View style={{ ...row, flexWrap: "wrap", gap: 6 }}>
                       {worktreeStatusBadges(wt()).map((badge) => (
@@ -317,6 +321,6 @@ export function WorktreeDetail(props: { s: State }) {
           );
         })()
       )}
-    </ContentFade>
+    </View>
   );
 }

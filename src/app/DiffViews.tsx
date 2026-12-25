@@ -39,9 +39,9 @@ function historyEmptyHint(file: Change): EmptyPatchHint {
 
 const comparisons = ["headToWorktree", "headToIndex", "indexToWorktree"] as const;
 
-export function OverviewDetail(p: { s: State; file?: FileStatus }) {
+export function OverviewDetail(p: { s: State; file?: FileStatus; reader: ReturnType<State["createPatchReader"]> }) {
   const s = p.s;
-  const reader = s.createPatchReader();
+  const reader = p.reader;
   const displayedFile = computed(() => reader.result()?.file ?? p.file);
   const displayedMode = computed(() => reader.result()?.comparison ?? reader.comparison());
   const displayedStatus = computed<Change["status"]>(() => reader.result()?.status ?? reader.status());
@@ -111,14 +111,20 @@ export function HistoryDetail(p: { s: State }) {
   const showRaw = createDiagnosticsToggle(() => failure());
   const hasCurrent = computed(() => !!h.current());
   const hasInfo = computed(() => !!h.info());
-  const showDetailSkeleton = delayedLoading(() => hasCurrent() && !failure() && !hasInfo());
+  const waiting = computed(() => (hasCurrent() || h.pending()) && !failure() && !hasInfo());
+  const showDetailSkeleton = delayedLoading(waiting);
   const hasFile = computed(() => !!h.file());
   const isMergeCommit = computed(() => (h.info()?.commit.parentIds.length ?? 0) > 1);
   const displayedFile = computed(() => h.patch()?.file ?? h.file());
   const base = computed(() => h.info()?.parentId ? "父提交 " + shortSha(h.info()!.parentId) : "空目录");
   return (
     <View style={{ ...fill, backgroundColor: c().canvas }}>
-      {!hasCurrent() ? null : failure() ? (
+      {waiting() ? (
+        <View testID={showDetailSkeleton() ? "historyDetailSkeleton" : "historyDetailPlaceholder"} style={{ ...fill, flexDirection: "row" }}>
+          <Skeleton code animate={showDetailSkeleton()} />
+          {p.s.pref().split ? <Skeleton code animate={showDetailSkeleton()} /> : null}
+        </View>
+      ) : !hasCurrent() ? null : failure() ? (
         <Banner tone="danger" style={{ gap: 6 }}>
           <View style={{ ...row, gap: 10 }}>
             <View style={{ ...fill, gap: 2 }}>
@@ -148,15 +154,6 @@ export function HistoryDetail(p: { s: State }) {
           </View>
           <DiagnosticsBox open={showRaw()} text={failure()!.diagnostics} />
         </Banner>
-      ) : !hasInfo() ? (
-        showDetailSkeleton() ? (
-          <View testID="historyDetailSkeleton" style={{ ...fill, flexDirection: "row" }}>
-            <Skeleton code />
-            {p.s.pref().split ? <Skeleton code /> : null}
-          </View>
-        ) : (
-          <View style={fill} />
-        )
       ) : (
         <View style={fill}>
           <If when={isMergeCommit()}>

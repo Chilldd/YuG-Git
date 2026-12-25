@@ -1,4 +1,4 @@
-import { Collapse, DirectionalLabel, interactionTransition } from "../ui/motion";
+import { Collapse, FadeLabel, interactionTransition } from "../ui/motion";
 import { cleanup, computed, effect, linkedSignal, signal, Scroll, untracked, View, Text, windowSize } from "nsh";
 import { formatHeadSummary, shortSha, type LocalBranch, type UpstreamTracking } from "../contracts/git";
 import { Badge, Btn, EmptyState, Flyout, FocusableRow, FormField, Icon, Search } from "../ui/controls";
@@ -302,7 +302,7 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
           }}
         >
           <Icon name={s.isBranchBusy() ? "refresh" : "branch"} color={c().ink} busy={s.isBranchBusy()} />
-          <DirectionalLabel value={branchLabel()} direction={s.repoDirection()} style={fill}>
+          <FadeLabel value={branchLabel()} style={fill}>
             <Text
               style={{
                 ...fill,
@@ -314,7 +314,7 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
             >
               {branchLabel()}
             </Text>
-          </DirectionalLabel>
+          </FadeLabel>
           <Icon name="down" size={12} color={c().ink3} />
         </Btn>
       }

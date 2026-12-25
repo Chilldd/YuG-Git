@@ -47,20 +47,21 @@
 | **Spatial** | 页签下划线、仓库下划线、分段滑块、列表选中条、目录箭头旋转 | 原生 UI 线程 `AnimatedValue` + 物理弹簧 / 旋转过渡 | `createSlidingIndicator`, `createSlidingBar`, `rotateStyle` |
 | **Presence** | 对话框、Popover、Menu、Select、Tooltip、条件提示横幅 | `Animated.parallel` 生命周期 / 原生 `startingStyle` & `endingStyle` | `DialogSurface`, `dialogAnimation`, `popupTransition`, `tooltipTransition`, `Reveal` |
 | **Layout** | 搜索栏、撤销确认、诊断详情、新建分支、小范围目录树展开 | 原生 `Collapsible` / 受控 `LayoutAnimation` | `Collapse`, `animateNextLayout` |
-| **Content** | 工作区、文件列表、Diff 代码区、局部数字滚动、独立次级表单 | 默认稳定容器即时更新 / 局部短时位移或微淡入 | `DirectionalLabel`, `ContentFade`, `indexDirection`, `numericDirection` |
-| **Loading** | 延迟骨架屏、忙碌脉冲、刷新旋转 | 延迟判定 + 限帧原生 Keyframe 动画 | `delayedLoading`, `pulse`, `spin` |
+| **Content** | 标题、工具栏、数字、分支名和局部详情 | 原位改变透明度，列表和代码即时更新 | `createFadeMotion`, `FadeLabel` |
+| **Loading** | 首次加载、切换、后台刷新 | 有可用内容时保留，缺少内容时先显示静态占位，延迟启动脉冲 | `delayedLoading`, `pulse`, `spin` |
 
 ### 核心约束
 
-- **最小动画范围**：工作区主面板、文件列表、提交历史和 Diff 代码区域默认即时更新，不对整个工作区、列表或代码编辑区执行位移、缩放或 `ShaderTransition` 混合，避免父子过渡叠加。
+- **内容原位，指示器跟随**：仓库和页签切换时，标题与工具栏在最终位置渐入。数字、分支名和仓库名不滚动。只有下划线、分段滑块和列表选中条跟随选择移动。折叠展开等真实布局变化单独处理。
+- **保持代码清晰**：文件列表和 Diff 正文即时更新，不平移、缩放、整块淡出或叠加新旧画面。连续切换从当前透明度恢复，不反复压暗。
 - **视觉连续性与可中断**：导航指示器、分段滑块与列表选中条必须保持元素身份持续存在；首次测量与窗口缩放/分栏拖拽直接落位不漂移，仅在切换目标时运行原生弹簧并支持随时中断反向。
-- **浮层与对话框**：`Popover` / `Menu` / `Select` 统一使用 `popupTransition`（原生 `opacity` + `transform` + `transformOrigin`），方向与触发锚点一致；对话框使用 `ModalDialog`（外层遮罩 `fade` + 内层 `DialogSurface` 卡片生命周期）。
+- **浮层与对话框**：菜单和下拉框通过 `popupTransition` 围绕触发锚点轻微缩放并淡入。`ModalDialog` 使用外层遮罩渐变和内层卡片缩放。提示文字、通知横幅只做原位渐变。
 - **减少动态效果**：所有动效均遵循系统 `reduceMotion()`，开启后即时切换、停止持续脉冲与旋转装饰动画，不改变正常交互与焦点行为。
 
 ## 6. 加载、空状态与异常反馈
 
 - 首次加载按目标布局显示骨架屏。局部刷新与窗口获焦后的静默自动刷新保留已有内容，不闪烁骨架屏，不打断当前阅读或输入；读取较慢时明确提示正在加载。`pulse` 仅用于忙碌状态，操作结束立即停止。
-- 未打开仓库时提供打开入口。工作区干净、搜索无匹配、文件没有文本变化分别说明原因，不从工作区干净推断已与远端同步。
+- 初次加载缺少内容时立即按目标布局占位，短请求保持静止。局部刷新与窗口获焦后的静默自动刷新保留已有内容，不打断阅读或输入。慢请求再显示进度或启动脉冲，结束时立即停止。
 - 读取失败时显示原因和可用的重试操作。提交结果未知时引导用户核对，避免误导用户重复提交。
 
 ## 7. 界面验收

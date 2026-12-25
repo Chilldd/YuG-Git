@@ -1,4 +1,4 @@
-import { delayedLoading, DirectionalLabel, interactionTransition, pulse } from "../ui/motion";
+import { delayedLoading, FadeLabel, interactionTransition, pulse } from "../ui/motion";
 import { colorScheme, Text, View } from "nsh";
 import { formatHeadSummary, type GitError } from "../contracts/git";
 import { dim, fill, font, inlineMonoSize, measure, monoFont, palette as c, row, border, scaledDim, tabular, typeScale } from "../design/theme";
@@ -53,9 +53,8 @@ export function Footer(props: { s: State }) {
         }}
       />
       <View style={{ ...row, ...fill, gap: 8 }}>
-        <DirectionalLabel
+        <FadeLabel
           value={footerHeadLabel(s)}
-          direction={s.repoDirection()}
           style={{ flexShrink: 1, minWidth: 0, maxWidth: "42%" }}
         >
           <Text
@@ -64,7 +63,7 @@ export function Footer(props: { s: State }) {
           >
             {footerHeadLabel(s)}
           </Text>
-        </DirectionalLabel>
+        </FadeLabel>
         <View style={{ width: 1, height: 12, backgroundColor: c().line, flexShrink: 0 }} />
         <Text
           accessibilityLiveRegion="polite"

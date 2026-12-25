@@ -426,6 +426,78 @@ test("历史页切仓原子落盘不经历空列表，往返切回复用详情�
   }
 });
 
+test("连续切仓时已就绪的同名文件差异随仓库一起更新，重复点击不重启读取", async () => {
+  const repos = ["a", "b", "c"].map((id) => ({ id, path: "/repos/" + id, pinned: true }));
+  const reads: string[] = [];
+  const slow = deferred<void>();
+  const { state, dispose } = createTestHarness(repos, {
+    fileDiff: async (id) => {
+      reads.push(id);
+      if (id === "b") await slow.promise;
+      return succeeded<DiffContent>({ kind: "text", text: id, truncated: false });
+    },
+  });
+  const frames: string[] = [];
+  const unmount = mount(() => {
+    const reader = state.createPatchReader();
+    effect(() => {
+      const response = reader.result()?.response;
+      frames.push(state.settledRepo() + "/" + (response?.ok ? response.value.text : "-"));
+    });
+    return <View />;
+  });
+  try {
+    await flushMicrotasks(24);
+    frames.length = 0;
+    const deadline = deferred<void>();
+    state.switchRepo("b", deadline.promise);
+    await flushMicrotasks(24);
+    state.switchRepo("b", deadline.promise);
+    await flushMicrotasks(24);
+    state.switchRepo("c", deadline.promise);
+    await flushMicrotasks(24);
+    slow.resolve();
+    deadline.resolve();
+    await flushMicrotasks(24);
+    expect(frames).toEqual(["c/c"]);
+    expect(reads).toEqual(["a", "b", "c"]);
+  } finally {
+    unmount();
+    dispose();
+  }
+});
+
+test("慢仓库尚未显示就切回原仓库，文件状态相同也要显示最新预读内容", async () => {
+  const repos = ["a", "b"].map((id) => ({ id, path: "/repos/" + id, pinned: true }));
+  const slow = deferred<void>();
+  let reads = 0;
+  const { state, dispose } = createTestHarness(repos, {
+    fileDiff: async (id) => {
+      if (id === "b") await slow.promise;
+      return succeeded<DiffContent>({ kind: "text", text: id + ++reads, truncated: false });
+    },
+  });
+  let reader!: ReturnType<State["createPatchReader"]>;
+  const unmount = mount(() => {
+    reader = state.createPatchReader();
+    return <View />;
+  });
+  try {
+    await flushMicrotasks(24);
+    state.switchRepo("b", slow.promise);
+    await flushMicrotasks(24);
+    state.switchRepo("a", slow.promise);
+    await flushMicrotasks(24);
+    const response = reader.result()?.response;
+    expect(response?.ok && response.value.text).toBe("a2");
+    expect(reads).toBe(2);
+  } finally {
+    slow.resolve();
+    unmount();
+    dispose();
+  }
+});
+
 test("跨仓同名文件不沿用已暂存视图，等待上限到达后复用未完成的差异请求", async () => {
   const repos = ["a", "b"].map((id) => ({ id, path: "/repos/" + id, pinned: true }));
   const file = makeFile("same.txt");

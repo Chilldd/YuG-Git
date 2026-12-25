@@ -56,12 +56,8 @@ export {
 } from "./layout";
 
 export {
-  ContentFade,
-  DirectionalLabel,
-  createDirectionalMotion,
+  FadeLabel,
   createFadeMotion,
-  indexDirection,
-  numericDirection,
 } from "./content";
 
 export {
