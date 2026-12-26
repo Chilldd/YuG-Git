@@ -3,6 +3,7 @@ import { canAmendWorkspace, canPrepareCommit, createCommit } from "./commit";
 import { createBranchOps } from "./branchOps";
 import { createHistory } from "./history";
 import { createPatchReader } from "./changes";
+import { createReviewState, nextReviewPath } from "./review";
 import { createFadeMotion, motionDuration, motionOpacity } from "../ui/motion";
 import { createPreferences, type UiPreferences } from "./preferences";
 import { createRemoteOps } from "./remoteOps";
@@ -162,6 +163,7 @@ export function createState(service: GitService) {
     cancelPreview: () => submission.cancel(),
     setStatus: (label) => status.set(label),
     disposed: () => disposed,
+    onBegin: (op) => { if (op.kind !== "pin") review.invalidate(); },
     beginRequest(id) {
       const ticket = ++navigation;
       const epoch = epochOf(id);
@@ -179,6 +181,16 @@ export function createState(service: GitService) {
   const drafts = new Map<string, string>();
 
   const overviewFiles = computed(() => overview()?.files ?? []);
+  const review = createReviewState({
+    service,
+    scope: () => {
+      const head = overview()?.head;
+      return JSON.stringify([settledRepo(), head?.kind, head?.branch, head?.commit]);
+    },
+    enabled: () => canEditDraft() && !busy() && !refreshing() && tab() === "changes",
+    setStatus: (message) => status.set(message),
+  });
+  const reviewedCount = computed(() => overviewFiles().filter((f) => review.status(f.path) === "reviewed").length);
   const committableCount = computed(() =>
     overviewFiles().filter((f) => f.eligibility.allowed).length,
   );
@@ -533,6 +545,7 @@ export function createState(service: GitService) {
 
   async function load(id: string, options?: RepositoryLoadOptions) {
     if (!id || activeOperation()?.blocksRepoSwitch) return;
+    review.clear();
     exitAmendMode("commit");
     submission.cancel();
     void submission.flush();
@@ -628,6 +641,7 @@ export function createState(service: GitService) {
   async function refresh() {
     const id = repo();
     if (!id || busy() || loading()) return;
+    review.invalidate();
     const ticket = ++version;
     const epoch = epochOf(id);
     clearPendingRefresh();
@@ -652,6 +666,7 @@ export function createState(service: GitService) {
 
   const silentRefresh = createSilentRefresh({
     service,
+    invalidateReviews: review.invalidate,
     isDisposed: () => disposed,
     busy,
     repo,
@@ -1306,6 +1321,9 @@ export function createState(service: GitService) {
     displayName,
     overview,
     overviewFiles,
+    review,
+    reviewedCount,
+    nextReviewPath: (paths: readonly string[], current: string) => nextReviewPath(paths, current, review.status),
     committableCount,
     conflictFiles,
     activeConflictIndex,

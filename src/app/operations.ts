@@ -132,6 +132,7 @@ export function createOperationCoordinator(ctx: {
   setStatus: (label: string) => void;
   disposed: () => boolean;
   beginRequest: (id: string) => () => boolean;
+  onBegin?: (op: ActiveOperation) => void;
 }) {
   const activeOperation = signal<ActiveOperation | undefined>(undefined);
   const busy = computed(() => activeOperation()?.kind ?? "");
@@ -154,6 +155,7 @@ export function createOperationCoordinator(ctx: {
     if (activeOperation()) return undefined;
     const op = createOperation(kind, label, options);
     activeOperation.set(op);
+    ctx.onBegin?.(op);
     return op;
   }
   function endOperation(op: ActiveOperation | undefined) {

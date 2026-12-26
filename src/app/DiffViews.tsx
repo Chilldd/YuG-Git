@@ -6,6 +6,7 @@ import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import { Badge, Banner, Btn, EmptyState, Skeleton } from "../ui/controls";
 import { Diff, Patch } from "../features/Diff";
 import type { State } from "./state";
+import { canReviewPatch } from "./review";
 
 const globalBlockReasons = new Set(["unresolvedConflict", "ongoingOperation", "detachedHead"]);
 
@@ -46,6 +47,31 @@ export function OverviewDetail(p: { s: State; file?: FileStatus; reader: ReturnT
   const displayedMode = computed(() => reader.result()?.comparison ?? reader.comparison());
   const displayedStatus = computed<Change["status"]>(() => reader.result()?.status ?? reader.status());
   const hasFile = computed(() => !!p.file);
+  const reviewCandidate = computed(() => {
+    const snapshot = reader.result();
+    if (!snapshot || snapshot.repoId !== s.repo() || snapshot.repoId !== s.settledRepo() ||
+        snapshot.file.path !== p.file?.path || snapshot.comparison !== reader.comparison() ||
+        snapshot.fullContext !== reader.fullContext() || !snapshot.response.ok ||
+        !canReviewPatch(snapshot.file, snapshot.comparison, snapshot.response.value)) return undefined;
+    return snapshot;
+  });
+  const reviewAction = computed(() => {
+    const snapshot = reviewCandidate();
+    if (!snapshot || !snapshot.response.ok) return undefined;
+    const reviewed = s.review.status(snapshot.file.path) === "reviewed";
+    const label = reviewed ? "取消已审阅" : "标记已审阅";
+    return {
+      label, reviewed,
+      disabled: s.review.pending() || !!s.busy() || s.loading() || s.refreshing(),
+      onPress: () => {
+        if (!snapshot.response.ok) return;
+        void s.review.toggle({
+          id: snapshot.repoId, file: snapshot.file, comparison: snapshot.comparison,
+          fullContext: snapshot.fullContext, diff: snapshot.response.value,
+        }, () => reviewCandidate() === snapshot);
+      },
+    };
+  });
   const labels = computed(() => [
     "修改前 · " + (displayedMode() === "indexToWorktree" ? "暂存区" :
       s.overview()?.head.kind === "unborn" ? "空目录" : "HEAD"),
@@ -78,6 +104,7 @@ export function OverviewDetail(p: { s: State; file?: FileStatus; reader: ReturnT
             fileStatus={displayedFile()}
             status={displayedStatus()}
             readOnly={false}
+            reviewAction={reviewAction()}
             labels={labels()}
             fullContext={reader.fullContext()}
             onToggleFullContext={reader.toggleFullContext}

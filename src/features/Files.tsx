@@ -65,6 +65,7 @@ function FileList<T>(p: {
   tree: boolean;
   searchActive?: boolean;
   toolbarExtra?: JSX.Element | null;
+  reviewControls?: boolean;
   path: (file: T) => string;
   filter: (query: string) => T[];
   isActive: (file: T) => boolean;
@@ -175,6 +176,13 @@ function FileList<T>(p: {
           .map((item) => item.item)
       : filtered(),
   );
+  const nextReview = computed(() => {
+    if (!p.reviewControls) return undefined;
+    const items = visibleFiles();
+    const current = items.find(p.isActive);
+    const next = model.s.nextReviewPath(items.map(p.path), current ? p.path(current) : "");
+    return items.find((item) => p.path(item) === next);
+  });
   const activeRow = computed(() => {
     if (!model.active) return -1;
     return tree()
@@ -308,6 +316,18 @@ function FileList<T>(p: {
           />
         </View>
       </PanelHeader>
+      <If when={!!p.reviewControls && model.items.length > 0}>
+        <View style={{ ...row, gap: 6, paddingHorizontal: 14, paddingVertical: 3, flexWrap: "wrap" }}>
+          <Text testID="reviewProgress" role="status" accessibilityLiveRegion="polite"
+            style={{ ...font(typeScale.sm, c().ink3), ...tabular, flexShrink: 0 }}>
+            {model.s.reviewedCount()} / {model.items.length} 已审阅
+          </Text>
+          <View style={fill} />
+          <Btn id="nextUnreviewedFile" label="下一未审阅" icon="right" density="xs" size={11.5}
+            tip="跳到下一个可见的未审阅文件" disabled={!nextReview()}
+            onPress={() => { const next = nextReview(); if (next) model.select(next); }} />
+        </View>
+      </If>
       <Collapse open={search()}>
         <View style={{ paddingHorizontal: 10, paddingTop: 10, paddingBottom: 4 }}>
           <Search focus id="filter" value={q} hint={t("fileSearch")} accessibilityLabel="按文件名过滤" />
@@ -631,7 +651,9 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
       const cur = f();
       const st = status();
       const rest = restriction();
-      return rest ? `${cur.path} · ${st.summary} · ${rest}` : `${cur.path} · ${st.summary}`;
+      const review = s.review.status(cur.path);
+      const reviewLabel = review === "reviewed" ? " · 已审阅" : review === "stale" ? " · 待复核" : "";
+      return (rest ? `${cur.path} · ${st.summary} · ${rest}` : `${cur.path} · ${st.summary}`) + reviewLabel;
     };
 
     return (
@@ -712,6 +734,11 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
               <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 1 }}>{subtitle()}</Text>
             </If>
           </View>
+          <If when={s.review.status(f().path) !== "unreviewed"}>
+            <Icon name={s.review.status(f().path) === "reviewed" ? "check" : "refresh"}
+              color={s.review.status(f().path) === "reviewed" ? c().addInk : c().warnInk}
+              size={12} accessibilityLabel={s.review.status(f().path) === "reviewed" ? "已审阅" : "待复核"} />
+          </If>
           <View style={{ opacity: showMenu() ? 0 : 1, ...interactionTransition("hover", "opacity") }}>
             <StatusCodeMark
               label={status().label}
@@ -760,6 +787,7 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
       model={p}
       tree={tree()}
       searchActive={s.tab() === "changes"}
+      reviewControls
       path={(f) => f.path}
       filter={filter}
       isActive={isActive}

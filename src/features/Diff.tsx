@@ -97,6 +97,7 @@ function PathButton(p: { s: State; path: string; maxShrink?: boolean }) {
 
 type EmptyPatchHint = { title: string; detail?: string };
 type ComparisonTabs = { options: readonly string[]; active: number; onSelect: (index: number) => void };
+type ReviewAction = { label: string; reviewed: boolean; disabled: boolean; onPress: () => void };
 
 function statusBannerLabel(status: Change["status"]): string {
   const labels: Record<string, string> = {
@@ -121,6 +122,7 @@ function DiffChrome(p: {
   showHeader?: boolean;
   comparisonTabs?: ComparisonTabs;
   isNonText?: boolean;
+  reviewAction?: ReviewAction;
   headerExtra?: (paneWidth: () => number) => JSX.Element | null;
   overflowItems?: (paneWidth: () => number) => (RowActionItem | null | undefined)[];
   children: JSX.Element | (JSX.Element | null)[];
@@ -141,6 +143,7 @@ function DiffChrome(p: {
   const allOverflowItems = computed<(RowActionItem | null | undefined)[]>(() => {
     const base = p.overflowItems ? p.overflowItems(paneWidth) : [];
     const items: (RowActionItem | null | undefined)[] = [...base];
+    if (p.reviewAction && paneWidth() < 950 * scale()) items.unshift({ id: "reviewFileMenuItem", label: p.reviewAction.label, checked: p.reviewAction.reviewed, disabled: p.reviewAction.disabled || !!p.switching, onSelect: () => p.reviewAction?.onPress() });
     if (discardInMenu()) {
       if (items.some(Boolean)) items.push({ type: "separator" });
       items.push({
@@ -179,6 +182,14 @@ function DiffChrome(p: {
               <Badge label="冲突" tone="del" size={10.5} style={{ flexShrink: 0 }} />
             </If>
             {p.headerExtra?.(paneWidth) ?? null}
+            <If when={!!p.reviewAction && paneWidth() >= 950 * scale()}>
+              <Btn id="reviewFile" icon="check" tip={p.reviewAction!.label}
+                accessibilityLabel={p.reviewAction!.label} selected={p.reviewAction!.reviewed}
+                pressed={p.reviewAction!.reviewed} disabled={p.reviewAction!.disabled || !!p.switching}
+                density="sm" color={p.reviewAction!.reviewed ? c().addInk : c().ink2}
+                style={{ paddingHorizontal: 0, flexShrink: 0 }}
+                onPress={() => p.reviewAction?.onPress()} />
+            </If>
             <If when={showInlineTabs()}>
               <Segmented
                 accessibilityLabel="差异比较范围"
@@ -241,7 +252,7 @@ function DiffChrome(p: {
 export function Diff(p: {
   s: State; file?: Change; fileStatus?: FileStatus; labels?: string[];
   readOnly?: boolean; switching?: boolean; fullContext?: boolean; canExpandContext?: boolean;
-  onToggleFullContext?: () => void; comparisonTabs?: ComparisonTabs; truncated?: boolean;
+  onToggleFullContext?: () => void; comparisonTabs?: ComparisonTabs; truncated?: boolean; reviewAction?: ReviewAction;
 }) {
   const s = p.s,
     stats = signal<DiffStats>({ added: 0, deleted: 0, hunks: 0 });
@@ -829,6 +840,7 @@ export function Diff(p: {
         asking={asking()}
         switching={p.switching}
         comparisonTabs={p.comparisonTabs}
+        reviewAction={p.reviewAction}
         headerExtra={(paneWidth) => {
           const compactToggles = computed(
             () => paneWidth() < (p.comparisonTabs ? 780 : 580) * textScale(),
@@ -1207,6 +1219,7 @@ export function Patch(p: {
   result?: ServiceResult<DiffContent>; retry: () => void; labels: string[]; emptyHint?: EmptyPatchHint;
   status?: Change["status"]; fullContext?: boolean; onToggleFullContext?: () => void;
   comparisonTabs?: ComparisonTabs;
+  reviewAction?: ReviewAction;
 }) {
   const isReadOnly = computed(() => p.readOnly ?? p.s.history());
   const showRaw = createDiagnosticsToggle(() => p.result);
@@ -1302,6 +1315,7 @@ export function Patch(p: {
           s={p.s}
           file={patch()}
           truncated={isTruncated()}
+          reviewAction={p.reviewAction}
           switching={p.switching}
           fileStatus={p.fileStatus}
           labels={p.labels}
@@ -1319,6 +1333,7 @@ export function Patch(p: {
           readOnly={isReadOnly()}
           asking={asking()}
           isNonText
+          reviewAction={p.reviewAction}
           comparisonTabs={p.comparisonTabs}
           showHeader={!isReadOnly() && !!p.path}
           headerExtra={() => <View style={fill} />}
