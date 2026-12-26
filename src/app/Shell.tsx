@@ -17,6 +17,7 @@ import { RemoteSyncControls } from "../features/RemoteSyncControls";
 import { PreviewDialog } from "../features/PreviewDialog";
 import { CommitPanel } from "../features/CommitPanel";
 import { History, SidebarCommitCard, SidebarHistoryDetailError } from "../features/History";
+import { ReaderCorners } from "../ui/ReaderCorners";
 import { WorkspaceBannerSlot } from "./ShellBanners";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ExternalToolsDialog } from "./ExternalToolsDialog";
@@ -273,9 +274,6 @@ function Workspace(props: { s: State; accessory?: WorkspaceAccessory }) {
               marginRight: dim.readerInset,
               marginLeft: dim.readerInset,
               marginVertical: 2,
-              borderRadius: dim.readerRadius,
-              borderCurve: "continuous",
-              overflow: "hidden",
               backgroundColor: c().canvas,
               borderWidth: 1,
               borderColor: c().line,
@@ -332,6 +330,7 @@ function Workspace(props: { s: State; accessory?: WorkspaceAccessory }) {
             ) : (
               <OverviewDetail s={s} file={s.activeOverviewFile()} reader={reader} />
             )}
+            <ReaderCorners />
           </View>
         </ResizablePanel>
       </ResizablePanelGroup>
