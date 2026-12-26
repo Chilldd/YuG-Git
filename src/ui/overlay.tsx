@@ -1,4 +1,4 @@
-import { computed, Text, View, windowSize, type JSX, type Signal, type ViewStyle } from "nsh";
+import { cleanup, computed, Text, View, windowSize, type JSX, type Signal, type ViewStyle } from "nsh";
 import { Dialog, Menu, MenuItem, MenuSeparator, Popover, TitleBar } from "nsh/base";
 import { border, dim, focusRingStyle, font, palette as c, row } from "../design/theme";
 import {
@@ -26,6 +26,7 @@ export type RowActionItem =
 
 export function RowActionMenu(p: {
   id?: string;
+  popup?: Signal<string>;
   accessibilityLabel: string;
   items: (RowActionItem | null | undefined)[];
   reveal?: boolean;
@@ -35,9 +36,22 @@ export function RowActionMenu(p: {
   const hasItems = computed(() => activeItems().length > 0);
   const transition = popupTransition();
   const tip = createDelayedTip();
+  // 与 Flyout 共用窗口的弹层状态。虚拟行可能复用或卸载，只清理自己打开的菜单。
+  let owner = "";
+  function closeMenu() {
+    if (owner && p.popup?.() === owner) p.popup.set("");
+    owner = "";
+  }
+  cleanup(closeMenu);
   return (
     <If when={hasItems()}>
         <Menu
+          onOpenChange={(e) => {
+            if (e.open && p.id && p.popup) {
+              owner = p.id;
+              p.popup.set(owner);
+            } else closeMenu();
+          }}
           placement="bottom"
           align="end"
           offset={4}

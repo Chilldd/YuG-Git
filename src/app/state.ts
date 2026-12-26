@@ -1451,6 +1451,11 @@ export function createState(service: GitService) {
     overviewFiles,
     review,
     reviewedCount,
+    // 快捷键不能穿透弹窗，也不能在切换工作树或复核期间跳到别的文件。
+    canUseReviewShortcuts: () =>
+      tab() === "changes" && canEditDraft() && !busy() && !refreshing() && !review.pending() &&
+      !shortcutsOpen() && !popup() && !stashOpen() && !cloneOpen() && !confirm() &&
+      !discardTarget() && !submission.preview(),
     nextReviewPath: (paths: readonly string[], current: string) => nextReviewPath(paths, current, review.status),
     committableCount,
     conflictFiles,

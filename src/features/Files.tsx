@@ -9,6 +9,7 @@ import {
   cleanup,
   computed,
   effect,
+  keymap,
   reduceMotion,
   signal,
   Scroll,
@@ -25,7 +26,7 @@ import { fileStatusDisplay } from "../contracts/fileStatus";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import { palette as c, font, monoFont, row, fill, dim, tabular, controlSize, scaledControlHeight, typeScale } from "../design/theme";
-import { shortcutLabel } from "../design/shortcuts";
+import { shortcutBinding, shortcutLabel } from "../design/shortcuts";
 import { type RowNavigation, createRowNavigation, createVirtualViewport, createVirtualWindow, VIRTUALIZE_MIN_ITEMS } from "../ui/virtualWindow";
 import { buildFileTree, flattenFileTree, TREE_BASE_PAD, TREE_INDENT_STEP, scaledTreeRow, scaledFlatRow, type TreeRow } from "../ui/fileTree";
 import { formatVisibleCounter, TreeDirRow, TreeGuides } from "../ui/fileTreeView";
@@ -184,6 +185,17 @@ function FileList<T>(p: {
     const next = model.s.nextReviewPath(items.map(p.path), current ? p.path(current) : "");
     return items.find((item) => p.path(item) === next);
   });
+  function selectNextReview() {
+    const next = nextReview();
+    if (next) model.select(next);
+  }
+  if (p.reviewControls) {
+    cleanup(keymap.bind({
+      [shortcutBinding("nextUnreviewed")]: () => {
+        if (model.s.canUseReviewShortcuts()) selectNextReview();
+      },
+    }, { when: "notEditing" }));
+  }
   const activeRow = computed(() => {
     if (!model.active) return -1;
     return tree()
@@ -334,9 +346,9 @@ function FileList<T>(p: {
             }} />
           </View>
           <Btn id="nextUnreviewedFile" label="下一未审阅" icon="right" density="xs" size={11.5}
-            tip="跳到下一个可见的未审阅文件，进度包含全部改动文件" disabled={!nextReview()}
+            tip={`跳到下一个可见的未审阅文件（${shortcutLabel("nextUnreviewed")}），进度包含全部改动文件`} disabled={!nextReview()}
             style={{ paddingHorizontal: 4 }}
-            onPress={() => { const next = nextReview(); if (next) model.select(next); }} />
+            onPress={selectNextReview} />
         </View>
       </If>
       <Collapse open={search()}>
@@ -786,6 +798,7 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
         >
           <RowActionMenu
             id={"overviewFileMenu-" + f().path}
+            popup={s.popup}
             accessibilityLabel={"更多操作 · " + f().path}
             reveal={showMenu()}
             onFocusChange={(focused) => menuFocused.set(focused)}

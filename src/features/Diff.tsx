@@ -143,6 +143,8 @@ function DiffChrome(p: {
   const inlineReview = computed(() => paneWidth() >= 580 * scale());
   const showReviewLabel = computed(() => paneWidth() >= 850 * scale());
   const stale = computed(() => !!p.reviewAction && s.review.status(p.path) === "stale");
+  const reviewTip = () =>
+    (stale() ? "差异可能已变化，请重新审阅" : p.reviewAction?.label ?? "") + "（" + shortcutLabel("reviewFile") + "）";
   const discardBlocked = computed(() => s.discardBlockReason(p.fileStatus));
   const showConflictBadge = () => !p.readOnly && p.fileStatus?.state.kind === "unmerged";
   const allOverflowItems = computed<(RowActionItem | null | undefined)[]>(() => {
@@ -153,6 +155,7 @@ function DiffChrome(p: {
         id: "reviewFileMenuItem",
         label: stale() ? "重新审阅" : p.reviewAction.label,
         checked: p.reviewAction.reviewed,
+        tip: reviewTip(),
         disabled: p.reviewAction.disabled || !!p.switching,
         onSelect: () => p.reviewAction?.onPress(),
       });
@@ -170,6 +173,14 @@ function DiffChrome(p: {
     }
     return items;
   });
+  if (!p.readOnly) {
+    cleanup(keymap.bind({
+      [shortcutBinding("reviewFile")]: () => {
+        const action = p.reviewAction;
+        if (action && !action.disabled && !p.switching && s.canUseReviewShortcuts()) action.onPress();
+      },
+    }, { when: "notEditing" }));
+  }
   const showHeader = computed(() => p.showHeader !== false);
   const showInlineTabs = computed(() => hasTabs() && !tabsInSecondaryBar());
   const showSecondaryTabs = computed(() => tabsInSecondaryBar());
@@ -201,7 +212,7 @@ function DiffChrome(p: {
                 id="reviewFile"
                 icon={stale() ? "refresh" : "check"}
                 label={showReviewLabel() ? (p.reviewAction!.reviewed ? "已审阅" : stale() ? "待复核" : "确认审阅") : undefined}
-                tip={stale() ? "差异可能已变化，请重新审阅" : p.reviewAction!.label}
+                tip={reviewTip()}
                 accessibilityLabel={p.reviewAction!.label}
                 selected={p.reviewAction!.reviewed}
                 pressed={p.reviewAction!.reviewed}
@@ -237,6 +248,7 @@ function DiffChrome(p: {
             </If>
             <RowActionMenu
               id="diffHeaderOverflow"
+              popup={s.popup}
               accessibilityLabel="更多差异视图操作"
               items={allOverflowItems()}
             />
