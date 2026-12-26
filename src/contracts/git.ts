@@ -159,6 +159,7 @@ export interface GitService {
     comparison: Comparison,
     fullContext?: boolean,
   ): Promise<ServiceResult<DiffContent>>;
+  fileDiffForPreview?(id: string, path: string, comparison: Comparison, fullContext: boolean, large: boolean): Promise<ServiceResult<DiffContent>>;
   history(
     id: string,
     start: string | null,
@@ -176,6 +177,7 @@ export interface GitService {
     path: string,
     fullContext?: boolean,
   ): Promise<ServiceResult<DiffContent>>;
+  commitFileDiffLarge?(id: string, commit: string, parent: string | null, path: string, fullContext: boolean): Promise<ServiceResult<DiffContent>>;
   loadDraft(id: string): Promise<ServiceResult<Draft | null>>;
   saveDraft(id: string, draft: Draft): Promise<ServiceResult<void>>;
   clearDraft(id: string): Promise<ServiceResult<void>>;

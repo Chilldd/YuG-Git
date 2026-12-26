@@ -11,6 +11,8 @@ pub enum DiffComparison {
 
 /// 文本差异预览的字节上限；超过后保留有效前缀并显式标记截断。
 pub const DIFF_PREVIEW_LIMIT_BYTES: usize = 128 * 1024;
+/// 用户主动加载时的硬上限，不缓存扩大后的补丁。
+pub const DIFF_LARGE_LIMIT_BYTES: usize = 1024 * 1024;
 
 /// 一次文件差异读取的结果内容。
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -94,6 +94,9 @@ export function createNativeService(client: NativeGitClient): GitService {
       return call("读取文件差异", path, () => client.fileDiff(id, path, comparison, fullContext),
         (result) => result.content ?? undefined);
     },
+    fileDiffForPreview: client.fileDiffForPreview ? (id, path, comparison, fullContext, large) =>
+      call("读取完整差异", path, () => client.fileDiffForPreview!(id, path, comparison, fullContext, large),
+        (result) => result.content ?? undefined) : undefined,
     history(id, start, offset, limit, scope, branch, query) {
       return call(
         "读取历史",
@@ -114,6 +117,9 @@ export function createNativeService(client: NativeGitClient): GitService {
         (result) => result.content ?? undefined,
       );
     },
+    commitFileDiffLarge: client.commitFileDiffLarge ? (id, commit, parent, path, fullContext) =>
+      call("读取完整历史差异", path, () => client.commitFileDiffLarge!(id, commit, parent, path, fullContext),
+        (result) => result.content ?? undefined) : undefined,
     loadDraft(id) {
       return call("读取提交草稿", id, () => client.loadDraft(id), (r) => r.draft ?? null);
     },

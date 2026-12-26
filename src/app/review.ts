@@ -31,7 +31,7 @@ export function nextReviewPath(paths: readonly string[], current: string, status
 }
 
 type ReviewEntry = { file: FileStatus; status: "reviewed" | "stale" };
-type Candidate = { id: string; file: FileStatus; comparison: Comparison; fullContext: boolean; diff: DiffContent };
+type Candidate = { id: string; file: FileStatus; comparison: Comparison; fullContext: boolean; large: boolean; diff: DiffContent };
 
 export function createReviewState(deps: {
   service: GitService;
@@ -85,7 +85,9 @@ export function createReviewState(deps: {
     pending.set(true);
     try {
       // 不使用预取缓存：只有当前显示的完整补丁与最新 Git 差异完全一致才记录审阅。
-      const result = await deps.service.fileDiff(candidate.id, candidate.file.path, candidate.comparison, candidate.fullContext);
+      const result = await (deps.service.fileDiffForPreview
+        ? deps.service.fileDiffForPreview(candidate.id, candidate.file.path, candidate.comparison, candidate.fullContext, candidate.large)
+        : deps.service.fileDiff(candidate.id, candidate.file.path, candidate.comparison, candidate.fullContext));
       if (!current()) return;
       if (!result.ok || !sameReviewPatch(candidate.diff, result.value)) {
         write(candidate.file, "stale");

@@ -51,7 +51,7 @@ export function OverviewDetail(p: { s: State; file?: FileStatus; reader: ReturnT
     const snapshot = reader.result();
     if (!snapshot || snapshot.repoId !== s.repo() || snapshot.repoId !== s.settledRepo() ||
         snapshot.file.path !== p.file?.path || snapshot.comparison !== reader.comparison() ||
-        snapshot.fullContext !== reader.fullContext() || !snapshot.response.ok ||
+        snapshot.fullContext !== reader.fullContext() || !!snapshot.large !== reader.largeDiff() || !snapshot.response.ok ||
         !canReviewPatch(snapshot.file, snapshot.comparison, snapshot.response.value)) return undefined;
     return snapshot;
   });
@@ -67,7 +67,7 @@ export function OverviewDetail(p: { s: State; file?: FileStatus; reader: ReturnT
         if (!snapshot.response.ok) return;
         void s.review.toggle({
           id: snapshot.repoId, file: snapshot.file, comparison: snapshot.comparison,
-          fullContext: snapshot.fullContext, diff: snapshot.response.value,
+          fullContext: snapshot.fullContext, large: !!snapshot.large, diff: snapshot.response.value,
         }, () => reviewCandidate() === snapshot);
       },
     };
@@ -99,7 +99,8 @@ export function OverviewDetail(p: { s: State; file?: FileStatus; reader: ReturnT
             switching={
               displayedFile()?.path !== p.file?.path ||
               displayedMode() !== reader.comparison() ||
-              (reader.result()?.fullContext ?? false) !== reader.fullContext()
+              (reader.result()?.fullContext ?? false) !== reader.fullContext() ||
+              !!reader.result()?.large !== reader.largeDiff()
             }
             fileStatus={displayedFile()}
             status={displayedStatus()}
@@ -108,6 +109,9 @@ export function OverviewDetail(p: { s: State; file?: FileStatus; reader: ReturnT
             labels={labels()}
             fullContext={reader.fullContext()}
             onToggleFullContext={reader.toggleFullContext}
+            largeDiff={reader.largeDiff()}
+            largeDiffLoading={!!reader.result()?.large !== reader.largeDiff()}
+            onToggleLargeDiff={reader.canLoadLarge ? reader.toggleLargeDiff : undefined}
             comparisonTabs={
               reader.layered()
                 ? {
@@ -229,12 +233,16 @@ export function HistoryDetail(p: { s: State }) {
               switching={
                 displayedFile() !== h.file() ||
                 (h.patch()?.fullContext ?? false) !== h.fullContext() ||
+                !!h.patch()?.large !== h.largeDiff() ||
                 (h.patch()?.parentId ?? null) !== (h.info()?.parentId ?? null)
               }
               status={displayedFile()?.status}
               readOnly
               fullContext={h.fullContext()}
               onToggleFullContext={h.toggleFullContext}
+              largeDiff={h.largeDiff()}
+              largeDiffLoading={!!h.patch()?.large !== h.largeDiff()}
+              onToggleLargeDiff={h.canLoadLarge ? h.toggleLargeDiff : undefined}
               result={h.patch()?.response}
               retry={h.retryPatch}
               labels={["修改前 · " + base(), "修改后 · 当前提交"]}

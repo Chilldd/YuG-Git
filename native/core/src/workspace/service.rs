@@ -78,6 +78,14 @@ impl WorkspaceService {
         changes::read_file_diff(&self.git, worktree.root(), path, comparison, full_context)
     }
 
+    /// 重新读取而不复用缓存；显式扩大预览仍受 1 MiB 硬上限保护。
+    pub fn file_diff_for_preview(
+        &self, worktree: &Worktree, path: &str, comparison: DiffComparison,
+        full_context: bool, large: bool,
+    ) -> Result<FileDiff, CoreError> {
+        changes::read_file_diff_uncached(&self.git, worktree.root(), path, comparison, full_context, large)
+    }
+
     /// 重新核对当前状态并返回指定文件的提交资格与阻止原因。
     pub fn file_eligibility(
         &self,
@@ -131,6 +139,16 @@ impl WorkspaceService {
             parent_id,
             path,
             full_context,
+        )
+    }
+
+    /// 显式扩大历史差异预览，不把大补丁写入历史缓存。
+    pub fn commit_file_diff_large(
+        &self, worktree: &Worktree, commit_id: &str, parent_id: Option<&str>,
+        path: &str, full_context: bool,
+    ) -> Result<CommitFileDiff, CoreError> {
+        history::read_commit_file_diff_with_limit(
+            &self.git, &self.history_cache, worktree.root(), commit_id, parent_id, path, full_context, true,
         )
     }
 

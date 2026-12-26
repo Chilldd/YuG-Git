@@ -17,7 +17,6 @@ import {
   createCopyFeedback,
   DiffPreview,
   DiffStat,
-  DiffTruncatedNotice,
   FocusableRow,
   Icon,
   PanelHeader,
@@ -1220,6 +1219,9 @@ export function Patch(p: {
   status?: Change["status"]; fullContext?: boolean; onToggleFullContext?: () => void;
   comparisonTabs?: ComparisonTabs;
   reviewAction?: ReviewAction;
+  largeDiff?: boolean;
+  largeDiffLoading?: boolean;
+  onToggleLargeDiff?: () => void;
 }) {
   const isReadOnly = computed(() => p.readOnly ?? p.s.history());
   const showRaw = createDiagnosticsToggle(() => p.result);
@@ -1288,27 +1290,26 @@ export function Patch(p: {
   const isTruncated = computed(() => !!content()?.truncated);
   return (
     <View style={fill}>
-      <If when={isTruncated()}>
-        <DiffTruncatedNotice
-          message={
-            p.fullContext && p.onToggleFullContext
-              ? "完整上下文超过 128 KiB 预览上限，可能未包含文件后部改动"
-              : undefined
-          }
-          action={
-            p.fullContext && p.onToggleFullContext ? (
-              <Btn
-                id="collapseFullContext"
-                label="收起上下文"
-                size={12}
-                framed
-                density="sm"
-                style={{ backgroundColor: c().surface }}
-                onPress={p.onToggleFullContext}
-              />
-            ) : undefined
-          }
-        />
+      <If when={isTruncated() || !!p.largeDiff || !!p.largeDiffLoading}>
+        <View style={{ ...row, gap: 8, flexWrap: "wrap", paddingHorizontal: dim.pad, paddingVertical: 6,
+          backgroundColor: c().chrome, borderBottomWidth: 1, borderColor: c().lineSoft }}>
+          <Text style={{ ...fill, ...font(12, isTruncated() && !p.largeDiffLoading ? c().warnInk : c().ink3), minWidth: 140 }}
+            role="status" accessibilityLiveRegion="polite">
+            {p.largeDiffLoading ? "正在读取差异…" : isTruncated()
+              ? p.largeDiff ? "差异超过 1 MiB，仅显示前部内容" : "差异超过 128 KiB，仅显示前部内容"
+              : diffError() ? "扩大预览读取失败" : "已加载扩大后的差异预览"}
+          </Text>
+          <If when={!!p.onToggleLargeDiff}>
+            <Btn id="toggleLargeDiff" label={p.largeDiff ? p.largeDiffLoading ? "取消加载" : "恢复默认预览" : "加载更多差异"}
+              tip={p.largeDiff ? "恢复 128 KiB 预览" : "按需加载，最大 1 MiB"} density="sm" size={12}
+              framed disabled={!!p.largeDiffLoading && !p.largeDiff}
+              onPress={() => p.onToggleLargeDiff?.()} />
+          </If>
+          <If when={!!p.fullContext && !!p.onToggleFullContext && isTruncated()}>
+            <Btn id="collapseFullContext" label="收起上下文" size={12} framed density="sm"
+              onPress={p.onToggleFullContext} />
+          </If>
+        </View>
       </If>
       {hasPatch() ? (
         <Diff

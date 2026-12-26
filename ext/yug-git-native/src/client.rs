@@ -194,6 +194,19 @@ impl GitClient {
         )
     }
 
+    /// 直接复核工作区差异，或显式加载有界的大差异预览。
+    pub async fn file_diff_for_preview(
+        this: Instance<Self>, id: String, path: String, comparison: Comparison,
+        full_context: bool, large: bool,
+    ) -> DiffResult {
+        let target = path.clone();
+        DiffResult::from_result(
+            run_tree_read(this, id, "读取完整差异", target, move |s, t| {
+                s.file_diff_for_preview(t, &path, comparison.into(), full_context, large).map(|d| d.content)
+            }).await,
+        )
+    }
+
     /// 从固定起点或指定范围分页读取提交，支持按分支筛选、全分支历史与全仓库搜索。
     #[allow(clippy::too_many_arguments)]
     pub async fn history(
@@ -228,6 +241,19 @@ impl GitClient {
                     .map(|d| d.content)
             })
             .await,
+        )
+    }
+
+    /// 显式加载有界的大历史差异。
+    pub async fn commit_file_diff_large(
+        this: Instance<Self>, id: String, commit: String, parent: Option<String>,
+        path: String, full_context: bool,
+    ) -> DiffResult {
+        let target = path.clone();
+        DiffResult::from_result(
+            run_tree_read(this, id, "读取完整历史差异", target, move |s, t| {
+                s.commit_file_diff_large(t, &commit, parent.as_deref(), &path, full_context).map(|d| d.content)
+            }).await,
         )
     }
 
