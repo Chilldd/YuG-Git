@@ -241,7 +241,7 @@ function DiffChrome(p: {
 export function Diff(p: {
   s: State; file?: Change; fileStatus?: FileStatus; labels?: string[];
   readOnly?: boolean; switching?: boolean; fullContext?: boolean; canExpandContext?: boolean;
-  onToggleFullContext?: () => void; comparisonTabs?: ComparisonTabs;
+  onToggleFullContext?: () => void; comparisonTabs?: ComparisonTabs; truncated?: boolean;
 }) {
   const s = p.s,
     stats = signal<DiffStats>({ added: 0, deleted: 0, hunks: 0 });
@@ -260,6 +260,7 @@ export function Diff(p: {
     return idx >= 0 && idx + delta >= 0 && idx + delta < list.length;
   };
   const stepFile = (delta: -1 | 1) => {
+    if (!canStepFile(delta)) return;
     const idx = peerIndex();
     const nextPath = peerFiles()[idx + delta];
     if (!nextPath) return;
@@ -1006,7 +1007,34 @@ export function Diff(p: {
           const compactLayout = paneWidth() < 420 * textScale();
           const compactHunkNav = paneWidth() < 360 * textScale();
           const items: (RowActionItem | null | undefined)[] = [];
+          // 复制当前实际显示的补丁；截断预览必须明确标示，切换时禁止复制旧文件。
+          items.push({
+            id: "copyDiffMenuItem",
+            label: p.truncated ? "复制已显示差异（已截断）" : "复制当前差异",
+            disabled: !!p.switching || !p.file?.patch,
+            onSelect: () => {
+              const file = p.file;
+              if (p.switching || !file?.patch) return;
+              const truncated = p.truncated ? "（已截断）" : "";
+              void s.copy(file.patch, `差异${truncated} · ${pathOf(file)}`);
+            },
+          });
+          // 窄窗口下保留文件导航入口，与宽窗口使用相同的选择逻辑。
+          if (peerFiles().length > 1 && paneWidth() < 640 * textScale()) {
+            items.push({
+              id: "diffPrevFileMenuItem",
+              label: "上一个文件",
+              disabled: !canStepFile(-1),
+              onSelect: () => stepFile(-1),
+            }, {
+              id: "diffNextFileMenuItem",
+              label: "下一个文件",
+              disabled: !canStepFile(1),
+              onSelect: () => stepFile(1),
+            });
+          }
           if (compactLayout) {
+            items.push({ type: "separator" });
             items.push({
               id: "diffSearchMenuItem",
               label: searchOpen() ? "关闭差异搜索" : "搜索差异内容",
@@ -1273,6 +1301,7 @@ export function Patch(p: {
         <Diff
           s={p.s}
           file={patch()}
+          truncated={isTruncated()}
           switching={p.switching}
           fileStatus={p.fileStatus}
           labels={p.labels}
