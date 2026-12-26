@@ -37,3 +37,17 @@ await app.screenshot(".nsh/iter-keys.png");
 await app.keyboard.press("Escape");
 ✓ App.tsx › steps (4.3s)
 ✓ 1 test: 1 passed, 0 failed (4.3s)
+
+node scripts/nsh.mjs test tests/Motion.test.tsx --filter 过渡期间连续切换布局
+✓ Tests/Motion.test.tsx › 过渡期间连续切换布局和提交，只展示最后选择的内容 (2.7s)
+✓ 1 test: 1 passed, 0 failed (5.0s)
+
+> verify
+> node scripts/verify.mjs --all
+
+node --test scripts/boundaries.test.mjs scripts/contrast.test.mjs scripts/verify.test.mjs 1.10 秒
+node scripts/boundaries.mjs 0.15 秒
+node scripts/nsh.mjs check 1.69 秒
+node scripts/nsh.mjs test 193.80 秒
+195 tests: 195 passed, 0 failed
+验证通过，总耗时 196.90 秒
