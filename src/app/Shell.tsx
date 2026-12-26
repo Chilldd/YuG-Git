@@ -1,5 +1,5 @@
 import { FadeLabel, interactionTransition } from "../ui/motion";
-import { cleanup, computed, effect, keymap, lifecycle, signal, wakeCount, Text, View, type ViewRef } from "nsh";
+import { cleanup, computed, effect, keymap, lifecycle, signal, wakeCount, Text, View, type JSX, type ViewRef } from "nsh";
 import { ResizablePanelGroup, ResizablePanel, type ResizeHandleContext } from "../ui/controls";
 import { Window } from "nsh/desktop";
 import {
@@ -17,6 +17,7 @@ import { RemoteSyncControls } from "../features/RemoteSyncControls";
 import { PreviewDialog } from "../features/PreviewDialog";
 import { CommitPanel } from "../features/CommitPanel";
 import { History, SidebarCommitCard, SidebarHistoryDetailError } from "../features/History";
+import { ReaderCorners } from "../ui/ReaderCorners";
 import { WorkspaceBannerSlot } from "./ShellBanners";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ExternalToolsDialog } from "./ExternalToolsDialog";
@@ -33,7 +34,7 @@ function SplitHandle(ctx: ResizeHandleContext) {
   const active = ctx.state === "pressed" || ctx.state === "dragging";
   const hovered = ctx.state === "hovered";
   const vertical = ctx.axis === "horizontal";
-  const seamColor = active ? c().accent : hovered ? c().accentBorder : c().lineStrong;
+  const seamColor = active ? c().accent : hovered ? c().accentBorder : vertical ? "transparent" : c().lineStrong;
   const gripVisible = active || hovered;
   return (
     <View
@@ -63,7 +64,10 @@ function SplitHandle(ctx: ResizeHandleContext) {
   );
 }
 
-function Workspace(props: { s: State }) {
+/** Optional in-window accessory sharing the mounted reader. No second data fetch. */
+export type WorkspaceAccessory = (state: State) => JSX.Element;
+
+function Workspace(props: { s: State; accessory?: WorkspaceAccessory }) {
   const s = props.s;
   const h = s.logState;
   const reader = s.createPatchReader();
@@ -167,6 +171,7 @@ function Workspace(props: { s: State }) {
         }
       }}
     >
+      {props.accessory?.(s) ?? null}
       {fullCanvasState() ? (
         <View style={fill}>
           {hasInitError() ? (
@@ -262,7 +267,18 @@ function Workspace(props: { s: State }) {
           </View>
         </ResizablePanel>
         <ResizablePanel minSize={340}>
-          <View style={fill}>
+          <View
+            testID="readerSurface"
+            style={{
+              ...fill,
+              marginRight: dim.readerInset,
+              marginLeft: dim.readerInset,
+              marginVertical: 2,
+              backgroundColor: c().canvas,
+              borderWidth: 1,
+              borderColor: c().line,
+            }}
+          >
             {s.skeleton() ? (
               s.tab() === "worktrees" ? (
                 <Skeleton worktree />
@@ -314,6 +330,7 @@ function Workspace(props: { s: State }) {
             ) : (
               <OverviewDetail s={s} file={s.activeOverviewFile()} reader={reader} />
             )}
+            <ReaderCorners />
           </View>
         </ResizablePanel>
       </ResizablePanelGroup>
@@ -322,7 +339,7 @@ function Workspace(props: { s: State }) {
   );
 }
 
-export function Shell(props: { service: GitService }) {
+export function Shell(props: { service: GitService; accessory?: WorkspaceAccessory }) {
   const service = props.service;
   const s = createState(service);
   const focused = signal(true);
@@ -388,7 +405,7 @@ export function Shell(props: { service: GitService }) {
         minimized.set(e.minimized);
       }}
     >
-      <View style={{ ...fill, backgroundColor: c().canvas }}>
+      <View style={{ ...fill, backgroundColor: c().chrome }}>
         <TopBar
           s={s}
           stripWidth={stripWidth}
@@ -400,7 +417,7 @@ export function Shell(props: { service: GitService }) {
           remoteSync={<RemoteSyncControls s={s} stripWidth={stripWidth} />}
         />
         <WorkspaceBannerSlot s={s} fallbackFocus={() => changesTab?.focus()} />
-        <Workspace s={s} />
+        <Workspace s={s} accessory={props.accessory} />
         <Footer s={s} />
         <PreviewDialog s={s} />
         <StashDialog s={s} />

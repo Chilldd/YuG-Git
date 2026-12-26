@@ -3,6 +3,10 @@ import { palette as c } from "../design/theme";
 import { pulse, rotateStyle, spin } from "./motion";
 
 const paths = {
+  undo: "M9 4 3 10l6 6M3 10h12a6 6 0 0 1 0 12",
+  document: "M5 3h9l5 5v13H5zM14 3v6h5M8 13h8M8 17h5",
+  commit: "M3 12h5m8 0h5M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
+  wrap: "M3 6h18M3 11h14a3 3 0 0 1 0 6h-5m3-3-3 3 3 3M3 17h4",
   up: "m18 15-6-6-6 6",
   down: "m6 9 6 6 6-6",
   left: "m15 18-6-6 6-6",

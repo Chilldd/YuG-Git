@@ -38,8 +38,7 @@ export function Footer(props: { s: State }) {
         paddingHorizontal: dim.barInset,
         gap: 8,
         backgroundColor: c().chrome,
-        borderTopWidth: 1,
-        borderColor: c().line,
+
       }}
     >
       <View
@@ -59,7 +58,7 @@ export function Footer(props: { s: State }) {
         >
           <Text
             tooltip={footerHeadLabel(s)}
-            style={{ ...font(typeScale.xs, c().ink3, "ui"), fontWeight: 500, numberOfLines: 1 }}
+            style={{ ...font(typeScale.sm, c().ink2, "ui"), fontWeight: 500, numberOfLines: 1 }}
           >
             {footerHeadLabel(s)}
           </Text>
@@ -304,7 +303,7 @@ export function EmptyRepoPanel(props: { s: State }) {
   const s = props.s;
   return (
     <View style={{ ...fill, alignItems: "center", justifyContent: "center", gap: 12, padding: 36 }}>
-      <BrandLogo size={28} color={c().ink} />
+      <BrandLogo size={36} color={c().accent} />
       <View style={{ width: 28, height: 1, backgroundColor: c().lineStrong, marginVertical: 2 }} />
       <SectionHeading level={2} style={{ ...font(typeScale.heading, c().ink, "heading"), fontWeight: 500 }}>
         尚未打开本地 Git 仓库

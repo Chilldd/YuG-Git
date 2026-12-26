@@ -1,5 +1,5 @@
 import { computed, Text, View, type JSX, type Point, type Size, type ViewStyle } from "nsh";
-import { DiffView, type DiffDecoration, type DiffHunk, type DiffHunkBounds, type DiffSeparator, type DiffStats, type DiffViewRef } from "nsh/base";
+import { DiffView, type DiffDecoration, type DiffHunkBounds, type DiffSeparator, type DiffStats, type DiffViewRef } from "nsh/base";
 import { dim, fill, font, measure, mono, palette as c, row, scaledDim, typeScale } from "../design/theme";
 import { Banner, Skeleton } from "./feedback";
 
@@ -14,7 +14,6 @@ export function CodeDiffView(p: {
   onScroll?: (event: { offset: Point; contentSize: Size; size: Size }) => void;
   onHunkBoundsChange?: (hunkBounds: DiffHunkBounds[]) => void;
   renderSeparator?: (sep: DiffSeparator) => JSX.Element;
-  renderHunkActions?: (hunk: DiffHunk) => JSX.Element;
   style?: ViewStyle;
 }) {
   return (
@@ -34,22 +33,22 @@ export function CodeDiffView(p: {
       onScroll={p.onScroll}
       onHunkBoundsChange={p.onHunkBoundsChange ? (e) => p.onHunkBoundsChange!(e.hunkBounds) : undefined}
       renderSeparator={p.renderSeparator}
-      renderHunkActions={p.renderHunkActions}
       styles={{
         side: { color: c().ink, backgroundColor: c().canvas },
-        gutter: { backgroundColor: c().chrome, borderRightWidth: 1, borderColor: c().lineSoft },
-        lineNumber: { color: c().ink3, fontSize: font(11.5).fontSize },
+        gutter: { backgroundColor: c().gutter, borderRightWidth: 1, borderColor: c().lineSoft },
+        lineNumber: { color: c().ink3, fontSize: typeScale.sm },
         lineNumberAdded: { color: c().addInk },
         lineNumberDeleted: { color: c().delInk },
-        content: { paddingHorizontal: 10 },
+        content: { paddingHorizontal: 8 },
         lineAdded: { backgroundColor: c().addBg },
         lineDeleted: { backgroundColor: c().delBg },
         wordAdded: { backgroundColor: c().addHi, borderRadius: 3 },
         wordDeleted: { backgroundColor: c().delHi, borderRadius: 3 },
         indicatorAdded: { color: c().addInk },
         indicatorDeleted: { color: c().delInk },
-        separator: { color: c().ink3, backgroundColor: c().surface },
-        filler: { backgroundColor: c().chrome },
+        separator: { color: c().accent, backgroundColor: c().range },
+        lineSelected: { backgroundColor: c().selected },
+        filler: { backgroundColor: c().gapFill },
       }}
     />
   );

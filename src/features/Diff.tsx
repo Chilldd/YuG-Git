@@ -1,3 +1,4 @@
+import { patchRanges } from "../ui/patchRanges";
 import { createConfirmFocus } from "../ui/inputs";
 import { Collapse, delayedLoading, interactionTransition } from "../ui/motion";
 import { hasTextPatch, type DiffContent } from "../contracts/diff";
@@ -5,7 +6,7 @@ import { formatHeadSummary, pathOf, splitGitPath, type Change, type FileStatus, 
 import { cleanup, computed, effect, keymap, linkedSignal, Text, untracked, View, signal, windowSize, type JSX } from "nsh";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
-import { palette as c, controlSize, font, inlineMonoSize, monoFont, dim, row, fill, scalePx, scaledDim, tabular, textScale, typeScale } from "../design/theme";
+import { palette as c, controlSize, font, monoFont, dim, row, fill, scalePx, scaledDim, tabular, textScale, typeScale } from "../design/theme";
 import { shortcutBinding, shortcutLabel } from "../design/shortcuts";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import {
@@ -49,8 +50,8 @@ function DiscardConfirmBanner(p: { focus: ReturnType<typeof createConfirmFocus>;
   );
 }
 
-function PathButton(p: { s: State; path: string; maxShrink?: boolean }) {
-  const parts = () => splitGitPath(p.path);
+function PathButton(p: { s: State; path: string; compact: boolean; blocked?: boolean }) {
+  const parts = computed(() => splitGitPath(p.path));
   const copyFeedback = createCopyFeedback();
   return (
     <FocusableRow
@@ -58,11 +59,11 @@ function PathButton(p: { s: State; path: string; maxShrink?: boolean }) {
       role="button"
       focusable={!!p.path}
       accessibilityLabel={"复制路径 " + p.path}
-      tooltip={p.path || undefined}
+      tooltip={p.blocked ? p.path + " · 当前差异无法完整确认" : p.path || undefined}
       onPress={() => {
         if (!p.path) return;
-        void p.s.copy(p.path);
-        copyFeedback.mark();
+        const path = p.path;
+        void p.s.copy(path).then((ok) => { if (ok && path === p.path) copyFeedback.mark(); });
       }}
       style={{
         ...row,
@@ -73,23 +74,24 @@ function PathButton(p: { s: State; path: string; maxShrink?: boolean }) {
         gap: 6,
         borderRadius: dim.radiusSm,
         borderCurve: "continuous",
-        cursor: p.path ? "pointer" : "default",
+        cursor: "default",
         flexShrink: 1,
-        minWidth: p.path ? Math.round(120 * textScale()) : 0,
+        minWidth: p.path ? 120 : 0,
         ...interactionTransition("hover", "background-color"),
       }}
       hoverStyle={p.path ? { backgroundColor: c().hover } : undefined}
     >
-      <Text style={{ ...monoFont(inlineMonoSize(typeScale.body), c().ink3, "ui"), numberOfLines: 1, textOverflow: "ellipsis-middle", flexShrink: 1 }}>
-        {parts().dir ? parts().dir + "/" : ""}
-        <Text style={{ ...font(typeScale.body, c().ink, "ui"), fontWeight: 600 }}>{parts().name}</Text>
-      </Text>
-      {copyFeedback.copied() ? (
-        <View style={{ ...row, gap: 3, flexShrink: 0 }}>
-          <Icon name="check" size={10} color={c().addInk} />
-          <Text style={{ ...font(11, c().addInk), fontWeight: 500, numberOfLines: 1 }}>已复制</Text>
-        </View>
-      ) : null}
+      <Icon name={copyFeedback.copied() ? "check" : "document"} size={16} color={copyFeedback.copied() ? c().addInk : c().accent} />
+      <View style={{ flexShrink: 1, minWidth: 0 }}>
+        <Text style={{ ...font(p.compact ? typeScale.body : typeScale.title, c().ink), fontWeight: 600, numberOfLines: 1, textOverflow: "ellipsis-middle" }}>
+          {parts().name}
+        </Text>
+        <If when={!!parts().dir || !!p.blocked}>
+          <Text style={{ ...monoFont(typeScale.sm, c().pathInk), numberOfLines: 1, textOverflow: "ellipsis-middle" }}>
+            {p.blocked ? "无法完整确认" : parts().dir}
+          </Text>
+        </If>
+      </View>
     </FocusableRow>
   );
 }
@@ -136,13 +138,28 @@ function DiffChrome(p: {
   const hasTabs = () => !!p.comparisonTabs;
   const tabsInSecondaryBar = () =>
     hasTabs() && paneWidth() < (p.isNonText ? 560 : 780) * scale();
-  const discardInMenu = () => !p.readOnly && paneWidth() < 560 * scale();
+  // 窄窗把破坏性动作和分块撤销一起收入菜单，让出文件名和换行的位置。
+  const discardInMenu = () => !p.readOnly && paneWidth() < 680 * scale();
+  const inlineReview = computed(() => paneWidth() >= 580 * scale());
+  const showReviewLabel = computed(() => paneWidth() >= 850 * scale());
+  const stale = computed(() => !!p.reviewAction && s.review.status(p.path) === "stale");
+  const reviewTip = () =>
+    (stale() ? "差异可能已变化，请重新审阅" : p.reviewAction?.label ?? "") + "（" + shortcutLabel("reviewFile") + "）";
   const discardBlocked = computed(() => s.discardBlockReason(p.fileStatus));
   const showConflictBadge = () => !p.readOnly && p.fileStatus?.state.kind === "unmerged";
   const allOverflowItems = computed<(RowActionItem | null | undefined)[]>(() => {
     const base = p.overflowItems ? p.overflowItems(paneWidth) : [];
     const items: (RowActionItem | null | undefined)[] = [...base];
-    if (p.reviewAction && paneWidth() < 950 * scale()) items.unshift({ id: "reviewFileMenuItem", label: p.reviewAction.label, checked: p.reviewAction.reviewed, disabled: p.reviewAction.disabled || !!p.switching, onSelect: () => p.reviewAction?.onPress() });
+    if (p.reviewAction && !inlineReview()) {
+      items.unshift({
+        id: "reviewFileMenuItem",
+        label: stale() ? "重新审阅" : p.reviewAction.label,
+        checked: p.reviewAction.reviewed,
+        tip: reviewTip(),
+        disabled: p.reviewAction.disabled || !!p.switching,
+        onSelect: () => p.reviewAction?.onPress(),
+      });
+    }
     if (discardInMenu()) {
       if (items.some(Boolean)) items.push({ type: "separator" });
       items.push({
@@ -156,6 +173,14 @@ function DiffChrome(p: {
     }
     return items;
   });
+  if (!p.readOnly) {
+    cleanup(keymap.bind({
+      [shortcutBinding("reviewFile")]: () => {
+        const action = p.reviewAction;
+        if (action && !action.disabled && !p.switching && s.canUseReviewShortcuts()) action.onPress();
+      },
+    }, { when: "notEditing" }));
+  }
   const showHeader = computed(() => p.showHeader !== false);
   const showInlineTabs = computed(() => hasTabs() && !tabsInSecondaryBar());
   const showSecondaryTabs = computed(() => tabsInSecondaryBar());
@@ -175,19 +200,29 @@ function DiffChrome(p: {
     >
       <If when={showHeader()}>
         <>
-          <PanelHeader style={{ overflow: "hidden", ...s.headerMotion }}>
-            <PathButton s={s} path={p.path} />
+          <PanelHeader style={{ overflow: "hidden", paddingVertical: 2, gap: 4, ...s.headerMotion }}>
+            <PathButton s={s} path={p.path} compact={paneWidth() < 680 * scale()}
+              blocked={!p.readOnly && !!p.fileStatus && !p.switching && !p.reviewAction} />
             <If when={showConflictBadgeComputed()}>
               <Badge label="冲突" tone="del" size={10.5} style={{ flexShrink: 0 }} />
             </If>
             {p.headerExtra?.(paneWidth) ?? null}
-            <If when={!!p.reviewAction && paneWidth() >= 950 * scale()}>
-              <Btn id="reviewFile" icon="check" tip={p.reviewAction!.label}
-                accessibilityLabel={p.reviewAction!.label} selected={p.reviewAction!.reviewed}
-                pressed={p.reviewAction!.reviewed} disabled={p.reviewAction!.disabled || !!p.switching}
-                density="sm" color={p.reviewAction!.reviewed ? c().addInk : c().ink2}
-                style={{ paddingHorizontal: 0, flexShrink: 0 }}
-                onPress={() => p.reviewAction?.onPress()} />
+            <If when={!!p.reviewAction && inlineReview()}>
+              <Btn
+                id="reviewFile"
+                icon={stale() ? "refresh" : "check"}
+                label={showReviewLabel() ? (p.reviewAction!.reviewed ? "已审阅" : stale() ? "待复核" : "确认审阅") : undefined}
+                tip={reviewTip()}
+                accessibilityLabel={p.reviewAction!.label}
+                selected={p.reviewAction!.reviewed}
+                pressed={p.reviewAction!.reviewed}
+                disabled={p.reviewAction!.disabled || !!p.switching}
+                density="sm"
+                framed
+                color={p.reviewAction!.reviewed ? c().addInk : stale() ? c().warnInk : c().accent}
+                style={{ paddingHorizontal: 0, width: showReviewLabel() ? scalePx(90) : dim.minTarget, flexShrink: 0 }}
+                onPress={() => p.reviewAction?.onPress()}
+              />
             </If>
             <If when={showInlineTabs()}>
               <Segmented
@@ -213,6 +248,7 @@ function DiffChrome(p: {
             </If>
             <RowActionMenu
               id="diffHeaderOverflow"
+              popup={s.popup}
               accessibilityLabel="更多差异视图操作"
               items={allOverflowItems()}
             />
@@ -249,9 +285,12 @@ function DiffChrome(p: {
 }
 
 export function Diff(p: {
-  s: State; file?: Change; fileStatus?: FileStatus; labels?: string[];
+  s: State; file?: Change; truncated?: boolean; fileStatus?: FileStatus; labels?: string[];
   readOnly?: boolean; switching?: boolean; fullContext?: boolean; canExpandContext?: boolean;
-  onToggleFullContext?: () => void; comparisonTabs?: ComparisonTabs; truncated?: boolean; reviewAction?: ReviewAction; onDiscardHunk?: (index: number) => void;
+  onToggleFullContext?: () => void;
+  comparisonTabs?: ComparisonTabs;
+  reviewAction?: ReviewAction;
+  onDiscardHunk?: (index: number) => void;
 }) {
   const s = p.s,
     stats = signal<DiffStats>({ added: 0, deleted: 0, hunks: 0 });
@@ -361,7 +400,11 @@ export function Diff(p: {
       () => undefined,
     );
   }
+  // 复制、编辑、局部撤销共享 Git 的 @@ 范围。导航使用 NSH 变更编号，
+  // 仅两种编号一一对应时才允许从导航推断当前 Git 范围。
+  const headers = computed(() => patchRanges(p.file?.patch ?? ""));
   const hunkCount = computed(() => stats().hunks);
+  const activeRange = computed(() => headers().length === hunkCount() ? activeHunk() : null);
   const hasHunks = computed(() => hunkCount() > 0);
   const hunkLabel = computed(() => {
     const total = hunkCount();
@@ -512,7 +555,33 @@ export function Diff(p: {
     if (!list.length) return;
     scrollToMatch(list[0]);
   });
+  // 相同文件切换上下文时，保持首个可见改动与视口上沿的距离。
+  // 原生布局就绪后只校正一次。切文件、切比较层或改动内容变化时放弃校正。
+  let restoreContext: ((bounds: DiffHunkBounds[]) => void) | undefined;
   function toggleExpand() {
+    restoreContext = undefined;
+    const ref = diffRef;
+    const top = scrollY();
+    const previous = hunkBounds();
+    const anchor = previous.find(({ bounds }) =>
+      bounds.origin.y + bounds.size.height > top && bounds.origin.y < top + viewportHeight(),
+    );
+    if (ref && anchor && !p.truncated && !p.switching) {
+      const source = p.file;
+      const scope = p.readOnly ? s.logState.info() : s.overview();
+      const mode = p.comparisonTabs?.active;
+      const expanded = isExpanded();
+      restoreContext = (bounds) => {
+        if (p.file === source || p.switching) return;
+        restoreContext = undefined;
+        if (ref !== diffRef || p.truncated || expanded === isExpanded() ||
+            scope !== (p.readOnly ? s.logState.info() : s.overview()) ||
+            mode !== p.comparisonTabs?.active || bounds.length !== previous.length) return;
+        const next = bounds.find((hit) => hit.index === anchor.index);
+        if (!next) return;
+        ref.setScrollOffset({ x: 0, y: Math.max(0, top + next.bounds.origin.y - anchor.bounds.origin.y) });
+      };
+    }
     p.onToggleFullContext?.();
   }
   cleanup(
@@ -532,16 +601,27 @@ export function Diff(p: {
     ),
   );
 
+  // 窄栏下保留一键换行。比较范围内联时，给三段选择器留出空间。
+  const inlineWrap = (width: number) => {
+    const available = width / textScale();
+    return available >= 580 && (!p.comparisonTabs || available < 780 || available >= 1100);
+  };
+
   function content() {
     const f = () => p.file!;
     const currentPatch = () => f().patch;
     // 切换文件时重建原生差异视图，避免沿用上一份补丁的高亮状态。
     function renderPatch(path: string) {
       diffRef = undefined;
+      restoreContext = undefined;
       hunkOpSeq++;
       if (!path) return null;
-      // 同一份补丁的所有分隔行共享标题，避免逐行扫描整个文件。
-      const headers = computed(() => currentPatch().match(/^@@.*$/gm));
+      function copyBlock(index: number) {
+        const header = headers()[index];
+        if (!header || p.switching || p.truncated || path !== fileKey()) return;
+        const block = currentPatch().slice(header.index, headers()[index + 1]?.index);
+        void s.copy(block, path + " · 差异块 " + (index + 1));
+      }
       return (
         <View
           testID="diffViewport"
@@ -587,65 +667,66 @@ export function Diff(p: {
             }}
             onHunkBoundsChange={(bounds) => {
               hunkBounds.set(bounds);
+              restoreContext?.(bounds);
             }}
             patch={currentPatch()}
-            renderHunkActions={(hunk) => {
-              const total = () => hunkCount();
-              const active = () => activeHunk() === hunk.index;
-              return (
-                <View style={{ ...row, gap: 5 }}>
-                  <If when={!!p.onDiscardHunk && (active() || total() === 1)}>
-                    <Btn id={`discardHunk-${hunk.index}`} label="撤销此处" density="xs" size={11.5}
-                      tip="仅撤销此处未暂存的更改" color={c().delInk}
-                      disabled={!!p.switching || !!s.busy()}
-                      onPress={() => p.onDiscardHunk?.(hunk.index)} />
-                  </If>
-                  <If when={total() > 1 && active()}>
-                  <View
-                    testID={`diffHunkBadge-${hunk.index}`}
-                    style={{
-                      ...row,
-                      height: scaledDim.line() - 2,
-                      paddingHorizontal: 7,
-                      borderRadius: dim.radiusSm,
-                      borderCurve: "continuous",
-                      borderWidth: 1,
-                      borderColor: c().accentBorder,
-                      backgroundColor: c().overlayBg,
-                      pointerEvents: "none",
-                    }}
-                  >
-                    <Text
-                      style={{
-                        ...font(typeScale.xs, c().accent, "ui"),
-                        ...tabular,
-                        fontWeight: 600,
-                        numberOfLines: 1,
-                      }}
-                    >
-                      {`${hunk.index + 1}/${total()}`}
-                    </Text>
-                  </View>
-                  </If>
-                </View>
-              );
-            }}
             renderSeparator={(sep) => (
               <View
                 style={{
                   ...row,
-                  height: Math.max(dim.line + 4, 28),
-                  paddingHorizontal: 16,
-                  backgroundColor: c().chrome,
+                  height: scaledDim.control(),
+                  paddingHorizontal: dim.pad,
+                  backgroundColor: c().range,
                   borderTopWidth: 1,
                   borderBottomWidth: 1,
                   borderColor: c().lineSoft,
                   gap: 10,
                 }}
               >
-                <Text style={{ ...fill, ...monoFont(11.5, c().ink3), numberOfLines: 1 }}>
-                  {headers()?.[sep.gap] ?? sep.header}
+                <Text style={{ ...fill, ...monoFont(typeScale.sm, c().accent), numberOfLines: 1 }}
+                  tooltip={headers()[sep.gap]?.label}>
+                  {headers()[sep.gap]?.label ?? sep.header}
                 </Text>
+                <If when={!!p.onDiscardHunk && !!headers()[sep.gap]}>
+                  <Btn
+                    id={"discardHunk-" + sep.gap}
+                    icon="undo"
+                    density="xs"
+                    accessibilityLabel={"撤销代码块 " + (sep.gap + 1)}
+                    tip="撤销此范围内的所有未暂存更改…"
+                    color={c().delInk}
+                    disabled={p.switching || p.truncated || !!s.busy()}
+                    style={{ paddingHorizontal: 0 }}
+                    onPress={() => {
+                      if (!p.switching && !p.truncated && path === fileKey()) p.onDiscardHunk?.(sep.gap);
+                    }}
+                  />
+                </If>
+                <If when={s.externalToolsAvailable && !p.readOnly}>
+                  <Btn
+                    id={"openHunk-" + sep.gap}
+                    icon="document"
+                    density="xs"
+                    accessibilityLabel={"在编辑器中打开差异块 " + (sep.gap + 1)}
+                    tip="在编辑器中打开此处"
+                    disabled={p.switching}
+                    style={{ paddingHorizontal: 0 }}
+                    onPress={() => {
+                      if (p.switching || path !== fileKey()) return;
+                      void s.openExternal("editor", undefined, path, headers()[sep.gap]?.line);
+                    }}
+                  />
+                </If>
+                <Btn
+                  id={"copyHunk-" + sep.gap}
+                  icon="copy"
+                  density="xs"
+                  accessibilityLabel={"复制差异块 " + (sep.gap + 1)}
+                  tip={p.truncated ? "差异已截断，无法复制完整差异块" : "复制此差异块"}
+                  disabled={p.truncated || p.switching || !headers()[sep.gap]}
+                  style={{ paddingHorizontal: 0 }}
+                  onPress={() => copyBlock(sep.gap)}
+                />
                 {canExpand() && !isExpanded() && (p.onToggleFullContext || sep.gap > 0) ? (
                   <Btn
                     label="展开省略的上下文"
@@ -850,17 +931,17 @@ export function Diff(p: {
         reviewAction={p.reviewAction}
         headerExtra={(paneWidth) => {
           const compactToggles = computed(
-            () => paneWidth() < (p.comparisonTabs ? 780 : 580) * textScale(),
+            () => paneWidth() < (p.comparisonTabs ? 1100 : 800) * textScale(),
           );
           const compactLayout = computed(() => paneWidth() < 420 * textScale());
           const compactLoading = computed(() => showLoading() && paneWidth() < 560 * textScale());
           const showHunkNav = computed(() => hasHunks() && paneWidth() >= 360 * textScale());
           const showHunkCounter = computed(() => hasHunks() && paneWidth() >= 520 * textScale());
-          const showFileNav = computed(() => peerFiles().length > 1 && paneWidth() >= 640 * textScale());
+          const showFileNav = computed(() => peerFiles().length > 1 && paneWidth() >= (p.comparisonTabs ? 1110 : 900) * textScale());
           const showSearchBtn = computed(() => paneWidth() >= 420 * textScale());
           const showSplitSegmented = computed(() => supportsSplit() && !compactLayout());
           const showExpandBtn = computed(() => canExpand() && !compactToggles());
-          const showWrapBtn = computed(() => !compactToggles());
+          const showWrapBtn = computed(() => inlineWrap(paneWidth()));
           return (
             <>
               <If
@@ -917,6 +998,9 @@ export function Diff(p: {
                     style={{ paddingHorizontal: 0, width: dim.minTarget }}
                     onPress={() => stepFile(-1)}
                   />
+                  <Text testID="diffFilePosition" style={{ ...monoFont(typeScale.sm), numberOfLines: 1 }}>
+                    {peerIndex() + 1}/{peerFiles().length}
+                  </Text>
                   <Btn
                     id="diffNextFile"
                     icon="right"
@@ -959,18 +1043,21 @@ export function Diff(p: {
                     onPress={() => navigateHunk("prev")}
                   />
                   <If when={showHunkCounter()}>
-                    <Text
-                      testID="diffHunkCounter"
-                      style={{
-                        ...font(11.5, c().ink2),
-                        ...tabular,
-                        fontWeight: 500,
-                        paddingHorizontal: 4,
-                        numberOfLines: 1,
-                      }}
-                    >
-                      {hunkLabel()}
-                    </Text>
+                    <View testID={activeHunk() === null ? undefined : "diffHunkBadge-" + activeHunk()}
+                      style={{ borderRadius: dim.radiusSm, backgroundColor: c().accentSoft }}>
+                      <Text
+                        testID="diffHunkCounter"
+                        style={{
+                          ...font(11.5, c().ink2),
+                          ...tabular,
+                          fontWeight: 500,
+                          paddingHorizontal: 4,
+                          numberOfLines: 1,
+                        }}
+                      >
+                        {hunkLabel()}
+                      </Text>
+                    </View>
                   </If>
                   <Btn
                     id="diffNextHunk"
@@ -1008,13 +1095,16 @@ export function Diff(p: {
               </If>
               <If when={showWrapBtn()}>
                 <Btn
-                  label={t("wrap")}
+                  id="diffWrapToggle"
+                  icon="wrap"
+                  label={compactToggles() ? undefined : t("wrap")}
+                  accessibilityLabel={t("wrap")}
                   tip={`切换自动换行（${shortcutLabel("diffWrap")}）`}
                   size={12}
                   selected={s.pref().wrap}
                   pressed={s.pref().wrap}
                   density="sm"
-                  style={{ paddingHorizontal: 9, flexShrink: 0 }}
+                  style={{ paddingHorizontal: compactToggles() ? 0 : 9, flexShrink: 0 }}
                   onPress={() => s.save({ wrap: !s.pref().wrap })}
                 />
               </If>
@@ -1022,22 +1112,22 @@ export function Diff(p: {
           );
         }}
         overflowItems={(paneWidth) => {
-          const compactToggles = paneWidth() < (p.comparisonTabs ? 780 : 580) * textScale();
+          const compactToggles = paneWidth() < (p.comparisonTabs ? 1100 : 800) * textScale();
           const compactLayout = paneWidth() < 420 * textScale();
           const compactHunkNav = paneWidth() < 360 * textScale();
+          const compactFileNav = paneWidth() < (p.comparisonTabs ? 1110 : 900) * textScale();
           const items: (RowActionItem | null | undefined)[] = [];
-          if (p.onDiscardHunk && activeHunk() !== null) items.push({
+          if (p.onDiscardHunk && activeRange() !== null) items.push({
             id: "discardActiveHunkMenuItem", label: "撤销当前代码块", destructive: true,
             disabled: !!p.switching || !!s.busy(),
-            onSelect: () => { const index = activeHunk(); if (index !== null) p.onDiscardHunk?.(index); },
+            onSelect: () => { const index = activeRange(); if (index !== null && !p.switching) p.onDiscardHunk?.(index); },
           });
           if (s.externalToolsAvailable && !p.readOnly) items.push({
             id: "openDiffEditor", label: "在编辑器中打开", disabled: !!p.switching || !p.file,
             onSelect: () => {
               if (p.switching || !p.file) return;
-              const headers = p.file.patch.split("\n").filter(line => line.startsWith("@@ "));
-              const hit = / \+(\d+)/.exec(headers[activeHunk() ?? 0] ?? "");
-              const line = hit ? Math.max(1, Number(hit[1])) : undefined;
+              const index = activeRange();
+              const line = index === null ? undefined : headers()[index]?.line;
               void s.openExternal("editor", undefined, pathOf(p.file), line);
             },
           });
@@ -1054,7 +1144,7 @@ export function Diff(p: {
             },
           });
           // 窄窗口下保留文件导航入口，与宽窗口使用相同的选择逻辑。
-          if (peerFiles().length > 1 && paneWidth() < 640 * textScale()) {
+          if (peerFiles().length > 1 && compactFileNav) {
             items.push({
               id: "diffPrevFileMenuItem",
               label: "上一个文件",
@@ -1115,7 +1205,7 @@ export function Diff(p: {
               onSelect: toggleExpand,
             });
           }
-          if (compactToggles) {
+          if (!inlineWrap(paneWidth())) {
             items.push({
               id: "toggleWrapMenuItem",
               label: t("wrap"),
@@ -1160,8 +1250,8 @@ export function Diff(p: {
             <View
               style={{
                 ...row,
-                height: controlSize.md.height,
-                backgroundColor: c().chrome,
+                height: scaledDim.minTarget(),
+                backgroundColor: c().gutter,
                 borderBottomWidth: 1,
                 borderColor: c().line,
               }}
@@ -1184,13 +1274,13 @@ export function Diff(p: {
                 >
                   <View
                     style={{
-                      width: 5,
-                      height: 5,
-                      borderRadius: 3,
+                      width: 12,
+                      height: 3,
+                      borderRadius: 1,
                       backgroundColor: idx === 0 ? c().delBar : c().addBar,
                     }}
                   />
-                  <Text style={{ ...font(11.5, c().ink3), fontWeight: 500 }}>
+                  <Text style={{ ...font(typeScale.sm, c().ink2), fontWeight: 500 }}>
                     {(p.labels ?? ["修改前 · HEAD", "修改后 · 工作区"])[idx] ?? ""}
                   </Text>
                 </View>

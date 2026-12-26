@@ -96,7 +96,7 @@ export function Btn(p: {
   const hasIcon = computed(() => !!p.icon);
   const hasLabel = computed(() => !!p.label);
   const ink = () =>
-    p.color ?? (p.danger ? c().delInk : p.main ? c().ctaInk : p.selected ? c().ink : c().ink2);
+    p.color ?? (p.danger ? c().delInk : p.main ? c().ctaInk : p.selected || p.expanded ? c().accent : c().ink2);
   const density = () => (p.density ? controlSize[p.density] : undefined);
   // 显式无障碍名称优先于可见 label，仅纯图标按钮回退到 tip，避免提示语覆盖可见文字。
   const resolvedLabel = () => p.accessibilityLabel ?? p.label ?? p.tip;
@@ -160,12 +160,11 @@ export function Btn(p: {
           ? c().delBg
           : p.main
             ? c().ctaBg
-            : p.selected
+            : p.selected || p.expanded
               ? c().selected
               : "transparent",
-        boxShadow: p.main && !p.danger ? c().ctaShadow : undefined,
-        cursor: p.disabled ? "not-allowed" : "pointer",
-        opacity: p.disabled ? 0.52 : 1,
+        cursor: p.disabled ? "not-allowed" : "default",
+        opacity: p.disabled && !p.busy ? 0.72 : 1,
         ...interactionTransition("release"),
         ...p.style,
       }}
@@ -177,7 +176,7 @@ export function Btn(p: {
                 ? c().delHi
                 : p.main
                   ? c().ctaHover
-                  : p.selected
+                  : p.selected || p.expanded
                     ? c().selected
                     : c().hover,
               borderColor: p.danger
@@ -400,7 +399,7 @@ export function Check(p: {
         borderRadius: dim.radiusSm,
         borderCurve: "continuous",
         opacity: p.disabled ? 0.42 : 1,
-        cursor: p.disabled ? "not-allowed" : "pointer",
+        cursor: p.disabled ? "not-allowed" : "default",
         flexShrink: hasCaption() ? 1 : 0,
         ...interactionTransition("hover", "background-color, transform"),
       }}

@@ -62,14 +62,16 @@ export function installTheme() {
 export const palette = () => (colorScheme() === "dark" ? obsidian : paper);
 
 export const dim = {
+  readerInset: 8,
+  readerRadius: 10,
   bar: 46,
-  subbar: 44,
-  foot: 30,
+  subbar: 48,
+  foot: 28,
   left: 280,
   log: 248,
   minTarget: 24,
   control: 28,
-  radius: 7,
+  radius: 6,
   radiusSm: 5,
   radiusSkeleton: 4,
   radiusXs: 6,
@@ -82,7 +84,7 @@ export const dim = {
   barInset: 14,
   overlayMargin: 16,
   code: 13,
-  line: 23,
+  line: 22,
   row: 38,
 };
 
@@ -110,9 +112,9 @@ export const scaledDim = {
 export const scaledControlHeight = (key: keyof typeof controlSize) =>
   scalePx(controlSize[key].height);
 
-export const sans = '"Segoe UI Variable Text", "Microsoft YaHei UI", "PingFang SC", sans-serif';
+export const sans = '"Segoe UI Variable Text", "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", sans-serif';
 export const display = '"Segoe UI Variable Display", "Segoe UI Variable Text", "Microsoft YaHei UI", sans-serif';
-export const mono = '"JetBrains Mono", "Cascadia Code", "Consolas", monospace';
+export const mono = '"JetBrains Mono", "Cascadia Code", "Consolas", "DejaVu Sans Mono", monospace';
 
 export const row = { flexDirection: "row", alignItems: "center" } as const;
 export const fill = { flex: 1, minWidth: 0, minHeight: 0 } as const;

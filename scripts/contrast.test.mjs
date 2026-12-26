@@ -55,6 +55,8 @@ function buildSurfaces(p) {
   const over = (fgKey, bgKey) => composite(parseColor(p[fgKey]), solid(bgKey));
   return {
     canvas: solid("canvas"),
+    range: solid("range"),
+    gutter: solid("gutter"),
     chrome: solid("chrome"),
     surface: solid("surface"),
     surfaceElevated: solid("surfaceElevated"),
@@ -84,6 +86,9 @@ function buildSurfaces(p) {
 }
 
 const TEXT_PAIRS = [
+  ["accent", ["range"]],
+  ["ink3", ["gutter"]],
+  ["pathInk", ["canvas", "chrome", "selectedOnChrome"]],
   ["ink", ["canvas", "chrome", "surface", "surfaceElevated", "pillBg", "overlayBg", "selectedOnChrome", "selectedOnCanvas", "selectedSoftOnOverlay"]],
   ["ink2", ["canvas", "chrome", "surface", "surfaceElevated", "pillBg", "overlayBg", "selectedOnChrome", "selectedOnCanvas", "selectedSoftOnOverlay"]],
   ["ink3", ["canvas", "chrome", "surface", "surfaceElevated", "pillBg", "overlayBg", "selectedOnChrome", "selectedOnCanvas", "selectedSoftOnOverlay"]],

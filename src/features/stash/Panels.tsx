@@ -367,7 +367,7 @@ export function StashEntryList(p: {
           borderCurve: "continuous",
           borderWidth: 1,
           borderColor: active(entry()) ? c().accentBorder : "transparent",
-          backgroundColor: active(entry()) ? c().selected : "transparent",
+          backgroundColor: active(entry()) ? c().selected : c().canvas,
           gap: 6,
           ...interactionTransition("selection", "background-color, border-color"),
         }}
