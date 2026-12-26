@@ -47,24 +47,29 @@ export function OverviewDetail(p: { s: State; file?: FileStatus; reader: ReturnT
   const displayedMode = computed(() => reader.result()?.comparison ?? reader.comparison());
   const displayedStatus = computed<Change["status"]>(() => reader.result()?.status ?? reader.status());
   const hasFile = computed(() => !!p.file);
-  const reviewCandidate = computed(() => {
+  const displayedReview = computed(() => {
     const snapshot = reader.result();
     if (!snapshot || snapshot.repoId !== s.repo() || snapshot.repoId !== s.settledRepo() ||
-        snapshot.file.path !== p.file?.path || snapshot.comparison !== reader.comparison() ||
-        snapshot.fullContext !== reader.fullContext() || !!snapshot.large !== reader.largeDiff() || !snapshot.response.ok ||
+        !snapshot.response.ok ||
         !canReviewPatch(snapshot.file, snapshot.comparison, snapshot.response.value)) return undefined;
     return snapshot;
   });
+  const reviewCandidate = computed(() => {
+    const snapshot = displayedReview();
+    if (!snapshot || snapshot.file.path !== p.file?.path || snapshot.comparison !== reader.comparison() ||
+        snapshot.fullContext !== reader.fullContext() || !!snapshot.large !== reader.largeDiff()) return undefined;
+    return snapshot;
+  });
   const reviewAction = computed(() => {
-    const snapshot = reviewCandidate();
+    const snapshot = displayedReview();
     if (!snapshot || !snapshot.response.ok) return undefined;
     const reviewed = s.review.status(snapshot.file.path) === "reviewed";
     const label = reviewed ? "取消已审阅" : "标记已审阅";
     return {
       label, reviewed,
-      disabled: s.review.pending() || !!s.busy() || s.loading() || s.refreshing(),
+      disabled: reviewCandidate() !== snapshot || s.review.pending() || !!s.busy() || s.loading() || s.refreshing(),
       onPress: () => {
-        if (!snapshot.response.ok) return;
+        if (reviewCandidate() !== snapshot || !snapshot.response.ok) return;
         void s.review.toggle({
           id: snapshot.repoId, file: snapshot.file, comparison: snapshot.comparison,
           fullContext: snapshot.fullContext, large: !!snapshot.large, diff: snapshot.response.value,
