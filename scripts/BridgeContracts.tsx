@@ -4,11 +4,48 @@ import { GitClient, type GitError } from "yug-git-native";
 const status = signal("正在检查桥接契约");
 mount(() => <Text>{status()}</Text>);
 
-function check(value: unknown, method: string) {
+// 测试运行器只在隔离副本中注入仓库和工具路径。
+const fixture = JSON.parse("null") as { review: string; cloned: string; node: string; tool: string } | null;
+
+function check(value: unknown, method: string): asserts value {
   if (!value) throw new Error(method);
 }
 
+async function verifyReview(client: GitClient, paths: NonNullable<typeof fixture>) {
+  const review = (await client.openFolder(paths.review)).worktree;
+  check(review, "打开审阅测试仓库");
+  const head = (await client.history(review.id, null, 0, 1)).page?.commits[0];
+  check(head?.parentIds.length === 1, "读取审阅测试提交");
+  const path = "large.txt";
+  const parent = head.parentIds[0];
+  const preview = (await client.commitFileDiff(review.id, head.id, parent, path)).content;
+  check(preview?.kind === "text" && preview.truncated, "历史差异预览截断");
+  const large = (await client.commitFileDiffLarge(review.id, head.id, parent, path, false)).content;
+  check(large?.kind === "text" && !large.truncated && large.text.includes("+large history tail"), "commitFileDiffLarge");
+
+  const hunkPath = "hunks.txt";
+  const patch = (await client.fileDiffForPreview(review.id, hunkPath, "headToWorktree", false, false)).content;
+  check(patch?.kind === "text" && !patch.truncated && patch.text.includes("+discarded hunk") && patch.text.includes("+remaining hunk"),
+    "fileDiffForPreview");
+  const discarded = await client.discardHunk(review.id, hunkPath, "main", head.id, patch.text, 0, false);
+  check(discarded.ok && discarded.path === hunkPath, "discardHunk " + (discarded.error?.reason ?? ""));
+
+  const launch = await client.launchExternalTool(review.id, null, paths.tool, paths.node, "generic", null);
+  check(launch.ok, "launchExternalTool " + (launch.error?.reason ?? ""));
+  const clone = await client.cloneRepository("ssh://git@fixture.invalid/bridge.git", paths.cloned);
+  check(clone.ok, "cloneRepository " + (clone.error?.reason ?? ""));
+  const cloned = (await client.openFolder(paths.cloned)).worktree;
+  check(cloned, "打开克隆的测试仓库");
+  const clonedHead = (await client.history(cloned.id, null, 0, 1)).page?.commits[0];
+  check(clonedHead?.id === head.id, "克隆保留提交");
+  const revert = await client.revertCommit(cloned.id, "main", head.id, head.id);
+  check(revert.ok, "revertCommit " + (revert.error?.reason ?? ""));
+  check((await client.removeRepository(cloned.id)).ok, "从测试设置移除克隆仓库");
+  check((await client.removeRepository(review.id)).ok, "从测试设置移除审阅仓库");
+}
+
 async function verify() {
+  check(fixture, "缺少隔离的审阅测试夹具");
   const client = new GitClient();
   const id = "primary";
   check((await client.initialize()).ok, "initialize");
@@ -65,6 +102,9 @@ async function verify() {
   await rejected("applyStash", client.applyStash(missing, "stash@{0}", first.id));
   await rejected("popStash", client.popStash(missing, "stash@{0}", first.id));
   await rejected("dropStash", client.dropStash(missing, "stash@{0}", first.id));
+
+  await verifyReview(client, fixture);
+  check((await client.activateRepository(id)).worktree?.id === id, "恢复主测试仓库");
 }
 
 void verify().then(() => status.set("原生桥接契约通过"), error => status.set("桥接失败 " + String(error)));
