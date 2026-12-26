@@ -8,8 +8,8 @@ import {
   motionDuration,
   motionOpacity,
 } from "../ui/motion";
-import { cleanup, computed, effect, keymap, signal, Text, untracked, View, type JSX, type ViewRef } from "nsh";
-import { palette as c, border, row, fill, font, monoFont, dim, scaledControlHeight, tabular, textScale, typeScale } from "../design/theme";
+import { cleanup, computed, effect, keymap, signal, Text, untracked, View, windowSize, type JSX, type ViewRef } from "nsh";
+import { palette as c, border, row, fill, font, monoFont, dim, scalePx, scaledControlHeight, tabular, textScale, typeScale } from "../design/theme";
 import { shortcutBinding, shortcutLabel } from "../design/shortcuts";
 import { Badge, Btn, createCopyFeedback, Flyout, FocusableRow, Icon, Kbd, TextArea } from "../ui/controls";
 import { t } from "nsh/i18n";
@@ -80,6 +80,8 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
   );
   const totalCount = () => s.overviewFiles().length;
   const panelWidth = () => s.measured() ?? s.left();
+  // 在小窗口放大系统文字时，至少为文件列表保留一整行和滚动空间。
+  const compact = computed(() => windowSize().height < 500 * textScale());
   const showShortcut = computed(
     () => panelWidth() >= (mode() === "push" ? PUSH_SHORTCUT_MIN_PANEL : SHORTCUT_MIN_PANEL) * textScale(),
   );
@@ -207,14 +209,14 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
           if (focusToken === token) panelFocused.set(false);
         });
       }}
-      style={{ paddingHorizontal: dim.readerInset, paddingTop: 8, paddingBottom: 2 }}
+      style={{ paddingHorizontal: dim.readerInset, paddingTop: compact() ? 3 : 8, paddingBottom: 2 }}
     >
       <View
         testID="commitPanelCard"
         style={{
           ...border(dim.radiusLg),
           borderColor: c().lineStrong,
-          padding: 12,
+          padding: compact() ? 6 : 12,
           backgroundColor: c().canvas,
           ...interactionTransition("field", "border-color"),
         }}
@@ -233,7 +235,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
           <If
             when={showCleanSummary()}
             else={
-              <View style={{ gap: 7 }}>
+              <View style={{ gap: compact() ? 2 : 7 }}>
                 <View
                   style={{
                     ...row,
@@ -261,6 +263,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                 </View>
                 <TextArea
                   id="message"
+                  style={compact() ? { height: scalePx(28) } : undefined}
                   accessibilityLabel="提交说明"
                   accessibilityDescribedBy={hasBlockReason() ? blockReasonRef() : null}
                   value={s.draft}
@@ -290,7 +293,9 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                     />
                     <Text
                       testID="commitBlockReason"
-                      style={{ ...font(typeScale.sm, c().ink2, "ui"), flexShrink: 1 }}
+                      tooltip={displayBlockReason()}
+                      style={{ ...font(typeScale.sm, c().ink2, "ui"), flexShrink: 1,
+                        numberOfLines: compact() ? 1 : undefined }}
                     >
                       {displayBlockReason()}
                     </Text>

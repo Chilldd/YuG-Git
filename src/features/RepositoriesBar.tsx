@@ -198,7 +198,10 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                             backgroundColor: active() ? c().accentSoft : "transparent",
                             boxShadow: undefined,
                           }}
-                          onPress={() => selection.select(id)}
+                          onPress={() => {
+                            tabRefs.get(id)?.focus();
+                            selection.select(id);
+                          }}
                         />
                       </View>
                     );

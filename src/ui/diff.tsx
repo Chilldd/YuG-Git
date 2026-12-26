@@ -1,5 +1,5 @@
 import { computed, Text, View, type JSX, type Point, type Size, type ViewStyle } from "nsh";
-import { DiffView, type DiffDecoration, type DiffHunk, type DiffHunkBounds, type DiffSeparator, type DiffStats, type DiffViewRef } from "nsh/base";
+import { DiffView, type DiffDecoration, type DiffHunkBounds, type DiffSeparator, type DiffStats, type DiffViewRef } from "nsh/base";
 import { dim, fill, font, measure, mono, palette as c, row, scaledDim, typeScale } from "../design/theme";
 import { Banner, Skeleton } from "./feedback";
 
@@ -14,7 +14,6 @@ export function CodeDiffView(p: {
   onScroll?: (event: { offset: Point; contentSize: Size; size: Size }) => void;
   onHunkBoundsChange?: (hunkBounds: DiffHunkBounds[]) => void;
   renderSeparator?: (sep: DiffSeparator) => JSX.Element;
-  renderHunkActions?: (hunk: DiffHunk) => JSX.Element;
   style?: ViewStyle;
 }) {
   return (
@@ -34,7 +33,6 @@ export function CodeDiffView(p: {
       onScroll={p.onScroll}
       onHunkBoundsChange={p.onHunkBoundsChange ? (e) => p.onHunkBoundsChange!(e.hunkBounds) : undefined}
       renderSeparator={p.renderSeparator}
-      renderHunkActions={p.renderHunkActions}
       styles={{
         side: { color: c().ink, backgroundColor: c().canvas },
         gutter: { backgroundColor: c().gutter, borderRightWidth: 1, borderColor: c().lineSoft },

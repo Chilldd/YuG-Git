@@ -57,7 +57,8 @@ export function TopBar(props: {
           height: "100%",
           paddingLeft: dim.barInset,
           gap: 6,
-
+          borderRightWidth: 1,
+          borderColor: c().lineSoft,
         }}
       >
         <View style={{ ...row, width: brandWidth, gap: 10, flexShrink: 0 }}>

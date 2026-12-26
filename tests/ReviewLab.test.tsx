@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { patchRanges } from "../src/ui/patchRanges";
 
 const service = "id:overviewFile-src/Application/Services/TenderSubmissionService.cs";
 const controller = "id:overviewFile-src/WebApi/Controllers/BidController.cs";
@@ -62,4 +63,14 @@ test("复制当前文件的单个差异块，不带下一块或其他文件的�
   await app.press("id:copyHunk-0");
   await app.waitUntil(() => app.clipboard() !== block);
   expect(app.clipboard()!.match(/^@@ /gm)?.length).toBe(1);
+});
+
+test("Git 范围按补丁分隔行计数，一个范围内可有多处修改", () => {
+  const patch = "diff --git a/a b/a\n@@ -2,3 +2,3 @@ f\n-a\n+b\n x\n-c\n+d\n@@ -20 +20 @@\n-old\n+new\n";
+  const ranges = patchRanges(patch);
+  expect(ranges.length).toBe(2);
+  expect(ranges.map((r) => r.line)).toEqual([2, 20]);
+  expect(patch.slice(ranges[0]!.index, ranges[1]!.index)).toBe("@@ -2,3 +2,3 @@ f\n-a\n+b\n x\n-c\n+d\n");
+  expect(patchRanges("@@ -0,0 +1 @@\n+value\r@@ text\n").length).toBe(1);
+  expect(patchRanges("Binary files differ")).toEqual([]);
 });

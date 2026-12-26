@@ -1,3 +1,4 @@
+import { patchRanges } from "../ui/patchRanges";
 import { createConfirmFocus } from "../ui/inputs";
 import { Collapse, delayedLoading, interactionTransition } from "../ui/motion";
 import { hasTextPatch, type DiffContent } from "../contracts/diff";
@@ -87,7 +88,7 @@ function PathButton(p: { s: State; path: string; blocked?: boolean }) {
         </Text>
         <If when={!!parts().dir || !!p.blocked}>
           <Text style={{ ...monoFont(typeScale.sm, c().pathInk), numberOfLines: 1, textOverflow: "ellipsis-middle" }}>
-            {p.blocked ? "无法完整确认" : parts().dir}
+            {p.blocked ? "无法完整确认" : p.path}
           </Text>
         </If>
       </View>
@@ -386,7 +387,11 @@ export function Diff(p: {
       () => undefined,
     );
   }
+  // 复制、编辑、局部撤销共享 Git 的 @@ 范围。导航使用 NSH 变更编号，
+  // 仅两种编号一一对应时才允许从导航推断当前 Git 范围。
+  const headers = computed(() => patchRanges(p.file?.patch ?? ""));
   const hunkCount = computed(() => stats().hunks);
+  const activeRange = computed(() => headers().length === hunkCount() ? activeHunk() : null);
   const hasHunks = computed(() => hunkCount() > 0);
   const hunkLabel = computed(() => {
     const total = hunkCount();
@@ -592,13 +597,11 @@ export function Diff(p: {
       restoreContext = undefined;
       hunkOpSeq++;
       if (!path) return null;
-      // 同一份补丁的所有分隔行共享标题，避免逐行扫描整个文件。
-      const headers = computed(() => Array.from(currentPatch().matchAll(/^@@ .*$/gm)));
       function copyBlock(index: number) {
         const header = headers()[index];
         if (!header || p.switching || p.truncated || path !== fileKey()) return;
         const block = currentPatch().slice(header.index, headers()[index + 1]?.index);
-        void s.copy(block, path + " · " + header[0]);
+        void s.copy(block, path + " · 差异块 " + (index + 1));
       }
       return (
         <View
@@ -648,47 +651,6 @@ export function Diff(p: {
               restoreContext?.(bounds);
             }}
             patch={currentPatch()}
-            renderHunkActions={(hunk) => {
-              const total = () => hunkCount();
-              const active = () => activeHunk() === hunk.index;
-              return (
-                <View style={{ ...row, gap: 5 }}>
-                  <If when={!!p.onDiscardHunk && (active() || total() === 1)}>
-                    <Btn id={`discardHunk-${hunk.index}`} label="撤销此处" density="xs" size={11.5}
-                      tip="仅撤销此处未暂存的更改" color={c().delInk}
-                      disabled={!!p.switching || !!s.busy()}
-                      onPress={() => p.onDiscardHunk?.(hunk.index)} />
-                  </If>
-                  <If when={total() > 1 && active()}>
-                  <View
-                    testID={`diffHunkBadge-${hunk.index}`}
-                    style={{
-                      ...row,
-                      height: scaledDim.line() - 2,
-                      paddingHorizontal: 7,
-                      borderRadius: dim.radiusSm,
-                      borderCurve: "continuous",
-                      borderWidth: 1,
-                      borderColor: c().accentBorder,
-                      backgroundColor: c().overlayBg,
-                      pointerEvents: "none",
-                    }}
-                  >
-                    <Text
-                      style={{
-                        ...font(typeScale.xs, c().accent, "ui"),
-                        ...tabular,
-                        fontWeight: 600,
-                        numberOfLines: 1,
-                      }}
-                    >
-                      {`${hunk.index + 1}/${total()}`}
-                    </Text>
-                  </View>
-                  </If>
-                </View>
-              );
-            }}
             renderSeparator={(sep) => (
               <View
                 style={{
@@ -702,9 +664,25 @@ export function Diff(p: {
                   gap: 10,
                 }}
               >
-                <Text style={{ ...fill, ...monoFont(typeScale.sm, c().accent), numberOfLines: 1 }}>
-                  {headers()[sep.gap]?.[0] ?? sep.header}
+                <Text style={{ ...fill, ...monoFont(typeScale.sm, c().accent), numberOfLines: 1 }}
+                  tooltip={headers()[sep.gap]?.label}>
+                  {headers()[sep.gap]?.label ?? sep.header}
                 </Text>
+                <If when={!!p.onDiscardHunk && !!headers()[sep.gap]}>
+                  <Btn
+                    id={"discardHunk-" + sep.gap}
+                    icon="undo"
+                    density="xs"
+                    accessibilityLabel={"撤销代码块 " + (sep.gap + 1)}
+                    tip="撤销此范围内的所有未暂存更改…"
+                    color={c().delInk}
+                    disabled={p.switching || p.truncated || !!s.busy()}
+                    style={{ paddingHorizontal: 0 }}
+                    onPress={() => {
+                      if (!p.switching && !p.truncated && path === fileKey()) p.onDiscardHunk?.(sep.gap);
+                    }}
+                  />
+                </If>
                 <If when={s.externalToolsAvailable && !p.readOnly}>
                   <Btn
                     id={"openHunk-" + sep.gap}
@@ -716,8 +694,7 @@ export function Diff(p: {
                     style={{ paddingHorizontal: 0 }}
                     onPress={() => {
                       if (p.switching || path !== fileKey()) return;
-                      const hit = / \+(\d+)/.exec(headers()[sep.gap]?.[0] ?? "");
-                      void s.openExternal("editor", undefined, path, hit ? Math.max(1, Number(hit[1])) : undefined);
+                      void s.openExternal("editor", undefined, path, headers()[sep.gap]?.line);
                     }}
                   />
                 </If>
@@ -1047,18 +1024,21 @@ export function Diff(p: {
                     onPress={() => navigateHunk("prev")}
                   />
                   <If when={showHunkCounter()}>
-                    <Text
-                      testID="diffHunkCounter"
-                      style={{
-                        ...font(11.5, c().ink2),
-                        ...tabular,
-                        fontWeight: 500,
-                        paddingHorizontal: 4,
-                        numberOfLines: 1,
-                      }}
-                    >
-                      {hunkLabel()}
-                    </Text>
+                    <View testID={activeHunk() === null ? undefined : "diffHunkBadge-" + activeHunk()}
+                      style={{ borderRadius: dim.radiusSm, backgroundColor: c().accentSoft }}>
+                      <Text
+                        testID="diffHunkCounter"
+                        style={{
+                          ...font(11.5, c().ink2),
+                          ...tabular,
+                          fontWeight: 500,
+                          paddingHorizontal: 4,
+                          numberOfLines: 1,
+                        }}
+                      >
+                        {hunkLabel()}
+                      </Text>
+                    </View>
                   </If>
                   <Btn
                     id="diffNextHunk"
@@ -1096,6 +1076,7 @@ export function Diff(p: {
               </If>
               <If when={showWrapBtn()}>
                 <Btn
+                  icon="wrap"
                   label={t("wrap")}
                   tip={`切换自动换行（${shortcutLabel("diffWrap")}）`}
                   size={12}
@@ -1115,18 +1096,17 @@ export function Diff(p: {
           const compactHunkNav = paneWidth() < 360 * textScale();
           const compactFileNav = paneWidth() < (p.comparisonTabs ? 1110 : 900) * textScale();
           const items: (RowActionItem | null | undefined)[] = [];
-          if (p.onDiscardHunk && activeHunk() !== null) items.push({
+          if (p.onDiscardHunk && activeRange() !== null) items.push({
             id: "discardActiveHunkMenuItem", label: "撤销当前代码块", destructive: true,
             disabled: !!p.switching || !!s.busy(),
-            onSelect: () => { const index = activeHunk(); if (index !== null) p.onDiscardHunk?.(index); },
+            onSelect: () => { const index = activeRange(); if (index !== null && !p.switching) p.onDiscardHunk?.(index); },
           });
           if (s.externalToolsAvailable && !p.readOnly) items.push({
             id: "openDiffEditor", label: "在编辑器中打开", disabled: !!p.switching || !p.file,
             onSelect: () => {
               if (p.switching || !p.file) return;
-              const headers = p.file.patch.split("\n").filter(line => line.startsWith("@@ "));
-              const hit = / \+(\d+)/.exec(headers[activeHunk() ?? 0] ?? "");
-              const line = hit ? Math.max(1, Number(hit[1])) : undefined;
+              const index = activeRange();
+              const line = index === null ? undefined : headers()[index]?.line;
               void s.openExternal("editor", undefined, pathOf(p.file), line);
             },
           });
