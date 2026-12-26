@@ -365,6 +365,9 @@ impl WorkspaceService {
             let line = String::from_utf8_lossy(&detail.stdout);
             let ids: Vec<&str> = line.split_whitespace().collect();
             if ids.first().copied() != Some(commit) || ids.len() != 2 { return Err(invalid("仅支持具有一个父提交的普通提交")); }
+            // 不允许在当前分支上意外反转另一个无关分支的提交。
+            run_in_worktree(&self.git, &ctx.root, &["merge-base", "--is-ancestor", commit, head], OP)
+                .map_err(|_| invalid("目标提交不在当前分支的历史中"))?;
             verify()?;
             run_in_worktree(&self.git, &ctx.root, &["revert", "--no-edit", commit], OP)?;
             Ok(())

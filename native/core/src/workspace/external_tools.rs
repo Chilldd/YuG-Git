@@ -53,8 +53,11 @@ pub(super) fn launch(git: &GitCli, root: &Path, target_root: Option<&str>, relat
             _ => { command.arg(destination); }
         }
     }
-    let mut child = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
-        .map_err(|e| invalid(format!("无法启动工具：{e}")))?;
+    // 编辑器无需继承应用的标准流；终端需要保留交互输入与输出。
+    if kind != "terminal" {
+        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    }
+    let mut child = command.spawn().map_err(|e| invalid(format!("无法启动工具：{e}")))?;
     std::thread::spawn(move || { let _ = child.wait(); });
     Ok(())
 }

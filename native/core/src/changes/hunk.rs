@@ -5,7 +5,7 @@ use crate::error::{CoreError, ErrorKind};
 use crate::git::{run_in_worktree_with_input, status, worktree, GitCli};
 use crate::git::status::{ParsedCode, ParsedFileState, ParsedHead};
 use crate::git::worktree::WorktreeContext;
-use crate::paths::validate_git_relative_path;
+use crate::paths::{canonicalize_existing, path_is_within, validate_git_relative_path};
 
 use super::model::{DiffComparison, DiffContent, DIFF_LARGE_LIMIT_BYTES};
 
@@ -53,7 +53,9 @@ fn select_hunk(patch: &str, path: &str, index: usize) -> Option<String> {
 fn verify_target(git: &GitCli, root: &Path, path: &str, branch: &str, head: &str) -> Result<WorktreeContext, CoreError> {
     let ctx = worktree::validate_write_preflight(git, root, OPERATION, path,
         "请先完成或中止当前 Git 操作", |_| {
-            validate_git_relative_path(path).map_err(|_| invalid(path, "文件路径无效"))
+            validate_git_relative_path(path).map_err(|_| invalid(path, "文件路径无效"))?;
+            if path.split('/').any(|p| p.eq_ignore_ascii_case(".git")) { return Err(invalid(path, "不能撤销 Git 元数据")); }
+            Ok(())
         })?;
     let state = status::read_status_for_path(git, &ctx.root, path, OPERATION)?;
     if !matches!(&state.head, ParsedHead::Branch { name, commit, .. } if name == branch && commit == head) {
@@ -73,6 +75,10 @@ fn verify_target(git: &GitCli, root: &Path, path: &str, branch: &str, head: &str
         if ty.is_symlink() || (parts.peek().is_some() && !ty.is_dir()) || (parts.peek().is_none() && !ty.is_file()) {
             return Err(invalid(path, "文件或父目录类型不支持安全撤销"));
         }
+    }
+    let canonical = canonicalize_existing(&target).map_err(|_| changed(path))?;
+    if !path_is_within(&ctx.root, &canonical) || path_is_within(&ctx.git_dir, &canonical) || path_is_within(&ctx.git_common_dir, &canonical) {
+        return Err(invalid(path, "目标超出工作树范围"));
     }
     Ok(ctx)
 }

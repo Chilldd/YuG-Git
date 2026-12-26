@@ -39,38 +39,45 @@ export function createReviewState(deps: {
   enabled: () => boolean;
   setStatus: (message: string) => void;
 }) {
-  const book = signal<{ scope: string; entries: ReadonlyMap<string, ReviewEntry> }>({ scope: "", entries: new Map() });
+  const books = signal<ReadonlyMap<string, ReadonlyMap<string, ReviewEntry>>>(new Map());
   const pending = signal(false);
   let revision = 0;
-  const entries = computed(() => {
-    const saved = book();
-    return saved.scope === deps.scope() ? saved.entries : undefined;
-  });
+  const entries = computed(() => books().get(deps.scope()));
   function status(path: string): ReviewStatus {
     return entries()?.get(path)?.status ?? "unreviewed";
   }
+  function save(scope: string, entries: ReadonlyMap<string, ReviewEntry>) {
+    const next = new Map(books());
+    // 有界会话记录，避免长时间切换仓库积累无限元数据。
+    next.delete(scope);
+    if (entries.size) next.set(scope, entries);
+    while (next.size > 16) next.delete(next.keys().next().value!);
+    books.set(next);
+  }
   function clear() {
-    revision++;
-    book.set({ scope: "", entries: new Map() });
+    // 切换工作树会停止原监听；保留标记作为待复核提醒，绝不沿用已审阅结论。
+    invalidate();
   }
   function invalidate(event?: WatchEvent) {
     revision++;
-    const saved = book();
+    const scope = deps.scope();
+    const saved = books().get(scope);
+    if (!saved) return;
     let next: Map<string, ReviewEntry> | undefined;
-    for (const [path, entry] of saved.entries) {
+    for (const [path, entry] of saved) {
       if (entry.status === "reviewed" && affectsReview(event, entry.file)) {
-        next ??= new Map(saved.entries);
+        next ??= new Map(saved);
         next.set(path, { ...entry, status: "stale" });
       }
     }
-    if (next) book.set({ scope: saved.scope, entries: next });
+    if (next) save(scope, next);
   }
   function write(file: FileStatus, value: ReviewEntry["status"] | undefined) {
     const scope = deps.scope();
     const next = new Map(entries());
     if (value) next.set(file.path, { file, status: value });
     else next.delete(file.path);
-    book.set({ scope, entries: next });
+    save(scope, next);
   }
   async function toggle(candidate: Candidate, stillDisplayed: () => boolean) {
     if (pending() || !deps.enabled() || !stillDisplayed() ||

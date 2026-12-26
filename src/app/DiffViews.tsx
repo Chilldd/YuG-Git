@@ -105,6 +105,7 @@ export function OverviewDetail(p: { s: State; file?: FileStatus; reader: ReturnT
             s={s}
             path={displayedFile()?.path ?? ""}
             switching={
+              !!reader.result() && (reader.result()?.repoId !== s.repo() || reader.result()?.repoId !== s.settledRepo()) ||
               displayedFile()?.path !== p.file?.path ||
               displayedMode() !== reader.comparison() ||
               (reader.result()?.fullContext ?? false) !== reader.fullContext() ||

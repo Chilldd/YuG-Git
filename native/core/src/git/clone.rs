@@ -35,7 +35,16 @@ pub(crate) fn clone_repository(git: &GitCli, remote: &str, destination: &str) ->
     let dest = dest.to_str().ok_or_else(|| invalid(destination, "目标路径无法表示为文本"))?;
     let output = execute(git, &parent, &["-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "protocol.ssh.allow=always", "clone", "--no-recurse-submodules", "--", remote, dest], OP, destination)?;
     if !output.success {
-        return Err(CoreError::new(ErrorKind::GitCommandFailed, OP, destination, "Git 克隆失败", "检查网络、远端访问权限及目标目录；不要直接覆盖已有文件"));
+        // 不回显可能由认证服务返回的凭据；提供常见错误分类。
+        let stderr = String::from_utf8_lossy(&output.stderr).to_lowercase();
+        let reason = if stderr.contains("authentication") || stderr.contains("permission denied") || stderr.contains("could not read username") {
+            "远端认证失败或没有访问权限"
+        } else if stderr.contains("could not resolve") || stderr.contains("failed to connect") || stderr.contains("connection timed out") {
+            "无法连接远端仓库"
+        } else if stderr.contains("repository not found") || stderr.contains("not found") {
+            "远端仓库不存在或不可访问"
+        } else { "Git 克隆失败" };
+        return Err(CoreError::new(ErrorKind::GitCommandFailed, OP, destination, reason, "检查网络、远端访问权限及目标目录；不要直接覆盖已有文件"));
     }
     Ok(())
 }
