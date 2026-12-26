@@ -340,6 +340,37 @@ impl WorkspaceService {
         )
     }
 
+    /// 克隆至尚不存在的目录，不自动覆盖文件或递归下载子模块。
+    pub fn clone_repository(&self, remote: &str, destination: &str) -> Result<(), CoreError> {
+        crate::git::clone::clone_repository(&self.git, remote, destination)
+    }
+
+    /// 在干净工作树上回退普通历史提交，保留 Git 自己管理的冲突现场。
+    pub fn revert_commit(&self, worktree: &Worktree, branch: &str, head: &str, commit: &str) -> Result<(), CoreError> {
+        use crate::{error::ErrorKind, git::{run_in_worktree, status, worktree as git_worktree}};
+        const OP: &str = "回退提交";
+        let invalid = |reason: &str| CoreError::new(ErrorKind::InvalidRequest, OP, commit, reason, "刷新状态，确认目标提交与工作树后重试");
+        if !matches!(commit.len(), 40 | 64) || !commit.bytes().all(|b| b.is_ascii_hexdigit()) { return Err(invalid("必须指定完整提交 SHA")); }
+        run_repository_write(&self.git, &self.history_cache, worktree, OP, |ctx, _| {
+            let verify = || {
+                git_worktree::validate_write_preflight_with_context(&self.git, ctx, OP, commit, "先完成或中止当前 Git 操作", |_| Ok(()))?;
+                let current = status::read_status_with_operation(&self.git, &ctx.root, OP)?;
+                if !matches!(&current.head, status::ParsedHead::Branch { name, commit, .. } if name == branch && commit == head) || !current.files.is_empty() {
+                    return Err(invalid("分支或 HEAD 已变化，或工作树不干净"));
+                }
+                Ok(())
+            };
+            verify()?;
+            let detail = run_in_worktree(&self.git, &ctx.root, &["show", "-s", "--format=%H %P", commit], OP)?;
+            let line = String::from_utf8_lossy(&detail.stdout);
+            let ids: Vec<&str> = line.split_whitespace().collect();
+            if ids.first().copied() != Some(commit) || ids.len() != 2 { return Err(invalid("仅支持具有一个父提交的普通提交")); }
+            verify()?;
+            run_in_worktree(&self.git, &ctx.root, &["revert", "--no-edit", commit], OP)?;
+            Ok(())
+        })
+    }
+
     /// 使用明确配置的可执行文件打开当前或关联工作树。
     #[allow(clippy::too_many_arguments)]
     pub fn launch_external_tool(&self, worktree: &Worktree, target_root: Option<&str>, relative: Option<&str>, program: &str, kind: &str, line: Option<u32>) -> Result<(), CoreError> {

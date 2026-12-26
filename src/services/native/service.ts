@@ -59,6 +59,10 @@ export function createNativeService(client: NativeGitClient): GitService {
         (result) => result.repositories.map((repo) => ({ ...repo })),
       );
     },
+    cloneRepository: client.cloneRepository ? (remote, destination) =>
+      callVoid("克隆仓库", destination, () => client.cloneRepository!(remote, destination)) : undefined,
+    revertCommit: client.revertCommit ? (id, branch, head, commit) =>
+      callVoid("回退提交", commit, () => client.revertCommit!(id, branch, head, commit)) : undefined,
     launchExternalTool: client.launchExternalTool ? (id, root, relative, program, kind, line) =>
       callVoid("打开外部工具", id, () => client.launchExternalTool!(id, root, relative, program, kind, line)) : undefined,
     pickFolder() {

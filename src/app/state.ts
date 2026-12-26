@@ -44,6 +44,7 @@ export type { UiPreferences } from "./preferences";
 
 export type ConfirmDialog =
   | { kind: "removeRepo"; id: string; title: string; message: string; detail?: string; confirmLabel?: string }
+  | { kind: "revert"; id: string; branch: string; head: string; commit: string; title: string; message: string; detail?: string; confirmLabel?: string }
   | { kind: "discardHunk"; id: string; path: string; branch: string; head: string; expected: string; index: number; large: boolean; title: string; message: string; detail?: string; confirmLabel?: string }
   | {
       kind: "deleteBranch";
@@ -1193,6 +1194,7 @@ export function createState(service: GitService) {
         : mergeBranch(current.branch));
     } else if (current.kind === "push") void syncRemote("push");
     else if (current.kind === "abortMerge") void abortMerge();
+    else if (current.kind === "revert") void revertCommit(current);
     else if (current.kind === "discardHunk") void discardHunk(current);
     else void removeRepository(current.id);
   }
@@ -1326,6 +1328,66 @@ export function createState(service: GitService) {
     () => epochOf(settledRepo()),
   );
 
+  const cloneOpen = signal(false);
+  function requestClone() {
+    if (!service.cloneRepository || busy() || initError()) return;
+    popup.set("");
+    cloneOpen.set(true);
+  }
+  async function cloneRepository(remote: string, destination: string): Promise<string | null> {
+    if (!service.cloneRepository || busy() || initError()) return "当前无法克隆";
+    const op = beginOperation("clone", "正在克隆仓库…", { detail: destination });
+    if (!op) return "其他操作正在进行";
+    status.set("正在克隆仓库…");
+    let result;
+    try { result = await service.cloneRepository(remote, destination); }
+    finally { endOperation(op); }
+    if (disposed) return null;
+    if (!result.ok) {
+      status.set(errorMessage(result.error));
+      return [result.error.reason, result.error.nextStep].filter(Boolean).join("。");
+    }
+    cloneOpen.set(false);
+    status.set("克隆完成，正在打开仓库…");
+    await openFolder(destination);
+    return null;
+  }
+
+  function canRevertCommit() {
+    const current = logState.current();
+    return !!service.revertCommit && canEditDraft() && !busy() && !refreshing() &&
+      history() && overview()?.head.kind === "branch" && !!overview()?.isClean &&
+      !overview()?.operation && current?.parents.length === 1;
+  }
+  function requestRevertCommit() {
+    const current = logState.current();
+    const head = overview()?.head;
+    if (!canRevertCommit() || !current || !head?.branch || !head.commit) return;
+    popup.set("");
+    confirm.set({ kind: "revert", id: settledRepo(), branch: head.branch, head: head.commit,
+      commit: current.fullSha, title: "回退提交", message: "回退此提交？",
+      detail: `${current.fullSha.slice(0, 7)} · ${current.subject}\n将在 ${head.branch} 上创建一个新的反向提交，不重写历史。若发生冲突，保留现场供处理。`, confirmLabel: "创建回退提交" });
+  }
+  async function revertCommit(target: Extract<ConfirmDialog, { kind: "revert" }>) {
+    const head = overview()?.head;
+    if (!service.revertCommit || !canRevertCommit() || settledRepo() !== target.id ||
+        head?.branch !== target.branch || head.commit !== target.head || logState.current()?.fullSha !== target.commit) return;
+    const result = await runWrite("revert", "正在回退提交…", id =>
+      service.revertCommit!(id, target.branch, target.head, target.commit), target.commit.slice(0, 7));
+    if (!result) return;
+    // 不论成功或失败都重新读取，以呈现 Git 保留的冲突现场。
+    await refresh();
+    if (disposed || settledRepo() !== target.id) return;
+    if (!result.ok) {
+      setNotice(result.error);
+      status.set(errorMessage(result.error));
+      if (overview()?.operation === "revert") setTab("changes");
+    } else {
+      setOperationReport(target.id, { tone: "success", title: "已创建回退提交" });
+      status.set("已创建回退提交");
+    }
+  }
+
   async function openExternal(kind: "editor" | "terminal", targetRoot?: string, relative?: string, line?: number) {
     const id = settledRepo();
     if (!service.launchExternalTool || !id || !canEditDraft() || busy()) return;
@@ -1456,6 +1518,13 @@ export function createState(service: GitService) {
     watchDegraded,
     openFolder,
     pickDirectory,
+    cloneAvailable: !!service.cloneRepository,
+    cloneOpen,
+    requestClone,
+    cloneRepository,
+    revertAvailable: !!service.revertCommit,
+    canRevertCommit,
+    requestRevertCommit,
     externalToolsAvailable: !!service.launchExternalTool,
     openExternal,
     pickAndOpenFolder,

@@ -163,6 +163,20 @@ impl GitClient {
         lifecycle::relocate_repository(this, id, folder).await
     }
 
+    pub async fn clone_repository(this: Instance<Self>, remote: String, destination: String) -> OperationResult {
+        let target = destination.clone();
+        OperationResult::from_result(run_read_op(this, "克隆仓库", target, move |shared| {
+            shared.service("克隆仓库", &destination)?.clone_repository(&remote, &destination).map_err(Into::into)
+        }).await)
+    }
+
+    pub async fn revert_commit(this: Instance<Self>, id: String, branch: String, head: String, commit: String) -> OperationResult {
+        let target = commit.clone();
+        OperationResult::from_result(run_tree_write(this, id, "回退提交", target, move |s, t| {
+            s.revert_commit(t, &branch, &head, &commit)
+        }).await)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub async fn launch_external_tool(this: Instance<Self>, id: String, target_root: Option<String>, relative: Option<String>, program: String, kind: String, line: Option<u32>) -> OperationResult {
         let target = id.clone();

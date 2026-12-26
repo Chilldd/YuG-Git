@@ -14,6 +14,8 @@ export type OperationKind =
   | "abortMerge"
   | "delete"
   | "discard"
+  | "clone"
+  | "revert"
   | "openRepo"
   | "relocate"
   | "pin"

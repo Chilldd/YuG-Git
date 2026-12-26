@@ -20,6 +20,7 @@ import { History, SidebarCommitCard, SidebarHistoryDetailError } from "../featur
 import { WorkspaceBannerSlot } from "./ShellBanners";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ExternalToolsDialog } from "./ExternalToolsDialog";
+import { CloneDialog } from "./CloneDialog";
 import { EmptyRepoPanel, ErrorPanel, Footer } from "./ShellChrome";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 import { shortcutBinding, shortcutLabel } from "../design/shortcuts";
@@ -406,6 +407,7 @@ export function Shell(props: { service: GitService }) {
         <ShortcutsDialog s={s} />
         <ConfirmDialog s={s} />
         <ExternalToolsDialog s={s} />
+        <CloneDialog s={s} />
       </View>
     </Window>
   );

@@ -716,6 +716,9 @@ export function SidebarCommitCard(props: { s: State }) {
               </Text>
             </View>
             <View style={{ ...row, gap: 4, flexShrink: 0 }}>
+              {props.s.revertAvailable ? <Btn id="revertCommit" label="回退" density="xs" size={11} framed
+                tip={props.s.canRevertCommit() ? "创建反向提交，保留历史" : "需要干净工作树和普通非合并提交"}
+                disabled={!props.s.canRevertCommit()} onPress={props.s.requestRevertCommit} /> : null}
               <Flyout label="提交元数据"
                 id="commitMeta"
                 open={props.s.popup}
