@@ -81,6 +81,7 @@ export function Footer(props: { s: State }) {
         density="xs"
         onPress={() => s.shortcutsOpen.set(true)}
       />
+      {s.externalToolsAvailable ? <Btn id="externalToolsSettings" label="外部工具" density="xs" size={11} onPress={() => s.popup.set("externalTools")} /> : null}
       <View style={{ width: 1, height: 12, backgroundColor: c().line, flexShrink: 0 }} />
       <Flyout
         label="界面布局"

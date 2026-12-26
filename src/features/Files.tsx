@@ -679,6 +679,7 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
           void Menu.popup(
             [
               { label: t("copy"), onSelect: () => void s.copy(cur.path) },
+              s.externalToolsAvailable ? { label: "在编辑器中打开", onSelect: () => void s.openExternal("editor", undefined, cur.path) } : null,
               s.capabilities.discard ? { type: "separator" as const } : null,
               s.capabilities.discard
                 ? {
@@ -765,6 +766,7 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
             onFocusChange={(focused) => menuFocused.set(focused)}
             items={[
               { label: t("copy"), onSelect: () => void s.copy(f().path) },
+              s.externalToolsAvailable ? { label: "在编辑器中打开", onSelect: () => void s.openExternal("editor", undefined, f().path) } : null,
               s.capabilities.discard ? { type: "separator" as const } : null,
               s.capabilities.discard
                 ? {

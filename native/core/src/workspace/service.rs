@@ -340,6 +340,12 @@ impl WorkspaceService {
         )
     }
 
+    /// 使用明确配置的可执行文件打开当前或关联工作树。
+    #[allow(clippy::too_many_arguments)]
+    pub fn launch_external_tool(&self, worktree: &Worktree, target_root: Option<&str>, relative: Option<&str>, program: &str, kind: &str, line: Option<u32>) -> Result<(), CoreError> {
+        super::external_tools::launch(&self.git, worktree.root(), target_root, relative, program, kind, line)
+    }
+
     /// 列出同一仓库的全部关联工作树及其状态。
     pub fn list_worktrees(&self, worktree: &Worktree) -> Result<Vec<LinkedWorktree>, CoreError> {
         worktree_ops::list_worktrees_for_root(&self.git, worktree.root())

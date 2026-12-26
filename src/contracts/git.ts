@@ -146,6 +146,7 @@ export interface GitService {
   initialize(): Promise<ServiceResult<void>>;
   gitVersion(): Promise<ServiceResult<string>>;
   repositories(): Promise<ServiceResult<RepositoryEntry[]>>;
+  launchExternalTool?(id: string, targetRoot: string | null, relative: string | null, program: string, kind: string, line: number | null): Promise<ServiceResult<void>>;
   pickFolder(): Promise<ServiceResult<string | null>>;
   openFolder(folder: string): Promise<ServiceResult<WorktreeInfo>>;
   activateRepository(id: string): Promise<ServiceResult<WorktreeInfo>>;

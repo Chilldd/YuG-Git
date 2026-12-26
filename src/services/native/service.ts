@@ -59,6 +59,8 @@ export function createNativeService(client: NativeGitClient): GitService {
         (result) => result.repositories.map((repo) => ({ ...repo })),
       );
     },
+    launchExternalTool: client.launchExternalTool ? (id, root, relative, program, kind, line) =>
+      callVoid("打开外部工具", id, () => client.launchExternalTool!(id, root, relative, program, kind, line)) : undefined,
     pickFolder() {
       return call(
         "选择仓库目录",

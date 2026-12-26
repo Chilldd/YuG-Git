@@ -163,6 +163,14 @@ impl GitClient {
         lifecycle::relocate_repository(this, id, folder).await
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub async fn launch_external_tool(this: Instance<Self>, id: String, target_root: Option<String>, relative: Option<String>, program: String, kind: String, line: Option<u32>) -> OperationResult {
+        let target = id.clone();
+        OperationResult::from_result(run_tree_read(this, id, "打开外部工具", target, move |s, t| {
+            s.launch_external_tool(t, target_root.as_deref(), relative.as_deref(), &program, &kind, line)
+        }).await)
+    }
+
     /// 打开系统单目录选择对话框，返回选中的目录路径；取消时成功且路径为空。
     pub async fn pick_folder(this: Instance<Self>) -> PickFolderResult {
         ops::pick_folder(this).await

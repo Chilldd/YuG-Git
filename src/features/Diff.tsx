@@ -1031,6 +1031,16 @@ export function Diff(p: {
             disabled: !!p.switching || !!s.busy(),
             onSelect: () => { const index = activeHunk(); if (index !== null) p.onDiscardHunk?.(index); },
           });
+          if (s.externalToolsAvailable && !p.readOnly) items.push({
+            id: "openDiffEditor", label: "在编辑器中打开", disabled: !!p.switching || !p.file,
+            onSelect: () => {
+              if (p.switching || !p.file) return;
+              const headers = p.file.patch.split("\n").filter(line => line.startsWith("@@ "));
+              const hit = / \+(\d+)/.exec(headers[activeHunk() ?? 0] ?? "");
+              const line = hit ? Math.max(1, Number(hit[1])) : undefined;
+              void s.openExternal("editor", undefined, pathOf(p.file), line);
+            },
+          });
           // 复制当前实际显示的补丁；截断预览必须明确标示，切换时禁止复制旧文件。
           items.push({
             id: "copyDiffMenuItem",
@@ -1310,7 +1320,7 @@ export function Patch(p: {
           <Text style={{ ...fill, ...font(12, isTruncated() && !p.largeDiffLoading ? c().warnInk : c().ink3), minWidth: 140 }}
             role="status" accessibilityLiveRegion="polite">
             {p.largeDiffLoading ? "正在读取差异…" : isTruncated()
-              ? p.largeDiff ? "差异超过 1 MiB，仅显示前部内容" : "差异超过 128 KiB，仅显示前部内容"
+              ? p.largeDiff ? "差异超过 1 MiB，仅显示前部内容" : p.fullContext ? "完整上下文超过 128 KiB 预览上限，可能未包含文件后部改动" : "差异过长，仅显示前 128 KiB，统计仅包含预览部分"
               : diffError() ? "扩大预览读取失败" : "已加载扩大后的差异预览"}
           </Text>
           <If when={!!p.onToggleLargeDiff}>

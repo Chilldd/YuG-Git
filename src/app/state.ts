@@ -1326,6 +1326,24 @@ export function createState(service: GitService) {
     () => epochOf(settledRepo()),
   );
 
+  async function openExternal(kind: "editor" | "terminal", targetRoot?: string, relative?: string, line?: number) {
+    const id = settledRepo();
+    if (!service.launchExternalTool || !id || !canEditDraft() || busy()) return;
+    const config = pref();
+    const program = (kind === "editor" ? config.editorExecutable : config.terminalExecutable)?.trim() ?? "";
+    if (kind === "editor" && !program) {
+      popup.set("externalTools");
+      return;
+    }
+    const result = await service.launchExternalTool(id, targetRoot ?? null, relative ?? null, program,
+      kind === "editor" ? config.editorKind ?? "generic" : "terminal", line ?? null);
+    if (disposed || settledRepo() !== id) return;
+    if (!result.ok) {
+      setNotice(result.error);
+      status.set(errorMessage(result.error));
+    } else status.set(kind === "editor" ? "已启动编辑器" : "已启动终端");
+  }
+
   async function pickDirectory(): Promise<string | null> {
     const picked = await service.pickFolder();
     if (!picked.ok) {
@@ -1438,6 +1456,8 @@ export function createState(service: GitService) {
     watchDegraded,
     openFolder,
     pickDirectory,
+    externalToolsAvailable: !!service.launchExternalTool,
+    openExternal,
     pickAndOpenFolder,
     relocateRepository,
     pickAndRelocate,
