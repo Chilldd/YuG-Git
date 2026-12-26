@@ -50,8 +50,8 @@ function DiscardConfirmBanner(p: { focus: ReturnType<typeof createConfirmFocus>;
   );
 }
 
-function PathButton(p: { s: State; path: string; blocked?: boolean }) {
-  const parts = () => splitGitPath(p.path);
+function PathButton(p: { s: State; path: string; compact: boolean; blocked?: boolean }) {
+  const parts = computed(() => splitGitPath(p.path));
   const copyFeedback = createCopyFeedback();
   return (
     <FocusableRow
@@ -83,12 +83,12 @@ function PathButton(p: { s: State; path: string; blocked?: boolean }) {
     >
       <Icon name={copyFeedback.copied() ? "check" : "document"} size={16} color={copyFeedback.copied() ? c().addInk : c().accent} />
       <View style={{ flexShrink: 1, minWidth: 0 }}>
-        <Text style={{ ...font(typeScale.title, c().ink), fontWeight: 600, numberOfLines: 1, textOverflow: "ellipsis-middle" }}>
+        <Text style={{ ...font(p.compact ? typeScale.body : typeScale.title, c().ink), fontWeight: 600, numberOfLines: 1, textOverflow: "ellipsis-middle" }}>
           {parts().name}
         </Text>
         <If when={!!parts().dir || !!p.blocked}>
           <Text style={{ ...monoFont(typeScale.sm, c().pathInk), numberOfLines: 1, textOverflow: "ellipsis-middle" }}>
-            {p.blocked ? "无法完整确认" : p.path}
+            {p.blocked ? "无法完整确认" : parts().dir}
           </Text>
         </If>
       </View>
@@ -138,7 +138,8 @@ function DiffChrome(p: {
   const hasTabs = () => !!p.comparisonTabs;
   const tabsInSecondaryBar = () =>
     hasTabs() && paneWidth() < (p.isNonText ? 560 : 780) * scale();
-  const discardInMenu = () => !p.readOnly && paneWidth() < 560 * scale();
+  // 窄窗把破坏性动作和分块撤销一起收入菜单，让出文件名和换行的位置。
+  const discardInMenu = () => !p.readOnly && paneWidth() < 680 * scale();
   const inlineReview = computed(() => paneWidth() >= 580 * scale());
   const showReviewLabel = computed(() => paneWidth() >= 850 * scale());
   const stale = computed(() => !!p.reviewAction && s.review.status(p.path) === "stale");
@@ -189,7 +190,7 @@ function DiffChrome(p: {
       <If when={showHeader()}>
         <>
           <PanelHeader style={{ overflow: "hidden", paddingVertical: 2, gap: 4, ...s.headerMotion }}>
-            <PathButton s={s} path={p.path}
+            <PathButton s={s} path={p.path} compact={paneWidth() < 680 * scale()}
               blocked={!p.readOnly && !!p.fileStatus && !p.switching && !p.reviewAction} />
             <If when={showConflictBadgeComputed()}>
               <Badge label="冲突" tone="del" size={10.5} style={{ flexShrink: 0 }} />
@@ -588,6 +589,12 @@ export function Diff(p: {
     ),
   );
 
+  // 窄栏下保留一键换行。比较范围内联时，给三段选择器留出空间。
+  const inlineWrap = (width: number) => {
+    const available = width / textScale();
+    return available >= 580 && (!p.comparisonTabs || available < 780 || available >= 1100);
+  };
+
   function content() {
     const f = () => p.file!;
     const currentPatch = () => f().patch;
@@ -922,7 +929,7 @@ export function Diff(p: {
           const showSearchBtn = computed(() => paneWidth() >= 420 * textScale());
           const showSplitSegmented = computed(() => supportsSplit() && !compactLayout());
           const showExpandBtn = computed(() => canExpand() && !compactToggles());
-          const showWrapBtn = computed(() => !compactToggles());
+          const showWrapBtn = computed(() => inlineWrap(paneWidth()));
           return (
             <>
               <If
@@ -1076,14 +1083,16 @@ export function Diff(p: {
               </If>
               <If when={showWrapBtn()}>
                 <Btn
+                  id="diffWrapToggle"
                   icon="wrap"
-                  label={t("wrap")}
+                  label={compactToggles() ? undefined : t("wrap")}
+                  accessibilityLabel={t("wrap")}
                   tip={`切换自动换行（${shortcutLabel("diffWrap")}）`}
                   size={12}
                   selected={s.pref().wrap}
                   pressed={s.pref().wrap}
                   density="sm"
-                  style={{ paddingHorizontal: 9, flexShrink: 0 }}
+                  style={{ paddingHorizontal: compactToggles() ? 0 : 9, flexShrink: 0 }}
                   onPress={() => s.save({ wrap: !s.pref().wrap })}
                 />
               </If>
@@ -1184,7 +1193,7 @@ export function Diff(p: {
               onSelect: toggleExpand,
             });
           }
-          if (compactToggles) {
+          if (!inlineWrap(paneWidth())) {
             items.push({
               id: "toggleWrapMenuItem",
               label: t("wrap"),

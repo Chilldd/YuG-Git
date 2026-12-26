@@ -85,3 +85,27 @@ test("900x540 窄窗下标题栏与差异标题栏保留关键控件且不裁切
   await app.waitFor("id:discardFileMenuItem");
   await app.keyboard.press("Escape");
 });
+
+test("窄窗保留目录和一键换行，文件撤销仍经二次确认", async () => {
+  const app = await open("./MockApp.tsx", { width: 900, height: 540, platform: "windows", reducedMotion: true });
+  const path = "src/Application/Services/TenderSubmissionService.cs";
+  await app.waitFor("id:diffWrapToggle");
+  await app.waitFor("id:diffHunkNav");
+  expect(app.layout("id:diffPath")!.width).toBeGreaterThan(200);
+  expect(app.texts().filter((x) => x === "src/Application/Services").length).toBeGreaterThan(1);
+  await app.press("id:diffPath");
+  await app.waitUntil(() => app.clipboard() === path);
+  const position = app.layout("id:reviewFile");
+  await app.press("id:diffWrapToggle");
+  await app.waitUntil(() => JSON.parse(app.storage().preferences ?? "{}").wrap === true);
+  expect(app.layout("id:reviewFile")).toEqual(position);
+  expect(app.layout("id:diffWrapToggle")!.clipped).toBe(false);
+  await app.press("id:diffHeaderOverflow");
+  await app.waitFor("id:discardFileMenuItem");
+  expect(app.shows("id:toggleWrapMenuItem")).toBe(false);
+  await app.press("id:discardFileMenuItem");
+  await app.waitFor("id:confirmDiscard");
+  await app.press("id:cancelDiscard");
+  await app.waitFor("id:confirmDiscard", { state: "gone" });
+  expect(app.shows("id:overviewFile-" + path)).toBe(true);
+});
