@@ -80,6 +80,7 @@ export function Footer(props: { s: State }) {
         density="xs"
         onPress={() => s.shortcutsOpen.set(true)}
       />
+      {s.externalToolsAvailable ? <Btn id="externalToolsSettings" label="外部工具" density="xs" size={11} onPress={() => s.popup.set("externalTools")} /> : null}
       <View style={{ width: 1, height: 12, backgroundColor: c().line, flexShrink: 0 }} />
       <Flyout
         label="界面布局"
@@ -310,7 +311,7 @@ export function EmptyRepoPanel(props: { s: State }) {
       <Text style={{ ...font(typeScale.body, c().ink3, "body"), maxWidth: measure.empty, textAlign: "center" }}>
         选择任意本地工作树目录或其子目录以开始查看状态
       </Text>
-      <View style={{ paddingTop: 6 }}>
+      <View style={{ ...row, paddingTop: 6, gap: 8 }}>
         <Btn
           id="emptyOpenRepo"
           main
@@ -319,6 +320,7 @@ export function EmptyRepoPanel(props: { s: State }) {
           density="lg"
           onPress={() => void s.pickAndOpenFolder()}
         />
+        {s.cloneAvailable ? <Btn label="克隆仓库…" framed density="lg" disabled={!!s.busy()} onPress={s.requestClone} /> : null}
       </View>
     </View>
   );

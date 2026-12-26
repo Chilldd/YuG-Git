@@ -163,6 +163,28 @@ impl GitClient {
         lifecycle::relocate_repository(this, id, folder).await
     }
 
+    pub async fn clone_repository(this: Instance<Self>, remote: String, destination: String) -> OperationResult {
+        let target = destination.clone();
+        OperationResult::from_result(run_read_op(this, "克隆仓库", target, move |shared| {
+            shared.service("克隆仓库", &destination)?.clone_repository(&remote, &destination).map_err(Into::into)
+        }).await)
+    }
+
+    pub async fn revert_commit(this: Instance<Self>, id: String, branch: String, head: String, commit: String) -> OperationResult {
+        let target = commit.clone();
+        OperationResult::from_result(run_tree_write(this, id, "回退提交", target, move |s, t| {
+            s.revert_commit(t, &branch, &head, &commit)
+        }).await)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn launch_external_tool(this: Instance<Self>, id: String, target_root: Option<String>, relative: Option<String>, program: String, kind: String, line: Option<u32>) -> OperationResult {
+        let target = id.clone();
+        OperationResult::from_result(run_tree_read(this, id, "打开外部工具", target, move |s, t| {
+            s.launch_external_tool(t, target_root.as_deref(), relative.as_deref(), &program, &kind, line)
+        }).await)
+    }
+
     /// 打开系统单目录选择对话框，返回选中的目录路径；取消时成功且路径为空。
     pub async fn pick_folder(this: Instance<Self>) -> PickFolderResult {
         ops::pick_folder(this).await
@@ -191,6 +213,19 @@ impl GitClient {
                 s.file_diff(t, &path, comparison.into(), full_context).map(|d| d.content)
             })
             .await,
+        )
+    }
+
+    /// 直接复核工作区差异，或显式加载有界的大差异预览。
+    pub async fn file_diff_for_preview(
+        this: Instance<Self>, id: String, path: String, comparison: Comparison,
+        full_context: bool, large: bool,
+    ) -> DiffResult {
+        let target = path.clone();
+        DiffResult::from_result(
+            run_tree_read(this, id, "读取完整差异", target, move |s, t| {
+                s.file_diff_for_preview(t, &path, comparison.into(), full_context, large).map(|d| d.content)
+            }).await,
         )
     }
 
@@ -228,6 +263,19 @@ impl GitClient {
                     .map(|d| d.content)
             })
             .await,
+        )
+    }
+
+    /// 显式加载有界的大历史差异。
+    pub async fn commit_file_diff_large(
+        this: Instance<Self>, id: String, commit: String, parent: Option<String>,
+        path: String, full_context: bool,
+    ) -> DiffResult {
+        let target = path.clone();
+        DiffResult::from_result(
+            run_tree_read(this, id, "读取完整历史差异", target, move |s, t| {
+                s.commit_file_diff_large(t, &commit, parent.as_deref(), &path, full_context).map(|d| d.content)
+            }).await,
         )
     }
 
@@ -278,6 +326,16 @@ impl GitClient {
         run_tree_write(this, id, "撤销文件改动", target, move |s, t| s.discard_file(t, &path))
             .await
             .into()
+    }
+
+    /// 撤销用户确认的单个未暂存代码块；后端重新核对完整补丁。
+    #[allow(clippy::too_many_arguments)]
+    pub async fn discard_hunk(this: Instance<Self>, id: String, path: String, branch: String,
+        head: String, expected: String, index: usize, large: bool) -> DiscardOutcome {
+        let target = path.clone();
+        run_tree_write(this, id, "撤销代码块", target, move |s, t| {
+            s.discard_hunk(t, &path, &branch, &head, &expected, index, large)
+        }).await.into()
     }
 
     /// 仅快进拉取当前分支上游更新，同时使既有提交预览失效。

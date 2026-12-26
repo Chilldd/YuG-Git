@@ -3,6 +3,7 @@ import { canAmendWorkspace, canPrepareCommit, createCommit } from "./commit";
 import { createBranchOps } from "./branchOps";
 import { createHistory } from "./history";
 import { createPatchReader } from "./changes";
+import { createReviewState, nextReviewPath } from "./review";
 import { createFadeMotion, motionDuration, motionOpacity } from "../ui/motion";
 import { createPreferences, type UiPreferences } from "./preferences";
 import { createRemoteOps } from "./remoteOps";
@@ -43,6 +44,8 @@ export type { UiPreferences } from "./preferences";
 
 export type ConfirmDialog =
   | { kind: "removeRepo"; id: string; title: string; message: string; detail?: string; confirmLabel?: string }
+  | { kind: "revert"; id: string; branch: string; head: string; commit: string; title: string; message: string; detail?: string; confirmLabel?: string }
+  | { kind: "discardHunk"; id: string; path: string; branch: string; head: string; expected: string; index: number; large: boolean; title: string; message: string; detail?: string; confirmLabel?: string }
   | {
       kind: "deleteBranch";
       branch: string;
@@ -162,6 +165,7 @@ export function createState(service: GitService) {
     cancelPreview: () => submission.cancel(),
     setStatus: (label) => status.set(label),
     disposed: () => disposed,
+    onBegin: (op) => { if (op.kind !== "pin") review.invalidate(); },
     beginRequest(id) {
       const ticket = ++navigation;
       const epoch = epochOf(id);
@@ -179,6 +183,16 @@ export function createState(service: GitService) {
   const drafts = new Map<string, string>();
 
   const overviewFiles = computed(() => overview()?.files ?? []);
+  const review = createReviewState({
+    service,
+    scope: () => {
+      const head = overview()?.head;
+      return JSON.stringify([settledRepo(), head?.kind, head?.branch, head?.commit]);
+    },
+    enabled: () => canEditDraft() && !busy() && !refreshing() && tab() === "changes",
+    setStatus: (message) => status.set(message),
+  });
+  const reviewedCount = computed(() => overviewFiles().filter((f) => review.status(f.path) === "reviewed").length);
   const committableCount = computed(() =>
     overviewFiles().filter((f) => f.eligibility.allowed).length,
   );
@@ -533,6 +547,7 @@ export function createState(service: GitService) {
 
   async function load(id: string, options?: RepositoryLoadOptions) {
     if (!id || activeOperation()?.blocksRepoSwitch) return;
+    review.clear();
     exitAmendMode("commit");
     submission.cancel();
     void submission.flush();
@@ -628,6 +643,7 @@ export function createState(service: GitService) {
   async function refresh() {
     const id = repo();
     if (!id || busy() || loading()) return;
+    review.invalidate();
     const ticket = ++version;
     const epoch = epochOf(id);
     clearPendingRefresh();
@@ -652,6 +668,7 @@ export function createState(service: GitService) {
 
   const silentRefresh = createSilentRefresh({
     service,
+    invalidateReviews: review.invalidate,
     isDisposed: () => disposed,
     busy,
     repo,
@@ -796,6 +813,50 @@ export function createState(service: GitService) {
 
   function cancelDiscard() {
     discardTarget.set("");
+  }
+
+  function canDiscardHunk(file: FileStatus | undefined) {
+    return !!service.discardHunk && canEditDraft() && !busy() && !refreshing() &&
+      tab() === "changes" && !overview()?.operation && overview()?.head.kind === "branch" &&
+      !!file && file.kind === "regular" && !file.originalPath && file.state.kind === "changed" &&
+      file.state.index === "unchanged" && file.state.worktree === "modified";
+  }
+
+  function requestDiscardHunk(path: string, expected: string, index: number, large: boolean) {
+    const file = activeOverviewFile();
+    const head = overview()?.head;
+    if (!canDiscardHunk(file) || file?.path !== path || !head?.branch || !head.commit ||
+        !Number.isSafeInteger(index) || index < 0 || !expected) return;
+    confirm.set({
+      kind: "discardHunk", id: settledRepo(), path, branch: head.branch, head: head.commit, expected, index, large,
+      title: "撤销代码块", message: "撤销这处更改？",
+      detail: path + " · 只撤销第 " + (index + 1) + " 处更改，不影响其他代码块或暂存区。此操作无法直接恢复。",
+      confirmLabel: "撤销此处",
+    });
+  }
+
+  async function discardHunk(target: Extract<ConfirmDialog, { kind: "discardHunk" }>) {
+    const head = overview()?.head;
+    if (!service.discardHunk || !canDiscardHunk(activeOverviewFile()) || activeOverviewFile()?.path !== target.path ||
+        repo() !== target.id || head?.branch !== target.branch || head.commit !== target.head) return;
+    const result = await runWrite("discard", "正在撤销代码块…", (id) =>
+      service.discardHunk!(id, target.path, target.branch, target.head, target.expected, target.index, target.large), target.path);
+    if (!result) return;
+    if (!result.ok) {
+      setNotice(result.error);
+      status.set(errorMessage(result.error));
+      if (result.error.kind === "versionChanged") void refresh();
+      return;
+    }
+    if (result.value.overview) {
+      applyWorkspaceOverview(target.id, result.value.overview, { focusPath: target.path });
+      setOperationReport(target.id, { tone: "success", title: "已撤销此处更改" });
+      status.set("已撤销此处更改");
+    } else {
+      if (result.value.refreshError) setNotice(result.value.refreshError, { label: "重新读取", run: () => void refresh() });
+      setOperationReport(target.id, { tone: "warn", title: "已撤销此处更改，状态刷新失败", refresh: true });
+      status.set("已撤销此处更改，请刷新工作区");
+    }
   }
 
   async function discardFile(path: string) {
@@ -1133,6 +1194,8 @@ export function createState(service: GitService) {
         : mergeBranch(current.branch));
     } else if (current.kind === "push") void syncRemote("push");
     else if (current.kind === "abortMerge") void abortMerge();
+    else if (current.kind === "revert") void revertCommit(current);
+    else if (current.kind === "discardHunk") void discardHunk(current);
     else void removeRepository(current.id);
   }
 
@@ -1267,6 +1330,84 @@ export function createState(service: GitService) {
     () => epochOf(settledRepo()),
   );
 
+  const cloneOpen = signal(false);
+  function requestClone() {
+    if (!service.cloneRepository || busy() || initError()) return;
+    popup.set("");
+    cloneOpen.set(true);
+  }
+  async function cloneRepository(remote: string, destination: string): Promise<string | null> {
+    if (!service.cloneRepository || busy() || initError()) return "当前无法克隆";
+    const op = beginOperation("clone", "正在克隆仓库…", { detail: destination });
+    if (!op) return "其他操作正在进行";
+    status.set("正在克隆仓库…");
+    let result;
+    try { result = await service.cloneRepository(remote, destination); }
+    finally { endOperation(op); }
+    if (disposed) return null;
+    if (!result.ok) {
+      status.set(errorMessage(result.error));
+      return [result.error.reason, result.error.nextStep].filter(Boolean).join("。");
+    }
+    cloneOpen.set(false);
+    status.set("克隆完成，正在打开仓库…");
+    await openFolder(destination);
+    return null;
+  }
+
+  function canRevertCommit() {
+    const current = logState.current();
+    return !!service.revertCommit && canEditDraft() && !busy() && !refreshing() &&
+      history() && overview()?.head.kind === "branch" && !!overview()?.isClean &&
+      !overview()?.operation && current?.parents.length === 1;
+  }
+  function requestRevertCommit() {
+    const current = logState.current();
+    const head = overview()?.head;
+    if (!canRevertCommit() || !current || !head?.branch || !head.commit) return;
+    popup.set("");
+    confirm.set({ kind: "revert", id: settledRepo(), branch: head.branch, head: head.commit,
+      commit: current.fullSha, title: "回退提交", message: "回退此提交？",
+      detail: `${current.fullSha.slice(0, 7)} · ${current.subject}\n将在 ${head.branch} 上创建一个新的反向提交，不重写历史。若发生冲突，保留现场供处理。`, confirmLabel: "创建回退提交" });
+  }
+  async function revertCommit(target: Extract<ConfirmDialog, { kind: "revert" }>) {
+    const head = overview()?.head;
+    if (!service.revertCommit || !canRevertCommit() || settledRepo() !== target.id ||
+        head?.branch !== target.branch || head.commit !== target.head || logState.current()?.fullSha !== target.commit) return;
+    const result = await runWrite("revert", "正在回退提交…", id =>
+      service.revertCommit!(id, target.branch, target.head, target.commit), target.commit.slice(0, 7));
+    if (!result) return;
+    // 不论成功或失败都重新读取，以呈现 Git 保留的冲突现场。
+    await refresh();
+    if (disposed || settledRepo() !== target.id) return;
+    if (!result.ok) {
+      setNotice(result.error);
+      status.set(errorMessage(result.error));
+      if (overview()?.operation === "revert") setTab("changes");
+    } else {
+      setOperationReport(target.id, { tone: "success", title: "已创建回退提交" });
+      status.set("已创建回退提交");
+    }
+  }
+
+  async function openExternal(kind: "editor" | "terminal", targetRoot?: string, relative?: string, line?: number) {
+    const id = settledRepo();
+    if (!service.launchExternalTool || !id || !canEditDraft() || busy()) return;
+    const config = pref();
+    const program = (kind === "editor" ? config.editorExecutable : config.terminalExecutable)?.trim() ?? "";
+    if (kind === "editor" && !program) {
+      popup.set("externalTools");
+      return;
+    }
+    const result = await service.launchExternalTool(id, targetRoot ?? null, relative ?? null, program,
+      kind === "editor" ? config.editorKind ?? "generic" : "terminal", line ?? null);
+    if (disposed || settledRepo() !== id) return;
+    if (!result.ok) {
+      setNotice(result.error);
+      status.set(errorMessage(result.error));
+    } else status.set(kind === "editor" ? "已启动编辑器" : "已启动终端");
+  }
+
   async function pickDirectory(): Promise<string | null> {
     const picked = await service.pickFolder();
     if (!picked.ok) {
@@ -1308,6 +1449,9 @@ export function createState(service: GitService) {
     displayName,
     overview,
     overviewFiles,
+    review,
+    reviewedCount,
+    nextReviewPath: (paths: readonly string[], current: string) => nextReviewPath(paths, current, review.status),
     committableCount,
     conflictFiles,
     activeConflictIndex,
@@ -1348,6 +1492,8 @@ export function createState(service: GitService) {
     confirmDialogAction,
     discardTarget,
     discardBlockReason,
+    canDiscardHunk,
+    requestDiscardHunk,
     requestDiscard,
     cancelDiscard,
     discardFile,
@@ -1374,6 +1520,15 @@ export function createState(service: GitService) {
     watchDegraded,
     openFolder,
     pickDirectory,
+    cloneAvailable: !!service.cloneRepository,
+    cloneOpen,
+    requestClone,
+    cloneRepository,
+    revertAvailable: !!service.revertCommit,
+    canRevertCommit,
+    requestRevertCommit,
+    externalToolsAvailable: !!service.launchExternalTool,
+    openExternal,
     pickAndOpenFolder,
     relocateRepository,
     pickAndRelocate,

@@ -19,6 +19,8 @@ import { CommitPanel } from "../features/CommitPanel";
 import { History, SidebarCommitCard, SidebarHistoryDetailError } from "../features/History";
 import { WorkspaceBannerSlot } from "./ShellBanners";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { ExternalToolsDialog } from "./ExternalToolsDialog";
+import { CloneDialog } from "./CloneDialog";
 import { EmptyRepoPanel, ErrorPanel, Footer } from "./ShellChrome";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 import { shortcutBinding, shortcutLabel } from "../design/shortcuts";
@@ -62,7 +64,7 @@ function SplitHandle(ctx: ResizeHandleContext) {
 }
 
 /** Optional in-window accessory sharing the mounted reader. No second data fetch. */
-export type WorkspaceAccessory = (state: State, reader: ReturnType<State["createPatchReader"]>) => JSX.Element;
+export type WorkspaceAccessory = (state: State) => JSX.Element;
 
 function Workspace(props: { s: State; accessory?: WorkspaceAccessory }) {
   const s = props.s;
@@ -168,7 +170,7 @@ function Workspace(props: { s: State; accessory?: WorkspaceAccessory }) {
         }
       }}
     >
-      {props.accessory?.(s, reader) ?? null}
+      {props.accessory?.(s) ?? null}
       {fullCanvasState() ? (
         <View style={fill}>
           {hasInitError() ? (
@@ -422,6 +424,8 @@ export function Shell(props: { service: GitService; accessory?: WorkspaceAccesso
         <StashDialog s={s} />
         <ShortcutsDialog s={s} />
         <ConfirmDialog s={s} />
+        <ExternalToolsDialog s={s} />
+        <CloneDialog s={s} />
       </View>
     </Window>
   );

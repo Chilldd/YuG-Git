@@ -17,7 +17,6 @@ import {
   createCopyFeedback,
   DiffPreview,
   DiffStat,
-  DiffTruncatedNotice,
   FocusableRow,
   Icon,
   PanelHeader,
@@ -50,7 +49,7 @@ function DiscardConfirmBanner(p: { focus: ReturnType<typeof createConfirmFocus>;
   );
 }
 
-function PathButton(p: { s: State; path: string; maxShrink?: boolean }) {
+function PathButton(p: { s: State; path: string; blocked?: boolean }) {
   const parts = () => splitGitPath(p.path);
   const copyFeedback = createCopyFeedback();
   return (
@@ -59,7 +58,7 @@ function PathButton(p: { s: State; path: string; maxShrink?: boolean }) {
       role="button"
       focusable={!!p.path}
       accessibilityLabel={"复制路径 " + p.path}
-      tooltip={p.path || undefined}
+      tooltip={p.blocked ? p.path + " · 当前差异无法完整确认" : p.path || undefined}
       onPress={() => {
         if (!p.path) return;
         const path = p.path;
@@ -86,9 +85,9 @@ function PathButton(p: { s: State; path: string; maxShrink?: boolean }) {
         <Text style={{ ...font(typeScale.title, c().ink), fontWeight: 600, numberOfLines: 1, textOverflow: "ellipsis-middle" }}>
           {parts().name}
         </Text>
-        <If when={!!parts().dir}>
+        <If when={!!parts().dir || !!p.blocked}>
           <Text style={{ ...monoFont(typeScale.sm, c().pathInk), numberOfLines: 1, textOverflow: "ellipsis-middle" }}>
-            {parts().dir}
+            {p.blocked ? "无法完整确认" : parts().dir}
           </Text>
         </If>
       </View>
@@ -98,6 +97,7 @@ function PathButton(p: { s: State; path: string; maxShrink?: boolean }) {
 
 type EmptyPatchHint = { title: string; detail?: string };
 type ComparisonTabs = { options: readonly string[]; active: number; onSelect: (index: number) => void };
+type ReviewAction = { label: string; reviewed: boolean; disabled: boolean; onPress: () => void };
 
 function statusBannerLabel(status: Change["status"]): string {
   const labels: Record<string, string> = {
@@ -122,6 +122,7 @@ function DiffChrome(p: {
   showHeader?: boolean;
   comparisonTabs?: ComparisonTabs;
   isNonText?: boolean;
+  reviewAction?: ReviewAction;
   headerExtra?: (paneWidth: () => number) => JSX.Element | null;
   overflowItems?: (paneWidth: () => number) => (RowActionItem | null | undefined)[];
   children: JSX.Element | (JSX.Element | null)[];
@@ -137,11 +138,23 @@ function DiffChrome(p: {
   const tabsInSecondaryBar = () =>
     hasTabs() && paneWidth() < (p.isNonText ? 560 : 780) * scale();
   const discardInMenu = () => !p.readOnly && paneWidth() < 560 * scale();
+  const inlineReview = computed(() => paneWidth() >= 580 * scale());
+  const showReviewLabel = computed(() => paneWidth() >= 850 * scale());
+  const stale = computed(() => !!p.reviewAction && s.review.status(p.path) === "stale");
   const discardBlocked = computed(() => s.discardBlockReason(p.fileStatus));
   const showConflictBadge = () => !p.readOnly && p.fileStatus?.state.kind === "unmerged";
   const allOverflowItems = computed<(RowActionItem | null | undefined)[]>(() => {
     const base = p.overflowItems ? p.overflowItems(paneWidth) : [];
     const items: (RowActionItem | null | undefined)[] = [...base];
+    if (p.reviewAction && !inlineReview()) {
+      items.unshift({
+        id: "reviewFileMenuItem",
+        label: stale() ? "重新审阅" : p.reviewAction.label,
+        checked: p.reviewAction.reviewed,
+        disabled: p.reviewAction.disabled || !!p.switching,
+        onSelect: () => p.reviewAction?.onPress(),
+      });
+    }
     if (discardInMenu()) {
       if (items.some(Boolean)) items.push({ type: "separator" });
       items.push({
@@ -175,11 +188,29 @@ function DiffChrome(p: {
       <If when={showHeader()}>
         <>
           <PanelHeader style={{ overflow: "hidden", paddingVertical: 2, gap: 4, ...s.headerMotion }}>
-            <PathButton s={s} path={p.path} />
+            <PathButton s={s} path={p.path}
+              blocked={!p.readOnly && !!p.fileStatus && !p.switching && !p.reviewAction} />
             <If when={showConflictBadgeComputed()}>
               <Badge label="冲突" tone="del" size={10.5} style={{ flexShrink: 0 }} />
             </If>
             {p.headerExtra?.(paneWidth) ?? null}
+            <If when={!!p.reviewAction && inlineReview()}>
+              <Btn
+                id="reviewFile"
+                icon={stale() ? "refresh" : "check"}
+                label={showReviewLabel() ? (p.reviewAction!.reviewed ? "已审阅" : stale() ? "待复核" : "确认审阅") : undefined}
+                tip={stale() ? "差异可能已变化，请重新审阅" : p.reviewAction!.label}
+                accessibilityLabel={p.reviewAction!.label}
+                selected={p.reviewAction!.reviewed}
+                pressed={p.reviewAction!.reviewed}
+                disabled={p.reviewAction!.disabled || !!p.switching}
+                density="sm"
+                framed
+                color={p.reviewAction!.reviewed ? c().addInk : stale() ? c().warnInk : c().accent}
+                style={{ paddingHorizontal: 0, width: showReviewLabel() ? scalePx(90) : dim.minTarget, flexShrink: 0 }}
+                onPress={() => p.reviewAction?.onPress()}
+              />
+            </If>
             <If when={showInlineTabs()}>
               <Segmented
                 accessibilityLabel="差异比较范围"
@@ -242,7 +273,10 @@ function DiffChrome(p: {
 export function Diff(p: {
   s: State; file?: Change; truncated?: boolean; fileStatus?: FileStatus; labels?: string[];
   readOnly?: boolean; switching?: boolean; fullContext?: boolean; canExpandContext?: boolean;
-  onToggleFullContext?: () => void; comparisonTabs?: ComparisonTabs;
+  onToggleFullContext?: () => void;
+  comparisonTabs?: ComparisonTabs;
+  reviewAction?: ReviewAction;
+  onDiscardHunk?: (index: number) => void;
 }) {
   const s = p.s,
     stats = signal<DiffStats>({ added: 0, deleted: 0, hunks: 0 });
@@ -261,6 +295,7 @@ export function Diff(p: {
     return idx >= 0 && idx + delta >= 0 && idx + delta < list.length;
   };
   const stepFile = (delta: -1 | 1) => {
+    if (!canStepFile(delta)) return;
     const idx = peerIndex();
     const nextPath = peerFiles()[idx + delta];
     if (!nextPath) return;
@@ -617,7 +652,14 @@ export function Diff(p: {
               const total = () => hunkCount();
               const active = () => activeHunk() === hunk.index;
               return (
-                <If when={total() > 1 && active()}>
+                <View style={{ ...row, gap: 5 }}>
+                  <If when={!!p.onDiscardHunk && (active() || total() === 1)}>
+                    <Btn id={`discardHunk-${hunk.index}`} label="撤销此处" density="xs" size={11.5}
+                      tip="仅撤销此处未暂存的更改" color={c().delInk}
+                      disabled={!!p.switching || !!s.busy()}
+                      onPress={() => p.onDiscardHunk?.(hunk.index)} />
+                  </If>
+                  <If when={total() > 1 && active()}>
                   <View
                     testID={`diffHunkBadge-${hunk.index}`}
                     style={{
@@ -643,7 +685,8 @@ export function Diff(p: {
                       {`${hunk.index + 1}/${total()}`}
                     </Text>
                   </View>
-                </If>
+                  </If>
+                </View>
               );
             }}
             renderSeparator={(sep) => (
@@ -662,6 +705,22 @@ export function Diff(p: {
                 <Text style={{ ...fill, ...monoFont(typeScale.sm, c().accent), numberOfLines: 1 }}>
                   {headers()[sep.gap]?.[0] ?? sep.header}
                 </Text>
+                <If when={s.externalToolsAvailable && !p.readOnly}>
+                  <Btn
+                    id={"openHunk-" + sep.gap}
+                    icon="document"
+                    density="xs"
+                    accessibilityLabel={"在编辑器中打开差异块 " + (sep.gap + 1)}
+                    tip="在编辑器中打开此处"
+                    disabled={p.switching}
+                    style={{ paddingHorizontal: 0 }}
+                    onPress={() => {
+                      if (p.switching || path !== fileKey()) return;
+                      const hit = / \+(\d+)/.exec(headers()[sep.gap]?.[0] ?? "");
+                      void s.openExternal("editor", undefined, path, hit ? Math.max(1, Number(hit[1])) : undefined);
+                    }}
+                  />
+                </If>
                 <Btn
                   id={"copyHunk-" + sep.gap}
                   icon="copy"
@@ -873,15 +932,16 @@ export function Diff(p: {
         asking={asking()}
         switching={p.switching}
         comparisonTabs={p.comparisonTabs}
+        reviewAction={p.reviewAction}
         headerExtra={(paneWidth) => {
           const compactToggles = computed(
-            () => paneWidth() < (p.comparisonTabs ? 1040 : 700) * textScale(),
+            () => paneWidth() < (p.comparisonTabs ? 1100 : 800) * textScale(),
           );
           const compactLayout = computed(() => paneWidth() < 420 * textScale());
           const compactLoading = computed(() => showLoading() && paneWidth() < 560 * textScale());
           const showHunkNav = computed(() => hasHunks() && paneWidth() >= 360 * textScale());
           const showHunkCounter = computed(() => hasHunks() && paneWidth() >= 520 * textScale());
-          const showFileNav = computed(() => peerFiles().length > 1 && paneWidth() >= (p.comparisonTabs ? 1000 : 760) * textScale());
+          const showFileNav = computed(() => peerFiles().length > 1 && paneWidth() >= (p.comparisonTabs ? 1110 : 900) * textScale());
           const showSearchBtn = computed(() => paneWidth() >= 420 * textScale());
           const showSplitSegmented = computed(() => supportsSplit() && !compactLayout());
           const showExpandBtn = computed(() => canExpand() && !compactToggles());
@@ -1050,12 +1110,54 @@ export function Diff(p: {
           );
         }}
         overflowItems={(paneWidth) => {
-          const compactToggles = paneWidth() < (p.comparisonTabs ? 1040 : 700) * textScale();
+          const compactToggles = paneWidth() < (p.comparisonTabs ? 1100 : 800) * textScale();
           const compactLayout = paneWidth() < 420 * textScale();
           const compactHunkNav = paneWidth() < 360 * textScale();
-          const compactFileNav = paneWidth() < (p.comparisonTabs ? 1000 : 760) * textScale();
+          const compactFileNav = paneWidth() < (p.comparisonTabs ? 1110 : 900) * textScale();
           const items: (RowActionItem | null | undefined)[] = [];
+          if (p.onDiscardHunk && activeHunk() !== null) items.push({
+            id: "discardActiveHunkMenuItem", label: "撤销当前代码块", destructive: true,
+            disabled: !!p.switching || !!s.busy(),
+            onSelect: () => { const index = activeHunk(); if (index !== null) p.onDiscardHunk?.(index); },
+          });
+          if (s.externalToolsAvailable && !p.readOnly) items.push({
+            id: "openDiffEditor", label: "在编辑器中打开", disabled: !!p.switching || !p.file,
+            onSelect: () => {
+              if (p.switching || !p.file) return;
+              const headers = p.file.patch.split("\n").filter(line => line.startsWith("@@ "));
+              const hit = / \+(\d+)/.exec(headers[activeHunk() ?? 0] ?? "");
+              const line = hit ? Math.max(1, Number(hit[1])) : undefined;
+              void s.openExternal("editor", undefined, pathOf(p.file), line);
+            },
+          });
+          // 复制当前实际显示的补丁；截断预览必须明确标示，切换时禁止复制旧文件。
+          items.push({
+            id: "copyDiffMenuItem",
+            label: p.truncated ? "复制已显示差异（已截断）" : "复制当前差异",
+            disabled: !!p.switching || !p.file?.patch,
+            onSelect: () => {
+              const file = p.file;
+              if (p.switching || !file?.patch) return;
+              const truncated = p.truncated ? "（已截断）" : "";
+              void s.copy(file.patch, `差异${truncated} · ${pathOf(file)}`);
+            },
+          });
+          // 窄窗口下保留文件导航入口，与宽窗口使用相同的选择逻辑。
+          if (peerFiles().length > 1 && compactFileNav) {
+            items.push({
+              id: "diffPrevFileMenuItem",
+              label: "上一个文件",
+              disabled: !canStepFile(-1),
+              onSelect: () => stepFile(-1),
+            }, {
+              id: "diffNextFileMenuItem",
+              label: "下一个文件",
+              disabled: !canStepFile(1),
+              onSelect: () => stepFile(1),
+            });
+          }
           if (compactLayout) {
+            items.push({ type: "separator" });
             items.push({
               id: "diffSearchMenuItem",
               label: searchOpen() ? "关闭差异搜索" : "搜索差异内容",
@@ -1063,13 +1165,6 @@ export function Diff(p: {
               onSelect: () => (searchOpen() ? closeSearch() : openSearch()),
             });
             items.push({ type: "separator" });
-          }
-          if (peerFiles().length > 1 && compactFileNav) {
-            items.push(
-              { id: "prevFileMenu", label: "上一个文件", disabled: !canStepFile(-1), onSelect: () => stepFile(-1) },
-              { id: "nextFileMenu", label: "下一个文件", disabled: !canStepFile(1), onSelect: () => stepFile(1) },
-              { type: "separator" },
-            );
           }
           if (hasHunks() && compactHunkNav) {
             items.push({
@@ -1235,6 +1330,11 @@ export function Patch(p: {
   result?: ServiceResult<DiffContent>; retry: () => void; labels: string[]; emptyHint?: EmptyPatchHint;
   status?: Change["status"]; fullContext?: boolean; onToggleFullContext?: () => void;
   comparisonTabs?: ComparisonTabs;
+  reviewAction?: ReviewAction;
+  onDiscardHunk?: (index: number) => void;
+  largeDiff?: boolean;
+  largeDiffLoading?: boolean;
+  onToggleLargeDiff?: () => void;
 }) {
   const isReadOnly = computed(() => p.readOnly ?? p.s.history());
   const showRaw = createDiagnosticsToggle(() => p.result);
@@ -1303,33 +1403,34 @@ export function Patch(p: {
   const isTruncated = computed(() => !!content()?.truncated);
   return (
     <View style={fill}>
-      <If when={isTruncated()}>
-        <DiffTruncatedNotice
-          message={
-            p.fullContext && p.onToggleFullContext
-              ? "完整上下文超过 128 KiB 预览上限，可能未包含文件后部改动"
-              : undefined
-          }
-          action={
-            p.fullContext && p.onToggleFullContext ? (
-              <Btn
-                id="collapseFullContext"
-                label="收起上下文"
-                size={12}
-                framed
-                density="sm"
-                style={{ backgroundColor: c().surface }}
-                onPress={p.onToggleFullContext}
-              />
-            ) : undefined
-          }
-        />
+      <If when={isTruncated() || !!p.largeDiff || !!p.largeDiffLoading}>
+        <View style={{ ...row, gap: 8, flexWrap: "wrap", paddingHorizontal: dim.pad, paddingVertical: 6,
+          backgroundColor: c().chrome, borderBottomWidth: 1, borderColor: c().lineSoft }}>
+          <Text style={{ ...fill, ...font(12, isTruncated() && !p.largeDiffLoading ? c().warnInk : c().ink3), minWidth: 140 }}
+            role="status" accessibilityLiveRegion="polite">
+            {p.largeDiffLoading ? "正在读取差异…" : isTruncated()
+              ? p.largeDiff ? "差异超过 1 MiB，仅显示前部内容" : p.fullContext ? "完整上下文超过 128 KiB 预览上限，可能未包含文件后部改动" : "差异过长，仅显示前 128 KiB，统计仅包含预览部分"
+              : diffError() ? "扩大预览读取失败" : "已加载扩大后的差异预览"}
+          </Text>
+          <If when={!!p.onToggleLargeDiff}>
+            <Btn id="toggleLargeDiff" label={p.largeDiff ? p.largeDiffLoading ? "取消加载" : "恢复默认预览" : "加载更多差异"}
+              tip={p.largeDiff ? "恢复 128 KiB 预览" : "按需加载，最大 1 MiB"} density="sm" size={12}
+              framed disabled={!!p.largeDiffLoading && !p.largeDiff}
+              onPress={() => p.onToggleLargeDiff?.()} />
+          </If>
+          <If when={!!p.fullContext && !!p.onToggleFullContext && isTruncated()}>
+            <Btn id="collapseFullContext" label="收起上下文" size={12} framed density="sm"
+              onPress={p.onToggleFullContext} />
+          </If>
+        </View>
       </If>
       {hasPatch() ? (
         <Diff
           s={p.s}
           file={patch()}
           truncated={isTruncated()}
+          reviewAction={p.reviewAction}
+          onDiscardHunk={p.onDiscardHunk}
           switching={p.switching}
           fileStatus={p.fileStatus}
           labels={p.labels}
@@ -1347,6 +1448,7 @@ export function Patch(p: {
           readOnly={isReadOnly()}
           asking={asking()}
           isNonText
+          reviewAction={p.reviewAction}
           comparisonTabs={p.comparisonTabs}
           showHeader={!isReadOnly() && !!p.path}
           headerExtra={() => <View style={fill} />}

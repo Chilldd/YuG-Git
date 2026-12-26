@@ -277,6 +277,7 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
             }}
             onPress={() => void s.pickAndOpenFolder()}
           />
+          {s.cloneAvailable ? <Btn id="cloneRepository" label="克隆…" framed density="sm" disabled={!!s.busy()} onPress={s.requestClone} /> : null}
         </View>
         <If when={!!q().trim() && matches().length > 0}>
         <Text role="status" accessibilityLiveRegion="polite" style={font(12, c().ink2)}>
