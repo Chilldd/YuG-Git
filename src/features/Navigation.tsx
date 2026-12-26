@@ -57,12 +57,11 @@ export function TopBar(props: {
           height: "100%",
           paddingLeft: dim.barInset,
           gap: 6,
-          borderRightWidth: 1,
-          borderColor: c().line,
+
         }}
       >
         <View style={{ ...row, width: brandWidth, gap: 10, flexShrink: 0 }}>
-          <BrandLogo id="brandLogo" size={18} />
+          <BrandLogo id="brandLogo" size={20} color={c().accent} />
           <View style={{ width: 1, height: 14, backgroundColor: c().line }} />
         </View>
         <View
@@ -134,8 +133,8 @@ export function TopBar(props: {
                   selected={active()}
                   disabled={disabled()}
                   size={13}
-                  weight={500}
-                  color={active() ? c().ink : c().ink3}
+                  weight={600}
+                  color={active() ? c().accent : c().ink2}
                   density="item"
                   style={{
                     paddingHorizontal: 6,
@@ -147,7 +146,7 @@ export function TopBar(props: {
                   {item.key === "changes" ? (
                     <FadeLabel
                       value={changesCount()}
-                      style={{ height: 17, justifyContent: "center", marginTop: 1.5 }}
+                      style={{ minHeight: 18, justifyContent: "center", paddingHorizontal: 4, borderRadius: dim.radiusSm, backgroundColor: active() ? c().accentSoft : c().pillBg }}
                     >
                       <Text
                         style={{
@@ -165,7 +164,7 @@ export function TopBar(props: {
               </View>
             );
           })}
-          <SlidingUnderline activeKey={s.tab()} rect={activeTabRect()} inset={6} animate={tabSelection.animate()} />
+          <SlidingUnderline activeKey={s.tab()} rect={activeTabRect()} inset={6} bottom={3} animate={tabSelection.animate()} />
         </View>
         <View
           testID="titleResize"

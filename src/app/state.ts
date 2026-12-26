@@ -1136,12 +1136,14 @@ export function createState(service: GitService) {
     else void removeRepository(current.id);
   }
 
-  async function copy(value: string) {
+  async function copy(value: string, description = value) {
     try {
       const result = await Clipboard.writeText(value);
-      status.set(result === "failed" ? "复制失败" : "已复制 · " + value);
+      status.set(result === "failed" ? "复制失败" : "已复制 · " + description);
+      return result !== "failed";
     } catch {
       status.set("剪贴板不可用");
+      return false;
     }
   }
 

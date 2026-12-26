@@ -9,7 +9,7 @@ import {
 import { computed, effect, linkedSignal, signal, untracked, Scroll, Text, View, type ViewRef } from "nsh";
 import { repoName, type LinkedWorktree } from "../contracts/git";
 import type { State } from "../app/state";
-import { controlSize, dim, fill, font, monoFont, palette as c, row, scalePx, tabular } from "../design/theme";
+import { controlSize, dim, fill, font, monoFont, palette as c, row, scalePx, tabular, typeScale } from "../design/theme";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import { VIRTUALIZE_MIN_ITEMS } from "../ui/virtualWindow";
 import {
@@ -216,7 +216,7 @@ export function WorktreeList(props: { s: State }) {
                       hoverStyle={{ backgroundColor: active() ? c().selected : c().hover }}
                     >
                       <View style={{ ...row, gap: 6, minWidth: 0 }}>
-                        <Icon name={wt().locked ? "lock" : "worktree"} size={12.5} color={active() ? c().ink : c().ink3} />
+                        <Icon name={wt().locked ? "lock" : "worktree"} size={14} color={active() ? c().accent : c().ink3} />
                         <Text
                           style={{
                             ...fill,
@@ -229,7 +229,7 @@ export function WorktreeList(props: { s: State }) {
                         </Text>
                       </View>
                       <View style={{ ...row, gap: 5, minWidth: 0 }}>
-                        <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 1, flexShrink: 1 }}>
+                        <Text style={{ ...monoFont(typeScale.sm, c().pathInk), textOverflow: "ellipsis-middle", numberOfLines: 1, flexShrink: 1 }}>
                           {repoName(wt().path)}
                         </Text>
                         {badges()

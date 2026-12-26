@@ -5,7 +5,7 @@ import { formatHeadSummary, pathOf, splitGitPath, type Change, type FileStatus, 
 import { cleanup, computed, effect, keymap, linkedSignal, Text, untracked, View, signal, windowSize, type JSX } from "nsh";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
-import { palette as c, controlSize, font, inlineMonoSize, monoFont, dim, row, fill, scalePx, scaledDim, tabular, textScale, typeScale } from "../design/theme";
+import { palette as c, controlSize, font, monoFont, dim, row, fill, scalePx, scaledDim, tabular, textScale, typeScale } from "../design/theme";
 import { shortcutBinding, shortcutLabel } from "../design/shortcuts";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import {
@@ -62,8 +62,8 @@ function PathButton(p: { s: State; path: string; maxShrink?: boolean }) {
       tooltip={p.path || undefined}
       onPress={() => {
         if (!p.path) return;
-        void p.s.copy(p.path);
-        copyFeedback.mark();
+        const path = p.path;
+        void p.s.copy(path).then((ok) => { if (ok && path === p.path) copyFeedback.mark(); });
       }}
       style={{
         ...row,
@@ -74,23 +74,24 @@ function PathButton(p: { s: State; path: string; maxShrink?: boolean }) {
         gap: 6,
         borderRadius: dim.radiusSm,
         borderCurve: "continuous",
-        cursor: p.path ? "pointer" : "default",
+        cursor: "default",
         flexShrink: 1,
-        minWidth: p.path ? Math.round(120 * textScale()) : 0,
+        minWidth: p.path ? 120 : 0,
         ...interactionTransition("hover", "background-color"),
       }}
       hoverStyle={p.path ? { backgroundColor: c().hover } : undefined}
     >
-      <Text style={{ ...monoFont(inlineMonoSize(typeScale.body), c().ink3, "ui"), numberOfLines: 1, textOverflow: "ellipsis-middle", flexShrink: 1 }}>
-        {parts().dir ? parts().dir + "/" : ""}
-        <Text style={{ ...font(typeScale.body, c().ink, "ui"), fontWeight: 600 }}>{parts().name}</Text>
-      </Text>
-      {copyFeedback.copied() ? (
-        <View style={{ ...row, gap: 3, flexShrink: 0 }}>
-          <Icon name="check" size={10} color={c().addInk} />
-          <Text style={{ ...font(11, c().addInk), fontWeight: 500, numberOfLines: 1 }}>已复制</Text>
-        </View>
-      ) : null}
+      <Icon name={copyFeedback.copied() ? "check" : "document"} size={16} color={copyFeedback.copied() ? c().addInk : c().accent} />
+      <View style={{ flexShrink: 1, minWidth: 0 }}>
+        <Text style={{ ...font(typeScale.title, c().ink), fontWeight: 600, numberOfLines: 1, textOverflow: "ellipsis-middle" }}>
+          {parts().name}
+        </Text>
+        <If when={!!parts().dir}>
+          <Text style={{ ...monoFont(typeScale.sm, c().pathInk), numberOfLines: 1, textOverflow: "ellipsis-middle" }}>
+            {parts().dir}
+          </Text>
+        </If>
+      </View>
     </FocusableRow>
   );
 }
@@ -173,7 +174,7 @@ function DiffChrome(p: {
     >
       <If when={showHeader()}>
         <>
-          <PanelHeader style={{ overflow: "hidden", ...s.headerMotion }}>
+          <PanelHeader style={{ overflow: "hidden", paddingVertical: 2, gap: 4, ...s.headerMotion }}>
             <PathButton s={s} path={p.path} />
             <If when={showConflictBadgeComputed()}>
               <Badge label="冲突" tone="del" size={10.5} style={{ flexShrink: 0 }} />
@@ -239,7 +240,7 @@ function DiffChrome(p: {
 }
 
 export function Diff(p: {
-  s: State; file?: Change; fileStatus?: FileStatus; labels?: string[];
+  s: State; file?: Change; truncated?: boolean; fileStatus?: FileStatus; labels?: string[];
   readOnly?: boolean; switching?: boolean; fullContext?: boolean; canExpandContext?: boolean;
   onToggleFullContext?: () => void; comparisonTabs?: ComparisonTabs;
 }) {
@@ -501,7 +502,33 @@ export function Diff(p: {
     if (!list.length) return;
     scrollToMatch(list[0]);
   });
+  // 相同文件切换上下文时，保持首个可见改动与视口上沿的距离。
+  // 原生布局就绪后只校正一次。切文件、切比较层或改动内容变化时放弃校正。
+  let restoreContext: ((bounds: DiffHunkBounds[]) => void) | undefined;
   function toggleExpand() {
+    restoreContext = undefined;
+    const ref = diffRef;
+    const top = scrollY();
+    const previous = hunkBounds();
+    const anchor = previous.find(({ bounds }) =>
+      bounds.origin.y + bounds.size.height > top && bounds.origin.y < top + viewportHeight(),
+    );
+    if (ref && anchor && !p.truncated && !p.switching) {
+      const source = p.file;
+      const scope = p.readOnly ? s.logState.info() : s.overview();
+      const mode = p.comparisonTabs?.active;
+      const expanded = isExpanded();
+      restoreContext = (bounds) => {
+        if (p.file === source || p.switching) return;
+        restoreContext = undefined;
+        if (ref !== diffRef || p.truncated || expanded === isExpanded() ||
+            scope !== (p.readOnly ? s.logState.info() : s.overview()) ||
+            mode !== p.comparisonTabs?.active || bounds.length !== previous.length) return;
+        const next = bounds.find((hit) => hit.index === anchor.index);
+        if (!next) return;
+        ref.setScrollOffset({ x: 0, y: Math.max(0, top + next.bounds.origin.y - anchor.bounds.origin.y) });
+      };
+    }
     p.onToggleFullContext?.();
   }
   cleanup(
@@ -527,10 +554,17 @@ export function Diff(p: {
     // 切换文件时重建原生差异视图，避免沿用上一份补丁的高亮状态。
     function renderPatch(path: string) {
       diffRef = undefined;
+      restoreContext = undefined;
       hunkOpSeq++;
       if (!path) return null;
       // 同一份补丁的所有分隔行共享标题，避免逐行扫描整个文件。
-      const headers = computed(() => currentPatch().match(/^@@.*$/gm));
+      const headers = computed(() => Array.from(currentPatch().matchAll(/^@@ .*$/gm)));
+      function copyBlock(index: number) {
+        const header = headers()[index];
+        if (!header || p.switching || p.truncated || path !== fileKey()) return;
+        const block = currentPatch().slice(header.index, headers()[index + 1]?.index);
+        void s.copy(block, path + " · " + header[0]);
+      }
       return (
         <View
           testID="diffViewport"
@@ -576,6 +610,7 @@ export function Diff(p: {
             }}
             onHunkBoundsChange={(bounds) => {
               hunkBounds.set(bounds);
+              restoreContext?.(bounds);
             }}
             patch={currentPatch()}
             renderHunkActions={(hunk) => {
@@ -615,18 +650,28 @@ export function Diff(p: {
               <View
                 style={{
                   ...row,
-                  height: Math.max(dim.line + 4, 28),
-                  paddingHorizontal: 16,
-                  backgroundColor: c().chrome,
+                  height: scaledDim.control(),
+                  paddingHorizontal: dim.pad,
+                  backgroundColor: c().range,
                   borderTopWidth: 1,
                   borderBottomWidth: 1,
                   borderColor: c().lineSoft,
                   gap: 10,
                 }}
               >
-                <Text style={{ ...fill, ...monoFont(11.5, c().ink3), numberOfLines: 1 }}>
-                  {headers()?.[sep.gap] ?? sep.header}
+                <Text style={{ ...fill, ...monoFont(typeScale.sm, c().accent), numberOfLines: 1 }}>
+                  {headers()[sep.gap]?.[0] ?? sep.header}
                 </Text>
+                <Btn
+                  id={"copyHunk-" + sep.gap}
+                  icon="copy"
+                  density="xs"
+                  accessibilityLabel={"复制差异块 " + (sep.gap + 1)}
+                  tip={p.truncated ? "差异已截断，无法复制完整差异块" : "复制此差异块"}
+                  disabled={p.truncated || p.switching || !headers()[sep.gap]}
+                  style={{ paddingHorizontal: 0 }}
+                  onPress={() => copyBlock(sep.gap)}
+                />
                 {canExpand() && !isExpanded() && (p.onToggleFullContext || sep.gap > 0) ? (
                   <Btn
                     label="展开省略的上下文"
@@ -830,13 +875,13 @@ export function Diff(p: {
         comparisonTabs={p.comparisonTabs}
         headerExtra={(paneWidth) => {
           const compactToggles = computed(
-            () => paneWidth() < (p.comparisonTabs ? 780 : 580) * textScale(),
+            () => paneWidth() < (p.comparisonTabs ? 1040 : 700) * textScale(),
           );
           const compactLayout = computed(() => paneWidth() < 420 * textScale());
           const compactLoading = computed(() => showLoading() && paneWidth() < 560 * textScale());
           const showHunkNav = computed(() => hasHunks() && paneWidth() >= 360 * textScale());
           const showHunkCounter = computed(() => hasHunks() && paneWidth() >= 520 * textScale());
-          const showFileNav = computed(() => peerFiles().length > 1 && paneWidth() >= 640 * textScale());
+          const showFileNav = computed(() => peerFiles().length > 1 && paneWidth() >= (p.comparisonTabs ? 1000 : 760) * textScale());
           const showSearchBtn = computed(() => paneWidth() >= 420 * textScale());
           const showSplitSegmented = computed(() => supportsSplit() && !compactLayout());
           const showExpandBtn = computed(() => canExpand() && !compactToggles());
@@ -897,6 +942,9 @@ export function Diff(p: {
                     style={{ paddingHorizontal: 0, width: dim.minTarget }}
                     onPress={() => stepFile(-1)}
                   />
+                  <Text testID="diffFilePosition" style={{ ...monoFont(typeScale.sm), numberOfLines: 1 }}>
+                    {peerIndex() + 1}/{peerFiles().length}
+                  </Text>
                   <Btn
                     id="diffNextFile"
                     icon="right"
@@ -1002,9 +1050,10 @@ export function Diff(p: {
           );
         }}
         overflowItems={(paneWidth) => {
-          const compactToggles = paneWidth() < (p.comparisonTabs ? 780 : 580) * textScale();
+          const compactToggles = paneWidth() < (p.comparisonTabs ? 1040 : 700) * textScale();
           const compactLayout = paneWidth() < 420 * textScale();
           const compactHunkNav = paneWidth() < 360 * textScale();
+          const compactFileNav = paneWidth() < (p.comparisonTabs ? 1000 : 760) * textScale();
           const items: (RowActionItem | null | undefined)[] = [];
           if (compactLayout) {
             items.push({
@@ -1014,6 +1063,13 @@ export function Diff(p: {
               onSelect: () => (searchOpen() ? closeSearch() : openSearch()),
             });
             items.push({ type: "separator" });
+          }
+          if (peerFiles().length > 1 && compactFileNav) {
+            items.push(
+              { id: "prevFileMenu", label: "上一个文件", disabled: !canStepFile(-1), onSelect: () => stepFile(-1) },
+              { id: "nextFileMenu", label: "下一个文件", disabled: !canStepFile(1), onSelect: () => stepFile(1) },
+              { type: "separator" },
+            );
           }
           if (hasHunks() && compactHunkNav) {
             items.push({
@@ -1098,8 +1154,8 @@ export function Diff(p: {
             <View
               style={{
                 ...row,
-                height: controlSize.md.height,
-                backgroundColor: c().chrome,
+                height: scaledDim.minTarget(),
+                backgroundColor: c().gutter,
                 borderBottomWidth: 1,
                 borderColor: c().line,
               }}
@@ -1122,13 +1178,13 @@ export function Diff(p: {
                 >
                   <View
                     style={{
-                      width: 5,
-                      height: 5,
-                      borderRadius: 3,
+                      width: 12,
+                      height: 3,
+                      borderRadius: 1,
                       backgroundColor: idx === 0 ? c().delBar : c().addBar,
                     }}
                   />
-                  <Text style={{ ...font(11.5, c().ink3), fontWeight: 500 }}>
+                  <Text style={{ ...font(typeScale.sm, c().ink2), fontWeight: 500 }}>
                     {(p.labels ?? ["修改前 · HEAD", "修改后 · 工作区"])[idx] ?? ""}
                   </Text>
                 </View>
@@ -1273,6 +1329,7 @@ export function Patch(p: {
         <Diff
           s={p.s}
           file={patch()}
+          truncated={isTruncated()}
           switching={p.switching}
           fileStatus={p.fileStatus}
           labels={p.labels}

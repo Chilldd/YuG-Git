@@ -183,7 +183,7 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                           label={s.displayName(item())}
                           weight={500}
                           size={typeScale.body}
-                          color={active() ? c().ink : c().ink3}
+                          color={active() ? c().accent : c().ink2}
                           disabled={!active() && !!s.activeOperation()?.blocksRepoSwitch}
                           tip={
                             !active() && s.activeOperation()?.blocksRepoSwitch
@@ -195,7 +195,7 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                             paddingHorizontal: 9,
                             borderRadius: dim.radiusXs,
                             borderWidth: 0,
-                            backgroundColor: "transparent",
+                            backgroundColor: active() ? c().accentSoft : "transparent",
                             boxShadow: undefined,
                           }}
                           onPress={() => selection.select(id)}
@@ -204,7 +204,7 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                     );
                   }}
                 </Each>
-                <SlidingUnderline activeKey={s.repo()} rect={activeRect()} inset={9} bottom={0} animate={selection.animate()} />
+                <SlidingUnderline activeKey={s.repo()} rect={activeRect()} inset={9} bottom={4} animate={selection.animate()} />
               </View>
             </Scroll>
             <If when={canScrollLeft()}>

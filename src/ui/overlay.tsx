@@ -50,7 +50,7 @@ export function RowActionMenu(p: {
             backgroundColor: c().overlayBg,
             boxShadow: c().overlayShadow,
             padding: 4,
-            minWidth: 140,
+            minWidth: 168,
             gap: 2,
             ...transition.baseStyle(),
           }}
@@ -103,14 +103,14 @@ export function RowActionMenu(p: {
                   onSelect={item.onSelect}
                   style={{
                     ...row,
-                    minHeight: 28,
-                    paddingHorizontal: 10,
+                    minHeight: dim.control,
+                    paddingHorizontal: 12,
                     paddingVertical: 4,
                     gap: 6,
                     borderRadius: dim.radiusSm,
                     borderCurve: "continuous",
                     opacity: item.disabled ? 0.45 : 1,
-                    cursor: item.disabled ? "not-allowed" : "pointer",
+                    cursor: item.disabled ? "not-allowed" : "default",
                     ...interactionTransition("hover", "background-color"),
                   }}
                   hoverStyle={item.disabled ? undefined : { backgroundColor: c().hover }}
@@ -123,7 +123,7 @@ export function RowActionMenu(p: {
                   ) : null}
                   <Text
                     style={{
-                      ...font(12.5, item.destructive ? c().delInk : c().ink),
+                      ...font(13, item.destructive ? c().delInk : c().ink),
                       fontWeight: item.destructive ? 500 : 400,
                     }}
                   >
@@ -183,8 +183,7 @@ export function TitleBarSurface(p: {
         ...row,
         height: dim.bar,
         backgroundColor: c().chrome,
-        borderBottomWidth: 1,
-        borderColor: c().line,
+
         ...p.style,
       }}
     >
@@ -216,7 +215,7 @@ export function Flyout(p: {
       trigger={p.trigger}
       placement={p.above ? "top" : "bottom"}
       align={p.end ? "end" : "start"}
-      offset={8}
+      offset={4}
       margin={dim.overlayMargin}
       popupStartingStyle={transition().startingStyle()}
       popupEndingStyle={transition().endingStyle()}

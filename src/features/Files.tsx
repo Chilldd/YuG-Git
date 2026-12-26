@@ -75,6 +75,7 @@ function FileList<T>(p: {
   const model = p.model;
   const tree = () => p.tree;
   const search = signal(false);
+  let filterTrigger: ViewRef | null = null;
   const q = signal("");
   const appliedQ = signal("");
   const collapsed = signal<ReadonlySet<string>>(new Set());
@@ -251,17 +252,17 @@ function FileList<T>(p: {
       onMouseUp={() => p.model.s.activeSearchTarget.set("list")}
       onFocusIn={() => p.model.s.activeSearchTarget.set("list")}
     >
-      <PanelHeader style={{ paddingHorizontal: 14, gap: 8, rowGap: 4, flexWrap: "wrap" }}>
+      <PanelHeader style={{ paddingHorizontal: dim.barInset, gap: 8, rowGap: 4, flexWrap: "wrap" }}>
         {p.selectAll}
         <View style={{ ...row, gap: 7, flexShrink: 0 }}>
           <View style={model.s.headerMotion}>
-            <SectionHeading level={2} style={{ ...font(typeScale.body, c().ink2, "ui"), fontWeight: 500, numberOfLines: 1 }}>
+            <SectionHeading level={2} style={{ ...font(typeScale.body, c().ink, "ui"), fontWeight: 600, numberOfLines: 1 }}>
               改动文件
             </SectionHeading>
           </View>
           <FadeLabel
             value={counterLabel()}
-            style={{ flexShrink: 1, minWidth: 0, height: 16, justifyContent: "center", marginBottom: 1 }}
+            style={{ flexShrink: 1, minWidth: 0, minHeight: 18, justifyContent: "center" }}
           >
             <Text
               testID="fileCounter"
@@ -296,6 +297,7 @@ function FileList<T>(p: {
           />
           <Btn
             id="按文件名过滤"
+            controlRef={(el) => { filterTrigger = el; }}
             tip={`按文件名过滤（${shortcutLabel("search")}）`}
             icon="search"
             selected={search()}
@@ -310,7 +312,19 @@ function FileList<T>(p: {
       </PanelHeader>
       <Collapse open={search()}>
         <View style={{ paddingHorizontal: 10, paddingTop: 10, paddingBottom: 4 }}>
-          <Search focus id="filter" value={q} hint={t("fileSearch")} accessibilityLabel="按文件名过滤" />
+          <Search
+            focus
+            id="filter"
+            value={q}
+            hint={t("fileSearch")}
+            accessibilityLabel="按文件名过滤"
+            onKeyDown={(e) => {
+              if (e.key !== "Escape") return;
+              q.set("");
+              search.set(false);
+              filterTrigger?.focus();
+            }}
+          />
         </View>
       </Collapse>
       <View style={fill}>
@@ -511,18 +525,19 @@ export function Files(p: FileListProps<Change>) {
           tooltip={f().originalPath ? f().originalPath + " → " + path() : path()}
           style={{ ...row, ...fill, height: "100%", gap: 8 }}
         >
-          <View style={{ ...fill, gap: 2, justifyContent: "center" }}>
+          <View style={{ ...fill, justifyContent: "center" }}>
             <Text
               style={{
                 ...font(typeScale.body, c().ink, "ui"),
-                fontWeight: active() ? 600 : 400,
+                fontWeight: active() ? 600 : 500,
+                textOverflow: "ellipsis-middle",
                 numberOfLines: 1,
               }}
             >
               {f().name}
             </Text>
             <If when={showSubtitle()}>
-              <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 1 }}>
+              <Text style={{ ...monoFont(typeScale.sm, c().pathInk), textOverflow: "ellipsis-middle", numberOfLines: 1 }}>
                 {f().originalPath ? f().originalPath + " → " + path() : f().dir}
               </Text>
             </If>
@@ -698,18 +713,19 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
           tooltip={tooltip()}
           style={{ ...row, ...fill, height: "100%", gap: 8 }}
         >
-          <View style={{ ...fill, gap: 2, justifyContent: "center" }}>
+          <View style={{ ...fill, justifyContent: "center" }}>
             <Text
               style={{
                 ...font(typeScale.body, c().ink, "ui"),
-                fontWeight: active() ? 600 : 400,
+                fontWeight: active() ? 600 : 500,
+                textOverflow: "ellipsis-middle",
                 numberOfLines: 1,
               }}
             >
               {display().name}
             </Text>
             <If when={showSubtitle()}>
-              <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 1 }}>{subtitle()}</Text>
+              <Text style={{ ...monoFont(typeScale.sm, c().pathInk), textOverflow: "ellipsis-middle", numberOfLines: 1 }}>{subtitle()}</Text>
             </If>
           </View>
           <View style={{ opacity: showMenu() ? 0 : 1, ...interactionTransition("hover", "opacity") }}>
