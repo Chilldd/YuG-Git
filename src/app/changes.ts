@@ -107,6 +107,10 @@ export function createPatchReader(
     return current ? fileDiffStatus(current, comparison()) : "M";
   });
   const layered = computed(() => isLayeredFile(currentFile()));
+  const largeDiff = linkedSignal(() => {
+    repo(); currentFile()?.path; comparison();
+    return false;
+  });
   // 仅切仓时重置预览。首份差异已就绪时，与仓库和文件列表在同一批更新中展示。
   // 同仓库换文件仍保留上一份正文，预读请求统一由下方读取逻辑消费。
   const result = linkedSignal<{
@@ -115,12 +119,13 @@ export function createPatchReader(
     comparison: Comparison;
     status: Change["status"];
     fullContext: boolean;
+    large?: boolean;
     response: ServiceResult<DiffContent>;
   } | undefined>(() => {
     const id = repo();
     return untracked(() => {
       const target = currentFile();
-      if (!id || !target || fullContext() || !visible()) return undefined;
+      if (!id || !target || fullContext() || largeDiff() || !visible()) return undefined;
       const mode = comparison();
       const entry = prefetch.peek(id, target.path, mode);
       if (!entry?.ready) return undefined;
@@ -137,6 +142,7 @@ export function createPatchReader(
     const id = repo();
     const mode = comparison();
     const full = fullContext();
+    const large = largeDiff();
     const retryCount = retry();
     if (refreshSeq) refreshSeq();
     let current = true;
@@ -147,7 +153,7 @@ export function createPatchReader(
       // 页签隐藏时停止读取。只保留同仓库、同一文件的有效预览，返回时仍重新读取。
       const last = untracked(result);
       if (target && id && last?.repoId === id && last.response.ok &&
-          fileStatusEquals(last.file, target) && last.comparison === mode && last.fullContext === full) return;
+          fileStatusEquals(last.file, target) && last.comparison === mode && last.fullContext === full && !!last.large === large) return;
       queueMicrotask(() => {
         if (current) result.set(undefined);
       });
@@ -160,8 +166,8 @@ export function createPatchReader(
       prev?.repoId === id &&
       prev.file.path === target.path &&
       prev.comparison === mode &&
-      prev.fullContext === full;
-    const prefetched = !isRetry && !full ? prefetch.take(id, target.path, mode) : undefined;
+      prev.fullContext === full && !!prev.large === large;
+    const prefetched = !isRetry && !full && !large ? prefetch.take(id, target.path, mode) : undefined;
     if (prefetched?.ready) {
       if (isSameTarget && prev.file === target && prev.response === prefetched.result) return;
       queueMicrotask(() => {
@@ -185,7 +191,9 @@ export function createPatchReader(
     }
     const request = prefetched
       ? prefetched.promise
-      : service.fileDiff(id, target.path, mode, full);
+      : large && service.fileDiffForPreview
+        ? service.fileDiffForPreview(id, target.path, mode, full, true)
+        : service.fileDiff(id, target.path, mode, full);
     void request.then((response) => {
       if (!current) return;
       if (
@@ -201,6 +209,7 @@ export function createPatchReader(
         comparison: mode,
         status: fileDiffStatus(target, mode),
         fullContext: full,
+        large,
         response,
       });
     });
@@ -211,6 +220,9 @@ export function createPatchReader(
     status,
     layered,
     fullContext,
+    largeDiff,
+    canLoadLarge: !!service.fileDiffForPreview,
+    toggleLargeDiff: () => largeDiff.set(!largeDiff()),
     select(mode: Comparison) {
       const target = currentFile();
       if (target) selection.set({ repoId: repo(), path: target.path, comparison: mode });

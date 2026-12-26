@@ -96,7 +96,7 @@ test("第二个验证等待前一个释放独占权", async t => {
 test("每个非交互式 Git 桥接方法都有真实调用", () => {
   const contract = readFileSync(new URL("../src/services/native/types.ts", import.meta.url), "utf8");
   const scenario = readFileSync(new URL("./BridgeContracts.tsx", import.meta.url), "utf8");
-  const methods = [...contract.matchAll(/\|\s*"([a-zA-Z]+)"/g)].map(match => match[1]);
+  const methods = [...contract.matchAll(/[,|]\s*"([a-zA-Z]+)"/g)].map(match => match[1]);
   const calls = new Set([...scenario.matchAll(/\bclient\.(\w+)\(/g)].map(match => match[1]));
   // 系统目录选择器需要用户操作，无法在无窗口环境调用。
   assert.deepEqual(methods.filter(name => !calls.has(name)), ["pickFolder"]);

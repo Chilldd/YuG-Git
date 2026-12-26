@@ -59,6 +59,12 @@ export function createNativeService(client: NativeGitClient): GitService {
         (result) => result.repositories.map((repo) => ({ ...repo })),
       );
     },
+    cloneRepository: client.cloneRepository ? (remote, destination) =>
+      callVoid("克隆仓库", destination, () => client.cloneRepository!(remote, destination)) : undefined,
+    revertCommit: client.revertCommit ? (id, branch, head, commit) =>
+      callVoid("回退提交", commit, () => client.revertCommit!(id, branch, head, commit)) : undefined,
+    launchExternalTool: client.launchExternalTool ? (id, root, relative, program, kind, line) =>
+      callVoid("打开外部工具", id, () => client.launchExternalTool!(id, root, relative, program, kind, line)) : undefined,
     pickFolder() {
       return call(
         "选择仓库目录",
@@ -94,6 +100,9 @@ export function createNativeService(client: NativeGitClient): GitService {
       return call("读取文件差异", path, () => client.fileDiff(id, path, comparison, fullContext),
         (result) => result.content ?? undefined);
     },
+    fileDiffForPreview: client.fileDiffForPreview ? (id, path, comparison, fullContext, large) =>
+      call("读取完整差异", path, () => client.fileDiffForPreview!(id, path, comparison, fullContext, large),
+        (result) => result.content ?? undefined) : undefined,
     history(id, start, offset, limit, scope, branch, query) {
       return call(
         "读取历史",
@@ -114,6 +123,9 @@ export function createNativeService(client: NativeGitClient): GitService {
         (result) => result.content ?? undefined,
       );
     },
+    commitFileDiffLarge: client.commitFileDiffLarge ? (id, commit, parent, path, fullContext) =>
+      call("读取完整历史差异", path, () => client.commitFileDiffLarge!(id, commit, parent, path, fullContext),
+        (result) => result.content ?? undefined) : undefined,
     loadDraft(id) {
       return call("读取提交草稿", id, () => client.loadDraft(id), (r) => r.draft ?? null);
     },
@@ -152,6 +164,9 @@ export function createNativeService(client: NativeGitClient): GitService {
             : undefined,
       );
     },
+    discardHunk: client.discardHunk ? (id, path, branch, head, expected, index, large) =>
+      call("撤销代码块", path, () => client.discardHunk!(id, path, branch, head, expected, index, large),
+        (result) => result.path ? { path: result.path, ...mapRefresh(result, id) } : undefined) : undefined,
     pull(id) {
       return call(
         "拉取更新",

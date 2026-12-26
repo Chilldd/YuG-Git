@@ -1,4 +1,5 @@
 pub(crate) mod branches;
+pub(crate) mod clone;
 pub(crate) mod commit;
 pub(crate) mod diff;
 pub(crate) mod discard;

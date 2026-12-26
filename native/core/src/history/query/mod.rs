@@ -13,7 +13,7 @@ mod list;
 mod shared;
 mod topo;
 
-pub(crate) use detail::{read_commit_detail, read_commit_file_diff};
+pub(crate) use detail::{read_commit_detail, read_commit_file_diff, read_commit_file_diff_with_limit};
 use list::{read_all_branches_history, read_single_start_history};
 use shared::{invalid_request, resolve_worktree_context, validated_commit_id};
 
