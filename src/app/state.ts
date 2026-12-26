@@ -44,6 +44,7 @@ export type { UiPreferences } from "./preferences";
 
 export type ConfirmDialog =
   | { kind: "removeRepo"; id: string; title: string; message: string; detail?: string; confirmLabel?: string }
+  | { kind: "discardHunk"; id: string; path: string; branch: string; head: string; expected: string; index: number; large: boolean; title: string; message: string; detail?: string; confirmLabel?: string }
   | {
       kind: "deleteBranch";
       branch: string;
@@ -813,6 +814,50 @@ export function createState(service: GitService) {
     discardTarget.set("");
   }
 
+  function canDiscardHunk(file: FileStatus | undefined) {
+    return !!service.discardHunk && canEditDraft() && !busy() && !refreshing() &&
+      tab() === "changes" && !overview()?.operation && overview()?.head.kind === "branch" &&
+      !!file && file.kind === "regular" && !file.originalPath && file.state.kind === "changed" &&
+      file.state.index === "unchanged" && file.state.worktree === "modified";
+  }
+
+  function requestDiscardHunk(path: string, expected: string, index: number, large: boolean) {
+    const file = activeOverviewFile();
+    const head = overview()?.head;
+    if (!canDiscardHunk(file) || file?.path !== path || !head?.branch || !head.commit ||
+        !Number.isSafeInteger(index) || index < 0 || !expected) return;
+    confirm.set({
+      kind: "discardHunk", id: settledRepo(), path, branch: head.branch, head: head.commit, expected, index, large,
+      title: "撤销代码块", message: "撤销这处更改？",
+      detail: path + " · 只撤销第 " + (index + 1) + " 处更改，不影响其他代码块或暂存区。此操作无法直接恢复。",
+      confirmLabel: "撤销此处",
+    });
+  }
+
+  async function discardHunk(target: Extract<ConfirmDialog, { kind: "discardHunk" }>) {
+    const head = overview()?.head;
+    if (!service.discardHunk || !canDiscardHunk(activeOverviewFile()) || activeOverviewFile()?.path !== target.path ||
+        repo() !== target.id || head?.branch !== target.branch || head.commit !== target.head) return;
+    const result = await runWrite("discard", "正在撤销代码块…", (id) =>
+      service.discardHunk!(id, target.path, target.branch, target.head, target.expected, target.index, target.large), target.path);
+    if (!result) return;
+    if (!result.ok) {
+      setNotice(result.error);
+      status.set(errorMessage(result.error));
+      if (result.error.kind === "versionChanged") void refresh();
+      return;
+    }
+    if (result.value.overview) {
+      applyWorkspaceOverview(target.id, result.value.overview, { focusPath: target.path });
+      setOperationReport(target.id, { tone: "success", title: "已撤销此处更改" });
+      status.set("已撤销此处更改");
+    } else {
+      if (result.value.refreshError) setNotice(result.value.refreshError, { label: "重新读取", run: () => void refresh() });
+      setOperationReport(target.id, { tone: "warn", title: "已撤销此处更改，状态刷新失败", refresh: true });
+      status.set("已撤销此处更改，请刷新工作区");
+    }
+  }
+
   async function discardFile(path: string) {
     if (!capabilities.discard || !path || busy() || loading() || refreshing() || history()) return;
     const id = repo();
@@ -1148,6 +1193,7 @@ export function createState(service: GitService) {
         : mergeBranch(current.branch));
     } else if (current.kind === "push") void syncRemote("push");
     else if (current.kind === "abortMerge") void abortMerge();
+    else if (current.kind === "discardHunk") void discardHunk(current);
     else void removeRepository(current.id);
   }
 
@@ -1364,6 +1410,8 @@ export function createState(service: GitService) {
     confirmDialogAction,
     discardTarget,
     discardBlockReason,
+    canDiscardHunk,
+    requestDiscardHunk,
     requestDiscard,
     cancelDiscard,
     discardFile,

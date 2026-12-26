@@ -185,6 +185,7 @@ export interface GitService {
   previewCommit(id: string, draft: Draft, amend?: boolean): Promise<ServiceResult<Preview>>;
   cancelPreview(): void;
   discardFile(id: string, path: string): Promise<ServiceResult<DiscardResult>>;
+  discardHunk?(id: string, path: string, branch: string, head: string, expected: string, index: number, large: boolean): Promise<ServiceResult<DiscardResult>>;
   pull(id: string): Promise<ServiceResult<PullResult>>;
   push(id: string): Promise<ServiceResult<PushResult>>;
   fetch(id: string): Promise<ServiceResult<FetchResult>>;

@@ -205,6 +205,19 @@ impl WorkspaceService {
         })
     }
 
+    /// 仅撤销当前未暂存文本文件的一个代码块，不修改索引。
+    #[allow(clippy::too_many_arguments)]
+    pub fn discard_hunk(
+        &self, worktree: &Worktree, path: &str, branch: &str, head: &str,
+        expected: &str, index: usize, large: bool,
+    ) -> Result<DiscardResult, CoreError> {
+        run_worktree_write(worktree, "撤销代码块", |write_guard| {
+            let (path, ctx) = changes::discard_hunk(&self.git, worktree.root(), path, branch, head, expected, index, large)?;
+            let refresh = DiscardRefresh::from_result(overview::read_overview_after_write(&self.git, &ctx, write_guard));
+            Ok(DiscardResult { path, refresh })
+        })
+    }
+
     /// 仅快进拉取当前分支上游更新；与提交、撤销共用单工作树写锁。
     pub fn pull(&self, worktree: &Worktree) -> Result<PullResult, CoreError> {
         run_repository_write(

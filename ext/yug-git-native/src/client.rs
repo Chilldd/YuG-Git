@@ -306,6 +306,16 @@ impl GitClient {
             .into()
     }
 
+    /// 撤销用户确认的单个未暂存代码块；后端重新核对完整补丁。
+    #[allow(clippy::too_many_arguments)]
+    pub async fn discard_hunk(this: Instance<Self>, id: String, path: String, branch: String,
+        head: String, expected: String, index: usize, large: bool) -> DiscardOutcome {
+        let target = path.clone();
+        run_tree_write(this, id, "撤销代码块", target, move |s, t| {
+            s.discard_hunk(t, &path, &branch, &head, &expected, index, large)
+        }).await.into()
+    }
+
     /// 仅快进拉取当前分支上游更新，同时使既有提交预览失效。
     pub async fn pull(this: Instance<Self>, id: String) -> PullOutcome {
         let target = id.clone();

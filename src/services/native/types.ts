@@ -26,4 +26,4 @@ export type NativeGitClient = Pick<
   | "setWatchMode"
   | "stopWatch"
   | "stopWatchAndWait"
-> & Partial<Pick<GitClient, "fileDiffForPreview" | "commitFileDiffLarge">>;
+> & Partial<Pick<GitClient, "fileDiffForPreview" | "commitFileDiffLarge" | "discardHunk">>;

@@ -72,6 +72,14 @@ export function OverviewDetail(p: { s: State; file?: FileStatus; reader: ReturnT
       },
     };
   });
+  const hunkAction = computed(() => {
+    const snapshot = reviewCandidate();
+    if (!snapshot || !snapshot.response.ok || snapshot.fullContext || !s.canDiscardHunk(snapshot.file)) return undefined;
+    return (index: number) => {
+      if (reviewCandidate() !== snapshot || !snapshot.response.ok) return;
+      s.requestDiscardHunk(snapshot.file.path, snapshot.response.value.text, index, !!snapshot.large);
+    };
+  });
   const labels = computed(() => [
     "修改前 · " + (displayedMode() === "indexToWorktree" ? "暂存区" :
       s.overview()?.head.kind === "unborn" ? "空目录" : "HEAD"),
@@ -106,6 +114,7 @@ export function OverviewDetail(p: { s: State; file?: FileStatus; reader: ReturnT
             status={displayedStatus()}
             readOnly={false}
             reviewAction={reviewAction()}
+            onDiscardHunk={hunkAction()}
             labels={labels()}
             fullContext={reader.fullContext()}
             onToggleFullContext={reader.toggleFullContext}

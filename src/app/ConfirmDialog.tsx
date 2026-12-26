@@ -11,7 +11,7 @@ export function ConfirmDialog(props: { s: State }) {
   const display = retainSnapshot(() => s.confirm());
   const destructive = () => {
     const dialog = display();
-    return (dialog?.kind === "deleteBranch" && dialog.force) || dialog?.kind === "abortMerge";
+    return (dialog?.kind === "deleteBranch" && dialog.force) || dialog?.kind === "abortMerge" || dialog?.kind === "discardHunk";
   };
   return (
     <ModalDialog

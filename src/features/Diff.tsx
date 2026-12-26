@@ -251,7 +251,7 @@ function DiffChrome(p: {
 export function Diff(p: {
   s: State; file?: Change; fileStatus?: FileStatus; labels?: string[];
   readOnly?: boolean; switching?: boolean; fullContext?: boolean; canExpandContext?: boolean;
-  onToggleFullContext?: () => void; comparisonTabs?: ComparisonTabs; truncated?: boolean; reviewAction?: ReviewAction;
+  onToggleFullContext?: () => void; comparisonTabs?: ComparisonTabs; truncated?: boolean; reviewAction?: ReviewAction; onDiscardHunk?: (index: number) => void;
 }) {
   const s = p.s,
     stats = signal<DiffStats>({ added: 0, deleted: 0, hunks: 0 });
@@ -593,7 +593,14 @@ export function Diff(p: {
               const total = () => hunkCount();
               const active = () => activeHunk() === hunk.index;
               return (
-                <If when={total() > 1 && active()}>
+                <View style={{ ...row, gap: 5 }}>
+                  <If when={!!p.onDiscardHunk && (active() || total() === 1)}>
+                    <Btn id={`discardHunk-${hunk.index}`} label="撤销此处" density="xs" size={11.5}
+                      tip="仅撤销此处未暂存的更改" color={c().delInk}
+                      disabled={!!p.switching || !!s.busy()}
+                      onPress={() => p.onDiscardHunk?.(hunk.index)} />
+                  </If>
+                  <If when={total() > 1 && active()}>
                   <View
                     testID={`diffHunkBadge-${hunk.index}`}
                     style={{
@@ -619,7 +626,8 @@ export function Diff(p: {
                       {`${hunk.index + 1}/${total()}`}
                     </Text>
                   </View>
-                </If>
+                  </If>
+                </View>
               );
             }}
             renderSeparator={(sep) => (
@@ -1018,6 +1026,11 @@ export function Diff(p: {
           const compactLayout = paneWidth() < 420 * textScale();
           const compactHunkNav = paneWidth() < 360 * textScale();
           const items: (RowActionItem | null | undefined)[] = [];
+          if (p.onDiscardHunk && activeHunk() !== null) items.push({
+            id: "discardActiveHunkMenuItem", label: "撤销当前代码块", destructive: true,
+            disabled: !!p.switching || !!s.busy(),
+            onSelect: () => { const index = activeHunk(); if (index !== null) p.onDiscardHunk?.(index); },
+          });
           // 复制当前实际显示的补丁；截断预览必须明确标示，切换时禁止复制旧文件。
           items.push({
             id: "copyDiffMenuItem",
@@ -1219,6 +1232,7 @@ export function Patch(p: {
   status?: Change["status"]; fullContext?: boolean; onToggleFullContext?: () => void;
   comparisonTabs?: ComparisonTabs;
   reviewAction?: ReviewAction;
+  onDiscardHunk?: (index: number) => void;
   largeDiff?: boolean;
   largeDiffLoading?: boolean;
   onToggleLargeDiff?: () => void;
@@ -1317,6 +1331,7 @@ export function Patch(p: {
           file={patch()}
           truncated={isTruncated()}
           reviewAction={p.reviewAction}
+          onDiscardHunk={p.onDiscardHunk}
           switching={p.switching}
           fileStatus={p.fileStatus}
           labels={p.labels}

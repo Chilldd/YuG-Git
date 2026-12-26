@@ -158,6 +158,9 @@ export function createNativeService(client: NativeGitClient): GitService {
             : undefined,
       );
     },
+    discardHunk: client.discardHunk ? (id, path, branch, head, expected, index, large) =>
+      call("撤销代码块", path, () => client.discardHunk!(id, path, branch, head, expected, index, large),
+        (result) => result.path ? { path: result.path, ...mapRefresh(result, id) } : undefined) : undefined,
     pull(id) {
       return call(
         "拉取更新",
