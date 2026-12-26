@@ -64,6 +64,8 @@ python3 docs/experience-v3/linux/metrics.py docs/experience-v3/after
 
 ## 验证记录
 
+最终代码 `38d113d` 上 `npm run build` 通过，`npm run verify -- --all` 通过 **192/192**，共 196.83 秒，含边界、对比度、验证脚本、NSH 检查与测试。见[各轮命令输出摘录](linux/verification.txt)。下列结果分阶段取得，未把首次中断的 verify:full 记为整条通过。
+
 - 先跑 `npm run verify:full`，核心 Rust 277 项、原生扩展 30 项通过。首次 NSH 187/195，暴露了标题栏拖拽命中、仓库按键分发、四个仅原生渲染器支持的截图任务和两个大列表超时。原生截图任务改由专用脚本运行，4/4 通过，保留所有原有用例。修复标题栏和焦点后，`npm run verify -- --all` 为 191/192，剩余 600 文件预览超时。预览保留原生滚动与键盘定位，只让虚拟行在已有缓冲区内分批更新，原用例在原时限内单测 14.2 秒通过。
 - `npm run test:integration` 五组通过，覆盖真实临时仓库的桥接、工作树隔离、提交、撤销、暂存、远端同步及 #42 的分块撤销、索引隔离、克隆、Revert 和外部工具。该轮早于四角绘制、预览行批处理和键盘修正，Rust、服务与写入路径未变。
 - Linux 原生 review 实验 3/3、仓库键盘 1/1、截图 4/4、三轮动效 9/9 通过。Git 范围解析另有无窗口单测。rapid-repository 的 clock.pause 在 NSH Linux 原生目标不支持，无窗口版本通过，原生连续切仓以 motion-bench 第三场景补充。原生构建可见 Rust 未使用导入、桥接文档及 NSH 响应式写入提示。

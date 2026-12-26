@@ -7,8 +7,12 @@ import sys
 from pathlib import Path
 
 root = Path(sys.argv[1])
-csv_path = root / "samples.csv"
-if (root / "fps1").exists():
+# 单独复查 bench-3 时保留独立样本，避免和三场景的基准混算。
+isolated = "--isolated" in sys.argv[2:]
+prefix = "scene" if isolated else "fps"
+scenes = [3] if isolated else [1, 2, 3]
+csv_path = root if root.is_file() else root / "samples.csv"
+if (root / f"{prefix}1").exists():
     pattern = re.compile(
         r"info nsh::fps fps \d+/(\d+) frame ([\d.]+)/[\d.]+/([\d.]+)/.*? over (\d+)% .*? rss ([\d.]+) MB"
     )
@@ -16,11 +20,11 @@ if (root / "fps1").exists():
         writer = csv.writer(out, lineterminator="\n")
         writer.writerow(["run", "scenario", "second", "hz", "mean_ms", "p95_ms", "over_pct", "rss_mb"])
         for run in range(1, 4):
-            data = (root / f"fps{run}").read_text()
-            assert "3 tests: 3 passed" in data
+            data = (root / f"{prefix}{run}").read_text()
+            assert ("1 test: 1 passed" if isolated else "3 tests: 3 passed") in data
             chunks = data.split("info platform_linux::dev loading build 1")[1:]
-            assert len(chunks) == 3
-            for scene, chunk in enumerate(chunks, 1):
+            assert len(chunks) == len(scenes)
+            for scene, chunk in zip(scenes, chunks):
                 matches = pattern.findall(chunk)
                 assert len(matches) > 1
                 for second, sample in enumerate(matches, 1):
@@ -28,11 +32,14 @@ if (root / "fps1").exists():
 
 with csv_path.open() as stream:
     samples = list(csv.DictReader(stream))
-for scene in ["1", "2", "3"]:
+for scene in map(str, scenes):
     active = [s for s in samples if s["scenario"] == scene and int(s["second"]) > 1 and int(s["hz"]) > 0]
     assert {s["run"] for s in active} == {"1", "2", "3"}
     averages = [round(statistics.mean(float(s[key]) for s in active), 2) for key in ("mean_ms", "p95_ms", "over_pct")]
     print("scene", scene, "seconds", len(active), "mean/p95/over", *averages, "peak RSS", max(float(s["rss_mb"]) for s in active))
+
+if isolated or root.is_file():
+    sys.exit(0)
 
 if (root / "damage").exists():
     lines = (root / "damage").read_text().splitlines()
