@@ -87,7 +87,10 @@ test("900x540 窄窗下标题栏与差异标题栏保留关键控件且不裁切
 });
 
 test("窄窗保留目录和一键换行，文件撤销仍经二次确认", async () => {
-  const app = await open("./MockApp.tsx", { width: 900, height: 540, platform: "windows", reducedMotion: true });
+  const app = await open("./MockApp.tsx", { width: 1280, height: 800, platform: "windows", reducedMotion: true });
+  await app.waitFor("id:diffViewport");
+  await app.setViewport(900, 540);
+  await app.waitUntil(() => (app.layout("id:diffViewport")?.width ?? Infinity) < 630);
   const path = "src/Application/Services/TenderSubmissionService.cs";
   await app.waitFor("id:diffWrapToggle");
   await app.waitFor("id:diffHunkNav");
