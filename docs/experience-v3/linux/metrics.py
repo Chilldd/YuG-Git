@@ -32,6 +32,17 @@ if (root / f"{prefix}1").exists():
 
 with csv_path.open() as stream:
     samples = list(csv.DictReader(stream))
+if samples and "variant" in samples[0]:
+    keys = ["mean_ms", "p95_ms", "over_pct", "layout", "paint", "js", "commits", "cpu"]
+    print("variant run seconds", *keys, "peak_rss_mb")
+    for variant in ("A", "B"):
+        rows = [s for s in samples if s["variant"] == variant and int(s["second"]) > 1 and int(s["hz"]) > 0]
+        for run in ("1", "2", "3", "4", "all"):
+            active = [s for s in rows if run == "all" or s["run"] == run]
+            averages = [round(statistics.mean(float(s[key]) for s in active), 2) for key in keys]
+            print(variant, run, len(active), *averages, max(float(s["rss_mb"]) for s in active))
+    sys.exit(0)
+
 for scene in map(str, scenes):
     active = [s for s in samples if s["scenario"] == scene and int(s["second"]) > 1 and int(s["hz"]) > 0]
     assert {s["run"] for s in active} == {"1", "2", "3"}

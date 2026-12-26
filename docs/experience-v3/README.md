@@ -47,6 +47,24 @@ Linux x86_64，2 个 CPU 配额，Xvfb 1600×1000，GTK Cairo，60 Hz，NSH 0.10
 3. Linux 宿主未报告 Windows 的 drawn 指标。使用[独立观察脚本](linux/damage.py)在专用显示器中采集第二、三轮 XDamage 原始矩形。仅统计完全落在 1280×800 客户区范围内的矩形。[原始基线](before/damage.txt.gz) 3441 个，[V3](after/damage.txt.gz) 3439 个，单个矩形平均面积占比 14.91% → 14.99%，中位数均为 0.15%，全窗矩形均占 0.52%。同一帧可能出现多个重叠矩形，不能视作逐帧实际重绘率。
 4. 真实 Git 另测临时仓库中的 `git diff --no-ext-diff --no-color HEAD -- src/core/审阅/changes/calculateTotals.ts`，约 80 行，3 处修改。[21 次耗时](linux/git-diff-ms.txt)扣除首次预热后平均 4.82 ms、P95 5.80 ms，含进程启动，不含应用调度或渲染。
 
+### 连续切仓专项复查
+
+原三轮的秒级 P95 均值按轮比较为 7.58 → 9.98、7.28 → 9.50、8.26 → 11.67 ms，均超过 10% 的建议检查阈值。为核对宿主恢复和采样顺序的影响，补做了两组实窗测量，均使用 `bench/motion-bench.test.tsx --filter bench-3`。未改变停顿、动画、交互或操作次数，专项测量均未启用 XDamage。
+
+- 先在恢复后的宿主分别连续跑三轮，[master](linux/resumed-master.csv) P95 为 9.14 ms，[V3](linux/resumed-v3.csv) 为 9.98 ms。此组有先后顺序影响。
+- 再用同一临时目录、同一 Rust 宿主、同一测试文件和 MockApp、同一 X11 显示器及 GTK 渲染器，仅替换 git archive 提取的 src。A 为 5929bd6，B 为 38d113d。按 **AB、BA、BA、AB** 串行执行，双方向各两对，期间不运行其他测试。8 次均通过。[按执行时间排列的逐秒样本](linux/paired.csv)含启动秒、帧耗时、布局、绘制、CPU、内存等字段。
+
+| 对次 | 顺序 | 基线 P95 ms | V3 P95 ms | V3 相对基线 |
+| --- | --- | --- | --- | --- |
+| 1 | AB | 8.53 | 7.95 | −6.8% |
+| 2 | BA | 9.25 | 9.65 | +4.3% |
+| 3 | BA | 9.14 | 8.70 | −4.8% |
+| 4 | AB | 7.75 | 8.42 | +8.7% |
+
+按有效秒汇总（64 / 62 秒），平均帧耗时 4.42 → 4.37 ms，秒级 P95 均值 8.666 → 8.669 ms，按四轮等权取均值则为 8.67 → 8.68 ms。超预算帧 1.23% → 1.21%，峰值 RSS 268.1 → 264.0 MB。交错场景未复现稳定的整体帧耗时回退。样本量有限，无法完全排除共享宿主负载。**原始三场景对比仍保留为未关闭的风险。**
+
+四对样本中 V3 的 paint 均较高，汇总 2.29 → 2.58 ms，NSH commits 均值 3.67 → 5.42，CPU 21.19% → 22.23%。同期 layout 为 1.33 → 1.15 ms，JS 7.75 → 5.87 ms。各项拥有不同的采样分母，不能相加。整区裁剪已有对照并已移除，剩余开销还不能可靠归因到具体组件，未据此删减焦点反馈、复核状态或动效。
+
 ### 复现
 
 使用 Rust 1.97、NSH 0.10.0 和 TypeScript 7.0.2。Linux 测试使用隔离的 X11 桌面与 GTK 库。工具链生成的本地 Cargo.lock 中 nsh-dev 与 CLI 同为 0.10.0，没有改动仓库依赖。
@@ -58,9 +76,12 @@ node scripts/nsh.mjs test --target linux bench/review-walkthrough.test.tsx
 node scripts/nsh.mjs test --target linux --fps -v bench/motion-bench.test.tsx
 python3 docs/experience-v3/linux/metrics.py docs/experience-v3/before
 python3 docs/experience-v3/linux/metrics.py docs/experience-v3/after
+python3 docs/experience-v3/linux/metrics.py docs/experience-v3/linux/resumed-master.csv --isolated
+python3 docs/experience-v3/linux/metrics.py docs/experience-v3/linux/resumed-v3.csv --isolated
+python3 docs/experience-v3/linux/metrics.py docs/experience-v3/linux/paired.csv
 ```
 
-最后两个命令直接读取[基线](before/samples.csv)和[V3](after/samples.csv)样本。重新采样时，将每轮的合并输出依次保存为独立目录下的 fps1、fps2、fps3。第二轮开始前在相同 DISPLAY 运行 `python3 docs/experience-v3/linux/damage.py`，输出写入同目录下的 damage，第三轮结束后停止。再以该目录为参数运行 metrics.py。
+汇总命令直接读取[基线](before/samples.csv)和[V3](after/samples.csv)样本。重新采样时，将每轮的合并输出依次保存为独立目录下的 fps1、fps2、fps3。第二轮开始前在相同 DISPLAY 运行 `python3 docs/experience-v3/linux/damage.py`，输出写入同目录下的 damage，第三轮结束后停止。再以该目录为参数运行 metrics.py。
 
 ## 验证记录
 
