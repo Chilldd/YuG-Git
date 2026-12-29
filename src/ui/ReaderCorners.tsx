@@ -16,15 +16,15 @@ export function ReaderCorners() {
             importantForAccessibility="no-hide-descendants"
             style={{
               position: "absolute", pointerEvents: "none", width: r, height: r,
-              ...(right ? { right: -1 } : { left: -1 }),
-              ...(bottom ? { bottom: -1 } : { top: -1 }),
+              ...(right ? { right: 0 } : { left: 0 }),
+              ...(bottom ? { bottom: 0 } : { top: 0 }),
             }}
             draw={(ctx) => {
               ctx.translate(right ? r : 0, bottom ? r : 0);
               ctx.scale(right ? -1 : 1, bottom ? -1 : 1);
               ctx.beginPath();
               ctx.moveTo(0, r);
-              ctx.arc(r, r, r - 0.5, Math.PI, Math.PI * 1.5);
+              ctx.arc(r, r, r, Math.PI, Math.PI * 1.5);
               ctx.lineTo(0, 0);
               ctx.closePath();
               ctx.fillStyle = palette().windowBg;

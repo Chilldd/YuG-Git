@@ -1,7 +1,7 @@
 import { FadeLabel, interactionTransition } from "../ui/motion";
 import { computed, platform, signal, View, Text, windowSize, type JSX, type Signal, type ViewRef } from "nsh";
 import { titleBar } from "nsh/desktop";
-import { BrandLogo, Btn, Icon, SlidingUnderline, TitleBarSurface, indicatorSelection } from "../ui/controls";
+import { BrandLogo, Btn, Icon, SlidingUnderline, TitleBarSurface, ToolbarGroup, ToolbarSeparator, indicatorSelection } from "../ui/controls";
 import { palette as c, row, fill, focusRingStyle, font, dim, space, scaledDim, scaledControlHeight, tabular, textScale, toolbarTokens, typeScale } from "../design/theme";
 import { shortcutLabel } from "../design/shortcuts";
 import { t } from "nsh/i18n";
@@ -235,7 +235,7 @@ export function TopBar(props: {
       </View>
       <View
         onLayout={(e) => {
-          const inset = dim.barInset * 2 + titleBarInsets().rightControls;
+          const inset = toolbarTokens.groupGap + dim.barInset + titleBarInsets().rightControls;
           const next = Math.max(0, e.bounds.size.width - inset);
           if (next > 0 && Math.abs(next - localStripWidth()) > 0.5) {
             localStripWidth.set(next);
@@ -244,13 +244,16 @@ export function TopBar(props: {
         style={{
           ...row,
           ...fill,
-          paddingLeft: dim.barInset,
+          paddingLeft: compactStrip() ? space.sm : toolbarTokens.groupGap,
           paddingRight: dim.barInset + titleBarInsets().rightControls,
           gap: 0,
         }}
       >
-        <View style={{ ...row, gap: toolbarTokens.itemGap, flexShrink: 0 }}>
+        <ToolbarGroup testID="topBarBranchGroup">
           {props.branches}
+        </ToolbarGroup>
+        <ToolbarSeparator testID="topBarSepBranchRefresh" compact={compactStrip()} />
+        <ToolbarGroup testID="topBarRefreshGroup">
           <Btn
             id="refresh"
             icon="refresh"
@@ -263,19 +266,12 @@ export function TopBar(props: {
             }}
             onPress={() => void s.refresh()}
           />
-        </View>
-        <View style={{ marginLeft: compactStrip() ? space.sm : toolbarTokens.groupGap, flexShrink: 0 }}>
+        </ToolbarGroup>
+        <ToolbarSeparator testID="topBarSepRefreshGit" compact={compactStrip()} />
+        <ToolbarGroup testID="topBarGitGroup">
           {props.remoteSync}
-        </View>
-        <View
-          style={{
-            height: toolbarTokens.dividerHeight,
-            width: toolbarTokens.dividerWidth,
-            backgroundColor: c().lineSoft,
-            marginHorizontal: compactStrip() ? space.sm : toolbarTokens.groupGap,
-            flexShrink: 0,
-          }}
-        />
+        </ToolbarGroup>
+        <ToolbarSeparator testID="topBarSepGitRepos" compact={compactStrip()} />
         {props.repositories}
       </View>
     </TitleBarSurface>

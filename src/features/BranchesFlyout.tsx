@@ -347,12 +347,11 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
     }
     repoTabs += Math.max(0, s.pinnedRepos().length - 1) * toolbarTokens.itemGap;
     const repoScroll = Math.min(Math.round(480 * textScale()), repoTabs + 4);
+    const sepWidth = groupGap * 2 + toolbarTokens.dividerWidth;
     const reserved =
-      toolbarTokens.itemGap +
+      sepWidth * 3 +
       Math.round(28 * textScale()) +
-      groupGap +
       gitWidth +
-      groupGap * 2 + toolbarTokens.dividerWidth +
       13 + 4 +
       repoScroll +
       4 +

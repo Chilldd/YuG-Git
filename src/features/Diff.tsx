@@ -3,7 +3,7 @@ import { createConfirmFocus } from "../ui/inputs";
 import { Collapse, delayedLoading, interactionTransition } from "../ui/motion";
 import { hasTextPatch, type DiffContent } from "../contracts/diff";
 import { formatHeadSummary, pathOf, splitGitPath, type Change, type FileStatus, type ServiceResult } from "../contracts/git";
-import { cleanup, computed, effect, keymap, linkedSignal, Text, untracked, View, signal, windowSize, type JSX } from "nsh";
+import { cleanup, computed, effect, keymap, linkedSignal, Text, untracked, View, signal, windowSize, type JSX, type ViewRef } from "nsh";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import { palette as c, controlSize, font, monoFont, dim, row, fill, scalePx, scaledControlHeight, scaledDim, tabular, textScale, toolbarTokens, typeScale } from "../design/theme";
@@ -26,6 +26,8 @@ import {
   searchPatch,
   SectionHeading,
   Segmented,
+  ToolbarGroup,
+  ToolbarSeparator,
   type DiffHunkBounds,
   type DiffPreviewState,
   type DiffSearchMatch,
@@ -149,6 +151,74 @@ const diffNavCountStyle = () => ({
   paddingHorizontal: 0,
 } as const);
 
+function DiffLayoutToggle(p: { split: () => boolean; onSelect: (split: boolean) => void }) {
+  let splitBtn: ViewRef | null = null;
+  let unifiedBtn: ViewRef | null = null;
+  let unbind: (() => void) | undefined;
+  function releaseKeys() {
+    unbind?.();
+    unbind = undefined;
+  }
+  cleanup(releaseKeys);
+  function select(next: boolean) {
+    if (p.split() !== next) p.onSelect(next);
+    (next ? splitBtn : unifiedBtn)?.focus();
+  }
+  function bindKeys() {
+    releaseKeys();
+    const toggle = () => select(!p.split());
+    unbind = keymap.bind(
+      {
+        ArrowRight: toggle,
+        ArrowDown: toggle,
+        ArrowLeft: toggle,
+        ArrowUp: toggle,
+        Home: () => select(true),
+        End: () => select(false),
+      },
+      { forFocus: true },
+    );
+  }
+  return (
+    <View
+      role="radiogroup"
+      accessibilityLabel="差异视图布局"
+      onFocusIn={bindKeys}
+      onFocusOut={releaseKeys}
+      style={{ ...row, gap: toolbarTokens.itemGap, flexShrink: 0 }}
+    >
+      <Btn
+        id="diffSplitView"
+        controlRef={(el) => { splitBtn = el; }}
+        role="radio"
+        icon="split"
+        accessibilityLabel={t("split")}
+        accessibilityState={{ checked: p.split(), selected: p.split() }}
+        tip="并排查看修改前后"
+        selected={p.split()}
+        pressed={p.split()}
+        density="md"
+        style={{ paddingHorizontal: 0, width: scaledControlHeight("md"), flexShrink: 0 }}
+        onPress={() => select(true)}
+      />
+      <Btn
+        id="diffUnifiedView"
+        controlRef={(el) => { unifiedBtn = el; }}
+        role="radio"
+        icon="unified"
+        accessibilityLabel={t("unified")}
+        accessibilityState={{ checked: !p.split(), selected: !p.split() }}
+        tip="统一查看修改前后"
+        selected={!p.split()}
+        pressed={!p.split()}
+        density="md"
+        style={{ paddingHorizontal: 0, width: scaledControlHeight("md"), flexShrink: 0 }}
+        onPress={() => select(false)}
+      />
+    </View>
+  );
+}
+
 function DiffChrome(p: {
   s: State;
   path: string;
@@ -239,107 +309,109 @@ function DiffChrome(p: {
     >
       <If when={showHeader()}>
         <>
-          <PanelHeader style={{ overflow: "hidden", paddingVertical: 2, gap: 4, borderColor: c().lineSoft, ...s.headerMotion }}>
+          <PanelHeader style={{ overflow: "hidden", paddingVertical: 2, gap: 0, borderColor: c().lineSoft, ...s.headerMotion }}>
             <PathButton s={s} path={p.path} compact={paneWidth() < 680 * scale()}
               blocked={!p.readOnly && !!p.fileStatus && !p.switching && !p.reviewAction} />
             <If when={showConflictBadgeComputed()}>
-              <Badge label="冲突" tone="del" size={10.5} style={{ flexShrink: 0 }} />
+              <Badge label="冲突" tone="del" size={10.5} style={{ flexShrink: 0, marginLeft: 6 }} />
             </If>
             {p.headerExtra?.(paneWidth) ?? null}
-            <If when={!!p.reviewAction && inlineReview()}>
-              <Btn
-                id="reviewFile"
-                icon={stale() ? "refresh" : "check"}
-                label={showReviewLabel() ? (p.reviewAction!.reviewed ? "已审阅" : stale() ? "待复核" : "确认审阅") : undefined}
-                tip={reviewTip()}
-                accessibilityLabel={p.reviewAction!.label}
-                main={reviewPrimary()}
-                selected={p.reviewAction!.reviewed}
-                pressed={p.reviewAction!.reviewed}
-                disabled={p.reviewAction!.disabled || !!p.switching}
-                density="md"
-                weight={reviewPrimary() ? 600 : 500}
-                color={p.reviewAction!.reviewed ? c().addInk : stale() ? c().warnInk : reviewPrimary() ? c().ctaInk : c().ink}
-                style={{
-                  paddingHorizontal: 0,
-                  width: showReviewLabel() ? scalePx(90) : scaledControlHeight("md"),
-                  gap: toolbarTokens.iconGap,
-                  flexShrink: 0,
-                  borderWidth: 1,
-                  borderColor:
-                    p.reviewAction!.disabled || p.switching
-                      ? c().disabledBorder
-                      : p.reviewAction!.reviewed
-                        ? c().statusAddedBorder
-                        : stale()
-                          ? c().warnBorder
-                          : reviewPrimary()
-                            ? c().ctaBorder
-                            : c().buttonBorder,
-                  boxShadow: undefined,
-                  borderRadius: toolbarTokens.radius,
-                  backgroundColor:
-                    p.reviewAction!.disabled || p.switching
-                      ? c().surface
-                      : p.reviewAction!.reviewed
-                        ? c().statusAddedBg
-                        : stale()
-                          ? c().warnBg
+            <ToolbarGroup testID="diffActionGroup">
+              <If when={!!p.reviewAction && inlineReview()}>
+                <Btn
+                  id="reviewFile"
+                  icon={stale() ? "refresh" : "check"}
+                  label={showReviewLabel() ? (p.reviewAction!.reviewed ? "已审阅" : stale() ? "待复核" : "确认审阅") : undefined}
+                  tip={reviewTip()}
+                  accessibilityLabel={p.reviewAction!.label}
+                  main={reviewPrimary()}
+                  selected={p.reviewAction!.reviewed}
+                  pressed={p.reviewAction!.reviewed}
+                  disabled={p.reviewAction!.disabled || !!p.switching}
+                  density="md"
+                  weight={reviewPrimary() ? 600 : 500}
+                  color={p.reviewAction!.reviewed ? c().addInk : stale() ? c().warnInk : reviewPrimary() ? c().ctaInk : c().ink}
+                  style={{
+                    paddingHorizontal: 0,
+                    width: showReviewLabel() ? scalePx(90) : scaledControlHeight("md"),
+                    gap: toolbarTokens.iconGap,
+                    flexShrink: 0,
+                    borderWidth: 1,
+                    borderColor:
+                      p.reviewAction!.disabled || p.switching
+                        ? c().disabledBorder
+                        : p.reviewAction!.reviewed
+                          ? c().statusAddedBorder
+                          : stale()
+                            ? c().warnBorder
                             : reviewPrimary()
-                              ? c().ctaBg
-                              : c().surface,
-                }}
-                hoverStyle={
-                  p.reviewAction!.reviewed
-                    ? { backgroundColor: c().statusAddedBg, borderColor: c().statusAddedInk }
-                    : stale()
-                      ? { backgroundColor: c().warnBg, borderColor: c().warnInk }
-                      : !reviewPrimary() && !p.reviewAction!.disabled && !p.switching
-                        ? { backgroundColor: c().hover, borderColor: c().buttonBorder }
-                        : undefined
-                }
-                activeStyle={
-                  p.reviewAction!.reviewed
-                    ? { backgroundColor: c().statusAddedBorder, borderColor: c().statusAddedInk, boxShadow: undefined }
-                    : stale()
-                      ? { backgroundColor: c().warnBorder, borderColor: c().warnInk, boxShadow: undefined }
-                      : reviewPrimary()
-                        ? { boxShadow: c().ctaActiveShadow }
-                        : { backgroundColor: c().pressed, borderColor: c().buttonBorder, boxShadow: undefined }
-                }
-                onPress={() => p.reviewAction?.onPress()}
+                              ? c().ctaBorder
+                              : c().buttonBorder,
+                    boxShadow: undefined,
+                    borderRadius: toolbarTokens.radius,
+                    backgroundColor:
+                      p.reviewAction!.disabled || p.switching
+                        ? c().surface
+                        : p.reviewAction!.reviewed
+                          ? c().statusAddedBg
+                          : stale()
+                            ? c().warnBg
+                              : reviewPrimary()
+                                ? c().ctaBg
+                                : c().surface,
+                  }}
+                  hoverStyle={
+                    p.reviewAction!.reviewed
+                      ? { backgroundColor: c().statusAddedBg, borderColor: c().statusAddedInk }
+                      : stale()
+                        ? { backgroundColor: c().warnBg, borderColor: c().warnInk }
+                        : !reviewPrimary() && !p.reviewAction!.disabled && !p.switching
+                          ? { backgroundColor: c().hover, borderColor: c().buttonBorder }
+                          : undefined
+                  }
+                  activeStyle={
+                    p.reviewAction!.reviewed
+                      ? { backgroundColor: c().statusAddedBorder, borderColor: c().statusAddedInk, boxShadow: undefined }
+                      : stale()
+                        ? { backgroundColor: c().warnBorder, borderColor: c().warnInk, boxShadow: undefined }
+                        : reviewPrimary()
+                          ? { boxShadow: c().ctaActiveShadow }
+                          : { backgroundColor: c().pressed, borderColor: c().buttonBorder, boxShadow: undefined }
+                  }
+                  onPress={() => p.reviewAction?.onPress()}
+                />
+              </If>
+              <If when={showInlineTabs()}>
+                <Segmented
+                  accessibilityLabel="差异比较范围"
+                  options={p.comparisonTabs!.options}
+                  active={p.comparisonTabs!.active}
+                  onSelect={p.comparisonTabs!.onSelect}
+                />
+              </If>
+              <If when={showInlineDiscard()}>
+                <Btn
+                  id="discardFile"
+                  controlRef={discardFocus.trigger}
+                  label={t("discard")}
+                  tip={discardBlocked() ?? undefined}
+                  disabled={!!p.switching || !s.capabilities.discard || !!s.busy() || !!discardBlocked()}
+                  size={12}
+                  color={c().dangerInk}
+                  density="md"
+                  style={{ flexShrink: 0, paddingHorizontal: toolbarTokens.buttonPadX }}
+                  hoverStyle={{ backgroundColor: c().delBg }}
+                  activeStyle={{ backgroundColor: c().delHi }}
+                  onPress={() => s.requestDiscard(p.path)}
+                />
+              </If>
+              <RowActionMenu
+                id="diffHeaderOverflow"
+                popup={s.popup}
+                accessibilityLabel="更多差异视图操作"
+                items={allOverflowItems()}
               />
-            </If>
-            <If when={showInlineTabs()}>
-              <Segmented
-                accessibilityLabel="差异比较范围"
-                options={p.comparisonTabs!.options}
-                active={p.comparisonTabs!.active}
-                onSelect={p.comparisonTabs!.onSelect}
-              />
-            </If>
-            <If when={showInlineDiscard()}>
-              <Btn
-                id="discardFile"
-                controlRef={discardFocus.trigger}
-                label={t("discard")}
-                tip={discardBlocked() ?? undefined}
-                disabled={!!p.switching || !s.capabilities.discard || !!s.busy() || !!discardBlocked()}
-                size={12}
-                color={c().dangerInk}
-                density="md"
-                style={{ flexShrink: 0, paddingHorizontal: toolbarTokens.buttonPadX }}
-                hoverStyle={{ backgroundColor: c().delBg }}
-                activeStyle={{ backgroundColor: c().delHi }}
-                onPress={() => s.requestDiscard(p.path)}
-              />
-            </If>
-            <RowActionMenu
-              id="diffHeaderOverflow"
-              popup={s.popup}
-              accessibilityLabel="更多差异视图操作"
-              items={allOverflowItems()}
-            />
+            </ToolbarGroup>
           </PanelHeader>
           <If when={showSecondaryTabs()}>
             <View
@@ -1071,27 +1143,25 @@ export function Diff(p: {
               </View>
               <View style={fill} />
               <If when={showSearchBtn()}>
-                <Btn
-                  id="diffSearchToggle"
-                  icon="search"
-                  density="md"
-                  selected={searchOpen()}
-                  pressed={searchOpen()}
-                  tip={`搜索差异内容（${shortcutLabel("search")}）`}
-                  accessibilityLabel="搜索差异内容"
-                  style={{ paddingHorizontal: 0, width: scaledControlHeight("md"), flexShrink: 0 }}
-                  onPress={() => (searchOpen() ? closeSearch() : openSearch())}
-                />
+                <ToolbarGroup testID="diffSearchGroup">
+                  <Btn
+                    id="diffSearchToggle"
+                    icon="search"
+                    density="md"
+                    selected={searchOpen()}
+                    pressed={searchOpen()}
+                    tip={`搜索差异内容（${shortcutLabel("search")}）`}
+                    accessibilityLabel="搜索差异内容"
+                    style={{ paddingHorizontal: 0, width: scaledControlHeight("md"), flexShrink: 0 }}
+                    onPress={() => (searchOpen() ? closeSearch() : openSearch())}
+                  />
+                </ToolbarGroup>
+              </If>
+              <If when={showSearchBtn() && (showFileNav() || showHunkNav() || showSplitSegmented() || showExpandBtn() || showWrapBtn())}>
+                <ToolbarSeparator testID="diffSepSearchNav" compact={paneWidth() < 760 * textScale()} />
               </If>
               <If when={showFileNav() || showHunkNav()}>
-                <View
-                  style={{
-                    ...row,
-                    gap: 4,
-                    flexShrink: 0,
-                    marginLeft: showSearchBtn() ? toolbarTokens.groupGap : 0,
-                  }}
-                >
+                <ToolbarGroup testID="diffNavGroup" gap={6}>
                   <If when={showFileNav()}>
                     <View testID="diffFileNav" style={diffNavGroupStyle()}>
                       <Btn
@@ -1181,29 +1251,15 @@ export function Diff(p: {
                       />
                     </View>
                   </If>
-                </View>
+                </ToolbarGroup>
+              </If>
+              <If when={(showFileNav() || showHunkNav()) && (showSplitSegmented() || showExpandBtn() || showWrapBtn())}>
+                <ToolbarSeparator testID="diffSepNavView" compact={paneWidth() < 760 * textScale()} />
               </If>
               <If when={showSplitSegmented() || showExpandBtn() || showWrapBtn()}>
-                <View
-                  style={{
-                    width: toolbarTokens.dividerWidth,
-                    height: toolbarTokens.dividerHeight,
-                    backgroundColor: c().lineSoft,
-                    marginHorizontal: toolbarTokens.groupGap,
-                    flexShrink: 0,
-                  }}
-                />
-                <View style={{ ...row, gap: toolbarTokens.itemGap, flexShrink: 0, height: scaledControlHeight("md") }}>
+                <ToolbarGroup testID="diffViewGroup">
                   <If when={showSplitSegmented()}>
-                    <Segmented
-                      accessibilityLabel="差异视图布局"
-                      options={[
-                        { icon: "split", accessibilityLabel: t("split"), tip: "并排查看修改前后" },
-                        { icon: "unified", accessibilityLabel: t("unified"), tip: "统一查看修改前后" },
-                      ]}
-                      active={split() ? 0 : 1}
-                      onSelect={(i) => s.save({ split: i === 0 })}
-                    />
+                    <DiffLayoutToggle split={split} onSelect={(next) => s.save({ split: next })} />
                   </If>
                   <If when={showExpandBtn()}>
                     <Btn
@@ -1231,19 +1287,10 @@ export function Diff(p: {
                       onPress={() => s.save({ wrap: !s.pref().wrap })}
                     />
                   </If>
-                </View>
+                </ToolbarGroup>
               </If>
               <If when={showSearchBtn() || showFileNav() || showHunkNav() || showSplitSegmented() || showExpandBtn() || showWrapBtn()}>
-                <View
-                  style={{
-                    width: toolbarTokens.dividerWidth,
-                    height: toolbarTokens.dividerHeight,
-                    backgroundColor: c().lineSoft,
-                    marginLeft: toolbarTokens.groupGap,
-                    marginRight: 4,
-                    flexShrink: 0,
-                  }}
-                />
+                <ToolbarSeparator testID="diffSepViewActions" compact={paneWidth() < 760 * textScale()} />
               </If>
             </View>
           );

@@ -178,7 +178,7 @@ export const toolbarTokens = {
   buttonPadX: space.sm,
   itemGap: 2,
   groupGap: space.md,
-  dividerHeight: space.xl,
+  dividerHeight: 14,
   dividerWidth: 1,
   radius: dim.radius,
   countWidth: 36,

@@ -1,5 +1,5 @@
 import { Text, View, type JSX, type TextStyle, type ViewStyle } from "nsh";
-import { dim, fill, font, palette as c, row, scaledDim } from "../design/theme";
+import { dim, fill, font, palette as c, row, scaledControlHeight, scaledDim, space, toolbarTokens } from "../design/theme";
 import { Reveal, pulse } from "./motion";
 import { Icon } from "./icons";
 import { createDelayedTip, tipBubble } from "./tooltip";
@@ -286,5 +286,53 @@ export function Skeleton(p: { code?: boolean; log?: boolean; worktree?: boolean;
         </View>
       ))}
     </View>
+  );
+}
+
+export function ToolbarGroup(p: {
+  testID?: string;
+  gap?: number;
+  style?: ViewStyle;
+  children: JSX.Element | (JSX.Element | null | undefined | false)[];
+}) {
+  return (
+    <View
+      testID={p.testID}
+      style={{
+        ...row,
+        height: scaledControlHeight("md"),
+        gap: p.gap ?? toolbarTokens.itemGap,
+        flexShrink: 0,
+        ...p.style,
+      }}
+    >
+      {p.children}
+    </View>
+  );
+}
+
+export function ToolbarSeparator(p: {
+  testID?: string;
+  compact?: boolean;
+  marginHorizontal?: number;
+  style?: ViewStyle;
+}) {
+  const margin = p.marginHorizontal ?? (p.compact ? space.sm : toolbarTokens.groupGap);
+  return (
+    <View
+      testID={p.testID}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={{
+        width: toolbarTokens.dividerWidth,
+        height: toolbarTokens.dividerHeight,
+        backgroundColor: c().lineStrong,
+        marginHorizontal: margin,
+        alignSelf: "center",
+        flexShrink: 0,
+        pointerEvents: "none",
+        ...p.style,
+      }}
+    />
   );
 }
