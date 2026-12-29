@@ -277,6 +277,7 @@ function Workspace(props: { s: State; accessory?: WorkspaceAccessory }) {
               backgroundColor: c().canvas,
               borderWidth: 1,
               borderColor: c().line,
+              borderRadius: dim.readerRadius,
             }}
           >
             {s.skeleton() ? (
