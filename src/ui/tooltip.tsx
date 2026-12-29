@@ -41,7 +41,7 @@ function splitTipShortcut(text: string): { label: string; shortcut?: string } {
   return { label: text };
 }
 
-// 统一悬停提示气泡：跟随浅/深双主题，采用同心圆角、12px 清晰正文与等高轻键帽。
+// 统一悬停提示气泡：跟随当前主题，采用同心圆角、清晰正文与等高轻键帽。
 export function tipBubble(
   text?: string | null,
   placement: TooltipPlacement = "top",
@@ -55,6 +55,7 @@ export function tipBubble(
   const rowHeight = scalePx(17);
   return (
     <Tooltip
+      testID="tooltipBubble"
       open={controlled ? open : undefined}
       placement={placement}
       delay={controlled ? Infinity : 800}
@@ -68,21 +69,24 @@ export function tipBubble(
         borderRadius: dim.radius,
         borderCurve: "continuous",
         borderWidth: 1,
-        borderColor: c().lineStrong,
-        backgroundColor: c().overlayBg,
-        boxShadow: c().segmentShadow,
+        borderColor: c().tooltipBorder,
+        backgroundColor: c().tooltipBg,
+        boxShadow: c().tooltipShadow,
         paddingLeft: 11,
         paddingRight: parts.shortcut ? 7 : 11,
         paddingVertical: 6,
-        maxWidth: 280,
+        maxWidth: scalePx(360),
         ...transition.baseStyle(),
       }}
     >
       <Text
+        testID="tooltipLabel"
         style={{
-          ...font(typeScale.sm, c().ink, "ui"),
+          ...font(typeScale.sm, c().tooltipInk, "ui"),
           lineHeight: rowHeight,
           fontWeight: 500,
+          flexShrink: 1,
+          minWidth: 0,
         }}
       >
         {parts.label}
@@ -94,14 +98,15 @@ export function tipBubble(
             paddingHorizontal: 6,
             borderRadius: 4,
             borderCurve: "continuous",
-            backgroundColor: c().surface,
+            backgroundColor: c().tooltipChipBg,
             alignItems: "center",
             justifyContent: "center",
+            flexShrink: 0,
           }}
         >
           <Text
             style={{
-              ...monoFont(10.5, c().ink3, "ui"),
+              ...monoFont(10.5, c().tooltipChipInk, "ui"),
               lineHeight: scalePx(13),
               fontWeight: 500,
               numberOfLines: 1,

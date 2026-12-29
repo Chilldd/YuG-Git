@@ -129,13 +129,68 @@ test("快速切换以最后选择为准，远程失败保留状态", async () =>
 test("持久化主题，未选文件禁止提交", async () => {
   const app = await start();
   await app.press("id:themeTrigger");
-  await app.waitFor("浅色");
-  await app.press("浅色");
-  await app.waitUntil(() => !!app.storage().preferences);
-  expect(JSON.parse(app.storage().preferences).theme).toBe("light");
+  await app.waitFor("id:themeOption-warm");
+  await app.press("id:themeOption-warm");
+  await app.waitUntil(() => JSON.parse(app.storage().preferences ?? "{}").theme === "warm");
+  await app.keyboard.press("Escape");
   expect(app.texts()).toContain("已选 0/6");
+  expect(app.texts()).not.toContain("请先勾选要提交的文件并填写提交说明");
+  await app.hover("id:submit");
+  await app.waitFor("id:tooltipBubble");
   expect(app.texts()).toContain("请先勾选要提交的文件并填写提交说明");
   await expect(app.press("id:submit")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+});
+
+test("主题预设支持实时切换、跟随系统、恢复默认并兼容旧浅色偏好", async () => {
+  const app = await open("./MockApp.tsx", {
+    width: 1280,
+    height: 800,
+    platform: "windows",
+    reducedMotion: true,
+    storage: { preferences: JSON.stringify({ theme: "light" }) },
+  });
+  await app.waitFor("id:overviewFile-" + TENDER);
+  expect(app.accessibility("id:themeTrigger")?.name).toContain("暖色");
+  await app.waitUntil(() => JSON.parse(app.storage().preferences ?? "{}").theme === "warm");
+  await app.press("id:themeTrigger");
+  await app.waitFor("id:themeOption-warm");
+  expect(app.layout("id:themeOption-white")!.width).toBeGreaterThan(80);
+  expect(app.accessibility("id:themeOption-warm")?.selected).toBe(true);
+
+  await app.press("id:themeOption-dark");
+  await app.waitUntil(() => JSON.parse(app.storage().preferences ?? "{}").theme === "dark");
+  expect(app.accessibility("id:themeOption-dark")?.selected).toBe(true);
+  expect(app.accessibility("id:themeTrigger")?.name).toContain("深色");
+
+  await app.press("id:themeFollowSystem");
+  await app.waitUntil(() => JSON.parse(app.storage().preferences ?? "{}").theme === "system");
+  expect(app.accessibility("id:themeTrigger")?.name).toContain("跟随系统");
+
+  await app.press("id:themeOption-white");
+  await app.waitUntil(() => JSON.parse(app.storage().preferences ?? "{}").theme === "white");
+  expect(app.accessibility("id:themeOption-white")?.selected).toBe(true);
+  await app.press("id:themeResetDefault");
+  await app.waitUntil(() => JSON.parse(app.storage().preferences ?? "{}").theme === "system");
+  expect(app.accessibility("id:themeTrigger")?.name).toContain("跟随系统");
+});
+
+test("跟随系统在深色外观下解析为深色主题，并仍可切回浅色预设", async () => {
+  const app = await open("./MockApp.tsx", {
+    width: 1280,
+    height: 800,
+    platform: "windows",
+    reducedMotion: true,
+    colorScheme: "dark",
+  });
+  await app.waitFor("id:overviewFile-" + TENDER);
+  expect(app.accessibility("id:themeTrigger")?.name).toContain("跟随系统");
+  expect(app.accessibility("id:themeTrigger")?.name).toContain("深色");
+  await app.press("id:themeTrigger");
+  await app.waitFor("id:themeOption-dark");
+  expect(app.accessibility("id:themeOption-dark")?.selected).toBe(true);
+  await app.press("id:themeOption-white");
+  await app.waitUntil(() => JSON.parse(app.storage().preferences ?? "{}").theme === "white");
+  expect(app.accessibility("id:themeOption-white")?.selected).toBe(true);
 });
 
 test("追加提交需要确认，提交并推送清空领先数", async () => {

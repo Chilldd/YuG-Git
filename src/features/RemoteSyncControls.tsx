@@ -1,7 +1,7 @@
 import { interactionTransition } from "../ui/motion";
 import { View, Text } from "nsh";
 import { Btn, Icon } from "../ui/controls";
-import { palette as c, row, font, border, dim, scaledDim, tabular, textScale } from "../design/theme";
+import { palette as c, row, font, dim, scaledDim, tabular, textScale } from "../design/theme";
 import type { State } from "../app/state";
 
 export function RemoteSyncControls(props: { s: State; stripWidth?: () => number }) {
@@ -21,11 +21,9 @@ export function RemoteSyncControls(props: { s: State; stripWidth?: () => number 
     <View
       style={{
         ...row,
-        ...border(dim.radius),
         height: scaledDim.control(),
-        backgroundColor: c().canvas,
-        borderColor: c().lineStrong,
         flexShrink: 0,
+        gap: 2,
       }}
     >
       {(["fetch", "pull", "push"] as const).map((kind) => {
@@ -73,17 +71,12 @@ export function RemoteSyncControls(props: { s: State; stripWidth?: () => number 
             tip={tip()}
             busy={s.busy() === kind}
             style={{
-              height: scaledDim.control() - 2,
+              height: scaledDim.control(),
               width: compact() ? Math.round(30 * textScale()) : undefined,
-              paddingHorizontal: compact() ? 0 : 9,
-              borderTopLeftRadius: kind === "fetch" ? dim.radius - 1 : 0,
-              borderBottomLeftRadius: kind === "fetch" ? dim.radius - 1 : 0,
-              borderTopRightRadius: kind === "push" ? dim.radius - 1 : 0,
-              borderBottomRightRadius: kind === "push" ? dim.radius - 1 : 0,
+              paddingHorizontal: compact() ? 0 : 8,
+              borderRadius: dim.radius,
               borderWidth: 0,
               boxShadow: undefined,
-              borderLeftWidth: kind === "fetch" ? 0 : 1,
-              borderColor: c().lineSoft,
             }}
             disabled={remoteDisabled()}
             onPress={() =>

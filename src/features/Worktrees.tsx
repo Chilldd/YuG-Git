@@ -24,7 +24,6 @@ import {
   SectionHeading,
   Select,
   Skeleton,
-  SlidingActiveBar,
   TextField,
   type SelectItem,
 } from "../ui/controls";
@@ -61,11 +60,6 @@ export function WorktreeList(props: { s: State }) {
   const showRawListError = createDiagnosticsToggle(() => w.error());
   const waiting = computed(() => !w.items().length && w.loading());
   const showListSkeleton = delayedLoading(waiting);
-  const activeIndex = computed(() => {
-    const selected = w.selected();
-    if (!selected || w.creating()) return -1;
-    return w.items().findIndex((item) => item.path === selected.path);
-  });
   let listContainer: ViewRef | undefined;
   const worktreeKeys = computed(() => w.items().map((item) => item.path));
   let prevRepo = "";
@@ -268,7 +262,6 @@ export function WorktreeList(props: { s: State }) {
                 );
               }}
             </Each>
-            <SlidingActiveBar index={activeIndex()} row={worktreeRow()} inset={10} />
           </View>
         </Scroll>
       )}

@@ -1,8 +1,8 @@
 import { delayedLoading, FadeLabel, interactionTransition, pulse } from "../ui/motion";
-import { colorScheme, Text, View } from "nsh";
+import { Text, View } from "nsh";
 import { formatHeadSummary, type GitError } from "../contracts/git";
-import { dim, fill, font, inlineMonoSize, measure, monoFont, palette as c, row, border, scaledDim, tabular, typeScale } from "../design/theme";
-import { BrandLogo, Btn, Flyout, Icon, SectionHeading } from "../ui/controls";
+import { activeThemeId, dim, fill, font, inlineMonoSize, measure, monoFont, palette as c, row, border, scaledDim, tabular, typeScale, type ThemeId } from "../design/theme";
+import { BrandLogo, Btn, Flyout, Icon, SectionHeading, ThemePicker, themeLabels } from "../ui/controls";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import { t } from "nsh/i18n";
 import { shortcutLabel } from "../design/shortcuts";
@@ -18,15 +18,14 @@ function footerHeadLabel(s: State): string {
 
 export function Footer(props: { s: State }) {
   const s = props.s;
-  const resolvedSchemeLabel = () => (colorScheme() === "dark" ? t("dark") : t("light"));
   const themeMode = () => s.pref().theme;
-  const themeIcon = () => (themeMode() === "light" ? "sun" : themeMode() === "dark" ? "moon" : "monitor");
-  const themeLabel = () =>
-    themeMode() === "light" ? t("light") : themeMode() === "dark" ? t("dark") : t("system");
+  const resolvedTheme = () => activeThemeId();
+  const themeIcon = () => (themeMode() === "system" ? "monitor" : themeMode() === "dark" ? "moon" : "sun");
+  const themeLabel = () => (themeMode() === "system" ? t("system") : themeLabels[themeMode() as ThemeId]);
   const themeTooltip = () =>
     themeMode() === "system"
-      ? `${t("theme")} · 当前${t("system")}（${resolvedSchemeLabel()}）`
-      : `${t("theme")} · 当前${themeLabel()}`;
+      ? `${t("theme")} · 跟随系统（当前${themeLabels[resolvedTheme()]}）`
+      : `${t("theme")} · 当前${themeLabels[resolvedTheme()]}`;
   const layoutDisabled = () => !!s.initError() || !s.repo() || !!s.workspaceError();
   const showLoadingDot = delayedLoading(() => s.loading());
   const dotActive = () => !!s.busy() || s.refreshing() || showLoadingDot();
@@ -37,7 +36,7 @@ export function Footer(props: { s: State }) {
         height: scaledDim.foot(),
         paddingHorizontal: dim.barInset,
         gap: 8,
-        backgroundColor: c().chrome,
+        backgroundColor: c().toolbarBg,
 
       }}
     >
@@ -189,7 +188,7 @@ export function Footer(props: { s: State }) {
         label="主题选择"
         open={s.popup}
         id="theme"
-        width={176}
+        width={336}
         end
         above
         trigger={
@@ -207,23 +206,16 @@ export function Footer(props: { s: State }) {
           />
         }
       >
-        {(["system", "light", "dark"] as const).map((theme, i) => (
-          <Btn
-            icon={(["monitor", "sun", "moon"] as const)[i]}
-            label={
-              theme === "system"
-                ? `${t("system")}（${resolvedSchemeLabel()}）`
-                : [t("system"), t("light"), t("dark")][i]
-            }
-            selected={s.pref().theme === theme}
-            density="item"
-            style={{ justifyContent: "flex-start" }}
-            onPress={() => {
-              s.save({ theme });
-              s.popup.set("");
-            }}
-          />
-        ))}
+        <ThemePicker
+          preference={themeMode}
+          resolved={resolvedTheme}
+          onSelect={(theme) => s.save({ theme })}
+          onToggleSystem={() => {
+            if (themeMode() === "system") s.save({ theme: resolvedTheme() });
+            else s.save({ theme: "system" });
+          }}
+          onReset={() => s.save({ theme: "system" })}
+        />
       </Flyout>
     </View>
   );

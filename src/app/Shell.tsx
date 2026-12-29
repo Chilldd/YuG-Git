@@ -214,9 +214,19 @@ function Workspace(props: { s: State; accessory?: WorkspaceAccessory }) {
           minSize={s.minLeft()}
           maxSize={s.maxLeft()}
           onResize={(e) => s.save({ left: e.size })}
-          style={{ backgroundColor: c().chrome }}
+          style={{ backgroundColor: c().windowBg }}
         >
-          <View style={fill}>
+          <View
+            style={{
+              ...fill,
+              marginLeft: dim.readerInset,
+              marginTop: 6,
+              marginBottom: 6,
+              backgroundColor: c().sidebarBg,
+              borderRadius: dim.readerRadius,
+              borderCurve: "continuous",
+            }}
+          >
             {s.skeleton() ? (
               <Skeleton />
             ) : s.tab() === "worktrees" ? (
@@ -273,10 +283,10 @@ function Workspace(props: { s: State; accessory?: WorkspaceAccessory }) {
               ...fill,
               marginRight: dim.readerInset,
               marginLeft: dim.readerInset,
-              marginVertical: 2,
-              backgroundColor: c().canvas,
-              borderWidth: 1,
-              borderColor: c().line,
+              marginVertical: 6,
+              backgroundColor: c().contentBg,
+              borderRadius: dim.readerRadius,
+              borderCurve: "continuous",
             }}
           >
             {s.skeleton() ? (
@@ -287,9 +297,9 @@ function Workspace(props: { s: State; accessory?: WorkspaceAccessory }) {
                   <View
                     style={{
                       height: s.log(),
-                      backgroundColor: c().chrome,
+                      backgroundColor: c().historyBg,
                       borderBottomWidth: 1,
-                      borderColor: c().line,
+                      borderColor: c().lineSoft,
                     }}
                   >
                     <Skeleton log />
@@ -405,7 +415,7 @@ export function Shell(props: { service: GitService; accessory?: WorkspaceAccesso
         minimized.set(e.minimized);
       }}
     >
-      <View style={{ ...fill, backgroundColor: c().chrome }}>
+      <View style={{ ...fill, backgroundColor: c().windowBg }}>
         <TopBar
           s={s}
           stripWidth={stripWidth}

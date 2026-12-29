@@ -242,7 +242,7 @@ export function WorktreeDetail(props: { s: State }) {
                     style={{
                       ...border(dim.radiusLg),
                       borderColor: c().line,
-                      backgroundColor: c().chrome,
+                      backgroundColor: c().subToolbarBg,
                       padding: 16,
                       gap: 12,
                     }}

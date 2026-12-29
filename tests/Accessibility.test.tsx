@@ -223,9 +223,11 @@ test("底部快捷键参考与主题触发器显示当前状态并支持键盘�
   const app = await start();
 
   await app.press("id:themeTrigger");
-  await app.waitFor("深色");
-  await app.press("深色");
+  await app.waitFor("id:themeOption-dark");
+  await app.press("id:themeOption-dark");
   await app.waitUntil(() => app.accessibility("id:themeTrigger")?.name.includes("深色") === true);
+  await app.keyboard.press("Escape");
+  await app.waitFor("id:themeOption-dark", { state: "gone" });
 
   await app.press("id:shortcutsTrigger");
   await app.waitFor("id:shortcutsDialog");

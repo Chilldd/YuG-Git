@@ -1,6 +1,6 @@
 import { interactionTransition, motionDuration } from "../ui/motion";
 import { cleanup, computed, effect, keymap, reduceMotion, signal, Scroll, View, Text, untracked, windowSize, type ScrollRef, type ViewRef } from "nsh";
-import { ActiveBar, Btn, EmptyState, Flyout, FocusableRow, Icon, Search, SectionHeading, SlidingUnderline, indicatorSelection } from "../ui/controls";
+import { Btn, EmptyState, Flyout, FocusableRow, Icon, Search, SectionHeading, SlidingUnderline, indicatorSelection } from "../ui/controls";
 import { palette as c, row, fill, font, monoFont, controlSize, dim, scaledDim, textScale, typeScale } from "../design/theme";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
@@ -165,6 +165,17 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                 onFocusOut={releaseKeys}
                 style={{ ...row, gap: 2, height: scaledDim.bar() }}
               >
+                <SlidingUnderline
+                  activeKey={s.repo()}
+                  rect={activeRect()}
+                  inset={0}
+                  top={Math.round((scaledDim.bar() - scaledDim.control()) / 2)}
+                  height={scaledDim.control()}
+                  radius={dim.radiusXs}
+                  color={c().repoTabActiveBg}
+                  boxShadow={c().repoTabActiveShadow}
+                  animate={selection.animate()}
+                />
                 <Each of={visible()} key={(entry) => entry.id}>
                   {(item) => {
                     const id = item().id;
@@ -192,7 +203,7 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                           label={s.displayName(item())}
                           weight={500}
                           size={typeScale.body}
-                          color={active() ? c().accent : c().ink2}
+                          color={active() ? c().repoTabActiveInk : c().ink2}
                           disabled={!active() && !!s.activeOperation()?.blocksRepoSwitch}
                           tip={
                             !active() && s.activeOperation()?.blocksRepoSwitch
@@ -201,10 +212,10 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                           }
                           style={{
                             height: scaledDim.control(),
-                            paddingHorizontal: 9,
+                            paddingHorizontal: 8,
                             borderRadius: dim.radiusXs,
                             borderWidth: 0,
-                            backgroundColor: active() ? c().accentSoft : "transparent",
+                            backgroundColor: "transparent",
                             boxShadow: undefined,
                           }}
                           onPress={() => {
@@ -216,7 +227,6 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                     );
                   }}
                 </Each>
-                <SlidingUnderline activeKey={s.repo()} rect={activeRect()} inset={9} bottom={4} animate={selection.animate()} />
               </View>
             </Scroll>
             <If when={canScrollLeft()}>
@@ -227,7 +237,7 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                   top: 0,
                   bottom: 3,
                   width: edgeFadeWidth,
-                  backgroundImage: `linear-gradient(to left, transparent, ${c().chrome})`,
+                  backgroundImage: `linear-gradient(to left, transparent, ${c().toolbarBg})`,
                   pointerEvents: "none",
                 }}
               />
@@ -240,7 +250,7 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                   top: 0,
                   bottom: 3,
                   width: edgeFadeWidth,
-                  backgroundImage: `linear-gradient(to right, transparent, ${c().chrome})`,
+                  backgroundImage: `linear-gradient(to right, transparent, ${c().toolbarBg})`,
                   pointerEvents: "none",
                 }}
               />
@@ -328,16 +338,15 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                         paddingHorizontal: 10,
                         paddingVertical: 6,
                         minHeight: 48,
-                        borderRadius: dim.radiusMd,
+                        borderRadius: dim.radius,
                         borderCurve: "continuous",
                         marginBottom: 2,
                         gap: 4,
-                        backgroundColor: active() ? c().selectedSoft : "transparent",
+                        backgroundColor: active() ? c().selected : "transparent",
                         ...interactionTransition("selection", "background-color"),
                       }}
-                      hoverStyle={{ backgroundColor: active() ? c().selectedSoft : c().hover }}
+                      hoverStyle={{ backgroundColor: active() ? c().selected : c().hover }}
                     >
-                      {active() ? <ActiveBar inset={11} /> : null}
                       <FocusableRow
                         id={"repoItem-" + r.id}
                         role="button"

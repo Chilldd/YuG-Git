@@ -96,7 +96,9 @@ export function Btn(p: {
   const hasIcon = computed(() => !!p.icon);
   const hasLabel = computed(() => !!p.label);
   const ink = () =>
-    p.color ?? (p.danger ? c().delInk : p.main ? c().ctaInk : p.selected || p.expanded ? c().accent : c().ink2);
+    p.disabled
+      ? c().inkDisabled
+      : (p.color ?? (p.danger ? c().delInk : p.main ? c().ctaInk : p.selected || p.expanded ? c().accent : c().ink2));
   const density = () => (p.density ? controlSize[p.density] : undefined);
   // 显式无障碍名称优先于可见 label，仅纯图标按钮回退到 tip，避免提示语覆盖可见文字。
   const resolvedLabel = () => p.accessibilityLabel ?? p.label ?? p.tip;
@@ -149,22 +151,28 @@ export function Btn(p: {
         borderRadius: density()?.radius ?? dim.radius,
         borderCurve: "continuous",
         borderWidth: p.framed || p.main || p.danger ? 1 : 0,
-        borderColor: p.danger
-          ? c().delBar
-          : p.main
-            ? c().ctaBorder
-            : p.framed
-              ? c().controlBorder
-              : "transparent",
+        borderColor: p.disabled
+          ? p.framed || p.main || p.danger
+            ? c().disabledBorder
+            : "transparent"
+          : p.danger
+            ? c().delBar
+            : p.main
+              ? c().ctaBorder
+              : p.framed
+                ? c().controlBorder
+                : "transparent",
         backgroundColor: p.danger
           ? c().delBg
           : p.main
             ? c().ctaBg
             : p.selected || p.expanded
               ? c().selected
-              : "transparent",
+              : p.disabled
+                ? c().disabledBg
+                : "transparent",
         cursor: p.disabled ? "not-allowed" : "default",
-        opacity: p.disabled && !p.busy ? 0.72 : 1,
+        opacity: p.disabled && !p.busy ? 0.64 : 1,
         ...interactionTransition("release"),
         ...p.style,
       }}
@@ -197,7 +205,7 @@ export function Btn(p: {
                 ? c().delBadgeBg
                 : p.main
                   ? c().ctaActive
-                  : c().softActHover,
+                  : c().pressed,
               boxShadow: p.main && !p.danger
                 ? c().ctaActiveShadow
                 : p.framed || p.danger
@@ -370,15 +378,27 @@ export function Check(p: {
   const checked = () => p.on || p.partial;
   const isPartial = computed(() => !!p.partial);
   const hasCaption = computed(() => !!p.caption);
+  const tip = createDelayedTip();
   return (
     <Checkbox
       testID={p.label}
       accessibilityLabel={p.label}
-      tooltip={tipBubble(p.tip)}
+      tooltip={tipBubble(p.tip, "top", tip.open())}
+      onMouseEnter={() => {
+        if (p.tip) tip.enter();
+      }}
+      onMouseLeave={() => tip.leave()}
       checked={p.on}
       indeterminate={p.partial}
       disabled={p.disabled}
-      onChange={p.disabled ? undefined : p.toggle}
+      onChange={
+        p.disabled
+          ? undefined
+          : () => {
+              tip.leave();
+              p.toggle();
+            }
+      }
       style={{
         ...(hasCaption()
           ? {
@@ -414,7 +434,7 @@ export function Check(p: {
         borderRadius: 3.5,
         borderCurve: "continuous",
         borderWidth: 1,
-        borderColor: checked() ? c().cbBg : c().cbBorder,
+        borderColor: checked() ? (p.disabled ? c().disabledBorder : c().cbBg) : p.disabled ? c().disabledBorder : c().cbBorder,
         backgroundColor: checked() ? c().cbBg : "transparent",
         flexShrink: 0,
         ...interactionTransition("selection", "background-color, border-color"),
@@ -481,6 +501,7 @@ export function FocusableRow(p: {
     if (p.expanded !== undefined) merged.expanded = p.expanded;
     return Object.keys(merged).length ? merged : undefined;
   };
+  const tip = createDelayedTip();
   return (
     <View
       testID={p.id}
@@ -493,13 +514,18 @@ export function FocusableRow(p: {
       accessibilityLabel={p.accessibilityLabel}
       accessibilityHint={p.accessibilityHint}
       accessibilityState={state()}
-      tooltip={tipBubble(p.tooltip)}
+      tooltip={tipBubble(p.tooltip, "top", tip.open())}
+      onMouseEnter={() => {
+        if (p.tooltip) tip.enter();
+      }}
+      onMouseLeave={() => tip.leave()}
       onPress={p.onPress ? () => {
+        tip.leave();
         p.navigation?.focus();
         p.onPress?.();
       } : undefined}
       onFocus={() => { p.navigation?.onFocus(); p.onFocus?.(); }}
-      onBlur={() => { p.navigation?.onBlur(); p.onBlur?.(); }}
+      onBlur={() => { tip.leave(); p.navigation?.onBlur(); p.onBlur?.(); }}
       onKeyDown={p.onKeyDown}
       style={p.style}
       hoverStyle={p.hoverStyle}

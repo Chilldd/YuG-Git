@@ -1,13 +1,25 @@
-import { setTheme, colorScheme, fontScale } from "nsh";
+import { setTheme, colorScheme, fontScale, signal } from "nsh";
 import { Scrollbar } from "nsh/base";
 import { motionTokens } from "./motion";
-import { obsidian, paper, themes, type Palette } from "./palettes";
+import { themes, type Palette, type ThemeId } from "./palettes";
 
-export { motionTokens, themes, type Palette };
+export { motionTokens, themes, type Palette, type ThemeId };
+
+/** 可供设置界面展示的主题顺序；新增主题时只需在这里登记并补齐调色板。 */
+export const themeOrder: readonly ThemeId[] = ["white", "warm", "dark"];
+export const themeModes: Record<ThemeId, "light" | "dark"> = {
+  white: "light",
+  warm: "light",
+  dark: "dark",
+};
+
+const activeTheme = signal<ThemeId>("white");
+
+export const activeThemeId = () => activeTheme();
 
 function nativeTokens(t: Palette) {
   return {
-    background: t.canvas,
+    background: t.contentBg,
     foreground: t.ink,
     primary: t.ctaBg,
     "primary-foreground": t.ctaInk,
@@ -18,11 +30,14 @@ function nativeTokens(t: Palette) {
     ring: t.focusRing,
     popover: t.overlayBg,
     "popover-foreground": t.ink,
+    scrollbar: t.scrollbar,
+    "scrollbar-hover": t.scrollbarHover,
+    "scrollbar-active": t.scrollbarActive,
+    "scrollbar-track": t.scrollbarTrack,
   };
 }
 
-export function installTheme() {
-  setTheme({ cssVars: { light: nativeTokens(paper), dark: nativeTokens(obsidian) } });
+function installScrollbarTheme(t: Palette) {
   Scrollbar.setTheme({
     mode: "scrolling",
     motion: {
@@ -40,9 +55,10 @@ export function installTheme() {
         right: 2,
         width: 8,
         padding: 1.5,
-        backgroundColor: "transparent",
+        backgroundColor: t.scrollbarTrack,
       },
-      thumbClass: "rounded-full bg-foreground/45 hover:bg-foreground/65 transition-colors duration-150",
+      thumbClass:
+        "rounded-full bg-(--scrollbar) hover:bg-(--scrollbar-hover) active:bg-(--scrollbar-active) transition-colors duration-150",
     },
     horizontal: {
       style: {
@@ -52,14 +68,28 @@ export function installTheme() {
         bottom: 2,
         height: 8,
         padding: 1.5,
-        backgroundColor: "transparent",
+        backgroundColor: t.scrollbarTrack,
       },
-      thumbClass: "rounded-full bg-foreground/45 hover:bg-foreground/65 transition-colors duration-150",
+      thumbClass:
+        "rounded-full bg-(--scrollbar) hover:bg-(--scrollbar-hover) active:bg-(--scrollbar-active) transition-colors duration-150",
     },
   });
 }
 
-export const palette = () => (colorScheme() === "dark" ? obsidian : paper);
+/** 把当前预设同步写入 NSH 主题和原生控件桥接变量，旧外观不再读取 colorScheme 选择调色板。 */
+export function applyTheme(id: ThemeId) {
+  const next = themes[id];
+  const vars = nativeTokens(next);
+  setTheme({ cssVars: { light: vars, dark: vars } });
+  installScrollbarTheme(next);
+  activeTheme.set(id);
+}
+
+export function installTheme() {
+  applyTheme(colorScheme() === "dark" ? "dark" : "white");
+}
+
+export const palette = () => themes[activeTheme()];
 
 export const dim = {
   readerInset: 8,
@@ -111,6 +141,16 @@ export const scaledDim = {
 };
 export const scaledControlHeight = (key: keyof typeof controlSize) =>
   scalePx(controlSize[key].height);
+
+// 统一间距阶梯：同组控件取小值，跨功能组或面板留白取大值，具体密度继续由 dim/controlSize 控制。
+export const space = {
+  xs: 4,
+  sm: 6,
+  md: 8,
+  lg: 12,
+  xl: 16,
+  xxl: 24,
+} as const;
 
 export const sans = '"Segoe UI Variable Text", "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", sans-serif';
 export const display = '"Segoe UI Variable Display", "Segoe UI Variable Text", "Microsoft YaHei UI", sans-serif';

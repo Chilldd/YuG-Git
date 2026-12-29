@@ -41,7 +41,6 @@ import {
   Search,
   SectionHeading,
   Skeleton,
-  SlidingActiveBar,
   StatusCodeMark,
 } from "../ui/controls";
 
@@ -505,7 +504,6 @@ function FileList<T>(p: {
               </If>
             </If>
             {win().bottomSpacer > 0 ? <View style={{ height: win().bottomSpacer }} /> : null}
-            <SlidingActiveBar index={activeRow()} row={rowSpec()} inset={tree() ? 6 : 11} spring="fileSelection" />
           </View>
         </Scroll>
         {model.footer ?? null}
@@ -527,6 +525,8 @@ export function Files(p: FileListProps<Change>) {
     const showMenu = () => hovered() || menuFocused();
     const badgeTone = () => (f().status === "D" ? "del" : f().status === "A" ? "add" : "accent");
     const showSubtitle = computed(() => !tree() && !!(f().originalPath || f().dir));
+    const listActive = () => s.activeSearchTarget() === "list";
+    const rowBackground = () => (active() ? (listActive() ? c().selected : c().selectedInactive) : "transparent");
 
     return (
       <View
@@ -539,10 +539,10 @@ export function Files(p: FileListProps<Change>) {
           borderRadius: dim.radius,
           borderCurve: "continuous",
           gap: 8,
-          backgroundColor: active() ? c().selected : "transparent",
+          backgroundColor: rowBackground(),
           ...interactionTransition("selection", "background-color"),
         }}
-        hoverStyle={{ backgroundColor: active() ? c().selected : c().hover }}
+        hoverStyle={{ backgroundColor: active() ? rowBackground() : c().hover }}
         onMouseEnter={() => hovered.set(true)}
         onMouseLeave={() => hovered.set(false)}
         onContextMenu={(e) =>
@@ -660,6 +660,8 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
     const status = computed(() => fileStatusDisplay(f()));
     const on = () => s.chosenSet().has(f().path);
     const active = () => isActive(f());
+    const listActive = () => s.activeSearchTarget() === "list";
+    const rowBackground = () => (active() ? (listActive() ? c().selected : c().selectedInactive) : "transparent");
     const hovered = signal(false);
     const menuFocused = signal(false);
     const showMenu = () => hovered() || menuFocused();
@@ -703,10 +705,10 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
           borderRadius: dim.radius,
           borderCurve: "continuous",
           gap: 4,
-          backgroundColor: active() ? c().selected : "transparent",
+          backgroundColor: rowBackground(),
           ...interactionTransition("selection", "background-color, opacity"),
         }}
-        hoverStyle={{ backgroundColor: active() ? c().selected : c().hover }}
+        hoverStyle={{ backgroundColor: active() ? rowBackground() : c().hover }}
         onMouseEnter={() => hovered.set(true)}
         onMouseLeave={() => hovered.set(false)}
         onContextMenu={(e) => {
@@ -843,12 +845,12 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
             density="xs"
             selected={conflictsOnly()}
             pressed={conflictsOnly()}
-            color={conflictsOnly() ? c().delInk : c().ink2}
+            color={conflictsOnly() ? c().statusConflictInk : c().ink2}
             style={{
               paddingHorizontal: 6,
-              backgroundColor: conflictsOnly() ? c().delBadgeBg : "transparent",
+              backgroundColor: conflictsOnly() ? c().statusConflictBg : "transparent",
               borderWidth: conflictsOnly() ? 1 : 0,
-              borderColor: c().delBar,
+              borderColor: conflictsOnly() ? c().statusConflictBorder : "transparent",
             }}
             onPress={() => conflictsOnly.set(!conflictsOnly())}
           />

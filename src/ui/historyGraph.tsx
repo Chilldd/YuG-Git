@@ -3,7 +3,7 @@ import { motionFeedback } from "../design/motion";
 import { dim, palette as c } from "../design/theme";
 
 const GRAPH_BUCKET_SIZE = 32;
-const GRAPH_COLOR_COUNT = 4;
+const GRAPH_COLOR_COUNT = 6;
 
 export type GraphCommit = { fullSha: string; lane: number; parents: string[] };
 
@@ -181,8 +181,15 @@ export function HistoryGraph(p: {
         const rowHeight = step();
         if (end <= start) return;
 
-        const colors = [c().graphLane1, c().graphLane2, c().graphLane3, c().graphLane4];
-        const dashPatterns: number[][] = [[], [6, 4], [1.5, 3.5], [7, 3, 1.5, 3]];
+        const colors = [
+          c().graphLane1,
+          c().graphLane2,
+          c().graphLane3,
+          c().graphLane4,
+          c().graphLane5,
+          c().graphLane6,
+        ];
+        const dashPatterns: number[][] = [[], [6, 4], [1.5, 3.5], [7, 3, 1.5, 3], [4, 4], [2, 3]];
         const traceNode = (shape: number, cx: number, cy: number, r: number) => {
           if (shape === 2) {
             const d = r * 1.15;
@@ -288,12 +295,12 @@ export function HistoryGraph(p: {
           }
           if (isActive) {
             ctx.beginPath();
-            ctx.fillStyle = c().accentSoft;
+            ctx.fillStyle = c().graphActiveBg;
             ctx.arc(cx, cy, 8.5, 0, Math.PI * 2);
             ctx.fill();
           }
           ctx.beginPath();
-          ctx.fillStyle = c().canvas;
+          ctx.fillStyle = c().graphNodeBg;
           traceNode(node, cx, cy, 6);
           ctx.fill();
 
@@ -306,6 +313,9 @@ export function HistoryGraph(p: {
           else ctx.stroke();
           if (sha === p.headSha) {
             ctx.beginPath();
+            ctx.strokeStyle = c().graphHeadRing;
+            ctx.lineWidth = 1.75;
+            ctx.setLineDash([]);
             ctx.arc(cx, cy, 7, 0, Math.PI * 2);
             ctx.stroke();
           }

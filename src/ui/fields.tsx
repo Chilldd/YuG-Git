@@ -82,10 +82,10 @@ export function TextField(p: {
         ...row,
         ...border(dim.radiusMd),
         height: scaledControlHeight("lg"),
-        borderColor: p.invalid ? c().delInk : c().controlBorder,
+        borderColor: p.disabled ? c().disabledBorder : p.invalid ? c().delInk : c().controlBorder,
         paddingHorizontal: 10,
-        backgroundColor: p.disabled ? c().surface : c().canvas,
-        opacity: p.disabled ? 0.6 : 1,
+        backgroundColor: p.disabled ? c().disabledBg : c().canvas,
+        opacity: p.disabled ? 0.74 : 1,
         ...interactionTransition("field", "border-color, background-color"),
         ...p.style,
       }}
@@ -116,7 +116,7 @@ export function TextField(p: {
         }}
         style={{
           ...fill,
-          ...(p.mono ? monoFont(12.5, c().ink) : font(12.5, c().ink)),
+          ...(p.mono ? monoFont(12.5, p.disabled ? c().inkDisabled : c().ink) : font(12.5, p.disabled ? c().inkDisabled : c().ink)),
           lineHeight: scalePx(16),
           textAlignVertical: "center",
           placeholderColor: c().ink3,
@@ -248,9 +248,9 @@ export function Select(p: {
             height: scaledControlHeight(p.density ?? "md"),
             paddingHorizontal: density().paddingHorizontal,
             gap: 6,
-            borderColor: p.invalid ? c().delInk : c().controlBorder,
-            backgroundColor: p.disabled ? c().surface : c().canvas,
-            opacity: p.disabled ? 0.55 : 1,
+            borderColor: p.disabled ? c().disabledBorder : p.invalid ? c().delInk : c().controlBorder,
+            backgroundColor: p.disabled ? c().disabledBg : c().canvas,
+            opacity: p.disabled ? 0.72 : 1,
             cursor: p.disabled ? "not-allowed" : "pointer",
             ...(p.width !== undefined ? { width: p.width } : {}),
             ...interactionTransition("field", "border-color, background-color"),
@@ -262,7 +262,7 @@ export function Select(p: {
           <Text
             style={{
               ...fill,
-              ...font(12.5, selectedItem() ? c().ink : c().ink3),
+              ...font(12.5, p.disabled ? c().inkDisabled : selectedItem() ? c().ink : c().ink3),
               lineHeight: scalePx(16),
               fontWeight: 500,
               numberOfLines: 1,

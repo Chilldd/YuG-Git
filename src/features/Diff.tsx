@@ -110,8 +110,36 @@ function statusBannerLabel(status: Change["status"]): string {
   };
   return labels[status] ?? "";
 }
-const statusBannerBg = (status: Change["status"]) => (status === "A" ? c().addBg : status === "D" ? c().delBg : c().warnBg);
-const statusBannerInk = (status: Change["status"]) => (status === "A" ? c().addInk : status === "D" ? c().delInk : c().warnInk);
+const statusBannerBg = (status: Change["status"]) =>
+  status === "A"
+    ? c().statusAddedBg
+    : status === "D"
+      ? c().statusDeletedBg
+      : status === "R" || status === "C"
+        ? c().statusRenamedBg
+        : c().statusModifiedBg;
+const statusBannerInk = (status: Change["status"]) =>
+  status === "A"
+    ? c().statusAddedInk
+    : status === "D"
+      ? c().statusDeletedInk
+      : status === "R" || status === "C"
+        ? c().statusRenamedInk
+        : c().statusModifiedInk;
+
+const diffNavGroupStyle = {
+  ...row,
+  gap: 2,
+  flexShrink: 0,
+  height: controlSize.sm.height,
+} as const;
+
+const diffNavButtonStyle = {
+  paddingHorizontal: 0,
+  width: dim.minTarget,
+  flexShrink: 0,
+  boxShadow: undefined,
+} as const;
 
 function DiffChrome(p: {
   s: State;
@@ -188,7 +216,7 @@ function DiffChrome(p: {
   const showConflictBadgeComputed = computed(() => showConflictBadge());
   return (
     <View
-      style={{ ...fill, backgroundColor: c().canvas }}
+      style={{ ...fill, backgroundColor: c().contentBg }}
       onMouseUp={() => s.activeSearchTarget.set("diff")}
       onFocusIn={() => s.activeSearchTarget.set("diff")}
       onLayout={(e) => {
@@ -200,7 +228,7 @@ function DiffChrome(p: {
     >
       <If when={showHeader()}>
         <>
-          <PanelHeader style={{ overflow: "hidden", paddingVertical: 2, gap: 4, ...s.headerMotion }}>
+          <PanelHeader style={{ overflow: "hidden", paddingVertical: 2, gap: 4, borderColor: c().lineSoft, ...s.headerMotion }}>
             <PathButton s={s} path={p.path} compact={paneWidth() < 680 * scale()}
               blocked={!p.readOnly && !!p.fileStatus && !p.switching && !p.reviewAction} />
             <If when={showConflictBadgeComputed()}>
@@ -218,9 +246,24 @@ function DiffChrome(p: {
                 pressed={p.reviewAction!.reviewed}
                 disabled={p.reviewAction!.disabled || !!p.switching}
                 density="sm"
-                framed
-                color={p.reviewAction!.reviewed ? c().addInk : stale() ? c().warnInk : c().accent}
-                style={{ paddingHorizontal: 0, width: showReviewLabel() ? scalePx(90) : dim.minTarget, flexShrink: 0 }}
+                weight={500}
+                color={p.reviewAction!.reviewed ? c().addInk : stale() ? c().warnInk : c().ink}
+                style={{
+                  paddingHorizontal: 0,
+                  width: showReviewLabel() ? scalePx(90) : dim.minTarget,
+                  flexShrink: 0,
+                  borderWidth: 0,
+                  boxShadow: undefined,
+                  borderRadius: dim.radius,
+                  backgroundColor:
+                    p.reviewAction!.disabled || p.switching
+                      ? c().surface
+                      : p.reviewAction!.reviewed
+                        ? c().statusAddedBg
+                        : stale()
+                          ? c().warnBg
+                          : c().surface,
+                }}
                 onPress={() => p.reviewAction?.onPress()}
               />
             </If>
@@ -242,7 +285,7 @@ function DiffChrome(p: {
                 size={12}
                 color={c().delInk}
                 density="sm"
-                style={{ paddingHorizontal: 9, flexShrink: 0 }}
+                style={{ paddingHorizontal: 8, flexShrink: 0 }}
                 onPress={() => s.requestDiscard(p.path)}
               />
             </If>
@@ -261,9 +304,9 @@ function DiffChrome(p: {
                 height: scalePx(34),
                 paddingHorizontal: dim.pad,
                 gap: 8,
-                backgroundColor: c().chrome,
+                backgroundColor: c().subToolbarBg,
                 borderBottomWidth: 1,
-                borderColor: c().line,
+                borderColor: c().lineSoft,
               }}
             >
               <Segmented
@@ -676,14 +719,11 @@ export function Diff(p: {
                   ...row,
                   height: scaledDim.control(),
                   paddingHorizontal: dim.pad,
-                  backgroundColor: c().range,
-                  borderTopWidth: 1,
-                  borderBottomWidth: 1,
-                  borderColor: c().lineSoft,
+                  backgroundColor: c().diffHunkBg,
                   gap: 10,
                 }}
               >
-                <Text style={{ ...fill, ...monoFont(typeScale.sm, c().accent), numberOfLines: 1 }}
+                <Text style={{ ...fill, ...monoFont(typeScale.sm, c().diffHunkInk), numberOfLines: 1 }}
                   tooltip={headers()[sep.gap]?.label}>
                   {headers()[sep.gap]?.label ?? sep.header}
                 </Text>
@@ -752,7 +792,7 @@ export function Diff(p: {
                 height: activeHunkRect()?.height ?? 0,
                 borderTopWidth: 1,
                 borderBottomWidth: 1,
-                borderColor: c().accentBorder,
+                borderColor: c().diffHunkBorder,
                 pointerEvents: "none",
               }}
             >
@@ -762,8 +802,8 @@ export function Diff(p: {
                   left: 0,
                   top: 0,
                   bottom: 0,
-                  width: 3,
-                  backgroundColor: c().accent,
+                  width: 2,
+                  backgroundColor: c().selectionBar,
                   pointerEvents: "none",
                 }}
               />
@@ -978,11 +1018,7 @@ export function Diff(p: {
               <If when={showFileNav()}>
                 <View
                   testID="diffFileNav"
-                  style={{
-                    ...row,
-                    gap: 1,
-                    flexShrink: 0,
-                  }}
+                  style={diffNavGroupStyle}
                 >
                   <Btn
                     id="diffPrevFile"
@@ -995,10 +1031,20 @@ export function Diff(p: {
                     }
                     accessibilityLabel="上一个文件"
                     disabled={!canStepFile(-1)}
-                    style={{ paddingHorizontal: 0, width: dim.minTarget }}
+                    style={diffNavButtonStyle}
                     onPress={() => stepFile(-1)}
                   />
-                  <Text testID="diffFilePosition" style={{ ...monoFont(typeScale.sm), numberOfLines: 1 }}>
+                  <Text
+                    testID="diffFilePosition"
+                    style={{
+                      ...monoFont(typeScale.sm, c().ink2),
+                      ...tabular,
+                      fontWeight: 500,
+                      minWidth: 28,
+                      textAlign: "center",
+                      numberOfLines: 1,
+                    }}
+                  >
                     {peerIndex() + 1}/{peerFiles().length}
                   </Text>
                   <Btn
@@ -1012,46 +1058,40 @@ export function Diff(p: {
                     }
                     accessibilityLabel="下一个文件"
                     disabled={!canStepFile(1)}
-                    style={{ paddingHorizontal: 0, width: dim.minTarget }}
+                    style={diffNavButtonStyle}
                     onPress={() => stepFile(1)}
                   />
                 </View>
               </If>
               <If when={showHunkNav()}>
-                <View
-                  testID="diffHunkNav"
-                  style={{
-                    ...row,
-                    padding: 2,
-                    gap: 1,
-                    borderRadius: dim.radius,
-                    borderCurve: "continuous",
-                    borderWidth: 1,
-                    borderColor: c().line,
-                    backgroundColor: c().surface,
-                    flexShrink: 0,
-                  }}
-                >
+                <View testID="diffHunkNav" style={diffNavGroupStyle}>
                   <Btn
                     id="diffPrevHunk"
                     icon="up"
-                    density="xs"
+                    density="sm"
                     tip={`上一处更改（${shortcutLabel("diffPrevHunk")}）`}
                     accessibilityLabel="上一处更改"
                     disabled={!!p.switching}
-                    style={{ paddingHorizontal: 0, borderRadius: dim.radiusSm }}
+                    style={diffNavButtonStyle}
                     onPress={() => navigateHunk("prev")}
                   />
                   <If when={showHunkCounter()}>
-                    <View testID={activeHunk() === null ? undefined : "diffHunkBadge-" + activeHunk()}
-                      style={{ borderRadius: dim.radiusSm, backgroundColor: c().accentSoft }}>
+                    <View
+                      testID={activeHunk() === null ? undefined : "diffHunkBadge-" + activeHunk()}
+                      style={{
+                        minWidth: 28,
+                        height: controlSize.sm.height,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        paddingHorizontal: 4,
+                      }}
+                    >
                       <Text
                         testID="diffHunkCounter"
                         style={{
-                          ...font(11.5, c().ink2),
+                          ...monoFont(typeScale.sm, c().ink2),
                           ...tabular,
                           fontWeight: 500,
-                          paddingHorizontal: 4,
                           numberOfLines: 1,
                         }}
                       >
@@ -1062,11 +1102,11 @@ export function Diff(p: {
                   <Btn
                     id="diffNextHunk"
                     icon="down"
-                    density="xs"
+                    density="sm"
                     tip={`下一处更改（${shortcutLabel("diffNextHunk")}）`}
                     accessibilityLabel="下一处更改"
                     disabled={!!p.switching}
-                    style={{ paddingHorizontal: 0, borderRadius: dim.radiusSm }}
+                    style={diffNavButtonStyle}
                     onPress={() => navigateHunk("next")}
                   />
                 </View>
@@ -1220,14 +1260,17 @@ export function Diff(p: {
           <If
             when={split()}
             else={
-              <If when={!!p.file && p.file.status !== "M"}>
+              <If when={!!p.file && (p.file.status !== "M" || p.fileStatus?.state.kind === "unmerged")}>
                 <View
                   style={{
                     ...row,
                     paddingHorizontal: 16,
                     height: controlSize.lg.height,
                     gap: 7,
-                    backgroundColor: statusBannerBg(p.file!.status),
+                    backgroundColor:
+                      p.fileStatus?.state.kind === "unmerged"
+                        ? c().statusConflictBg
+                        : statusBannerBg(p.file!.status),
                     borderBottomWidth: 1,
                     borderColor: c().lineSoft,
                   }}
@@ -1237,11 +1280,26 @@ export function Diff(p: {
                       width: 6,
                       height: 6,
                       borderRadius: 3,
-                      backgroundColor: statusBannerInk(p.file!.status),
+                      backgroundColor:
+                        p.fileStatus?.state.kind === "unmerged"
+                          ? c().statusConflictInk
+                          : statusBannerInk(p.file!.status),
                     }}
                   />
-                  <Text style={{ ...font(12, statusBannerInk(p.file!.status)), fontWeight: 500 }}>
-                    {statusBannerLabel(p.file!.status)}
+                  <Text
+                    style={{
+                      ...font(
+                        12,
+                        p.fileStatus?.state.kind === "unmerged"
+                          ? c().statusConflictInk
+                          : statusBannerInk(p.file!.status),
+                      ),
+                      fontWeight: 500,
+                    }}
+                  >
+                    {p.fileStatus?.state.kind === "unmerged"
+                      ? "存在合并冲突 · 请先解决冲突"
+                      : statusBannerLabel(p.file!.status)}
                   </Text>
                 </View>
               </If>
@@ -1251,9 +1309,9 @@ export function Diff(p: {
               style={{
                 ...row,
                 height: scaledDim.minTarget(),
-                backgroundColor: c().gutter,
+                backgroundColor: c().subToolbarBg,
                 borderBottomWidth: 1,
-                borderColor: c().line,
+                borderColor: c().lineSoft,
               }}
             >
               {[0, 1].map((idx) => (
@@ -1406,7 +1464,7 @@ export function Patch(p: {
     <View style={fill}>
       <If when={isTruncated() || !!p.largeDiff || !!p.largeDiffLoading}>
         <View style={{ ...row, gap: 8, flexWrap: "wrap", paddingHorizontal: dim.pad, paddingVertical: 6,
-          backgroundColor: c().chrome, borderBottomWidth: 1, borderColor: c().lineSoft }}>
+          backgroundColor: c().subToolbarBg, borderBottomWidth: 1, borderColor: c().lineSoft }}>
           <Text style={{ ...fill, ...font(12, isTruncated() && !p.largeDiffLoading ? c().warnInk : c().ink3), minWidth: 140 }}
             role="status" accessibilityLiveRegion="polite">
             {p.largeDiffLoading ? "正在读取差异…" : isTruncated()

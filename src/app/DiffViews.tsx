@@ -97,7 +97,7 @@ export function OverviewDetail(p: { s: State; file?: FileStatus; reader: ReturnT
       !globalBlockReasons.has(displayedFile()!.eligibility.blockReason ?? ""),
   );
   return (
-    <View style={{ ...fill, backgroundColor: c().canvas }}>
+    <View style={{ ...fill, backgroundColor: c().contentBg }}>
       <If when={hasFile()} else={<Diff s={s} />}>
         <View style={fill}>
           <If when={showFileBlockedBanner()}>
@@ -164,7 +164,7 @@ export function HistoryDetail(p: { s: State }) {
   const displayedFile = computed(() => h.patch()?.file ?? h.file());
   const base = computed(() => h.info()?.parentId ? "父提交 " + shortSha(h.info()!.parentId) : "空目录");
   return (
-    <View style={{ ...fill, backgroundColor: c().canvas }}>
+    <View style={{ ...fill, backgroundColor: c().contentBg }}>
       {waiting() ? (
         <View testID={showDetailSkeleton() ? "historyDetailSkeleton" : "historyDetailPlaceholder"} style={{ ...fill, flexDirection: "row" }}>
           <Skeleton code animate={showDetailSkeleton()} />
@@ -212,7 +212,7 @@ export function HistoryDetail(p: { s: State }) {
                 paddingHorizontal: dim.pad,
                 paddingVertical: 5,
                 gap: 6,
-                backgroundColor: c().chrome,
+                backgroundColor: c().subToolbarBg,
                 borderBottomWidth: 1,
                 borderColor: c().line,
               }}
@@ -232,7 +232,7 @@ export function HistoryDetail(p: { s: State }) {
                         density="xs"
                         framed={!active()}
                         selected={active()}
-                        style={{ flexShrink: 0, backgroundColor: active() ? c().selected : c().canvas }}
+                        style={{ flexShrink: 0, backgroundColor: active() ? c().selected : c().contentBg }}
                         onPress={() => h.selectParent(parentId())}
                       />
                     );

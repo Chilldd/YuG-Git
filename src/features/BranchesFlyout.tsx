@@ -145,7 +145,7 @@ function BranchRow(props: { navigation: import("../ui/virtualWindow").RowNavigat
             >
               {b().name}
             </Text>
-            {isCurrent() ? <Badge label="当前分支" tone="accent" /> : null}
+            {isCurrent() ? <Badge label="当前分支" tone="current" /> : null}
           </View>
           <View style={{ ...row, gap: 4, minWidth: 0 }}>
             <Badge
@@ -285,7 +285,12 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
   effect(() => {
     const opened = s.popup() === "branches";
     const repoId = s.repo();
-    const branchKey = s.overview()?.head.branch ?? "";
+    const current = s.overview()?.head;
+    const branchKey = !current
+      ? ""
+      : current.kind === "detached"
+        ? `detached:${current.commit ?? ""}`
+        : `${current.kind}:${current.branch ?? ""}`;
     const closed = prevOpened && !opened;
     const contextChanged =
       (prevRepoId !== "" && repoId !== prevRepoId) ||
@@ -353,12 +358,10 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
           hasPopup
           expanded={s.popup() === "branches"}
           busy={s.isBranchBusy()}
-          framed
           disabled={!s.repo() || branchBlocked()}
           style={{
             backgroundColor: "transparent",
-            borderColor: c().controlBorder,
-            paddingHorizontal: 10,
+            paddingHorizontal: 8,
             justifyContent: "flex-start",
             width: triggerWidth(),
             flexShrink: 0,

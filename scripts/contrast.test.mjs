@@ -1,8 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { obsidian, paper } from "../src/design/palettes.ts";
+import { obsidian, paper, white } from "../src/design/palettes.ts";
 
 function parseColor(value) {
+  if (value === "transparent") return [0, 0, 0, 0];
   if (value.startsWith("#")) {
     const hex = value.slice(1);
     assert.equal(hex.length, 6, `不支持的色值格式: ${value}`);
@@ -54,6 +55,12 @@ function buildSurfaces(p) {
   const solid = (key) => parseColor(p[key]);
   const over = (fgKey, bgKey) => composite(parseColor(p[fgKey]), solid(bgKey));
   return {
+    windowBg: solid("windowBg"),
+    sidebarBg: solid("sidebarBg"),
+    contentBg: solid("contentBg"),
+    toolbarBg: solid("toolbarBg"),
+    subToolbarBg: solid("subToolbarBg"),
+    historyBg: solid("historyBg"),
     canvas: solid("canvas"),
     range: solid("range"),
     gutter: solid("gutter"),
@@ -82,6 +89,20 @@ function buildSurfaces(p) {
     successBgOnCanvas: over("successBg", "canvas"),
     infoBgOnCanvas: over("infoBg", "canvas"),
     dangerBgOnCanvas: over("dangerBg", "canvas"),
+    diffCanvas: solid("diffCanvas"),
+    diffGutter: solid("diffGutter"),
+    diffAddedLineOnCanvas: over("diffAddedLine", "diffCanvas"),
+    diffDeletedLineOnCanvas: over("diffDeletedLine", "diffCanvas"),
+    diffHunkBg: solid("diffHunkBg"),
+    diffPlaceholder: solid("diffPlaceholder"),
+    tooltipBg: solid("tooltipBg"),
+    tooltipChipBg: solid("tooltipChipBg"),
+    statusAddedOnCanvas: over("statusAddedBg", "canvas"),
+    statusModifiedOnCanvas: over("statusModifiedBg", "canvas"),
+    statusDeletedOnCanvas: over("statusDeletedBg", "canvas"),
+    statusConflictOnCanvas: over("statusConflictBg", "canvas"),
+    graphRefHeadBg: solid("graphRefHeadBg"),
+    repoTabActiveBgOnToolbar: over("repoTabActiveBg", "toolbarBg"),
   };
 }
 
@@ -109,6 +130,25 @@ const TEXT_PAIRS = [
   ["synStr", ["canvas"]],
   ["synCmt", ["canvas", "addHiOnCanvas", "delHiOnCanvas"]],
   ["synPun", ["canvas", "addHiOnCanvas", "delHiOnCanvas"]],
+  ["ink", ["windowBg", "sidebarBg", "contentBg", "toolbarBg", "diffCanvas", "diffGutter", "diffAddedLineOnCanvas", "diffDeletedLineOnCanvas", "diffHunkBg", "diffPlaceholder"]],
+  ["ink2", ["windowBg", "sidebarBg", "contentBg", "toolbarBg", "subToolbarBg", "historyBg", "diffCanvas", "diffGutter", "diffHunkBg"]],
+  ["ink3", ["windowBg", "sidebarBg", "contentBg", "toolbarBg", "subToolbarBg", "historyBg", "diffCanvas", "diffGutter", "diffHunkBg", "diffPlaceholder"]],
+  ["ink", ["subToolbarBg", "historyBg"]],
+  ["repoTabActiveInk", ["repoTabActiveBgOnToolbar"]],
+  ["diffInk", ["diffCanvas", "diffAddedLineOnCanvas", "diffDeletedLineOnCanvas"]],
+  ["diffLineNumber", ["diffGutter", "diffCanvas"]],
+  ["diffLineNumberAdded", ["diffGutter", "diffAddedLineOnCanvas"]],
+  ["diffLineNumberDeleted", ["diffGutter", "diffDeletedLineOnCanvas"]],
+  ["diffAddedInk", ["diffAddedLineOnCanvas", "diffCanvas"]],
+  ["diffDeletedInk", ["diffDeletedLineOnCanvas", "diffCanvas"]],
+  ["diffHunkInk", ["diffHunkBg"]],
+  ["tooltipInk", ["tooltipBg"]],
+  ["tooltipChipInk", ["tooltipChipBg"]],
+  ["statusAddedInk", ["statusAddedOnCanvas", "canvas", "chrome", "selectedOnChrome"]],
+  ["statusModifiedInk", ["statusModifiedOnCanvas", "canvas", "chrome", "selectedOnChrome"]],
+  ["statusDeletedInk", ["statusDeletedOnCanvas", "canvas", "chrome", "selectedOnChrome"]],
+  ["statusConflictInk", ["statusConflictOnCanvas", "canvas", "chrome", "selectedOnChrome"]],
+  ["graphRefHeadInk", ["graphRefHeadBg"]],
 ];
 
 const UI_BOUNDARY_PAIRS = [
@@ -120,9 +160,26 @@ const UI_BOUNDARY_PAIRS = [
   ["graphLane2", ["chrome"]],
   ["graphLane3", ["chrome"]],
   ["graphLane4", ["chrome"]],
+  ["diffAddedIndicator", ["diffAddedLineOnCanvas"]],
+  ["diffDeletedIndicator", ["diffDeletedLineOnCanvas"]],
 ];
 
-for (const [themeName, tokens] of Object.entries({ paper, obsidian })) {
+describe("主题预设 Token 完整性", () => {
+  it("三套主题提供一致的语义颜色定义", () => {
+    const expected = Object.keys(white).sort();
+    assert.deepEqual(Object.keys(paper).sort(), expected);
+    assert.deepEqual(Object.keys(obsidian).sort(), expected);
+    for (const [themeName, tokens] of Object.entries({ white, paper, obsidian })) {
+      for (const key of expected) {
+        assert.equal(typeof tokens[key], "string", `${themeName}.${key} 应为颜色字符串`);
+        assert.ok(tokens[key].length > 0, `${themeName}.${key} 不能为空`);
+        if (!key.includes("Shadow")) parseColor(tokens[key]);
+      }
+    }
+  });
+});
+
+for (const [themeName, tokens] of Object.entries({ white, paper, obsidian })) {
   describe(`WCAG 2.2 主题对比度校验 (${themeName})`, () => {
     const surfaces = buildSurfaces(tokens);
 

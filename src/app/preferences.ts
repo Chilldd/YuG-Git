@@ -1,12 +1,19 @@
-import { computed, effect, setColorScheme, signal, Storage } from "nsh";
+import { colorScheme, computed, effect, setColorScheme, signal, Storage, untracked } from "nsh";
 import { titleBar } from "nsh/desktop";
 import { windowSize } from "nsh";
-import { dim } from "../design/theme";
+import { applyTheme, dim, themeModes, type ThemeId } from "../design/theme";
 
-export type Appearance = "system" | "dark" | "light";
+export type ThemePreference = "system" | ThemeId;
+/** 旧代码仍以 Appearance 引用主题偏好。 */
+export type Appearance = ThemePreference;
+
+export function resolveThemePreference(theme: ThemePreference, scheme: "light" | "dark"): ThemeId {
+  if (theme === "system") return scheme === "dark" ? "dark" : "white";
+  return theme;
+}
 
 export interface UiPreferences {
-  theme: Appearance;
+  theme: ThemePreference;
   left: number;
   log: number;
   wrap: boolean;
@@ -22,8 +29,11 @@ function pickUiPreferences(raw: unknown): Partial<UiPreferences> {
   if (!raw || typeof raw !== "object") return {};
   const record = raw as Record<string, unknown>;
   const next: Partial<UiPreferences> = {};
-  if (record.theme === "system" || record.theme === "dark" || record.theme === "light") {
+  if (record.theme === "system" || record.theme === "white" || record.theme === "warm" || record.theme === "dark") {
     next.theme = record.theme;
+  } else if (record.theme === "light") {
+    // 旧版浅色即暖纸白主题；升级后保留原有视觉偏好，不改写成新的白色主题。
+    next.theme = "warm";
   }
   if (typeof record.left === "number" && Number.isFinite(record.left)) next.left = record.left;
   if (typeof record.log === "number" && Number.isFinite(record.log)) next.log = record.log;
@@ -127,7 +137,21 @@ export function createPreferences(options: {
   }
 
   const theme = computed(() => pref().theme);
-  effect(() => setColorScheme(theme()));
+  effect(() => {
+    const preference = theme();
+    if (preference === "system") {
+      const resolved = resolveThemePreference(preference, colorScheme());
+      untracked(() => {
+        setColorScheme("system");
+        applyTheme(resolved);
+      });
+      return;
+    }
+    untracked(() => {
+      setColorScheme(themeModes[preference]);
+      applyTheme(preference);
+    });
+  });
 
   function load() {
     loadingInitial = true;
@@ -140,11 +164,13 @@ export function createPreferences(options: {
         const hadEarlyEdits = Object.keys(earlyEdits).length > 0;
         if (options.isDisposed()) return;
         if (value) {
-          const parsed = JSON.parse(value);
+          const parsed: unknown = JSON.parse(value);
           const stored = pickUiPreferences(parsed);
+          const legacyTheme =
+            !!parsed && typeof parsed === "object" && (parsed as Record<string, unknown>).theme === "light";
           const merged: UiPreferences = { ...pref(), ...stored, ...earlyEdits };
           pref.set(merged);
-          if (hadEarlyEdits) {
+          if (hadEarlyEdits || legacyTheme) {
             scheduleSave(merged);
           }
         } else if (hadEarlyEdits) {

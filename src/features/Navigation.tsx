@@ -2,7 +2,7 @@ import { FadeLabel, interactionTransition } from "../ui/motion";
 import { computed, platform, signal, View, Text, windowSize, type JSX, type Signal, type ViewRef } from "nsh";
 import { titleBar } from "nsh/desktop";
 import { BrandLogo, Btn, Icon, SlidingUnderline, TitleBarSurface, indicatorSelection } from "../ui/controls";
-import { palette as c, row, fill, focusRingStyle, font, dim, scaledDim, tabular, textScale, typeScale } from "../design/theme";
+import { palette as c, row, fill, focusRingStyle, font, dim, scaledDim, scaledControlHeight, tabular, textScale, typeScale } from "../design/theme";
 import { shortcutLabel } from "../design/shortcuts";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
@@ -29,7 +29,7 @@ export function TopBar(props: {
 }) {
   const s = props.s;
   const tabGap = 4;
-  const brandWidth = 33;
+  const brandWidth = 20;
   const tabRects = signal<Record<string, { x: number; width: number }>>({});
   const tabRefs = new Map<string, ViewRef>();
   const tabSelection = indicatorSelection(s.tab, s.setTab);
@@ -55,15 +55,15 @@ export function TopBar(props: {
           // TitleBar 已为左侧控制按钮留白；扣除后标题栏分隔线与下方侧栏保持对齐。
           width: Math.max(0, (s.measured() ?? s.left()) - titleBarInsets().left),
           height: "100%",
-          paddingLeft: dim.barInset,
+          paddingLeft: dim.barInset + dim.readerInset,
           gap: 6,
+          // 保留 1px 透明边，使绝对定位的分栏拖动热区落在父容器内部，避免命中被右侧工具栏覆盖。
           borderRightWidth: 1,
-          borderColor: c().lineSoft,
+          borderColor: "transparent",
         }}
       >
-        <View style={{ ...row, width: brandWidth, gap: 10, flexShrink: 0 }}>
+        <View style={{ ...row, width: brandWidth, flexShrink: 0 }}>
           <BrandLogo id="brandLogo" size={20} color={c().accent} />
-          <View style={{ width: 1, height: 14, backgroundColor: c().line }} />
         </View>
         <View
           role="tablist"
@@ -93,6 +93,16 @@ export function TopBar(props: {
           }}
           style={{ ...row, height: "100%", gap: tabGap, flexShrink: 1, minWidth: 0 }}
         >
+          <SlidingUnderline
+            activeKey={s.tab()}
+            rect={activeTabRect()}
+            inset={0}
+            top={Math.round((scaledDim.bar() - scaledControlHeight("md")) / 2)}
+            height={scaledControlHeight("md")}
+            radius={dim.radius}
+            color={c().selected}
+            animate={tabSelection.animate()}
+          />
           {tabs.map((item) => {
             const active = () => s.tab() === item.key;
             const disabled = () =>
@@ -134,11 +144,11 @@ export function TopBar(props: {
                   selected={active()}
                   disabled={disabled()}
                   size={13}
-                  weight={600}
+                  weight={500}
                   color={active() ? c().accent : c().ink2}
-                  density="item"
+                  density="md"
                   style={{
-                    paddingHorizontal: 6,
+                    paddingHorizontal: 8,
                     gap: 4,
                     backgroundColor: "transparent",
                   }}
@@ -147,13 +157,13 @@ export function TopBar(props: {
                   {item.key === "changes" ? (
                     <FadeLabel
                       value={changesCount()}
-                      style={{ minHeight: 18, justifyContent: "center", paddingHorizontal: 4, borderRadius: dim.radiusSm, backgroundColor: active() ? c().accentSoft : c().pillBg }}
+                      style={{ minHeight: 18, justifyContent: "center", paddingHorizontal: 4, borderRadius: dim.radiusSm, backgroundColor: active() ? "transparent" : c().pillBg }}
                     >
                       <Text
                         style={{
                           ...font(typeScale.xs, active() ? c().accent : c().ink3, "ui"),
                           ...tabular,
-                          fontWeight: active() ? 600 : 500,
+                          fontWeight: 500,
                           numberOfLines: 1,
                         }}
                       >
@@ -165,7 +175,6 @@ export function TopBar(props: {
               </View>
             );
           })}
-          <SlidingUnderline activeKey={s.tab()} rect={activeTabRect()} inset={6} bottom={3} animate={tabSelection.animate()} />
         </View>
         <View
           testID="titleResize"

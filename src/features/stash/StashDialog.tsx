@@ -178,7 +178,7 @@ export function StashDialog(props: { s: State }) {
             gap: 8,
             borderBottomWidth: 1,
             borderColor: c().line,
-            backgroundColor: c().chrome,
+            backgroundColor: c().toolbarBg,
           }}
         >
           <Icon name="stash" size={14} color={c().ink} />
