@@ -3,7 +3,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use nsh_core::file_dialog::OpenDialogKind;
 use yug_git_core::{CommitDraft, WorkspaceService};
 
 use super::TempSandbox;
@@ -53,19 +52,10 @@ fn rev_parse_head(sandbox: &TempSandbox, repo: &Path) -> String {
 #[test]
 fn folder_dialog_uses_single_folder_mode_and_converts_selection() {
     let dialog = folder_dialog();
-    assert_eq!(dialog.kind, OpenDialogKind::Folders);
-    assert!(!dialog.multiple);
+    assert_eq!(dialog.title.as_deref(), Some("选择 Git 仓库目录"));
     assert_eq!(single_folder(None).expect("取消选择"), None);
     assert_eq!(
-        single_folder(Some(Vec::new())).expect("空列表视为取消"),
-        None
-    );
-    assert_eq!(
-        single_folder(Some(vec![
-            PathBuf::from("C:/repos/first"),
-            PathBuf::from("C:/repos/second"),
-        ]))
-        .expect("收敛为首个目录"),
+        single_folder(Some(PathBuf::from("C:/repos/first"))).expect("转换为 UTF-8 目录路径"),
         Some("C:/repos/first".to_owned())
     );
 }

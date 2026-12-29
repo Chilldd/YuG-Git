@@ -3,7 +3,7 @@
 use crate::model::BridgeResult;
 use std::path::PathBuf;
 
-use nsh_core::file_dialog::OpenDialog;
+use nsh_core::file_dialog::FileDialog;
 use nsh_core::prelude::JsObject;
 use yug_git_core::{RepositoryEntry, Worktree};
 
@@ -227,18 +227,13 @@ impl PickFolderResult {
 }
 
 /// 构造单目录选择对话框。
-pub(crate) fn folder_dialog() -> OpenDialog {
-    OpenDialog::folders()
-        .multiple(false)
-        .title("选择 Git 仓库目录")
+pub(crate) fn folder_dialog() -> FileDialog {
+    FileDialog::new().title("选择 Git 仓库目录")
 }
 
-/// 将系统目录选择结果收敛为单个 UTF-8 路径；空列表视为取消。
-pub(crate) fn single_folder(paths: Option<Vec<PathBuf>>) -> BridgeResult<Option<String>> {
-    let Some(paths) = paths else {
-        return Ok(None);
-    };
-    let Some(path) = paths.into_iter().next() else {
+/// 将系统目录选择结果转换为单个 UTF-8 路径；`None` 视为取消。
+pub(crate) fn single_folder(path: Option<PathBuf>) -> BridgeResult<Option<String>> {
+    let Some(path) = path else {
         return Ok(None);
     };
     match path.into_os_string().into_string() {
