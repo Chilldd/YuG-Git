@@ -12,8 +12,8 @@ use super::{GitClient, run_read_op, run_tree_read, run_tree_write};
 
 pub(super) async fn pick_folder(this: Instance<GitClient>) -> PickFolderResult {
     let _ = this;
-    let result = match pick_paths(folder_dialog()).await {
-        Ok(paths) => single_folder(paths),
+    let result = match folder_dialog().open_folder().await {
+        Ok(path) => single_folder(path),
         Err(reason) => Err(GitError::new(
             GitErrorKind::Unknown, "选择仓库目录", "系统目录选择框", reason,
             "确认当前桌面环境支持目录选择后重试",
