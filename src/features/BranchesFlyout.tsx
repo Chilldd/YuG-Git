@@ -285,7 +285,12 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
   effect(() => {
     const opened = s.popup() === "branches";
     const repoId = s.repo();
-    const branchKey = s.overview()?.head.branch ?? "";
+    const current = s.overview()?.head;
+    const branchKey = !current
+      ? ""
+      : current.kind === "detached"
+        ? `detached:${current.commit ?? ""}`
+        : `${current.kind}:${current.branch ?? ""}`;
     const closed = prevOpened && !opened;
     const contextChanged =
       (prevRepoId !== "" && repoId !== prevRepoId) ||

@@ -80,3 +80,9 @@ test("功能目录内允许拆分组件，不能引用其他功能", () => {
   checkFileBoundaries("features/stash/Dialog.tsx", 'import { Panels } from "./Panels";');
   rejects("features/stash/Dialog.tsx", 'import { Diff } from "../Diff";', /页面组装/);
 });
+
+test("禁止应用层与功能层直接依赖 nsh/base", () => {
+  checkFileBoundaries("ui/controls.tsx", 'import { ResizablePanel } from "nsh/base";');
+  rejects("app/Shell.tsx", 'import { ResizablePanel } from "nsh/base";', /不能直接依赖 nsh\/base/);
+  rejects("features/Diff.tsx", 'import { ResizablePanel } from "nsh/base";', /不能直接依赖 nsh\/base/);
+});
