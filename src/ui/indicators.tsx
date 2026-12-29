@@ -10,7 +10,20 @@ import { Icon, type IconName } from "./icons";
 import { Btn } from "./inputs";
 import { createDelayedTip, tipBubble } from "./tooltip";
 
-type Tone = "neutral" | "accent" | "add" | "del";
+type Tone =
+  | "neutral"
+  | "accent"
+  | "add"
+  | "del"
+  | "head"
+  | "current"
+  | "branch"
+  | "remote"
+  | "tag"
+  | "modified"
+  | "renamed"
+  | "untracked"
+  | "conflict";
 
 export function Badge(p: {
   testID?: string;
@@ -27,23 +40,40 @@ export function Badge(p: {
 }) {
   const hasIcon = computed(() => !!p.icon);
   const tone = () => p.tone ?? "neutral";
-  const bg = () =>
-    ({
-      neutral: c().pillBg,
-      accent: c().accentSoft,
-      add: c().addBadgeBg,
-      del: c().delBadgeBg,
-    })[tone()];
-  const fg = () =>
-    ({
-      neutral: c().ink2,
-      accent: c().accent,
-      add: c().addInk,
-      del: c().delInk,
-    })[tone()];
-  const bc = () => (tone() === "accent" ? c().accentBorder : c().line);
+  const colors = () => {
+    const t = c();
+    switch (tone()) {
+      case "accent":
+        return { bg: t.accentSoft, ink: t.accent, border: t.accentBorder };
+      case "add":
+        return { bg: t.statusAddedBg, ink: t.statusAddedInk, border: t.statusAddedBorder };
+      case "del":
+        return { bg: t.statusDeletedBg, ink: t.statusDeletedInk, border: t.statusDeletedBorder };
+      case "modified":
+        return { bg: t.statusModifiedBg, ink: t.statusModifiedInk, border: t.statusModifiedBorder };
+      case "renamed":
+        return { bg: t.statusRenamedBg, ink: t.statusRenamedInk, border: t.statusRenamedBorder };
+      case "untracked":
+        return { bg: t.statusUntrackedBg, ink: t.statusUntrackedInk, border: t.statusUntrackedBorder };
+      case "conflict":
+        return { bg: t.statusConflictBg, ink: t.statusConflictInk, border: t.statusConflictBorder };
+      case "head":
+        return { bg: t.graphRefHeadBg, ink: t.graphRefHeadInk, border: t.graphRefHeadBg };
+      case "current":
+        return { bg: t.graphRefCurrentBg, ink: t.graphRefCurrentInk, border: t.graphRefCurrentBorder };
+      case "branch":
+        return { bg: t.graphRefBranchBg, ink: t.graphRefBranchInk, border: t.graphRefBranchBorder };
+      case "remote":
+        return { bg: t.graphRefRemoteBg, ink: t.graphRefRemoteInk, border: t.graphRefRemoteBorder };
+      case "tag":
+        return { bg: t.graphRefTagBg, ink: t.graphRefTagInk, border: t.graphRefTagBorder };
+      case "neutral":
+      default:
+        return { bg: t.pillBg, ink: t.ink2, border: t.line };
+    }
+  };
   const textStyle = () =>
-    p.mono ? monoFont(p.size ?? 11, fg()) : { ...font(p.size ?? 11, fg()), ...tabular };
+    p.mono ? monoFont(p.size ?? 11, colors().ink) : { ...font(p.size ?? 11, colors().ink), ...tabular };
   const tip = createDelayedTip();
   const tipText = () => p.tooltip ?? p.label;
   return (
@@ -65,14 +95,20 @@ export function Badge(p: {
         borderCurve: "continuous",
         alignItems: "center",
         justifyContent: "center",
-        backgroundColor: bg(),
+        backgroundColor: colors().bg,
         ...interactionTransition("field", "background-color, border-color"),
-        ...(p.bordered ? { borderWidth: 1, borderColor: bc() } : {}),
+        ...(p.bordered
+          ? {
+              borderWidth: 1,
+              borderColor: colors().border,
+              ...(tone() === "remote" ? { borderStyle: "dashed" as const } : {}),
+            }
+          : {}),
         ...p.style,
       }}
     >
       <If when={hasIcon()}>
-        <Icon name={p.icon!} size={Math.max(10, (p.size ?? 11) - 1)} color={fg()} />
+        <Icon name={p.icon!} size={Math.max(10, (p.size ?? 11) - 1)} color={colors().ink} />
       </If>
       <Text
         accessibilityElementsHidden={p.accessibilityLabel ? true : undefined}
@@ -144,14 +180,39 @@ export function StatusCodeMark(p: {
   blocked?: boolean;
   accessibilityLabel?: string;
 }) {
-  const tone = () => p.tone ?? "neutral";
-  const fg = () =>
-    ({
-      neutral: c().ink3,
-      accent: c().modInk,
-      add: c().addInk,
-      del: c().delInk,
-    })[tone()];
+  const statusKind = () => {
+    if (p.blocked || p.label.includes("!")) return "conflict";
+    if (p.label.includes("?") || p.label.includes("U")) return "untracked";
+    if (p.label.includes("R") || p.label.includes("C")) return "renamed";
+    if (p.label.includes("A")) return "added";
+    if (p.label.includes("D")) return "deleted";
+    if (p.label.includes("M") || p.label.includes("T")) return "modified";
+    if (p.tone === "add") return "added";
+    if (p.tone === "del") return "deleted";
+    if (p.tone === "accent") return "modified";
+    return "unchanged";
+  };
+  const colors = () => {
+    const t = c();
+    switch (statusKind()) {
+      case "added":
+        return { bg: t.statusAddedBg, ink: t.statusAddedInk };
+      case "modified":
+        return { bg: t.statusModifiedBg, ink: t.statusModifiedInk };
+      case "deleted":
+        return { bg: t.statusDeletedBg, ink: t.statusDeletedInk };
+      case "renamed":
+        return { bg: t.statusRenamedBg, ink: t.statusRenamedInk };
+      case "untracked":
+        return { bg: t.statusUntrackedBg, ink: t.statusUntrackedInk };
+      case "conflict":
+        return { bg: t.statusConflictBg, ink: t.statusConflictInk };
+      case "unchanged":
+      default:
+        return { bg: "transparent", ink: t.ink3 };
+    }
+  };
+  const showFill = () => statusKind() === "conflict" || !!p.blocked || !!p.emphasize;
   return (
     <View
       accessible
@@ -164,23 +225,20 @@ export function StatusCodeMark(p: {
         paddingHorizontal: p.blocked ? 4 : 0,
         gap: p.blocked ? 3 : 0,
         borderRadius: dim.radiusSm,
-        borderCurve: "continuous",
-        borderWidth: p.blocked ? 1 : 0,
-        borderColor: p.blocked ? fg() : "transparent",
         alignItems: "center",
         justifyContent: "center",
         flexShrink: 0,
-        backgroundColor: p.emphasize || p.blocked ? c().delBadgeBg : tone() === "accent" ? c().modBadgeBg : tone() === "add" ? c().addBadgeBg : tone() === "del" ? c().delBadgeBg : c().pillBg,
+        backgroundColor: showFill() ? colors().bg : "transparent",
       }}
     >
       <If when={!!p.blocked}>
-        <Icon name="blocked" size={10} color={fg()} />
+        <Icon name="blocked" size={10} color={colors().ink} />
       </If>
       <Text
         accessibilityElementsHidden
         style={{
-          ...monoFont(11, fg(), "ui"),
-          fontWeight: 600,
+          ...monoFont(11, colors().ink, "ui"),
+          fontWeight: 500,
           textAlign: "center",
           numberOfLines: 1,
         }}
@@ -200,6 +258,11 @@ export function SlidingUnderline(p: {
   inset?: number;
   left?: number;
   bottom?: number;
+  top?: number;
+  height?: number;
+  radius?: number;
+  color?: string;
+  boxShadow?: string;
   animate?: boolean;
 }) {
   const indicator = createSlidingIndicator({
@@ -214,12 +277,14 @@ export function SlidingUnderline(p: {
     <View
       style={{
         position: "absolute",
-        bottom: p.bottom ?? 0,
+        ...(p.top !== undefined ? { top: p.top } : { bottom: p.bottom ?? 0 }),
         left: p.left ?? 0,
         width: 100,
-        height: 2,
-        borderRadius: 1,
-        backgroundColor: c().accent,
+        height: p.height ?? 2,
+        borderRadius: p.radius ?? 1,
+        borderCurve: "continuous",
+        backgroundColor: p.color ?? c().accent,
+        ...(p.boxShadow ? { boxShadow: p.boxShadow } : {}),
         ...indicator.style,
       }}
     />
@@ -227,7 +292,7 @@ export function SlidingUnderline(p: {
 }
 
 export function Segmented(p: {
-  options: readonly string[];
+  options: readonly (string | { label?: string; icon?: IconName; accessibilityLabel: string; tip?: string })[];
   active: number;
   onSelect: (index: number) => void;
   accessibilityLabel?: string;
@@ -274,9 +339,7 @@ export function Segmented(p: {
         backgroundColor: c().surface,
         borderRadius: dim.radius,
         borderCurve: "continuous",
-        borderWidth: 1,
-        borderColor: c().lineStrong,
-        padding: 2,
+        padding: 1,
       }}
     >
       <View style={{ ...row, gap: 2 }}>
@@ -288,13 +351,15 @@ export function Segmented(p: {
             left: 0,
             borderRadius: dim.radiusSm,
             borderCurve: "continuous",
-            backgroundColor: c().surfaceElevated,
+            backgroundColor: c().selected,
             boxShadow: c().segmentShadow,
             width: baseWidth(),
             ...indicator.style,
           }}
         />
-        {p.options.map((label, i) => (
+        {p.options.map((option, i) => {
+          const item = typeof option === "string" ? { label: option, accessibilityLabel: option } : option;
+          return (
           <View
             onLayout={(e) => {
               const { x } = e.bounds.origin;
@@ -306,26 +371,37 @@ export function Segmented(p: {
             }}
           >
             <Btn
-              label={label}
+              label={item.label}
+              icon={item.icon}
+              tip={item.tip}
+              accessibilityLabel={item.accessibilityLabel}
               role="radio"
               controlRef={(node) => {
                 if (node) controls.set(i, node);
                 else controls.delete(i);
               }}
               size={12}
-              density="xs"
+              density="sm"
+              color={p.active === i ? c().ink : c().ink3}
+              weight={p.active === i ? 600 : 500}
               accessibilityState={{ checked: p.active === i, selected: p.active === i }}
               style={{
-                paddingHorizontal: 9,
+                paddingHorizontal: item.label ? 9 : 6,
                 borderWidth: 0,
                 backgroundColor: "transparent",
+                boxShadow: undefined,
+              }}
+              hoverStyle={{ backgroundColor: p.active === i ? "transparent" : c().hover }}
+              activeStyle={{
+                backgroundColor: p.active === i ? "transparent" : c().pressed,
                 boxShadow: undefined,
               }}
               selected={p.active === i}
               onPress={() => focusOption(i)}
             />
           </View>
-        ))}
+          );
+        })}
       </View>
     </View>
   );
@@ -341,7 +417,7 @@ export function ActiveBar(p: { inset?: number }) {
         bottom: p.inset ?? 8,
         width: 2.5,
         borderRadius: 2,
-        backgroundColor: c().accent,
+        backgroundColor: c().selectionBar,
         pointerEvents: "none",
       }}
     />
@@ -355,6 +431,7 @@ export function SlidingActiveBar(p: {
   row: { height: number; marginBottom?: number };
   inset: number;
   left?: number;
+  inactive?: boolean;
 }) {
   const bar = createSlidingBar({
     index: () => p.index,
@@ -372,7 +449,7 @@ export function SlidingActiveBar(p: {
         width: 2.5,
         height: p.row.height - 2 * p.inset,
         borderRadius: 2,
-        backgroundColor: c().accent,
+        backgroundColor: p.inactive ? c().selectionBarInactive : c().selectionBar,
         ...bar.style,
       }}
     />

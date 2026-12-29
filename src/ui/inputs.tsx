@@ -16,6 +16,7 @@ import {
 import { Button, Checkbox, Input } from "nsh/base";
 import {
   border,
+  buttonTokens,
   controlSize,
   dim,
   fill,
@@ -87,6 +88,8 @@ export function Btn(p: {
   onFocusIn?: () => void;
   onFocusOut?: () => void;
   style?: ViewStyle;
+  hoverStyle?: ViewStyle;
+  activeStyle?: ViewStyle;
   color?: string;
   size?: number;
   density?: keyof typeof controlSize;
@@ -95,8 +98,13 @@ export function Btn(p: {
   const hasDot = computed(() => !!p.dot);
   const hasIcon = computed(() => !!p.icon);
   const hasLabel = computed(() => !!p.label);
+  const muted = () => !!p.disabled && !p.busy;
+  const selected = () => !!(p.selected || p.expanded);
+  const framed = () => !!(p.framed || p.main || p.danger);
   const ink = () =>
-    p.color ?? (p.danger ? c().delInk : p.main ? c().ctaInk : p.selected || p.expanded ? c().accent : c().ink2);
+    muted()
+      ? c().inkDisabled
+      : (p.color ?? (p.danger ? c().dangerInk : p.main ? c().ctaInk : selected() ? c().accent : c().ink2));
   const density = () => (p.density ? controlSize[p.density] : undefined);
   // 显式无障碍名称优先于可见 label，仅纯图标按钮回退到 tip，避免提示语覆盖可见文字。
   const resolvedLabel = () => p.accessibilityLabel ?? p.label ?? p.tip;
@@ -140,31 +148,34 @@ export function Btn(p: {
       style={{
         ...row,
         justifyContent: "center",
-        gap: 6,
+        gap: buttonTokens.gap,
         height: p.density ? scaledControlHeight(p.density) : scaledDim.control(),
-        minWidth: dim.minTarget,
-        minHeight: dim.minTarget,
+        minWidth: buttonTokens.minWidth,
+        minHeight: buttonTokens.minWidth,
         paddingHorizontal: density()?.paddingHorizontal ?? (p.label ? 10 : 7),
         paddingVertical: 0,
         borderRadius: density()?.radius ?? dim.radius,
         borderCurve: "continuous",
-        borderWidth: p.framed || p.main || p.danger ? 1 : 0,
-        borderColor: p.danger
-          ? c().delBar
-          : p.main
-            ? c().ctaBorder
-            : p.framed
-              ? c().controlBorder
-              : "transparent",
+        borderWidth: framed() ? buttonTokens.borderWidth : 0,
+        borderColor: muted() && framed()
+          ? c().disabledBorder
+          : p.danger
+            ? c().dangerBorder
+            : p.main
+              ? c().ctaBorder
+              : p.framed
+                ? c().buttonBorder
+                : "transparent",
         backgroundColor: p.danger
-          ? c().delBg
+          ? c().dangerBg
           : p.main
             ? c().ctaBg
-            : p.selected || p.expanded
+            : selected()
               ? c().selected
-              : "transparent",
+              : muted() && framed()
+                ? c().disabledBg
+                : "transparent",
         cursor: p.disabled ? "not-allowed" : "default",
-        opacity: p.disabled && !p.busy ? 0.72 : 1,
         ...interactionTransition("release"),
         ...p.style,
       }}
@@ -173,20 +184,21 @@ export function Btn(p: {
           ? undefined
           : {
               backgroundColor: p.danger
-                ? c().delHi
+                ? c().delBg
                 : p.main
                   ? c().ctaHover
-                  : p.selected || p.expanded
-                    ? c().selected
+                  : selected()
+                    ? c().selectedHover
                     : c().hover,
               borderColor: p.danger
-                ? c().delInk
+                ? c().delBar
                 : p.main
                   ? c().ctaBorder
                   : p.framed
-                    ? c().ink2
+                    ? c().controlBorder
                     : "transparent",
               ...interactionTransition("hover"),
+              ...p.hoverStyle,
             }
       }
       activeStyle={
@@ -194,17 +206,20 @@ export function Btn(p: {
           ? undefined
           : {
               backgroundColor: p.danger
-                ? c().delBadgeBg
+                ? c().delHi
                 : p.main
                   ? c().ctaActive
-                  : c().softActHover,
+                  : selected()
+                    ? c().selectedHover
+                    : c().pressed,
               boxShadow: p.main && !p.danger
                 ? c().ctaActiveShadow
-                : p.framed || p.danger
+                : framed()
                   ? c().controlActiveShadow
                   : undefined,
-              opacity: 0.94,
+              opacity: 0.96,
               ...pressStyle(p.label ? "subtle" : "icon"),
+              ...p.activeStyle,
             }
       }
       focusVisibleStyle={focusRingStyle()}
@@ -220,7 +235,7 @@ export function Btn(p: {
         />
       </If>
       <If when={hasIcon()}>
-        <Icon name={p.icon!} color={ink()} busy={p.busy} />
+        <Icon name={p.icon!} size={buttonTokens.iconSize} color={ink()} busy={p.busy} />
       </If>
       <If when={hasLabel()}>
         <Text
@@ -229,7 +244,13 @@ export function Btn(p: {
             ...font(p.size ?? 12.5, ink(), "ui"),
             ...(p.labelLineHeight !== undefined ? { lineHeight: p.labelLineHeight } : {}),
             textAlignVertical: "center",
-            fontWeight: p.weight ?? (p.main || p.selected ? 500 : 400),
+            fontWeight:
+              p.weight ??
+              (p.main
+                ? buttonTokens.weight.primary
+                : selected()
+                  ? buttonTokens.weight.selected
+                  : buttonTokens.weight.secondary),
             flexShrink: 1,
             ...tabular,
           }}
@@ -426,7 +447,7 @@ export function Check(p: {
         borderRadius: 3.5,
         borderCurve: "continuous",
         borderWidth: 1,
-        borderColor: checked() ? c().cbBg : c().cbBorder,
+        borderColor: checked() ? (p.disabled ? c().disabledBorder : c().cbBg) : p.disabled ? c().disabledBorder : c().cbBorder,
         backgroundColor: checked() ? c().cbBg : "transparent",
         flexShrink: 0,
         ...interactionTransition("selection", "background-color, border-color"),

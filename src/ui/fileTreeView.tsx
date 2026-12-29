@@ -18,7 +18,7 @@ export function TreeGuides(p: { depth: number }) {
             bottom: 0,
             left: TREE_BASE_PAD + level() * TREE_INDENT_STEP + 5,
             width: 1,
-            backgroundColor: c().line,
+            backgroundColor: c().lineSoft,
           }}
         />
       )}
@@ -55,7 +55,7 @@ export function TreeDirRow(p: {
         paddingLeft: TREE_BASE_PAD + p.depth * TREE_INDENT_STEP,
         paddingRight: 10,
         paddingTop: 3,
-        borderRadius: dim.radiusXs,
+        borderRadius: dim.radius,
         borderCurve: "continuous",
         gap: 6,
         ...interactionTransition("hover", "background-color"),
@@ -65,7 +65,7 @@ export function TreeDirRow(p: {
       <TreeGuides depth={p.depth} />
       <Icon name="down" size={11} color={c().ink3} rotate={p.collapsed} />
       <Icon name="folder" size={12} color={c().ink3} />
-      <Text style={{ ...monoFont(typeScale.xs, c().ink3, "ui"), numberOfLines: 1, flex: 1 }}>{p.name}</Text>
+      <Text style={{ ...monoFont(typeScale.xs, c().ink2, "ui"), numberOfLines: 1, flex: 1 }}>{p.name}</Text>
     </FocusableRow>
   );
 }

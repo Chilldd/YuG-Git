@@ -7,10 +7,12 @@ import { createRowNavigation, createVirtualViewport, createVirtualWindow, VIRTUA
 
 const previewFileRowStep = () => scalePx(44);
 
-function actionTone(action: string): "neutral" | "accent" | "add" | "del" {
+function actionTone(action: string): "neutral" | "modified" | "add" | "del" | "renamed" | "untracked" {
   if (action === "新增" || action === "A") return "add";
   if (action === "删除" || action === "D") return "del";
-  if (action === "修改" || action === "M") return "accent";
+  if (action === "修改" || action === "M") return "modified";
+  if (action === "重命名" || action === "移动" || action === "R") return "renamed";
+  if (action === "未跟踪" || action === "?") return "untracked";
   return "neutral";
 }
 

@@ -178,7 +178,7 @@ export function StashDialog(props: { s: State }) {
             gap: 8,
             borderBottomWidth: 1,
             borderColor: c().line,
-            backgroundColor: c().chrome,
+            backgroundColor: c().toolbarBg,
           }}
         >
           <Icon name="stash" size={14} color={c().ink} />
@@ -193,16 +193,16 @@ export function StashDialog(props: { s: State }) {
             tip="刷新暂存列表"
             busy={st.loading()}
             disabled={st.loading() || (st.busy() || st.blocked())}
-            density="sm"
-            style={{ width: scaledControlHeight("sm"), paddingHorizontal: 0 }}
+            density="md"
+            style={{ width: scaledControlHeight("md"), paddingHorizontal: 0 }}
             onPress={() => void st.refreshList(false)}
           />
           <Btn
             id="closeStashDialog"
             icon="close"
             tip="关闭暂存箱"
-            density="sm"
-            style={{ width: scaledControlHeight("sm"), paddingHorizontal: 0 }}
+            density="md"
+            style={{ width: scaledControlHeight("md"), paddingHorizontal: 0 }}
             onPress={st.closeDialog}
           />
         </View>

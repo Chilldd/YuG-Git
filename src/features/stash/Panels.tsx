@@ -477,7 +477,7 @@ export function StashEntryList(p: {
       style={{
         width: p.width ?? 288,
         flexShrink: 0,
-        backgroundColor: c().chrome,
+        backgroundColor: c().sidebarBg,
         borderRightWidth: 1,
         borderColor: c().line,
       }}
@@ -632,7 +632,7 @@ export function StashDetailPanel(p: {
             style={{
               borderBottomWidth: 1,
               borderColor: c().line,
-              backgroundColor: c().chrome,
+              backgroundColor: c().subToolbarBg,
             }}
           >
             <Scroll
@@ -680,9 +680,9 @@ export function StashDetailPanel(p: {
                           {file().originalPath ? `${file().originalPath} → ${file().path}` : file().path}
                         </Text>
                         {file().source === "untracked" ? (
-                          <Badge label="未跟踪" tone="add" size={10} />
+                          <Badge label="未跟踪" tone="untracked" size={10} />
                         ) : file().source === "index" ? (
-                          <Badge label="暂存区" tone="accent" size={10} />
+                          <Badge label="暂存区" tone="modified" size={10} />
                         ) : null}
                         <StatusCodeMark
                           label={file().status}
@@ -704,7 +704,7 @@ export function StashDetailPanel(p: {
                 paddingHorizontal: 12,
                 paddingVertical: 4,
                 gap: 8,
-                backgroundColor: c().chrome,
+                backgroundColor: c().subToolbarBg,
                 borderBottomWidth: 1,
                 borderColor: c().line,
               }}

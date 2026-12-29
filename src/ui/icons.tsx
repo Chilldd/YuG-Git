@@ -7,6 +7,8 @@ const paths = {
   document: "M5 3h9l5 5v13H5zM14 3v6h5M8 13h8M8 17h5",
   commit: "M3 12h5m8 0h5M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
   wrap: "M3 6h18M3 11h14a3 3 0 0 1 0 6h-5m3-3-3 3 3 3M3 17h4",
+  split: "M4 5h7v14H4zM13 5h7v14h-7zM6.5 9h2M15.5 9h2M6.5 12h2M15.5 12h2",
+  unified: "M4 5h16v14H4zM7 9h10M7 12h10M7 15h6",
   up: "m18 15-6-6-6 6",
   down: "m6 9 6 6 6-6",
   left: "m15 18-6-6 6-6",
@@ -96,7 +98,8 @@ export function Icon(p: {
         const scale = dimSize() / 24;
         ctx.scale(scale, scale);
         ctx.strokeStyle = p.color ?? c().ink2;
-        ctx.lineWidth = p.name === "check" ? 2.8 : 1.65;
+        // 勾选图标在不同尺寸下保持同一视觉线宽，避免与其它 14px 图标并排时忽粗忽细。
+        ctx.lineWidth = p.name === "check" ? (2.8 * 10) / dimSize() : 1.65;
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
         const path = new Path2D(paths[p.name]);

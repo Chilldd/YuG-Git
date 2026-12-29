@@ -446,8 +446,8 @@ test("三页签中途改变目标与反向切换，对话框与多浮层快速�
     expect(app.shows("id:branchSearch")).toBe(false);
     expect(app.shows("id:repoSearch")).toBe(false);
     expect(app.shows("id:narrowSidebar")).toBe(false);
-    expect(app.texts()).toContain("深色");
-    await app.press("深色");
+    await app.waitFor("id:themeOption-dark");
+    await app.press("id:themeOption-dark");
     await clock.runFor(220);
     expect(JSON.parse(app.storage().preferences ?? "{}").theme).toBe("dark");
   }
@@ -567,13 +567,15 @@ test("窗口调整大小、连续调整侧栏宽度与主题切换后布局对�
   // 连续切换主题后状态正确
   await app.press("id:themeTrigger");
   await clock.runFor(200);
-  await app.press("深色");
+  await app.press("id:themeOption-dark");
+  await clock.runFor(150);
+  await app.keyboard.press("Escape");
   await clock.runFor(150);
   await app.press("id:themeTrigger");
   await clock.runFor(200);
-  await app.press("浅色");
+  await app.press("id:themeOption-warm");
   await clock.runFor(250);
-  expect(JSON.parse(app.storage().preferences ?? "{}").theme).toBe("light");
+  expect(JSON.parse(app.storage().preferences ?? "{}").theme).toBe("warm");
 });
 
 test("Motion V2 原语：参数规范、原位渐变、浮层过渡与延迟加载卸载清理", async () => {

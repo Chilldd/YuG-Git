@@ -11,7 +11,7 @@ import { Animated, cleanup, computed, effect, fontScale, Scroll, Text, View, sig
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import { shortSha, splitCommitMessage, type GitError } from "../contracts/git";
-import { border, dim, fill, font, inlineMonoSize, measure, monoFont, palette as c, row, scaledDim, tabular, textScale, typeScale } from "../design/theme";
+import { border, dim, fill, font, inlineMonoSize, measure, monoFont, palette as c, row, scaledDim, tabular, textScale, toolbarTokens, typeScale } from "../design/theme";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import { createIncrementalGraphLayout, HistoryGraph } from "../ui/historyGraph";
 import type { IconName } from "../ui/icons";
@@ -30,16 +30,15 @@ import {
   SectionHeading,
   Select,
   Skeleton,
-  SlidingActiveBar,
   type SelectItem,
 } from "../ui/controls";
 
 type HistoryRefItem = {
-  kind: "head" | "branch" | "tag";
+  kind: "head" | "current" | "branch" | "remote" | "tag";
   label: string;
   tooltip: string;
   accessibilityLabel: string;
-  tone: "accent" | "neutral";
+  tone: "head" | "current" | "branch" | "remote" | "tag";
   icon?: IconName;
 };
 
@@ -49,6 +48,8 @@ function historyRefItems(
   isHead: boolean,
   branches: readonly string[],
   tags: readonly string[],
+  currentBranch: string | null,
+  localBranches: ReadonlySet<string>,
 ): HistoryRefItem[] {
   const items: HistoryRefItem[] = [];
   if (isHead) {
@@ -57,18 +58,38 @@ function historyRefItems(
       label: "HEAD",
       tooltip: "当前 HEAD",
       accessibilityLabel: "HEAD",
-      tone: "accent",
+      tone: "head",
     });
   }
   for (const name of branches) {
-    items.push({
-      kind: "branch",
-      label: name,
-      tooltip: "分支 " + name,
-      accessibilityLabel: "分支 " + name,
-      tone: "neutral",
-      icon: "branch",
-    });
+    if (name === currentBranch) {
+      items.push({
+        kind: "current",
+        label: name,
+        tooltip: "当前分支 " + name,
+        accessibilityLabel: "当前分支 " + name,
+        tone: "current",
+        icon: "branch",
+      });
+    } else if (localBranches.has(name) || !name.includes("/")) {
+      items.push({
+        kind: "branch",
+        label: name,
+        tooltip: "分支 " + name,
+        accessibilityLabel: "分支 " + name,
+        tone: "branch",
+        icon: "branch",
+      });
+    } else {
+      items.push({
+        kind: "remote",
+        label: name,
+        tooltip: "远程分支 " + name,
+        accessibilityLabel: "远程分支 " + name,
+        tone: "remote",
+        icon: "branch",
+      });
+    }
   }
   for (const name of tags) {
     items.push({
@@ -76,7 +97,7 @@ function historyRefItems(
       label: name,
       tooltip: "标签 " + name,
       accessibilityLabel: "标签 " + name,
-      tone: "neutral",
+      tone: "tag",
       icon: "tag",
     });
   }
@@ -223,10 +244,12 @@ export function History(props: { s: State; h: State["logState"] }) {
     const reserved = 24 + graphWidth() + 20 + 40 + columns + 96;
     return Math.max(72, Math.min(260, Math.round(listWidth() - reserved)));
   };
-  const activeIndex = computed(() => {
-    const current = h.current();
-    return current ? h.commits().indexOf(current) : -1;
-  });
+  const listActive = () => s.activeSearchTarget() === "list";
+  const currentBranchName = () => {
+    const head = s.overview()?.head;
+    return head?.kind === "branch" ? head.branch : null;
+  };
+  const localBranchNames = computed(() => new Set((s.overview()?.branches ?? []).map((branch) => branch.name)));
   const scopeItems = computed<SelectItem[]>(() => {
     const branchNames = s.overview()?.branches.map((b) => b.name) ?? [];
     return [
@@ -242,7 +265,7 @@ export function History(props: { s: State; h: State["logState"] }) {
   });
   return (
     <View
-      style={{ ...fill, backgroundColor: c().chrome }}
+      style={{ ...fill, backgroundColor: c().historyBg }}
       onMouseUp={() => s.activeSearchTarget.set("list")}
       onFocusIn={() => s.activeSearchTarget.set("list")}
       onLayout={(e) => {
@@ -250,14 +273,14 @@ export function History(props: { s: State; h: State["logState"] }) {
         if (next > 0 && Math.abs(next - paneWidth()) > 0.5) paneWidth.set(next);
       }}
     >
-      <PanelHeader style={{ paddingHorizontal: 14, gap: 10, ...s.headerMotion }}>
+      <PanelHeader style={{ paddingHorizontal: 14, gap: toolbarTokens.groupGap, ...s.headerMotion }}>
         <Select
           id="historyScopeSelect"
           accessibilityLabel="历史范围"
           items={scopeItems()}
           value={scopeValue()}
           width={132}
-          density="lg"
+          density="md"
           disabled={!s.capabilities.historyFilter}
           onChange={(val) => {
             if (val === "scope:allBranches") h.setScope("allBranches", null);
@@ -266,7 +289,7 @@ export function History(props: { s: State; h: State["logState"] }) {
           }}
         />
         <View style={{ ...fill, maxWidth: 340 }}>
-          <Search value={h.query} focus={focusSearch()} id="historySearch" hint="搜索提交说明、作者或 SHA" accessibilityLabel="搜索提交历史" />
+          <Search value={h.query} focus={focusSearch()} id="historySearch" density="md" hint="搜索提交说明、作者或 SHA" accessibilityLabel="搜索提交历史" />
         </View>
       </PanelHeader>
       {waiting() ? (
@@ -316,7 +339,9 @@ export function History(props: { s: State; h: State["logState"] }) {
                   const summary = () => h.commitSummary(item().fullSha);
                   const branchRefs = () => summary()?.branches ?? item().refs;
                   const tagRefs = () => summary()?.tags ?? [];
-                  const refs = computed(() => historyRefItems(isHead(), branchRefs(), tagRefs()));
+                  const refs = computed(() =>
+                    historyRefItems(isHead(), branchRefs(), tagRefs(), currentBranchName(), localBranchNames()),
+                  );
                   const visibleRefLimit = () => (listWidth() >= 760 ? 4 : HISTORY_REF_VISIBLE_MAX);
                   const visibleRefs = computed(() => refs().slice(0, visibleRefLimit()));
                   const hiddenRefs = computed(() => refs().slice(visibleRefLimit()));
@@ -364,6 +389,8 @@ export function History(props: { s: State; h: State["logState"] }) {
                     if (isHead() && refsSet.has("HEAD")) return true;
                     return branchRefs().some((ref) => refsSet.has(ref));
                   };
+                  const rowBackground = () =>
+                    active() ? (listActive() ? c().selected : c().selectedInactive) : "transparent";
                   return (
                     <View style={{ position: "relative" }}>
                       <FocusableRow
@@ -385,17 +412,17 @@ export function History(props: { s: State; h: State["logState"] }) {
                           paddingHorizontal: 10,
                           borderRadius: dim.radius,
                           borderCurve: "continuous",
-                          backgroundColor: active() ? c().selected : "transparent",
+                          backgroundColor: rowBackground(),
                           ...interactionTransition("selection", "background-color"),
                         }}
-                        hoverStyle={{ backgroundColor: active() ? c().selected : c().hover }}
+                        hoverStyle={{ backgroundColor: active() ? rowBackground() : c().hover }}
                       >
                         <Text
                           testID={"historySubject-" + item().fullSha}
                           style={{
                             ...fill,
                             ...font(typeScale.body, c().ink),
-                            fontWeight: active() ? 500 : 400,
+                            fontWeight: active() ? 600 : 400,
                             numberOfLines: fontScale() > 1.15 ? 2 : 1,
                           }}
                         >
@@ -427,7 +454,7 @@ export function History(props: { s: State; h: State["logState"] }) {
                                       testID={
                                         ref().kind === "head"
                                           ? "historyRef-head"
-                                          : "historyRef-" + ref().kind + "-" + ref().label
+                                          : (ref().kind === "tag" ? "historyRef-tag-" : "historyRef-branch-") + ref().label
                                       }
                                       label={ref().label}
                                       icon={ref().icon}
@@ -442,9 +469,6 @@ export function History(props: { s: State; h: State["logState"] }) {
                                         flexShrink: ref().kind === "head" ? 0 : 1,
                                         paddingHorizontal: 7,
                                         paddingVertical: 2,
-                                        ...(ref().kind === "head"
-                                          ? {}
-                                          : { backgroundColor: "transparent", borderColor: c().line }),
                                       }}
                                     />
                                     <If when={isHighlightedRef()}>
@@ -498,7 +522,7 @@ export function History(props: { s: State; h: State["logState"] }) {
                           <Text
                             testID={"historyAuthor-" + item().fullSha}
                             tooltip={item().author}
-                            style={{ ...font(12, c().ink3), minWidth: 58, maxWidth: 112, flexShrink: 1, numberOfLines: 1 }}
+                            style={{ ...font(12, c().ink2), minWidth: 58, maxWidth: 112, flexShrink: 1, numberOfLines: 1 }}
                           >
                             {item().author}
                           </Text>
@@ -553,7 +577,6 @@ export function History(props: { s: State; h: State["logState"] }) {
                   style={{ padding: 28 }}
                 />
               </If>
-              <SlidingActiveBar index={activeIndex()} row={{ height: rowHeight() }} inset={8} left={0} />
             </View>
           </View>
           {h.pending() && h.commits().length ? (
@@ -663,7 +686,7 @@ export function SidebarCommitCard(props: { s: State }) {
             paddingTop: 11,
             paddingBottom: 11,
             gap: 8,
-            backgroundColor: c().chrome,
+            backgroundColor: c().sidebarBg,
             borderTopWidth: 1,
             borderColor: c().line,
           }}

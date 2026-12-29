@@ -27,7 +27,7 @@ export function ReaderCorners() {
               ctx.arc(r, r, r - 0.5, Math.PI, Math.PI * 1.5);
               ctx.lineTo(0, 0);
               ctx.closePath();
-              ctx.fillStyle = palette().chrome;
+              ctx.fillStyle = palette().windowBg;
               ctx.fill();
             }}
           />

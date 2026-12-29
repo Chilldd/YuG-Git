@@ -43,12 +43,14 @@ test("浅深色和窗口缩放下保留分栏对齐及主要操作", async () =>
   ]) {
     await app.setViewport(width, height);
     await app.press("id:themeTrigger");
-    const theme = width < 1400 ? "浅色" : "深色";
-    await app.waitFor(theme);
-    await app.press(theme);
+    const theme = width < 1400 ? "warm" : "dark";
+    await app.waitFor("id:themeOption-" + theme);
+    await app.press("id:themeOption-" + theme);
     await app.waitUntil(
-      () => JSON.parse(app.storage().preferences ?? "{}").theme === (width < 1400 ? "light" : "dark"),
+      () => JSON.parse(app.storage().preferences ?? "{}").theme === theme,
     );
+    await app.keyboard.press("Escape");
+    await app.waitFor("id:themeOption-" + theme, { state: "gone" });
     expect(app.layout("id:tabs")!.width).toBe(app.layout("id:sidebar")!.width);
     expect(app.layout("id:repos")!.x + app.layout("id:repos")!.width).toBeLessThan(width - 120);
     expect(app.shows("撤销改动")).toBe(true);

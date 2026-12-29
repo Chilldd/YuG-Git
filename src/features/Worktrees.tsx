@@ -9,7 +9,7 @@ import {
 import { computed, effect, linkedSignal, signal, untracked, Scroll, Text, View, type ViewRef } from "nsh";
 import { repoName, type LinkedWorktree } from "../contracts/git";
 import type { State } from "../app/state";
-import { controlSize, dim, fill, font, monoFont, palette as c, row, scalePx, tabular, typeScale } from "../design/theme";
+import { dim, fill, font, monoFont, palette as c, row, scalePx, tabular, toolbarTokens, typeScale } from "../design/theme";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import { VIRTUALIZE_MIN_ITEMS } from "../ui/virtualWindow";
 import {
@@ -24,7 +24,6 @@ import {
   SectionHeading,
   Select,
   Skeleton,
-  SlidingActiveBar,
   TextField,
   type SelectItem,
 } from "../ui/controls";
@@ -61,11 +60,6 @@ export function WorktreeList(props: { s: State }) {
   const showRawListError = createDiagnosticsToggle(() => w.error());
   const waiting = computed(() => !w.items().length && w.loading());
   const showListSkeleton = delayedLoading(waiting);
-  const activeIndex = computed(() => {
-    const selected = w.selected();
-    if (!selected || w.creating()) return -1;
-    return w.items().findIndex((item) => item.path === selected.path);
-  });
   let listContainer: ViewRef | undefined;
   const worktreeKeys = computed(() => w.items().map((item) => item.path));
   let prevRepo = "";
@@ -115,8 +109,8 @@ export function WorktreeList(props: { s: State }) {
           tip="刷新工作树列表"
           busy={w.loading()}
           disabled={w.loading() || (w.busy() || w.blocked())}
-          density="sm"
-          style={{ width: controlSize.sm.height, paddingHorizontal: 0 }}
+          density="md"
+          style={{ width: scalePx(toolbarTokens.iconButton), paddingHorizontal: 0 }}
           onPress={() => void w.refresh()}
         />
         <Btn
@@ -126,8 +120,8 @@ export function WorktreeList(props: { s: State }) {
           tip="基于指定分支新建关联工作树"
           disabled={(w.busy() || w.blocked()) || !s.repo()}
           framed
-          density="sm"
-          style={{ backgroundColor: c().surface }}
+          density="md"
+          style={{ backgroundColor: c().surface, paddingHorizontal: toolbarTokens.buttonPadX, gap: toolbarTokens.iconGap }}
           onPress={w.startCreate}
         />
       </PanelHeader>
@@ -268,7 +262,6 @@ export function WorktreeList(props: { s: State }) {
                 );
               }}
             </Each>
-            <SlidingActiveBar index={activeIndex()} row={worktreeRow()} inset={10} />
           </View>
         </Scroll>
       )}

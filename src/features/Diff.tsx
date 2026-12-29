@@ -6,7 +6,7 @@ import { formatHeadSummary, pathOf, splitGitPath, type Change, type FileStatus, 
 import { cleanup, computed, effect, keymap, linkedSignal, Text, untracked, View, signal, windowSize, type JSX } from "nsh";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
-import { palette as c, controlSize, font, monoFont, dim, row, fill, scalePx, scaledDim, tabular, textScale, typeScale } from "../design/theme";
+import { palette as c, controlSize, font, monoFont, dim, row, fill, scalePx, scaledControlHeight, scaledDim, tabular, textScale, toolbarTokens, typeScale } from "../design/theme";
 import { shortcutBinding, shortcutLabel } from "../design/shortcuts";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import {
@@ -110,8 +110,44 @@ function statusBannerLabel(status: Change["status"]): string {
   };
   return labels[status] ?? "";
 }
-const statusBannerBg = (status: Change["status"]) => (status === "A" ? c().addBg : status === "D" ? c().delBg : c().warnBg);
-const statusBannerInk = (status: Change["status"]) => (status === "A" ? c().addInk : status === "D" ? c().delInk : c().warnInk);
+const statusBannerBg = (status: Change["status"]) =>
+  status === "A"
+    ? c().statusAddedBg
+    : status === "D"
+      ? c().statusDeletedBg
+      : status === "R" || status === "C"
+        ? c().statusRenamedBg
+        : c().statusModifiedBg;
+const statusBannerInk = (status: Change["status"]) =>
+  status === "A"
+    ? c().statusAddedInk
+    : status === "D"
+      ? c().statusDeletedInk
+      : status === "R" || status === "C"
+        ? c().statusRenamedInk
+        : c().statusModifiedInk;
+
+const diffNavGroupStyle = () => ({
+  ...row,
+  gap: toolbarTokens.itemGap,
+  flexShrink: 0,
+  height: scaledControlHeight("md"),
+} as const);
+
+const diffNavButtonStyle = () => ({
+  paddingHorizontal: 0,
+  width: scaledControlHeight("md"),
+  flexShrink: 0,
+  boxShadow: undefined,
+} as const);
+
+const diffNavCountStyle = () => ({
+  width: scalePx(toolbarTokens.countWidth),
+  height: scaledControlHeight("md"),
+  alignItems: "center",
+  justifyContent: "center",
+  paddingHorizontal: 0,
+} as const);
 
 function DiffChrome(p: {
   s: State;
@@ -143,6 +179,9 @@ function DiffChrome(p: {
   const inlineReview = computed(() => paneWidth() >= 580 * scale());
   const showReviewLabel = computed(() => paneWidth() >= 850 * scale());
   const stale = computed(() => !!p.reviewAction && s.review.status(p.path) === "stale");
+  const reviewPrimary = computed(
+    () => !!p.reviewAction && !p.reviewAction.reviewed && !stale() && !p.reviewAction.disabled && !p.switching,
+  );
   const reviewTip = () =>
     (stale() ? "差异可能已变化，请重新审阅" : p.reviewAction?.label ?? "") + "（" + shortcutLabel("reviewFile") + "）";
   const discardBlocked = computed(() => s.discardBlockReason(p.fileStatus));
@@ -188,7 +227,7 @@ function DiffChrome(p: {
   const showConflictBadgeComputed = computed(() => showConflictBadge());
   return (
     <View
-      style={{ ...fill, backgroundColor: c().canvas }}
+      style={{ ...fill, backgroundColor: c().contentBg }}
       onMouseUp={() => s.activeSearchTarget.set("diff")}
       onFocusIn={() => s.activeSearchTarget.set("diff")}
       onLayout={(e) => {
@@ -200,7 +239,7 @@ function DiffChrome(p: {
     >
       <If when={showHeader()}>
         <>
-          <PanelHeader style={{ overflow: "hidden", paddingVertical: 2, gap: 4, ...s.headerMotion }}>
+          <PanelHeader style={{ overflow: "hidden", paddingVertical: 2, gap: 4, borderColor: c().lineSoft, ...s.headerMotion }}>
             <PathButton s={s} path={p.path} compact={paneWidth() < 680 * scale()}
               blocked={!p.readOnly && !!p.fileStatus && !p.switching && !p.reviewAction} />
             <If when={showConflictBadgeComputed()}>
@@ -214,13 +253,60 @@ function DiffChrome(p: {
                 label={showReviewLabel() ? (p.reviewAction!.reviewed ? "已审阅" : stale() ? "待复核" : "确认审阅") : undefined}
                 tip={reviewTip()}
                 accessibilityLabel={p.reviewAction!.label}
+                main={reviewPrimary()}
                 selected={p.reviewAction!.reviewed}
                 pressed={p.reviewAction!.reviewed}
                 disabled={p.reviewAction!.disabled || !!p.switching}
-                density="sm"
-                framed
-                color={p.reviewAction!.reviewed ? c().addInk : stale() ? c().warnInk : c().accent}
-                style={{ paddingHorizontal: 0, width: showReviewLabel() ? scalePx(90) : dim.minTarget, flexShrink: 0 }}
+                density="md"
+                weight={reviewPrimary() ? 600 : 500}
+                color={p.reviewAction!.reviewed ? c().addInk : stale() ? c().warnInk : reviewPrimary() ? c().ctaInk : c().ink}
+                style={{
+                  paddingHorizontal: 0,
+                  width: showReviewLabel() ? scalePx(90) : scaledControlHeight("md"),
+                  gap: toolbarTokens.iconGap,
+                  flexShrink: 0,
+                  borderWidth: 1,
+                  borderColor:
+                    p.reviewAction!.disabled || p.switching
+                      ? c().disabledBorder
+                      : p.reviewAction!.reviewed
+                        ? c().statusAddedBorder
+                        : stale()
+                          ? c().warnBorder
+                          : reviewPrimary()
+                            ? c().ctaBorder
+                            : c().buttonBorder,
+                  boxShadow: undefined,
+                  borderRadius: toolbarTokens.radius,
+                  backgroundColor:
+                    p.reviewAction!.disabled || p.switching
+                      ? c().surface
+                      : p.reviewAction!.reviewed
+                        ? c().statusAddedBg
+                        : stale()
+                          ? c().warnBg
+                            : reviewPrimary()
+                              ? c().ctaBg
+                              : c().surface,
+                }}
+                hoverStyle={
+                  p.reviewAction!.reviewed
+                    ? { backgroundColor: c().statusAddedBg, borderColor: c().statusAddedInk }
+                    : stale()
+                      ? { backgroundColor: c().warnBg, borderColor: c().warnInk }
+                      : !reviewPrimary() && !p.reviewAction!.disabled && !p.switching
+                        ? { backgroundColor: c().hover, borderColor: c().buttonBorder }
+                        : undefined
+                }
+                activeStyle={
+                  p.reviewAction!.reviewed
+                    ? { backgroundColor: c().statusAddedBorder, borderColor: c().statusAddedInk, boxShadow: undefined }
+                    : stale()
+                      ? { backgroundColor: c().warnBorder, borderColor: c().warnInk, boxShadow: undefined }
+                      : reviewPrimary()
+                        ? { boxShadow: c().ctaActiveShadow }
+                        : { backgroundColor: c().pressed, borderColor: c().buttonBorder, boxShadow: undefined }
+                }
                 onPress={() => p.reviewAction?.onPress()}
               />
             </If>
@@ -240,9 +326,11 @@ function DiffChrome(p: {
                 tip={discardBlocked() ?? undefined}
                 disabled={!!p.switching || !s.capabilities.discard || !!s.busy() || !!discardBlocked()}
                 size={12}
-                color={c().delInk}
-                density="sm"
-                style={{ paddingHorizontal: 9, flexShrink: 0 }}
+                color={c().dangerInk}
+                density="md"
+                style={{ flexShrink: 0, paddingHorizontal: toolbarTokens.buttonPadX }}
+                hoverStyle={{ backgroundColor: c().delBg }}
+                activeStyle={{ backgroundColor: c().delHi }}
                 onPress={() => s.requestDiscard(p.path)}
               />
             </If>
@@ -261,9 +349,9 @@ function DiffChrome(p: {
                 height: scalePx(34),
                 paddingHorizontal: dim.pad,
                 gap: 8,
-                backgroundColor: c().chrome,
+                backgroundColor: c().subToolbarBg,
                 borderBottomWidth: 1,
-                borderColor: c().line,
+                borderColor: c().lineSoft,
               }}
             >
               <Segmented
@@ -339,6 +427,7 @@ export function Diff(p: {
   const viewportHeight = signal(0);
   const diffBodyWidth = signal(0);
   const diffActiveSide = signal<"old" | "new" | null>(null);
+  const hoveredHunk = signal<number | null>(null);
   const searchOpen = signal(false);
   const searchFocus = signal(false);
   const searchQuery = signal("");
@@ -672,69 +761,85 @@ export function Diff(p: {
             patch={currentPatch()}
             renderSeparator={(sep) => (
               <View
+                onMouseEnter={() => hoveredHunk.set(sep.gap)}
+                onMouseLeave={() => {
+                  if (hoveredHunk() === sep.gap) hoveredHunk.set(null);
+                }}
                 style={{
                   ...row,
                   height: scaledDim.control(),
                   paddingHorizontal: dim.pad,
-                  backgroundColor: c().range,
+                  backgroundColor: c().diffHunkBg,
                   borderTopWidth: 1,
                   borderBottomWidth: 1,
-                  borderColor: c().lineSoft,
-                  gap: 10,
+                  borderColor: c().diffHunkBorder,
+                  gap: 8,
                 }}
               >
-                <Text style={{ ...fill, ...monoFont(typeScale.sm, c().accent), numberOfLines: 1 }}
+                <Text style={{ ...fill, ...monoFont(typeScale.sm, c().diffHunkInk), fontWeight: 500, numberOfLines: 1 }}
                   tooltip={headers()[sep.gap]?.label}>
                   {headers()[sep.gap]?.label ?? sep.header}
                 </Text>
-                <If when={!!p.onDiscardHunk && !!headers()[sep.gap]}>
+                <View
+                  style={{
+                    ...row,
+                    gap: 2,
+                    flexShrink: 0,
+                    opacity: hoveredHunk() === sep.gap ? 1 : 0.7,
+                    ...interactionTransition("hover", "opacity"),
+                  }}
+                >
+                  <If when={!!p.onDiscardHunk && !!headers()[sep.gap]}>
+                    <Btn
+                      id={"discardHunk-" + sep.gap}
+                      icon="undo"
+                      density="xs"
+                      accessibilityLabel={"撤销代码块 " + (sep.gap + 1)}
+                      tip="撤销此范围内的所有未暂存更改…"
+                      color={c().delInk}
+                      disabled={p.switching || p.truncated || !!s.busy()}
+                      style={{ paddingHorizontal: 0 }}
+                      onPress={() => {
+                        if (!p.switching && !p.truncated && path === fileKey()) p.onDiscardHunk?.(sep.gap);
+                      }}
+                    />
+                  </If>
+                  <If when={s.externalToolsAvailable && !p.readOnly}>
+                    <Btn
+                      id={"openHunk-" + sep.gap}
+                      icon="document"
+                      density="xs"
+                      accessibilityLabel={"在编辑器中打开差异块 " + (sep.gap + 1)}
+                      tip="在编辑器中打开此处"
+                      color={c().ink3}
+                      disabled={p.switching}
+                      style={{ paddingHorizontal: 0 }}
+                      onPress={() => {
+                        if (p.switching || path !== fileKey()) return;
+                        void s.openExternal("editor", undefined, path, headers()[sep.gap]?.line);
+                      }}
+                    />
+                  </If>
                   <Btn
-                    id={"discardHunk-" + sep.gap}
-                    icon="undo"
+                    id={"copyHunk-" + sep.gap}
+                    icon="copy"
                     density="xs"
-                    accessibilityLabel={"撤销代码块 " + (sep.gap + 1)}
-                    tip="撤销此范围内的所有未暂存更改…"
-                    color={c().delInk}
-                    disabled={p.switching || p.truncated || !!s.busy()}
+                    accessibilityLabel={"复制差异块 " + (sep.gap + 1)}
+                    tip={p.truncated ? "差异已截断，无法复制完整差异块" : "复制此差异块"}
+                    color={c().ink3}
+                    disabled={p.truncated || p.switching || !headers()[sep.gap]}
                     style={{ paddingHorizontal: 0 }}
-                    onPress={() => {
-                      if (!p.switching && !p.truncated && path === fileKey()) p.onDiscardHunk?.(sep.gap);
-                    }}
+                    onPress={() => copyBlock(sep.gap)}
                   />
-                </If>
-                <If when={s.externalToolsAvailable && !p.readOnly}>
-                  <Btn
-                    id={"openHunk-" + sep.gap}
-                    icon="document"
-                    density="xs"
-                    accessibilityLabel={"在编辑器中打开差异块 " + (sep.gap + 1)}
-                    tip="在编辑器中打开此处"
-                    disabled={p.switching}
-                    style={{ paddingHorizontal: 0 }}
-                    onPress={() => {
-                      if (p.switching || path !== fileKey()) return;
-                      void s.openExternal("editor", undefined, path, headers()[sep.gap]?.line);
-                    }}
-                  />
-                </If>
-                <Btn
-                  id={"copyHunk-" + sep.gap}
-                  icon="copy"
-                  density="xs"
-                  accessibilityLabel={"复制差异块 " + (sep.gap + 1)}
-                  tip={p.truncated ? "差异已截断，无法复制完整差异块" : "复制此差异块"}
-                  disabled={p.truncated || p.switching || !headers()[sep.gap]}
-                  style={{ paddingHorizontal: 0 }}
-                  onPress={() => copyBlock(sep.gap)}
-                />
-                {canExpand() && !isExpanded() && (p.onToggleFullContext || sep.gap > 0) ? (
-                  <Btn
-                    label="展开省略的上下文"
-                    size={11.5}
-                    density="xs"
-                    onPress={toggleExpand}
-                  />
-                ) : null}
+                  {canExpand() && !isExpanded() && (p.onToggleFullContext || sep.gap > 0) ? (
+                    <Btn
+                      label="展开省略的上下文"
+                      size={11.5}
+                      density="xs"
+                      onPress={toggleExpand}
+                    />
+                  ) : null}
+                </View>
               </View>
             )}
             language={path}
@@ -752,7 +857,7 @@ export function Diff(p: {
                 height: activeHunkRect()?.height ?? 0,
                 borderTopWidth: 1,
                 borderBottomWidth: 1,
-                borderColor: c().accentBorder,
+                borderColor: c().lineSoft,
                 pointerEvents: "none",
               }}
             >
@@ -762,8 +867,9 @@ export function Diff(p: {
                   left: 0,
                   top: 0,
                   bottom: 0,
-                  width: 3,
-                  backgroundColor: c().accent,
+                  width: 2,
+                  backgroundColor: c().selectionBar,
+                  opacity: 0.85,
                   pointerEvents: "none",
                 }}
               />
@@ -943,172 +1049,203 @@ export function Diff(p: {
           const showExpandBtn = computed(() => canExpand() && !compactToggles());
           const showWrapBtn = computed(() => inlineWrap(paneWidth()));
           return (
-            <>
-              <If
-                when={compactLoading()}
-                else={
-                  <>
-                    <DiffStat added={stats().added} deleted={stats().deleted} />
-                    <If when={showLoading()}>
-                      <Text role="status" accessibilityLiveRegion="polite" style={{ ...font(12, c().ink2), flexShrink: 0 }}>
-                        正在读取差异…
-                      </Text>
-                    </If>
-                  </>
-                }
-              >
-                <Text role="status" accessibilityLiveRegion="polite" style={{ ...font(11.5, c().ink2), flexShrink: 0 }}>
-                  读取中…
-                </Text>
-              </If>
+            <View style={{ ...fill, ...row, gap: 0, minWidth: 0 }}>
+              <View style={{ ...row, gap: 4, flexShrink: 0 }}>
+                <If
+                  when={compactLoading()}
+                  else={
+                    <>
+                      <DiffStat added={stats().added} deleted={stats().deleted} />
+                      <If when={showLoading()}>
+                        <Text role="status" accessibilityLiveRegion="polite" style={{ ...font(12, c().ink2), flexShrink: 0 }}>
+                          正在读取差异…
+                        </Text>
+                      </If>
+                    </>
+                  }
+                >
+                  <Text role="status" accessibilityLiveRegion="polite" style={{ ...font(11.5, c().ink2), flexShrink: 0 }}>
+                    读取中…
+                  </Text>
+                </If>
+              </View>
               <View style={fill} />
               <If when={showSearchBtn()}>
                 <Btn
                   id="diffSearchToggle"
                   icon="search"
-                  density="sm"
+                  density="md"
                   selected={searchOpen()}
                   pressed={searchOpen()}
                   tip={`搜索差异内容（${shortcutLabel("search")}）`}
                   accessibilityLabel="搜索差异内容"
-                  style={{ paddingHorizontal: 0, flexShrink: 0 }}
+                  style={{ paddingHorizontal: 0, width: scaledControlHeight("md"), flexShrink: 0 }}
                   onPress={() => (searchOpen() ? closeSearch() : openSearch())}
                 />
               </If>
-              <If when={showFileNav()}>
+              <If when={showFileNav() || showHunkNav()}>
                 <View
-                  testID="diffFileNav"
                   style={{
                     ...row,
-                    gap: 1,
+                    gap: 4,
                     flexShrink: 0,
+                    marginLeft: showSearchBtn() ? toolbarTokens.groupGap : 0,
                   }}
                 >
-                  <Btn
-                    id="diffPrevFile"
-                    icon="left"
-                    density="sm"
-                    tip={
-                      peerIndex() > 0
-                        ? `上一个文件（${peerIndex()}/${peerFiles().length}）`
-                        : "已是第一个文件"
-                    }
-                    accessibilityLabel="上一个文件"
-                    disabled={!canStepFile(-1)}
-                    style={{ paddingHorizontal: 0, width: dim.minTarget }}
-                    onPress={() => stepFile(-1)}
-                  />
-                  <Text testID="diffFilePosition" style={{ ...monoFont(typeScale.sm), numberOfLines: 1 }}>
-                    {peerIndex() + 1}/{peerFiles().length}
-                  </Text>
-                  <Btn
-                    id="diffNextFile"
-                    icon="right"
-                    density="sm"
-                    tip={
-                      peerIndex() >= 0 && peerIndex() < peerFiles().length - 1
-                        ? `下一个文件（${peerIndex() + 2}/${peerFiles().length}）`
-                        : "已是最后一个文件"
-                    }
-                    accessibilityLabel="下一个文件"
-                    disabled={!canStepFile(1)}
-                    style={{ paddingHorizontal: 0, width: dim.minTarget }}
-                    onPress={() => stepFile(1)}
-                  />
-                </View>
-              </If>
-              <If when={showHunkNav()}>
-                <View
-                  testID="diffHunkNav"
-                  style={{
-                    ...row,
-                    padding: 2,
-                    gap: 1,
-                    borderRadius: dim.radius,
-                    borderCurve: "continuous",
-                    borderWidth: 1,
-                    borderColor: c().line,
-                    backgroundColor: c().surface,
-                    flexShrink: 0,
-                  }}
-                >
-                  <Btn
-                    id="diffPrevHunk"
-                    icon="up"
-                    density="xs"
-                    tip={`上一处更改（${shortcutLabel("diffPrevHunk")}）`}
-                    accessibilityLabel="上一处更改"
-                    disabled={!!p.switching}
-                    style={{ paddingHorizontal: 0, borderRadius: dim.radiusSm }}
-                    onPress={() => navigateHunk("prev")}
-                  />
-                  <If when={showHunkCounter()}>
-                    <View testID={activeHunk() === null ? undefined : "diffHunkBadge-" + activeHunk()}
-                      style={{ borderRadius: dim.radiusSm, backgroundColor: c().accentSoft }}>
-                      <Text
-                        testID="diffHunkCounter"
-                        style={{
-                          ...font(11.5, c().ink2),
-                          ...tabular,
-                          fontWeight: 500,
-                          paddingHorizontal: 4,
-                          numberOfLines: 1,
-                        }}
-                      >
-                        {hunkLabel()}
-                      </Text>
+                  <If when={showFileNav()}>
+                    <View testID="diffFileNav" style={diffNavGroupStyle()}>
+                      <Btn
+                        id="diffPrevFile"
+                        icon="left"
+                        density="md"
+                        tip={
+                          peerIndex() > 0
+                            ? `上一个文件（${peerIndex()}/${peerFiles().length}）`
+                            : "已是第一个文件"
+                        }
+                        accessibilityLabel="上一个文件"
+                        disabled={!canStepFile(-1)}
+                        style={diffNavButtonStyle()}
+                        onPress={() => stepFile(-1)}
+                      />
+                      <View style={diffNavCountStyle()}>
+                        <Text
+                          testID="diffFilePosition"
+                          style={{
+                            ...monoFont(typeScale.sm, c().ink3),
+                            ...tabular,
+                            fontWeight: 500,
+                            textAlign: "center",
+                            numberOfLines: 1,
+                          }}
+                        >
+                          {peerIndex() + 1}/{peerFiles().length}
+                        </Text>
+                      </View>
+                      <Btn
+                        id="diffNextFile"
+                        icon="right"
+                        density="md"
+                        tip={
+                          peerIndex() >= 0 && peerIndex() < peerFiles().length - 1
+                            ? `下一个文件（${peerIndex() + 2}/${peerFiles().length}）`
+                            : "已是最后一个文件"
+                        }
+                        accessibilityLabel="下一个文件"
+                        disabled={!canStepFile(1)}
+                        style={diffNavButtonStyle()}
+                        onPress={() => stepFile(1)}
+                      />
                     </View>
                   </If>
-                  <Btn
-                    id="diffNextHunk"
-                    icon="down"
-                    density="xs"
-                    tip={`下一处更改（${shortcutLabel("diffNextHunk")}）`}
-                    accessibilityLabel="下一处更改"
-                    disabled={!!p.switching}
-                    style={{ paddingHorizontal: 0, borderRadius: dim.radiusSm }}
-                    onPress={() => navigateHunk("next")}
-                  />
+                  <If when={showHunkNav()}>
+                    <View testID="diffHunkNav" style={diffNavGroupStyle()}>
+                      <Btn
+                        id="diffPrevHunk"
+                        icon="up"
+                        density="md"
+                        tip={`上一处更改（${shortcutLabel("diffPrevHunk")}）`}
+                        accessibilityLabel="上一处更改"
+                        disabled={!!p.switching}
+                        style={diffNavButtonStyle()}
+                        onPress={() => navigateHunk("prev")}
+                      />
+                      <If when={showHunkCounter()}>
+                        <View
+                          testID={activeHunk() === null ? undefined : "diffHunkBadge-" + activeHunk()}
+                          style={diffNavCountStyle()}
+                        >
+                          <Text
+                            testID="diffHunkCounter"
+                            style={{
+                              ...monoFont(typeScale.sm, c().ink3),
+                              ...tabular,
+                              fontWeight: 500,
+                              textAlign: "center",
+                              numberOfLines: 1,
+                            }}
+                          >
+                            {hunkLabel()}
+                          </Text>
+                        </View>
+                      </If>
+                      <Btn
+                        id="diffNextHunk"
+                        icon="down"
+                        density="md"
+                        tip={`下一处更改（${shortcutLabel("diffNextHunk")}）`}
+                        accessibilityLabel="下一处更改"
+                        disabled={!!p.switching}
+                        style={diffNavButtonStyle()}
+                        onPress={() => navigateHunk("next")}
+                      />
+                    </View>
+                  </If>
                 </View>
               </If>
-              <If when={showSplitSegmented()}>
-                <Segmented
-                  accessibilityLabel="差异视图布局"
-                  options={[t("split"), t("unified")]}
-                  active={split() ? 0 : 1}
-                  onSelect={(i) => s.save({ split: i === 0 })}
+              <If when={showSplitSegmented() || showExpandBtn() || showWrapBtn()}>
+                <View
+                  style={{
+                    width: toolbarTokens.dividerWidth,
+                    height: toolbarTokens.dividerHeight,
+                    backgroundColor: c().lineSoft,
+                    marginHorizontal: toolbarTokens.groupGap,
+                    flexShrink: 0,
+                  }}
+                />
+                <View style={{ ...row, gap: toolbarTokens.itemGap, flexShrink: 0, height: scaledControlHeight("md") }}>
+                  <If when={showSplitSegmented()}>
+                    <Segmented
+                      accessibilityLabel="差异视图布局"
+                      options={[
+                        { icon: "split", accessibilityLabel: t("split"), tip: "并排查看修改前后" },
+                        { icon: "unified", accessibilityLabel: t("unified"), tip: "统一查看修改前后" },
+                      ]}
+                      active={split() ? 0 : 1}
+                      onSelect={(i) => s.save({ split: i === 0 })}
+                    />
+                  </If>
+                  <If when={showExpandBtn()}>
+                    <Btn
+                      id="toggleFullContext"
+                      icon="expand"
+                      accessibilityLabel={isExpanded() ? "恢复默认上下文" : "显示完整上下文"}
+                      tip={`${isExpanded() ? "恢复默认上下文" : "显示完整上下文"}（${shortcutLabel("diffContext")}）`}
+                      selected={isExpanded()}
+                      pressed={isExpanded()}
+                      density="md"
+                      style={{ flexShrink: 0, paddingHorizontal: 0, width: scaledControlHeight("md") }}
+                      onPress={toggleExpand}
+                    />
+                  </If>
+                  <If when={showWrapBtn()}>
+                    <Btn
+                      id="diffWrapToggle"
+                      icon="wrap"
+                      accessibilityLabel={t("wrap")}
+                      tip={`切换自动换行（${shortcutLabel("diffWrap")}）`}
+                      selected={s.pref().wrap}
+                      pressed={s.pref().wrap}
+                      density="md"
+                      style={{ paddingHorizontal: 0, width: scaledControlHeight("md"), flexShrink: 0 }}
+                      onPress={() => s.save({ wrap: !s.pref().wrap })}
+                    />
+                  </If>
+                </View>
+              </If>
+              <If when={showSearchBtn() || showFileNav() || showHunkNav() || showSplitSegmented() || showExpandBtn() || showWrapBtn()}>
+                <View
+                  style={{
+                    width: toolbarTokens.dividerWidth,
+                    height: toolbarTokens.dividerHeight,
+                    backgroundColor: c().lineSoft,
+                    marginLeft: toolbarTokens.groupGap,
+                    marginRight: 4,
+                    flexShrink: 0,
+                  }}
                 />
               </If>
-              <If when={showExpandBtn()}>
-                <Btn
-                  id="toggleFullContext"
-                  icon="expand"
-                  label={isExpanded() ? "默认上下文" : "完整上下文"}
-                  tip={`切换上下文行数（${shortcutLabel("diffContext")}）`}
-                  size={12}
-                  selected={isExpanded()}
-                  pressed={isExpanded()}
-                  density="sm"
-                  style={{ paddingHorizontal: 9, flexShrink: 0 }}
-                  onPress={toggleExpand}
-                />
-              </If>
-              <If when={showWrapBtn()}>
-                <Btn
-                  id="diffWrapToggle"
-                  icon="wrap"
-                  label={compactToggles() ? undefined : t("wrap")}
-                  accessibilityLabel={t("wrap")}
-                  tip={`切换自动换行（${shortcutLabel("diffWrap")}）`}
-                  size={12}
-                  selected={s.pref().wrap}
-                  pressed={s.pref().wrap}
-                  density="sm"
-                  style={{ paddingHorizontal: compactToggles() ? 0 : 9, flexShrink: 0 }}
-                  onPress={() => s.save({ wrap: !s.pref().wrap })}
-                />
-              </If>
-            </>
+            </View>
           );
         }}
         overflowItems={(paneWidth) => {
@@ -1220,14 +1357,17 @@ export function Diff(p: {
           <If
             when={split()}
             else={
-              <If when={!!p.file && p.file.status !== "M"}>
+              <If when={!!p.file && (p.file.status !== "M" || p.fileStatus?.state.kind === "unmerged")}>
                 <View
                   style={{
                     ...row,
                     paddingHorizontal: 16,
                     height: controlSize.lg.height,
                     gap: 7,
-                    backgroundColor: statusBannerBg(p.file!.status),
+                    backgroundColor:
+                      p.fileStatus?.state.kind === "unmerged"
+                        ? c().statusConflictBg
+                        : statusBannerBg(p.file!.status),
                     borderBottomWidth: 1,
                     borderColor: c().lineSoft,
                   }}
@@ -1237,11 +1377,26 @@ export function Diff(p: {
                       width: 6,
                       height: 6,
                       borderRadius: 3,
-                      backgroundColor: statusBannerInk(p.file!.status),
+                      backgroundColor:
+                        p.fileStatus?.state.kind === "unmerged"
+                          ? c().statusConflictInk
+                          : statusBannerInk(p.file!.status),
                     }}
                   />
-                  <Text style={{ ...font(12, statusBannerInk(p.file!.status)), fontWeight: 500 }}>
-                    {statusBannerLabel(p.file!.status)}
+                  <Text
+                    style={{
+                      ...font(
+                        12,
+                        p.fileStatus?.state.kind === "unmerged"
+                          ? c().statusConflictInk
+                          : statusBannerInk(p.file!.status),
+                      ),
+                      fontWeight: 500,
+                    }}
+                  >
+                    {p.fileStatus?.state.kind === "unmerged"
+                      ? "存在合并冲突 · 请先解决冲突"
+                      : statusBannerLabel(p.file!.status)}
                   </Text>
                 </View>
               </If>
@@ -1251,9 +1406,9 @@ export function Diff(p: {
               style={{
                 ...row,
                 height: scaledDim.minTarget(),
-                backgroundColor: c().gutter,
+                backgroundColor: c().subToolbarBg,
                 borderBottomWidth: 1,
-                borderColor: c().line,
+                borderColor: c().lineSoft,
               }}
             >
               {[0, 1].map((idx) => (
@@ -1406,7 +1561,7 @@ export function Patch(p: {
     <View style={fill}>
       <If when={isTruncated() || !!p.largeDiff || !!p.largeDiffLoading}>
         <View style={{ ...row, gap: 8, flexWrap: "wrap", paddingHorizontal: dim.pad, paddingVertical: 6,
-          backgroundColor: c().chrome, borderBottomWidth: 1, borderColor: c().lineSoft }}>
+          backgroundColor: c().subToolbarBg, borderBottomWidth: 1, borderColor: c().lineSoft }}>
           <Text style={{ ...fill, ...font(12, isTruncated() && !p.largeDiffLoading ? c().warnInk : c().ink3), minWidth: 140 }}
             role="status" accessibilityLiveRegion="polite">
             {p.largeDiffLoading ? "正在读取差异…" : isTruncated()

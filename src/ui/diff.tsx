@@ -34,21 +34,21 @@ export function CodeDiffView(p: {
       onHunkBoundsChange={p.onHunkBoundsChange ? (e) => p.onHunkBoundsChange!(e.hunkBounds) : undefined}
       renderSeparator={p.renderSeparator}
       styles={{
-        side: { color: c().ink, backgroundColor: c().canvas },
-        gutter: { backgroundColor: c().gutter, borderRightWidth: 1, borderColor: c().lineSoft },
-        lineNumber: { color: c().ink3, fontSize: typeScale.sm },
-        lineNumberAdded: { color: c().addInk },
-        lineNumberDeleted: { color: c().delInk },
+        side: { color: c().diffInk, backgroundColor: c().diffCanvas },
+        gutter: { backgroundColor: c().diffGutter },
+        lineNumber: { color: c().diffLineNumber, fontSize: typeScale.sm },
+        lineNumberAdded: { color: c().diffLineNumberAdded },
+        lineNumberDeleted: { color: c().diffLineNumberDeleted },
         content: { paddingHorizontal: 8 },
-        lineAdded: { backgroundColor: c().addBg },
-        lineDeleted: { backgroundColor: c().delBg },
-        wordAdded: { backgroundColor: c().addHi, borderRadius: 3 },
-        wordDeleted: { backgroundColor: c().delHi, borderRadius: 3 },
-        indicatorAdded: { color: c().addInk },
-        indicatorDeleted: { color: c().delInk },
-        separator: { color: c().accent, backgroundColor: c().range },
-        lineSelected: { backgroundColor: c().selected },
-        filler: { backgroundColor: c().gapFill },
+        lineAdded: { backgroundColor: c().diffAddedLine },
+        lineDeleted: { backgroundColor: c().diffDeletedLine },
+        wordAdded: { backgroundColor: c().diffAddedWord, borderRadius: 3 },
+        wordDeleted: { backgroundColor: c().diffDeletedWord, borderRadius: 3 },
+        indicatorAdded: { color: c().diffAddedIndicator },
+        indicatorDeleted: { color: c().diffDeletedIndicator },
+        separator: { color: c().diffHunkInk, backgroundColor: c().diffHunkBg },
+        lineSelected: { backgroundColor: c().diffSelected },
+        filler: { backgroundColor: c().diffPlaceholder },
       }}
     />
   );

@@ -19,4 +19,5 @@ export {
   SlidingActiveBar,
 } from "./indicators";
 export { Banner, bannerPalette, EmptyState, PanelHeader, SectionHeading, Skeleton } from "./feedback";
+export { ThemePicker, themeLabels } from "./themePicker";
 export type { BannerTone } from "./feedback";
