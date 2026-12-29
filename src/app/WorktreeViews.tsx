@@ -6,7 +6,7 @@ import { CreateWorktreeForm, worktreeStatusBadges } from "../features/Worktrees"
 import type { State } from "./state";
 import { border, dim, fill, font, inlineMonoSize, measure, monoFont, palette as c, row, tabular, toolbarTokens, typeScale } from "../design/theme";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
-import { Badge, Banner, Btn, Check, createCopyFeedback, EmptyState, Icon, PanelHeader, SectionHeading, Skeleton } from "../ui/controls";
+import { Badge, Banner, Btn, Check, createCopyFeedback, EmptyState, Icon, PanelHeader, SectionHeading, WorktreeDetailSkeleton } from "../ui/controls";
 
 export function WorktreeDetail(props: { s: State }) {
   const s = props.s;
@@ -40,7 +40,10 @@ export function WorktreeDetail(props: { s: State }) {
         </View>
       ) : !w.selected() ? (
         w.loading() ? (
-          <Skeleton worktree animate={showDetailSkeleton()} />
+          <WorktreeDetailSkeleton
+            animate={showDetailSkeleton()}
+            label={showDetailSkeleton() ? "正在读取工作树详情" : undefined}
+          />
         ) : (
           <EmptyState
             label="选择左侧工作树查看详情，或新建关联工作树"

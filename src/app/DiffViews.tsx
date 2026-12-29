@@ -1,9 +1,9 @@
 import { computed, Text, View } from "nsh";
 import { pathOf, shortSha, type Change, type FileStatus } from "../contracts/git";
-import { palette as c, dim, fill, font, row } from "../design/theme";
+import { palette as c, controlSize, dim, fill, font, monoFont, row, scaledControlHeight } from "../design/theme";
 import { delayedLoading } from "../ui/motion";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
-import { Badge, Banner, Btn, EmptyState, Skeleton } from "../ui/controls";
+import { Badge, Banner, Btn, DiffPaneSkeleton, EmptyState, SkeletonDecorative, SkeletonGroup } from "../ui/controls";
 import { Diff, Patch } from "../features/Diff";
 import type { State } from "./state";
 import { canReviewPatch } from "./review";
@@ -160,16 +160,67 @@ export function HistoryDetail(p: { s: State }) {
   const waiting = computed(() => (hasCurrent() || h.pending()) && !failure() && !hasInfo());
   const showDetailSkeleton = delayedLoading(waiting);
   const hasFile = computed(() => !!h.file());
+  const pendingParents = computed(() => h.current()?.parents ?? []);
+  const pendingMergeCommit = computed(() => pendingParents().length > 1);
   const isMergeCommit = computed(() => (h.info()?.commit.parentIds.length ?? 0) > 1);
   const displayedFile = computed(() => h.patch()?.file ?? h.file());
   const base = computed(() => h.info()?.parentId ? "父提交 " + shortSha(h.info()!.parentId) : "空目录");
   return (
     <View style={{ ...fill, backgroundColor: c().contentBg }}>
       {waiting() ? (
-        <View testID={showDetailSkeleton() ? "historyDetailSkeleton" : "historyDetailPlaceholder"} style={{ ...fill, flexDirection: "row" }}>
-          <Skeleton code animate={showDetailSkeleton()} />
-          {p.s.pref().split ? <Skeleton code animate={showDetailSkeleton()} /> : null}
-        </View>
+        <SkeletonGroup
+          testID={showDetailSkeleton() ? "historyDetailSkeleton" : "historyDetailPlaceholder"}
+          label={showDetailSkeleton() ? "正在读取提交差异" : undefined}
+          style={fill}
+        >
+          <If when={pendingMergeCommit()}>
+            <SkeletonDecorative
+              style={{
+                ...row,
+                flexWrap: "wrap",
+                minHeight: 34,
+                paddingHorizontal: dim.pad,
+                paddingVertical: 5,
+                gap: 6,
+                backgroundColor: c().subToolbarBg,
+                borderBottomWidth: 1,
+                borderColor: c().line,
+                flexShrink: 0,
+              }}
+            >
+              <Text style={{ ...font(11.5, c().ink3), fontWeight: 500, numberOfLines: 1, flexShrink: 0 }}>
+                合并提交对比基准
+              </Text>
+              <View style={{ ...row, flexWrap: "wrap", gap: 4, minWidth: 0, flexShrink: 1 }}>
+                <Each of={pendingParents()} key="index">
+                  {(parentId, idx) => (
+                    <View
+                      style={{
+                        ...row,
+                        height: scaledControlHeight("xs"),
+                        paddingHorizontal: controlSize.xs.paddingHorizontal,
+                        borderRadius: controlSize.xs.radius,
+                        borderCurve: "continuous",
+                        borderWidth: 1,
+                        borderColor: c().line,
+                        backgroundColor: c().contentBg,
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Text style={{ ...monoFont(11.5, c().ink3), numberOfLines: 1 }}>
+                        {`父提交 #${idx() + 1} (${shortSha(parentId())})`}
+                      </Text>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </SkeletonDecorative>
+          </If>
+          <DiffPaneSkeleton
+            split={p.s.pref().split}
+            animate={showDetailSkeleton()}
+          />
+        </SkeletonGroup>
       ) : !hasCurrent() ? null : failure() ? (
         <Banner tone="danger" style={{ gap: 6 }}>
           <View style={{ ...row, gap: 10 }}>

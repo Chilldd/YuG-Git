@@ -2,6 +2,7 @@ import {
   Collapse,
   FadeLabel,
   animateNextLayout,
+  delayedLoading,
   interactionTransition,
   shouldAnimateListLayout,
 } from "../ui/motion";
@@ -33,6 +34,7 @@ import { formatVisibleCounter, TreeDirRow, TreeGuides } from "../ui/fileTreeView
 import {
   Check,
   EmptyState,
+  FileListSkeleton,
   FocusableRow,
   Icon,
   Btn,
@@ -40,7 +42,6 @@ import {
   RowActionMenu,
   Search,
   SectionHeading,
-  Skeleton,
   StatusCodeMark,
 } from "../ui/controls";
 
@@ -257,6 +258,8 @@ function FileList<T>(p: {
     }
   });
   const waiting = computed(() => !!model.loading && model.items.length === 0);
+  const showListSkeleton = delayedLoading(waiting);
+  const listAreaHeight = signal(0);
   const counterLabel = computed(() =>
     waiting() ? " " : formatVisibleCounter(visibleFiles().length, model.items.length),
   );
@@ -281,7 +284,7 @@ function FileList<T>(p: {
           </View>
           <FadeLabel
             value={counterLabel()}
-            style={{ flexShrink: 1, minWidth: 0, minHeight: 18, justifyContent: "center", paddingHorizontal: 4, borderRadius: dim.radiusSm, backgroundColor: c().surface }}
+            style={{ flexShrink: 1, minWidth: 16, minHeight: 18, alignItems: "center", justifyContent: "center", paddingHorizontal: 4, borderRadius: dim.radiusSm, backgroundColor: c().surface }}
           >
             <Text
               testID="fileCounter"
@@ -369,7 +372,25 @@ function FileList<T>(p: {
           />
         </View>
       </Collapse>
-      <View style={fill}>
+      <View
+        style={fill}
+        onLayout={(e) => {
+          const next = e.bounds.size.height;
+          if (next > 0 && Math.abs(next - listAreaHeight()) > 0.5) listAreaHeight.set(next);
+        }}
+      >
+        {waiting() ? (
+          <FileListSkeleton
+            testID={showListSkeleton() ? "fileListSkeleton" : "fileListPlaceholder"}
+            label="正在读取改动文件"
+            tree={tree()}
+            selectable={!model.readOnly}
+            animate={showListSkeleton()}
+            viewportHeight={listAreaHeight() || viewportHeight()}
+            paddingTop={LIST_PADDING_TOP}
+            style={fill}
+          />
+        ) : (
         <Scroll
           ref={(el) => {
             scroller = el;
@@ -388,11 +409,6 @@ function FileList<T>(p: {
             role={tree() ? "tree" : "list"}
             accessibilityLabel="改动文件列表"
           >
-            <If when={waiting()}>
-              <View testID="fileListPlaceholder">
-                <Skeleton animate={false} />
-              </View>
-            </If>
             <If when={showEmpty()}>
               <EmptyState
                 label={emptyLabel()}
@@ -508,6 +524,7 @@ function FileList<T>(p: {
             {win().bottomSpacer > 0 ? <View style={{ height: win().bottomSpacer }} /> : null}
           </View>
         </Scroll>
+        )}
         {model.footer ?? null}
       </View>
     </View>

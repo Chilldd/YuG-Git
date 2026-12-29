@@ -20,6 +20,7 @@ import {
   shouldAnimateListLayout,
   tooltipTransition,
 } from "../src/ui/motion";
+import { estimateSkeletonRows, historyVisibleColumns } from "../src/ui/controls";
 
 test("慢速切换文件时保留上一份代码和表头，迟到的差异不会覆盖当前选择", async () => {
   const app = await open("./WorkspaceHarness.tsx", {
@@ -1027,4 +1028,100 @@ test("CommitPanel 持续容器在提交清空后平滑形变并支持切换历�
     await clock.runFor(motionDuration.highlightEnter + motionDuration.highlightHold + motionDuration.highlightFade + 100);
     expect(app.shows("id:log")).toBe(true);
   }
+});
+
+test("骨架屏行数估算与历史列断点随宽度和字号缩放保持一致", () => {
+  expect(estimateSkeletonRows(undefined, 38, 6, 4, 16)).toBe(6);
+  expect(estimateSkeletonRows(0, 38, 6, 4, 16)).toBe(6);
+  expect(estimateSkeletonRows(80, 38, 6, 4, 16)).toBe(4);
+  expect(estimateSkeletonRows(228, 38, 6, 4, 16)).toBe(6);
+  expect(estimateSkeletonRows(229, 38, 6, 4, 16)).toBe(7);
+  expect(estimateSkeletonRows(1200, 38, 6, 4, 16)).toBe(16);
+
+  expect(historyVisibleColumns(519, 1)).toEqual({ showAuthor: false, showDate: false, showSha: false });
+  expect(historyVisibleColumns(520, 1)).toEqual({ showAuthor: false, showDate: true, showSha: false });
+  expect(historyVisibleColumns(619, 1)).toEqual({ showAuthor: false, showDate: true, showSha: false });
+  expect(historyVisibleColumns(620, 1)).toEqual({ showAuthor: true, showDate: true, showSha: false });
+  expect(historyVisibleColumns(699, 1)).toEqual({ showAuthor: true, showDate: true, showSha: false });
+  expect(historyVisibleColumns(700, 1)).toEqual({ showAuthor: true, showDate: true, showSha: true });
+
+  expect(historyVisibleColumns(700, 1.25)).toEqual({ showAuthor: false, showDate: true, showSha: false });
+  expect(historyVisibleColumns(875, 1.25)).toEqual({ showAuthor: true, showDate: true, showSha: true });
+});
+
+test("历史文件列表慢加载在 120ms 后升级为脉冲，Diff 加载前后文件头与正文起点保持稳定", async () => {
+  for (const reducedMotion of [false, true]) {
+    const app = await open("./WorkspaceHarness.tsx", {
+      clock: {},
+      platform: "windows",
+      width: 1280,
+      height: 800,
+      reducedMotion,
+      storage: { __workspace_scenario: "historySkeletonsAndErrors" },
+    });
+    const clock = app.clock!;
+    clock.pause();
+    await clock.runFor(400);
+
+    await app.press("id:tabHistory");
+    await clock.runFor(20);
+    expect(app.shows("id:historyListPlaceholder")).toBe(true);
+    expect(app.shows("id:historyDetailPlaceholder")).toBe(true);
+    expect(app.shows("id:fileListPlaceholder")).toBe(true);
+    expect(app.shows("id:fileListSkeleton")).toBe(false);
+
+    // 超过 120ms 延迟后，历史列表、详情和文件列表均升级为骨架脉冲态
+    await clock.runFor(130);
+    expect(app.shows("id:historyListSkeleton")).toBe(true);
+    expect(app.shows("id:historyDetailSkeleton")).toBe(true);
+    expect(app.shows("id:fileListSkeleton")).toBe(true);
+
+    // 历史列表与提交详情就绪后进入补丁读取阶段，此时已知文件头已挂载且与最终文件头位置一致
+    await clock.runFor(170);
+    expect(app.shows("id:fileListSkeleton")).toBe(false);
+    expect(app.shows("id:diffPath")).toBe(true);
+    const loadingHeader = app.layout("id:diffPath")!;
+    const loadingBody = app.layout("id:diffPreviewPlaceholder") ?? app.layout("id:diffPreviewSkeleton");
+    expect(loadingBody).not.toBeNull();
+
+    await clock.runFor(350);
+    expect(app.shows("id:diffPreviewPlaceholder")).toBe(false);
+    expect(app.shows("id:diffPreviewSkeleton")).toBe(false);
+    expect(app.texts()).toContain("2222222 → 合并主题.txt");
+    const readyHeader = app.layout("id:diffPath")!;
+    expect(Math.abs(readyHeader.y - loadingHeader.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(readyHeader.height - loadingHeader.height)).toBeLessThanOrEqual(1);
+  }
+});
+
+test("慢切仓全局骨架保留静态侧栏标题，就绪前后位置稳定无跳动", async () => {
+  const app = await open("./WorkspaceHarness.tsx", {
+    clock: {},
+    platform: "windows",
+    width: 1280,
+    height: 800,
+    reducedMotion: false,
+    storage: { __workspace_scenario: "historySkeletonsAndErrors" },
+  });
+  const clock = app.clock!;
+  clock.pause();
+  await clock.runFor(400);
+  const beforeHeading = app.layout("text:改动文件");
+  expect(beforeHeading).not.toBeNull();
+
+  // 切换到延迟 560ms 的仓库 B：480ms 前保留旧内容，超过 480ms 进入全局骨架并保留静态标题
+  await app.press("id:repoTab-wt-hist-b");
+  await clock.runFor(200);
+  expect(app.shows("id:changesPaneSkeleton")).toBe(false);
+  await clock.runFor(310);
+  expect(app.shows("id:changesPaneSkeleton")).toBe(true);
+  const skeletonHeading = app.layout("text:改动文件");
+  expect(skeletonHeading).not.toBeNull();
+  expect(Math.abs(skeletonHeading!.y - beforeHeading!.y)).toBeLessThanOrEqual(1);
+
+  await clock.runFor(300);
+  expect(app.shows("id:changesPaneSkeleton")).toBe(false);
+  const readyHeading = app.layout("text:改动文件");
+  expect(readyHeading).not.toBeNull();
+  expect(Math.abs(readyHeading!.y - skeletonHeading!.y)).toBeLessThanOrEqual(1);
 });

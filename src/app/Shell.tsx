@@ -1,5 +1,5 @@
-import { FadeLabel } from "../ui/motion";
-import { cleanup, computed, effect, keymap, lifecycle, signal, wakeCount, Text, View, type JSX, type ViewRef } from "nsh";
+import { delayedLoading, FadeLabel } from "../ui/motion";
+import { cleanup, computed, effect, keymap, lifecycle, signal, wakeCount, windowSize, Text, View, type JSX, type ViewRef } from "nsh";
 import { ResizablePanelGroup, ResizablePanel } from "../ui/controls";
 import { Window } from "nsh/desktop";
 import {
@@ -7,7 +7,16 @@ import {
   type GitService,
 } from "../contracts/git";
 import { dim, fill, font, palette as c, scaledDim, tabular, toolbarTokens } from "../design/theme";
-import { Btn, Skeleton } from "../ui/controls";
+import {
+  Btn,
+  DiffPaneSkeleton,
+  FileListSkeleton,
+  HistoryListSkeleton,
+  PanelHeaderSkeleton,
+  SkeletonGroup,
+  WorktreeDetailSkeleton,
+  WorktreeListSkeleton,
+} from "../ui/controls";
 import { Files, OverviewFiles } from "../features/Files";
 import { OverviewDetail, HistoryDetail } from "./DiffViews";
 import { TopBar } from "../features/Navigation";
@@ -67,6 +76,8 @@ function Workspace(props: { s: State; accessory?: WorkspaceAccessory }) {
     </Btn>
   ) : null;
   const showCommitPanel = computed(() => ready() && (hasFiles() || s.commitGate.canAmend()));
+  const animateGlobalSkeleton = delayedLoading(() => s.skeleton());
+  const readerEstimatedWidth = computed(() => Math.max(340, windowSize().width - (s.measured() ?? s.left())));
   const listScope = computed(() => `${s.settledRepo()}:${view()}:${hasFiles() ? "1" : "0"}`);
   const historyCommit = () => h.info()?.commit.id;
   const fullCanvasState = computed(() => hasInitError() || !hasRepo() || hasWorkspaceError());
@@ -188,15 +199,41 @@ function Workspace(props: { s: State; accessory?: WorkspaceAccessory }) {
             style={{
               ...fill,
               marginLeft: dim.readerInset,
-              marginTop: 6,
-              marginBottom: 6,
+              marginRight: dim.readerInset / 2,
+              marginVertical: 6,
               backgroundColor: c().sidebarBg,
               borderRadius: dim.readerRadius,
               borderCurve: "continuous",
             }}
           >
             {s.skeleton() ? (
-              <Skeleton />
+              s.tab() === "worktrees" ? (
+                <View style={fill}>
+                  <PanelHeaderSkeleton
+                    title="工作树"
+                    showCounter
+                    animate={animateGlobalSkeleton()}
+                    actionCount={2}
+                  />
+                  <WorktreeListSkeleton animate={animateGlobalSkeleton()} />
+                </View>
+              ) : (
+                <View style={fill}>
+                  <PanelHeaderSkeleton
+                    title="改动文件"
+                    showCounter
+                    animate={animateGlobalSkeleton()}
+                    actionCount={2}
+                  />
+                  <FileListSkeleton
+                    tree={s.history() ? s.pref().historyTree : s.pref().tree}
+                    selectable={!s.history()}
+                    animate={animateGlobalSkeleton()}
+                    paddingTop={6}
+                    style={fill}
+                  />
+                </View>
+              )
             ) : s.tab() === "worktrees" ? (
               <WorktreeList s={s} />
             ) : s.history() ? (
@@ -242,6 +279,7 @@ function Workspace(props: { s: State; accessory?: WorkspaceAccessory }) {
                 }
               />
             )}
+            <ReaderCorners />
           </View>
         </ResizablePanel>
         <ResizablePanel minSize={340}>
@@ -249,40 +287,58 @@ function Workspace(props: { s: State; accessory?: WorkspaceAccessory }) {
             testID="readerSurface"
             style={{
               ...fill,
+              marginLeft: dim.readerInset / 2,
               marginRight: dim.readerInset,
-              marginLeft: dim.readerInset,
-              marginVertical: 2,
-              backgroundColor: c().canvas,
-              borderWidth: 1,
-              borderColor: c().line,
+              marginVertical: 6,
+              backgroundColor: c().contentBg,
               borderRadius: dim.readerRadius,
+              borderCurve: "continuous",
             }}
           >
             {s.skeleton() ? (
               s.tab() === "worktrees" ? (
-                <Skeleton worktree />
+                <WorktreeDetailSkeleton
+                  animate={animateGlobalSkeleton()}
+                  label="正在读取工作树"
+                />
               ) : s.history() ? (
-                <View testID="historyPaneSkeleton" style={fill}>
+                <SkeletonGroup
+                  testID="historyPaneSkeleton"
+                  label="正在读取提交历史"
+                  style={fill}
+                >
                   <View
                     style={{
                       height: s.log(),
                       backgroundColor: c().historyBg,
                       borderBottomWidth: 1,
                       borderColor: c().lineSoft,
+                      flexShrink: 0,
                     }}
                   >
-                    <Skeleton log />
+                    <PanelHeaderSkeleton
+                      animate={animateGlobalSkeleton()}
+                      actionCount={1}
+                      paddingHorizontal={14}
+                    />
+                    <HistoryListSkeleton
+                      width={readerEstimatedWidth()}
+                      height={Math.max(0, s.log() - scaledDim.subbar())}
+                      animate={animateGlobalSkeleton()}
+                    />
                   </View>
-                  <View style={{ ...fill, flexDirection: "row" }}>
-                    <Skeleton code />
-                    {s.pref().split ? <Skeleton code /> : null}
-                  </View>
-                </View>
+                  <DiffPaneSkeleton
+                    split={s.pref().split}
+                    animate={animateGlobalSkeleton()}
+                  />
+                </SkeletonGroup>
               ) : (
-                <View testID="changesPaneSkeleton" style={{ ...fill, flexDirection: "row" }}>
-                  <Skeleton code />
-                  {s.pref().split ? <Skeleton code /> : null}
-                </View>
+                <DiffPaneSkeleton
+                  testID="changesPaneSkeleton"
+                  label="正在读取仓库状态"
+                  split={s.pref().split}
+                  animate={animateGlobalSkeleton()}
+                />
               )
             ) : s.tab() === "worktrees" ? (
               <WorktreeDetail s={s} />

@@ -18,6 +18,26 @@ export {
   ActiveBar,
   SlidingActiveBar,
 } from "./indicators";
-export { Banner, bannerPalette, EmptyState, PanelHeader, SectionHeading, Skeleton, ToolbarGroup, ToolbarSeparator } from "./feedback";
+export { Banner, bannerPalette, EmptyState, PanelHeader, SectionHeading, ToolbarGroup, ToolbarSeparator } from "./feedback";
+export {
+  CodeDiffSkeleton,
+  DiffPaneSkeleton,
+  DiffSplitHeaderSkeleton,
+  estimateSkeletonRows,
+  FileListSkeleton,
+  HISTORY_COLUMN_BREAKPOINTS,
+  HISTORY_GRAPH_MIN_WIDTH,
+  HistoryListSkeleton,
+  historyVisibleColumns,
+  PanelHeaderSkeleton,
+  SkeletonBlock,
+  SkeletonDecorative,
+  SkeletonGroup,
+  SkeletonLine,
+  SkeletonPulse,
+  StashDetailSkeleton,
+  WorktreeDetailSkeleton,
+  WorktreeListSkeleton,
+} from "./skeleton";
 export { ThemePicker, themeLabels } from "./themePicker";
 export type { BannerTone } from "./feedback";

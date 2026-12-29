@@ -1,7 +1,8 @@
 import { computed, Text, View, type JSX, type Point, type Size, type ViewStyle } from "nsh";
 import { DiffView, type DiffDecoration, type DiffHunkBounds, type DiffSeparator, type DiffStats, type DiffViewRef } from "nsh/base";
 import { dim, fill, font, measure, mono, palette as c, row, scaledDim, typeScale } from "../design/theme";
-import { Banner, Skeleton } from "./feedback";
+import { Banner } from "./feedback";
+import { CodeDiffSkeleton } from "./skeleton";
 
 export function CodeDiffView(p: {
   patch: string;
@@ -126,13 +127,12 @@ export function DiffPreview(p: {
   return (
     <View style={{ ...fill, ...p.style }}>
       {kind() === "loading" || kind() === "idle" ? (
-        <View
+        <CodeDiffSkeleton
           testID={kind() === "loading" ? "diffPreviewSkeleton" : "diffPreviewPlaceholder"}
-          style={{ ...fill, flexDirection: "row" }}
-        >
-          <Skeleton code animate={kind() === "loading"} />
-          {p.layout?.() === "split" ? <Skeleton code animate={kind() === "loading"} /> : null}
-        </View>
+          label={kind() === "loading" ? "正在读取差异" : undefined}
+          split={p.layout?.() === "split"}
+          animate={kind() === "loading"}
+        />
       ) : kind() === "patch" ? (
         <View style={fill}>
           {truncated() ? (

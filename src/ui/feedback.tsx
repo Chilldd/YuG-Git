@@ -1,6 +1,6 @@
 import { Text, View, type JSX, type TextStyle, type ViewStyle } from "nsh";
 import { dim, fill, font, palette as c, row, scaledControlHeight, scaledDim, space, toolbarTokens } from "../design/theme";
-import { Reveal, pulse } from "./motion";
+import { Reveal } from "./motion";
 import { Icon } from "./icons";
 import { createDelayedTip, tipBubble } from "./tooltip";
 import { Btn } from "./inputs";
@@ -213,78 +213,6 @@ export function PanelHeader(p: { style?: ViewStyle; children: JSX.Element | (JSX
       }}
     >
       {p.children}
-    </View>
-  );
-}
-
-// 首帧就铺好目标布局，慢请求只启动脉冲，不替换节点或清空面板。
-export function Skeleton(p: { code?: boolean; log?: boolean; worktree?: boolean; animate?: boolean }) {
-  const motion = () => p.animate === false ? {} : pulse("skeleton");
-  if (p.worktree) {
-    return (
-      <View
-        testID={p.animate === false ? "worktreePlaceholder" : "worktreeSkeleton"}
-        style={{ ...fill, padding: 24, gap: 16, overflow: "hidden", ...motion() }}
-      >
-        <View style={{ ...row, gap: 10 }}>
-          <View style={{ width: 16, height: 16, borderRadius: dim.radiusSkeleton, backgroundColor: c().skeleton }} />
-          <View style={{ width: 180, height: 16, borderRadius: dim.radiusSkeleton, backgroundColor: c().skeleton }} />
-          <View style={fill} />
-          <View style={{ width: 92, height: 26, borderRadius: dim.radius, backgroundColor: c().skeletonAlt }} />
-          <View style={{ width: 76, height: 26, borderRadius: dim.radius, backgroundColor: c().skeletonAlt }} />
-        </View>
-        <View style={{ ...row, gap: 6 }}>
-          <View style={{ width: 52, height: 18, borderRadius: dim.radiusSm, backgroundColor: c().skeletonAlt }} />
-          <View style={{ width: 72, height: 18, borderRadius: dim.radiusSm, backgroundColor: c().skeletonAlt }} />
-        </View>
-        <View
-          style={{
-            maxWidth: 640,
-            padding: 16,
-            gap: 14,
-            borderRadius: dim.radiusLg,
-            borderWidth: 1,
-            borderColor: c().line,
-            backgroundColor: c().contentBg,
-          }}
-        >
-          <View style={{ gap: 6 }}>
-            <View style={{ width: 64, height: 10, borderRadius: dim.radiusSkeleton, backgroundColor: c().skeleton }} />
-            <View style={{ width: "78%", height: 13, borderRadius: dim.radiusSkeleton, backgroundColor: c().skeleton }} />
-          </View>
-          <View style={{ height: 1, backgroundColor: c().skeletonLine }} />
-          <View style={{ ...row, gap: 24 }}>
-            {[96, 72, 84].map((w) => (
-              <View style={{ gap: 6 }}>
-                <View style={{ width: 48, height: 10, borderRadius: dim.radiusSkeleton, backgroundColor: c().skeleton }} />
-                <View style={{ width: w, height: 13, borderRadius: dim.radiusSkeleton, backgroundColor: c().skeletonAlt }} />
-              </View>
-            ))}
-          </View>
-        </View>
-      </View>
-    );
-  }
-  return (
-    <View style={{ ...fill, padding: dim.pad, overflow: "hidden", gap: p.code ? 11 : 18, ...motion() }}>
-      {Array.from({ length: p.code ? 22 : 6 }, (_, i) => (
-        <View style={{ ...row, gap: 12 }}>
-          <View
-            style={{
-              width: p.code ? 28 : 14,
-              height: p.code ? 11 : 14,
-              borderRadius: dim.radiusSkeleton,
-              backgroundColor: c().skeleton,
-            }}
-          />
-          <View style={{ gap: 6, width: (42 + ((i * 19) % 42) + "%") as `${number}%` }}>
-            <View style={{ height: p.code ? 11 : 12, borderRadius: dim.radiusSkeleton, backgroundColor: c().skeleton }} />
-            {!p.code && !p.log ? (
-              <View style={{ height: 9, width: "58%", borderRadius: dim.radiusSkeleton, backgroundColor: c().skeletonAlt }} />
-            ) : null}
-          </View>
-        </View>
-      ))}
     </View>
   );
 }

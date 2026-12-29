@@ -18,10 +18,11 @@ import {
   Check,
   DiffStat,
   EmptyState,
+  FileListSkeleton,
   FocusableRow,
   FormField,
   Segmented,
-  Skeleton,
+  StashDetailSkeleton,
   StatusCodeMark,
   TextField,
 } from "../../ui/controls";
@@ -483,7 +484,14 @@ export function StashEntryList(p: {
       }}
     >
       {waiting() ? (
-        <Skeleton animate={showSkeleton()} />
+        <FileListSkeleton
+          tree={false}
+          selectable={false}
+          animate={showSkeleton()}
+          label="正在读取暂存记录"
+          paddingTop={6}
+          style={fill}
+        />
       ) : p.errorReason() ? (
         <EmptyState
           tone="danger"
@@ -586,7 +594,11 @@ export function StashDetailPanel(p: {
       {!p.hasSelection() ? (
         <EmptyState label="选择左侧暂存记录以预览改动文件" style={fill} />
       ) : p.detailLoading() ? (
-        <Skeleton code animate={showDetailSkeleton()} />
+        <StashDetailSkeleton
+          animate={showDetailSkeleton()}
+          fileListMaxHeight={p.fileListMaxHeight}
+          label="正在读取暂存详情"
+        />
       ) : p.detailError?.() ? (
         <EmptyState
           tone="danger"

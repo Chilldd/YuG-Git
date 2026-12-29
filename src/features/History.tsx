@@ -24,12 +24,14 @@ import {
   EmptyState,
   Flyout,
   FocusableRow,
+  HISTORY_GRAPH_MIN_WIDTH,
+  HistoryListSkeleton,
+  historyVisibleColumns,
   Icon,
   PanelHeader,
   Search,
   SectionHeading,
   Select,
-  Skeleton,
   type SelectItem,
 } from "../ui/controls";
 
@@ -141,6 +143,7 @@ export function History(props: { s: State; h: State["logState"] }) {
   });
   const rowHeight = computed(() => scaledDim.row());
   const paneWidth = signal(0);
+  const paneHeight = signal(0);
   const listWidth = computed(() => paneWidth() || Math.max(0, windowSize().width - (s.measured() ?? s.left())));
   const columnScale = () => textScale();
   const focusSearch = signal(false);
@@ -156,9 +159,10 @@ export function History(props: { s: State; h: State["logState"] }) {
     }
   });
   // 窄窗优先隐藏作者、日期、SHA 等辅助列，把空间留给提交说明；文本缩放按比例提前收起。
-  const showAuthor = computed(() => listWidth() >= 620 * columnScale());
-  const showDate = computed(() => listWidth() >= 520 * columnScale());
-  const showSha = computed(() => listWidth() >= 700 * columnScale());
+  const columns = computed(() => historyVisibleColumns(listWidth(), columnScale()));
+  const showAuthor = () => columns().showAuthor;
+  const showDate = () => columns().showDate;
+  const showSha = () => columns().showSha;
   const win = createVirtualWindow(
     () => h.commits().length,
     rowHeight,
@@ -236,7 +240,7 @@ export function History(props: { s: State; h: State["logState"] }) {
       historyHighlight.reset();
     }
   });
-  const graphWidth = computed(() => Math.max(66, 24 + graphLayout().maxLane * 16));
+  const graphWidth = computed(() => Math.max(HISTORY_GRAPH_MIN_WIDTH, 24 + graphLayout().maxLane * 16));
   // 引用区在辅助列可见时按实际占用收缩，窄窗优先保留提交说明宽度。
   const refMaxWidth = () => {
     const columns =
@@ -269,8 +273,10 @@ export function History(props: { s: State; h: State["logState"] }) {
       onMouseUp={() => s.activeSearchTarget.set("list")}
       onFocusIn={() => s.activeSearchTarget.set("list")}
       onLayout={(e) => {
-        const next = e.bounds.size.width;
-        if (next > 0 && Math.abs(next - paneWidth()) > 0.5) paneWidth.set(next);
+        const nextW = e.bounds.size.width;
+        const nextH = e.bounds.size.height;
+        if (nextW > 0 && Math.abs(nextW - paneWidth()) > 0.5) paneWidth.set(nextW);
+        if (nextH > 0 && Math.abs(nextH - paneHeight()) > 0.5) paneHeight.set(nextH);
       }}
     >
       <PanelHeader style={{ paddingHorizontal: 14, gap: toolbarTokens.groupGap, ...s.headerMotion }}>
@@ -293,9 +299,13 @@ export function History(props: { s: State; h: State["logState"] }) {
         </View>
       </PanelHeader>
       {waiting() ? (
-        <View testID={showListSkeleton() ? "historyListSkeleton" : "historyListPlaceholder"} role="status" accessibilityLabel="正在读取历史" style={fill}>
-          <Skeleton log animate={showListSkeleton()} />
-        </View>
+        <HistoryListSkeleton
+          testID={showListSkeleton() ? "historyListSkeleton" : "historyListPlaceholder"}
+          label="正在读取历史"
+          width={listWidth()}
+          height={Math.max(0, (paneHeight() || s.log()) - scaledDim.subbar())}
+          animate={showListSkeleton()}
+        />
       ) : (
         <Scroll
           ref={(el) => {

@@ -17,6 +17,7 @@ import {
   CodeDiffView,
   createCopyFeedback,
   DiffPreview,
+  DiffSplitHeaderSkeleton,
   DiffStat,
   FocusableRow,
   Icon,
@@ -1604,6 +1605,12 @@ export function Patch(p: {
     </>
   );
   const isTruncated = computed(() => !!content()?.truncated);
+  const isLoadingPatch = computed(() => !p.result);
+  const effectiveSplit = computed(() => supportsSplitDiff(status()) && p.s.pref().split);
+  const showHeader = computed(() => !!p.path);
+  const showLoadingStatusBar = computed(
+    () => isLoadingPatch() && !effectiveSplit() && (status() !== "M" || p.fileStatus?.state.kind === "unmerged"),
+  );
   return (
     <View style={fill}>
       <If when={isTruncated() || !!p.largeDiff || !!p.largeDiffLoading}>
@@ -1650,16 +1657,63 @@ export function Patch(p: {
           fileStatus={p.fileStatus}
           readOnly={isReadOnly()}
           asking={asking()}
-          isNonText
+          isNonText={!isLoadingPatch()}
           reviewAction={p.reviewAction}
           comparisonTabs={p.comparisonTabs}
-          showHeader={!isReadOnly() && !!p.path}
+          showHeader={showHeader()}
           headerExtra={() => <View style={fill} />}
         >
+          <If when={isLoadingPatch() && effectiveSplit()}>
+            <DiffSplitHeaderSkeleton labels={p.labels} />
+          </If>
+          <If when={showLoadingStatusBar()}>
+            <View
+              style={{
+                ...row,
+                paddingHorizontal: 16,
+                height: controlSize.lg.height,
+                gap: 7,
+                backgroundColor:
+                  p.fileStatus?.state.kind === "unmerged"
+                    ? c().statusConflictBg
+                    : statusBannerBg(status()),
+                borderBottomWidth: 1,
+                borderColor: c().lineSoft,
+                flexShrink: 0,
+              }}
+            >
+              <View
+                style={{
+                  width: 6,
+                  height: 6,
+                  borderRadius: 3,
+                  backgroundColor:
+                    p.fileStatus?.state.kind === "unmerged"
+                      ? c().statusConflictInk
+                      : statusBannerInk(status()),
+                }}
+              />
+              <Text
+                style={{
+                  ...font(
+                    12,
+                    p.fileStatus?.state.kind === "unmerged"
+                      ? c().statusConflictInk
+                      : statusBannerInk(status()),
+                  ),
+                  fontWeight: 500,
+                }}
+              >
+                {p.fileStatus?.state.kind === "unmerged"
+                  ? "存在合并冲突 · 请先解决冲突"
+                  : statusBannerLabel(status())}
+              </Text>
+            </View>
+          </If>
           <DiffPreview
             state={previewState}
-            header={stateHeader}
-            layout={() => supportsSplitDiff(status()) && p.s.pref().split ? "split" : "unified"}
+            header={showHeader() ? undefined : stateHeader}
+            layout={() => (effectiveSplit() ? "split" : "unified")}
           />
         </DiffChrome>
       )}

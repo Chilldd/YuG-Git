@@ -130,7 +130,7 @@ src/ui/motion/
 | 小范围列表增删（文件、分支、Worktree、Stash） | 仅当用户主动操作确认、非虚拟化（`<= 50`）且 `shouldAnimateListLayout` 确认真实受影响 `<= 12` 且无重排时，按稳定业务 key（path / 分支名 / worktree 路径 / stash `commitId`）触发局部 `animateNextLayout` 补位，新增项叠加 `createHighlightMotion`；大列表保持 `key="index"` 虚拟窗口 | 直接落位，新增项仅短时静态强调 |
 | 历史列表与 Git Graph 局部反馈 | 主动提交、合并、拉取、推送、获取或分支操作确认后，若受影响 SHA / Ref 位于当前可见切片，通过 NSH `Canvas` 原生 `AnimatedNode` 驱动节点光环脉冲与局部连线提亮，并在对应行与 Ref 徽标叠加 `createHighlightMotion`；不强行滚动、不因翻页重播 | 取消扩散脉冲，仅短时静态强调后归零 |
 | 分栏拖拽和窗口缩放 | 尺寸跟随指针，当前选项的指示器直接落位 | 相同 |
-| 骨架与加载指示 | 没有可用内容时先静态占位，慢请求再显示加载反馈。滚动翻页保留已有行和滚动位置 | 保留静态提示 |
+| 骨架与加载指示 | 没有可用内容时立即按目标结构静态占位，静态壳层、边框与分隔线不闪烁；慢请求经 `delayedLoading(120ms)` 在内部占位条上按区域挂载单个 `SkeletonPulse`（`pulse("skeleton")`）。同仓切文件、静默刷新与滚动翻页保留已有内容和滚动位置 | 保留静态占位与提示，停止脉冲 |
 
 ### Experience V3 的审阅反馈
 

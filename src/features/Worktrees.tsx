@@ -23,8 +23,8 @@ import {
   PanelHeader,
   SectionHeading,
   Select,
-  Skeleton,
   TextField,
+  WorktreeListSkeleton,
   type SelectItem,
 } from "../ui/controls";
 
@@ -126,9 +126,11 @@ export function WorktreeList(props: { s: State }) {
         />
       </PanelHeader>
       {waiting() ? (
-        <View testID={showListSkeleton() ? "worktreeListSkeleton" : "worktreeListPlaceholder"} style={fill}>
-          <Skeleton animate={showListSkeleton()} />
-        </View>
+        <WorktreeListSkeleton
+          testID={showListSkeleton() ? "worktreeListSkeleton" : "worktreeListPlaceholder"}
+          label="正在读取工作树列表"
+          animate={showListSkeleton()}
+        />
       ) : w.error() ? (
         <EmptyState
           testID="worktreeListError"
