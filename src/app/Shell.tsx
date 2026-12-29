@@ -1,6 +1,6 @@
-import { FadeLabel, interactionTransition } from "../ui/motion";
+import { FadeLabel } from "../ui/motion";
 import { cleanup, computed, effect, keymap, lifecycle, signal, wakeCount, Text, View, type JSX, type ViewRef } from "nsh";
-import { ResizablePanelGroup, ResizablePanel, type ResizeHandleContext } from "../ui/controls";
+import { ResizablePanelGroup, ResizablePanel } from "../ui/controls";
 import { Window } from "nsh/desktop";
 import {
   pathOf,
@@ -29,40 +29,6 @@ import { StashDialog } from "../features/stash/StashDialog";
 import { WorktreeList } from "../features/Worktrees";
 import { WorktreeDetail } from "./WorktreeViews";
 import { createState, type State } from "./state";
-
-function SplitHandle(ctx: ResizeHandleContext) {
-  const active = ctx.state === "pressed" || ctx.state === "dragging";
-  const hovered = ctx.state === "hovered";
-  const vertical = ctx.axis === "horizontal";
-  const seamColor = active ? c().accent : hovered ? c().accentBorder : vertical ? "transparent" : c().lineStrong;
-  const gripVisible = active || hovered;
-  return (
-    <View
-      style={{
-        position: "relative",
-        width: vertical ? (active ? 2 : 1) : "100%",
-        height: vertical ? "100%" : (active ? 2 : 1),
-        backgroundColor: seamColor,
-        alignItems: "center",
-        justifyContent: "center",
-        ...interactionTransition("press", "background-color"),
-      }}
-    >
-      <View
-        style={{
-          position: "absolute",
-          width: vertical ? 4 : 24,
-          height: vertical ? 24 : 4,
-          borderRadius: 2,
-          backgroundColor: active ? c().accent : hovered ? c().accentBorder : c().controlBorder,
-          opacity: gripVisible ? 0.9 : 0.48,
-          pointerEvents: "none",
-          ...interactionTransition("press", "opacity, background-color"),
-        }}
-      />
-    </View>
-  );
-}
 
 /** Optional in-window accessory sharing the mounted reader. No second data fetch. */
 export type WorkspaceAccessory = (state: State) => JSX.Element;
@@ -204,7 +170,9 @@ function Workspace(props: { s: State; accessory?: WorkspaceAccessory }) {
       <ResizablePanelGroup
         axis="horizontal"
         style={fill}
-        renderHandle={SplitHandle}
+        handleStyle={{ backgroundColor: "transparent" }}
+        handleThumbClass="opacity-50 group-hover:opacity-100 group-active:opacity-100 transition-opacity duration-150"
+        handleThumbStyle={{ width: 4, height: 18, borderRadius: 2, backgroundColor: c().accentBorder }}
         handleAccessibilityLabel="调整侧边栏宽度"
       >
         <ResizablePanel
@@ -318,10 +286,12 @@ function Workspace(props: { s: State; accessory?: WorkspaceAccessory }) {
             ) : s.tab() === "worktrees" ? (
               <WorktreeDetail s={s} />
             ) : s.history() ? (
-              <ResizablePanelGroup
+                <ResizablePanelGroup
                   axis="vertical"
                   style={fill}
-                  renderHandle={SplitHandle}
+                  handleStyle={{ backgroundColor: "transparent" }}
+                  handleThumbClass="opacity-50 group-hover:opacity-100 group-active:opacity-100 transition-opacity duration-150"
+                  handleThumbStyle={{ width: 4, height: 18, borderRadius: 2, backgroundColor: c().accentBorder }}
                   handleAccessibilityLabel="调整历史列表高度"
                 >
                   <ResizablePanel

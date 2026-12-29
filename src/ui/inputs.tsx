@@ -87,6 +87,8 @@ export function Btn(p: {
   onFocusIn?: () => void;
   onFocusOut?: () => void;
   style?: ViewStyle;
+  hoverStyle?: ViewStyle;
+  activeStyle?: ViewStyle;
   color?: string;
   size?: number;
   density?: keyof typeof controlSize;
@@ -195,6 +197,7 @@ export function Btn(p: {
                     ? c().ink2
                     : "transparent",
               ...interactionTransition("hover"),
+              ...p.hoverStyle,
             }
       }
       activeStyle={
@@ -213,6 +216,7 @@ export function Btn(p: {
                   : undefined,
               opacity: 0.94,
               ...pressStyle(p.label ? "subtle" : "icon"),
+              ...p.activeStyle,
             }
       }
       focusVisibleStyle={focusRingStyle()}

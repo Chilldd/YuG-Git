@@ -144,8 +144,8 @@ export function TopBar(props: {
                   selected={active()}
                   disabled={disabled()}
                   size={13}
-                  weight={500}
-                  color={active() ? c().accent : c().ink2}
+                  weight={active() ? 600 : 500}
+                  color={active() ? c().ink : c().ink2}
                   density="md"
                   style={{
                     paddingHorizontal: 8,
@@ -161,7 +161,7 @@ export function TopBar(props: {
                     >
                       <Text
                         style={{
-                          ...font(typeScale.xs, active() ? c().accent : c().ink3, "ui"),
+                          ...font(typeScale.xs, active() ? c().ink2 : c().ink3, "ui"),
                           ...tabular,
                           fontWeight: 500,
                           numberOfLines: 1,
@@ -249,21 +249,23 @@ export function TopBar(props: {
           gap: compactStrip() ? 6 : 8,
         }}
       >
-        {props.branches}
-        <Btn
-          id="refresh"
-          icon="refresh"
-          tip={`刷新当前工作树（${shortcutLabel("refresh")}）`}
-          busy={s.refreshing()}
-          disabled={!s.repo() || !!s.busy() || s.loading() || s.refreshing()}
-          style={{
-            width: dim.control,
-            paddingHorizontal: 0,
-          }}
-          onPress={() => void s.refresh()}
-        />
-        {props.remoteSync}
-        <View style={{ height: 16, width: 1, backgroundColor: c().line }} />
+        <View style={{ ...row, gap: 4, flexShrink: 0 }}>
+          {props.branches}
+          <Btn
+            id="refresh"
+            icon="refresh"
+            tip={`刷新当前工作树（${shortcutLabel("refresh")}）`}
+            busy={s.refreshing()}
+            disabled={!s.repo() || !!s.busy() || s.loading() || s.refreshing()}
+            style={{
+              width: dim.control,
+              paddingHorizontal: 0,
+            }}
+            onPress={() => void s.refresh()}
+          />
+          {props.remoteSync}
+        </View>
+        <View style={{ height: 16, width: 1, backgroundColor: c().line, marginHorizontal: 1 }} />
         {props.repositories}
       </View>
     </TitleBarSurface>

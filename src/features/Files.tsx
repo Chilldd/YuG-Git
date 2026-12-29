@@ -271,9 +271,9 @@ function FileList<T>(p: {
       onMouseUp={() => p.model.s.activeSearchTarget.set("list")}
       onFocusIn={() => p.model.s.activeSearchTarget.set("list")}
     >
-      <PanelHeader style={{ paddingHorizontal: dim.barInset, gap: 8, rowGap: 4, flexWrap: "wrap" }}>
+      <PanelHeader style={{ paddingHorizontal: dim.barInset, paddingVertical: 4, gap: 4, flexWrap: "nowrap" }}>
         {p.selectAll}
-        <View style={{ ...row, gap: 7, flexShrink: 0 }}>
+        <View style={{ ...row, gap: 4, flexShrink: 0 }}>
           <View style={model.s.headerMotion}>
             <SectionHeading level={2} style={{ ...font(typeScale.body, c().ink, "ui"), fontWeight: 600, numberOfLines: 1 }}>
               改动文件
@@ -281,16 +281,16 @@ function FileList<T>(p: {
           </View>
           <FadeLabel
             value={counterLabel()}
-            style={{ flexShrink: 1, minWidth: 0, minHeight: 18, justifyContent: "center" }}
+            style={{ flexShrink: 1, minWidth: 0, minHeight: 18, justifyContent: "center", paddingHorizontal: 4, borderRadius: dim.radiusSm, backgroundColor: c().surface }}
           >
             <Text
               testID="fileCounter"
               role="status"
               accessibilityLiveRegion="polite"
               style={{
-                ...font(typeScale.sm, c().ink3, "ui"),
+                ...font(typeScale.xs + 0.5, c().ink2, "ui"),
                 ...tabular,
-                fontWeight: 500,
+                fontWeight: 600,
                 numberOfLines: 1,
               }}
             >
@@ -302,7 +302,7 @@ function FileList<T>(p: {
           {!model.readOnly && model.headerExtra ? (
             <>
               {model.headerExtra}
-              <View style={{ width: 1, height: 14, backgroundColor: c().line, marginHorizontal: 3, flexShrink: 0 }} />
+              <View style={{ width: 1, height: 14, backgroundColor: c().line, marginHorizontal: 2, flexShrink: 0 }} />
             </>
           ) : null}
           {p.toolbarExtra ?? null}
@@ -311,7 +311,8 @@ function FileList<T>(p: {
             icon="tree"
             selected={tree()}
             pressed={tree()}
-            style={{ width: scaledControlHeight("sm"), height: scaledControlHeight("sm"), paddingHorizontal: 0 }}
+            density="sm"
+            style={{ width: scaledControlHeight("sm"), paddingHorizontal: 0 }}
             onPress={() => model.s.save(model.readOnly ? { historyTree: !tree() } : { tree: !tree() })}
           />
           <Btn
@@ -321,7 +322,8 @@ function FileList<T>(p: {
             icon="search"
             selected={search()}
             pressed={search()}
-            style={{ width: scaledControlHeight("sm"), height: scaledControlHeight("sm"), paddingHorizontal: 0 }}
+            density="sm"
+            style={{ width: scaledControlHeight("sm"), paddingHorizontal: 0 }}
             onPress={() => {
               search.set(!search());
               q.set("");
@@ -330,23 +332,23 @@ function FileList<T>(p: {
         </View>
       </PanelHeader>
       <If when={!!p.reviewControls && model.items.length > 0}>
-        <View style={{ ...row, gap: 8, paddingHorizontal: dim.barInset, paddingVertical: 4, flexWrap: "wrap" }}>
+        <View style={{ ...row, gap: 8, paddingHorizontal: dim.barInset, paddingVertical: 5, flexWrap: "nowrap", backgroundColor: c().subToolbarBg, borderBottomWidth: 1, borderColor: c().lineSoft }}>
           <FadeLabel value={String(model.s.reviewedCount())}>
             <Text testID="reviewProgress" role="status" accessibilityLiveRegion="polite"
-              style={{ ...font(typeScale.sm, c().ink2), ...tabular, fontWeight: 500 }}>
+              style={{ ...font(typeScale.sm, c().ink2), ...tabular, fontWeight: 600 }}>
               {`已审阅 ${model.s.reviewedCount()}/${model.items.length}`}
             </Text>
           </FadeLabel>
-          <View style={{ ...fill, height: 3, borderRadius: 2, backgroundColor: c().line, overflow: "hidden" }}>
+          <View style={{ ...fill, height: 4, borderRadius: 2, backgroundColor: c().line, overflow: "hidden" }}>
             <View style={{
-              height: 3,
+              height: 4,
               width: `${100 * model.s.reviewedCount() / Math.max(1, model.items.length)}%`,
               backgroundColor: c().addInk,
             }} />
           </View>
           <Btn id="nextUnreviewedFile" label="下一未审阅" icon="right" density="xs" size={11.5}
             tip={`跳到下一个可见的未审阅文件（${shortcutLabel("nextUnreviewed")}），进度包含全部改动文件`} disabled={!nextReview()}
-            style={{ paddingHorizontal: 4 }}
+            style={{ paddingHorizontal: 6, flexShrink: 0 }}
             onPress={selectNextReview} />
         </View>
       </If>

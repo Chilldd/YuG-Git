@@ -292,7 +292,7 @@ export function SlidingUnderline(p: {
 }
 
 export function Segmented(p: {
-  options: readonly string[];
+  options: readonly (string | { label?: string; icon?: IconName; accessibilityLabel: string; tip?: string })[];
   active: number;
   onSelect: (index: number) => void;
   accessibilityLabel?: string;
@@ -339,7 +339,7 @@ export function Segmented(p: {
         backgroundColor: c().surface,
         borderRadius: dim.radius,
         borderCurve: "continuous",
-        padding: 2,
+        padding: 1,
       }}
     >
       <View style={{ ...row, gap: 2 }}>
@@ -356,7 +356,9 @@ export function Segmented(p: {
             ...indicator.style,
           }}
         />
-        {p.options.map((label, i) => (
+        {p.options.map((option, i) => {
+          const item = typeof option === "string" ? { label: option, accessibilityLabel: option } : option;
+          return (
           <View
             onLayout={(e) => {
               const { x } = e.bounds.origin;
@@ -368,7 +370,10 @@ export function Segmented(p: {
             }}
           >
             <Btn
-              label={label}
+              label={item.label}
+              icon={item.icon}
+              tip={item.tip}
+              accessibilityLabel={item.accessibilityLabel}
               role="radio"
               controlRef={(node) => {
                 if (node) controls.set(i, node);
@@ -376,9 +381,11 @@ export function Segmented(p: {
               }}
               size={12}
               density="xs"
+              color={p.active === i ? c().ink : c().ink3}
+              weight={p.active === i ? 600 : 500}
               accessibilityState={{ checked: p.active === i, selected: p.active === i }}
               style={{
-                paddingHorizontal: 9,
+                paddingHorizontal: item.label ? 9 : 5,
                 borderWidth: 0,
                 backgroundColor: "transparent",
                 boxShadow: undefined,
@@ -387,7 +394,8 @@ export function Segmented(p: {
               onPress={() => focusOption(i)}
             />
           </View>
-        ))}
+          );
+        })}
       </View>
     </View>
   );

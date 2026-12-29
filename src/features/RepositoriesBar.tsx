@@ -171,9 +171,8 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                   inset={0}
                   top={Math.round((scaledDim.bar() - scaledDim.control()) / 2)}
                   height={scaledDim.control()}
-                  radius={dim.radiusXs}
-                  color={c().repoTabActiveBg}
-                  boxShadow={c().repoTabActiveShadow}
+                  radius={dim.radius}
+                  color={c().selected}
                   animate={selection.animate()}
                 />
                 <Each of={visible()} key={(entry) => entry.id}>
@@ -201,9 +200,9 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                           role="tab"
                           selected={active()}
                           label={s.displayName(item())}
-                          weight={500}
+                          weight={active() ? 600 : 500}
                           size={typeScale.body}
-                          color={active() ? c().repoTabActiveInk : c().ink2}
+                          color={active() ? c().ink : c().ink2}
                           disabled={!active() && !!s.activeOperation()?.blocksRepoSwitch}
                           tip={
                             !active() && s.activeOperation()?.blocksRepoSwitch
@@ -213,7 +212,7 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                           style={{
                             height: scaledDim.control(),
                             paddingHorizontal: 8,
-                            borderRadius: dim.radiusXs,
+                            borderRadius: dim.radius,
                             borderWidth: 0,
                             backgroundColor: "transparent",
                             boxShadow: undefined,
