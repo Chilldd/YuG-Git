@@ -9,6 +9,7 @@ import {
   cleanup,
   computed,
   effect,
+  keymap,
   reduceMotion,
   signal,
   Scroll,
@@ -25,7 +26,7 @@ import { fileStatusDisplay } from "../contracts/fileStatus";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import { palette as c, font, monoFont, row, fill, dim, tabular, controlSize, scaledControlHeight, typeScale } from "../design/theme";
-import { shortcutLabel } from "../design/shortcuts";
+import { shortcutBinding, shortcutLabel } from "../design/shortcuts";
 import { type RowNavigation, createRowNavigation, createVirtualViewport, createVirtualWindow, VIRTUALIZE_MIN_ITEMS } from "../ui/virtualWindow";
 import { buildFileTree, flattenFileTree, TREE_BASE_PAD, TREE_INDENT_STEP, scaledTreeRow, scaledFlatRow, type TreeRow } from "../ui/fileTree";
 import { formatVisibleCounter, TreeDirRow, TreeGuides } from "../ui/fileTreeView";
@@ -76,6 +77,7 @@ function FileList<T>(p: {
   const model = p.model;
   const tree = () => p.tree;
   const search = signal(false);
+  let filterTrigger: ViewRef | null = null;
   const q = signal("");
   const appliedQ = signal("");
   const collapsed = signal<ReadonlySet<string>>(new Set());
@@ -183,6 +185,17 @@ function FileList<T>(p: {
     const next = model.s.nextReviewPath(items.map(p.path), current ? p.path(current) : "");
     return items.find((item) => p.path(item) === next);
   });
+  function selectNextReview() {
+    const next = nextReview();
+    if (next) model.select(next);
+  }
+  if (p.reviewControls) {
+    cleanup(keymap.bind({
+      [shortcutBinding("nextUnreviewed")]: () => {
+        if (model.s.canUseReviewShortcuts()) selectNextReview();
+      },
+    }, { when: "notEditing" }));
+  }
   const activeRow = computed(() => {
     if (!model.active) return -1;
     return tree()
@@ -259,17 +272,17 @@ function FileList<T>(p: {
       onMouseUp={() => p.model.s.activeSearchTarget.set("list")}
       onFocusIn={() => p.model.s.activeSearchTarget.set("list")}
     >
-      <PanelHeader style={{ paddingHorizontal: 14, gap: 8, rowGap: 4, flexWrap: "wrap" }}>
+      <PanelHeader style={{ paddingHorizontal: dim.barInset, gap: 8, rowGap: 4, flexWrap: "wrap" }}>
         {p.selectAll}
         <View style={{ ...row, gap: 7, flexShrink: 0 }}>
           <View style={model.s.headerMotion}>
-            <SectionHeading level={2} style={{ ...font(typeScale.body, c().ink2, "ui"), fontWeight: 500, numberOfLines: 1 }}>
+            <SectionHeading level={2} style={{ ...font(typeScale.body, c().ink, "ui"), fontWeight: 600, numberOfLines: 1 }}>
               改动文件
             </SectionHeading>
           </View>
           <FadeLabel
             value={counterLabel()}
-            style={{ flexShrink: 1, minWidth: 0, height: 16, justifyContent: "center", marginBottom: 1 }}
+            style={{ flexShrink: 1, minWidth: 0, minHeight: 18, justifyContent: "center" }}
           >
             <Text
               testID="fileCounter"
@@ -304,6 +317,7 @@ function FileList<T>(p: {
           />
           <Btn
             id="按文件名过滤"
+            controlRef={(el) => { filterTrigger = el; }}
             tip={`按文件名过滤（${shortcutLabel("search")}）`}
             icon="search"
             selected={search()}
@@ -317,20 +331,41 @@ function FileList<T>(p: {
         </View>
       </PanelHeader>
       <If when={!!p.reviewControls && model.items.length > 0}>
-        <View style={{ ...row, gap: 6, paddingHorizontal: 14, paddingVertical: 3, flexWrap: "wrap" }}>
-          <Text testID="reviewProgress" role="status" accessibilityLiveRegion="polite"
-            style={{ ...font(typeScale.sm, c().ink3), ...tabular, flexShrink: 0 }}>
-            {model.s.reviewedCount()} / {model.items.length} 已审阅
-          </Text>
-          <View style={fill} />
+        <View style={{ ...row, gap: 8, paddingHorizontal: dim.barInset, paddingVertical: 4, flexWrap: "wrap" }}>
+          <FadeLabel value={String(model.s.reviewedCount())}>
+            <Text testID="reviewProgress" role="status" accessibilityLiveRegion="polite"
+              style={{ ...font(typeScale.sm, c().ink2), ...tabular, fontWeight: 500 }}>
+              {`已审阅 ${model.s.reviewedCount()}/${model.items.length}`}
+            </Text>
+          </FadeLabel>
+          <View style={{ ...fill, height: 3, borderRadius: 2, backgroundColor: c().line, overflow: "hidden" }}>
+            <View style={{
+              height: 3,
+              width: `${100 * model.s.reviewedCount() / Math.max(1, model.items.length)}%`,
+              backgroundColor: c().addInk,
+            }} />
+          </View>
           <Btn id="nextUnreviewedFile" label="下一未审阅" icon="right" density="xs" size={11.5}
-            tip="跳到下一个可见的未审阅文件" disabled={!nextReview()}
-            onPress={() => { const next = nextReview(); if (next) model.select(next); }} />
+            tip={`跳到下一个可见的未审阅文件（${shortcutLabel("nextUnreviewed")}），进度包含全部改动文件`} disabled={!nextReview()}
+            style={{ paddingHorizontal: 4 }}
+            onPress={selectNextReview} />
         </View>
       </If>
       <Collapse open={search()}>
         <View style={{ paddingHorizontal: 10, paddingTop: 10, paddingBottom: 4 }}>
-          <Search focus id="filter" value={q} hint={t("fileSearch")} accessibilityLabel="按文件名过滤" />
+          <Search
+            focus
+            id="filter"
+            value={q}
+            hint={t("fileSearch")}
+            accessibilityLabel="按文件名过滤"
+            onKeyDown={(e) => {
+              if (e.key !== "Escape") return;
+              q.set("");
+              search.set(false);
+              filterTrigger?.focus();
+            }}
+          />
         </View>
       </Collapse>
       <View style={fill}>
@@ -531,18 +566,19 @@ export function Files(p: FileListProps<Change>) {
           tooltip={f().originalPath ? f().originalPath + " → " + path() : path()}
           style={{ ...row, ...fill, height: "100%", gap: 8 }}
         >
-          <View style={{ ...fill, gap: 2, justifyContent: "center" }}>
+          <View style={{ ...fill, justifyContent: "center" }}>
             <Text
               style={{
                 ...font(typeScale.body, c().ink, "ui"),
-                fontWeight: active() ? 600 : 400,
+                fontWeight: active() ? 600 : 500,
+                textOverflow: "ellipsis-middle",
                 numberOfLines: 1,
               }}
             >
               {f().name}
             </Text>
             <If when={showSubtitle()}>
-              <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 1 }}>
+              <Text style={{ ...monoFont(typeScale.sm, c().pathInk), textOverflow: "ellipsis-middle", numberOfLines: 1 }}>
                 {f().originalPath ? f().originalPath + " → " + path() : f().dir}
               </Text>
             </If>
@@ -721,18 +757,19 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
           tooltip={tooltip()}
           style={{ ...row, ...fill, height: "100%", gap: 8 }}
         >
-          <View style={{ ...fill, gap: 2, justifyContent: "center" }}>
+          <View style={{ ...fill, justifyContent: "center" }}>
             <Text
               style={{
                 ...font(typeScale.body, c().ink, "ui"),
-                fontWeight: active() ? 600 : 400,
+                fontWeight: active() ? 600 : 500,
+                textOverflow: "ellipsis-middle",
                 numberOfLines: 1,
               }}
             >
               {display().name}
             </Text>
             <If when={showSubtitle()}>
-              <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 1 }}>{subtitle()}</Text>
+              <Text style={{ ...monoFont(typeScale.sm, c().pathInk), textOverflow: "ellipsis-middle", numberOfLines: 1 }}>{subtitle()}</Text>
             </If>
           </View>
           <If when={s.review.status(f().path) !== "unreviewed"}>
@@ -761,6 +798,7 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
         >
           <RowActionMenu
             id={"overviewFileMenu-" + f().path}
+            popup={s.popup}
             accessibilityLabel={"更多操作 · " + f().path}
             reveal={showMenu()}
             onFocusChange={(focused) => menuFocused.set(focused)}

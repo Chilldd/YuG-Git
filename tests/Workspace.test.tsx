@@ -39,10 +39,12 @@ test("首次启动空列表、打开子目录去重、尚无提交、主动刷�
   expect(app.texts()).toContain("MM");
   // 新差异尚未返回时，表头和正文仍应属于同一个文件。
   await app.press("id:overviewFile-two-layer.txt");
-  await app.waitFor("src/new name.ts");
+  // 标题和目录现分行显示，直接检查文件头的完整路径，避免命中同名列表行。
+  await app.waitUntil(() => app.accessibility("id:diffPath")?.name === "复制路径 src/new name.ts");
+  expect(app.texts()).toContain("src");
   expect(app.texts()).toContain("old");
   await app.waitFor("暂存区和工作区都有变化，请先在外部整理暂存内容");
-  expect(app.texts()).not.toContain("src/new name.ts");
+  expect(app.accessibility("id:diffPath")?.name).toBe("复制路径 two-layer.txt");
   expect(app.accessibility("id:overviewFile-two-layer.txt")?.selected).toBe(true);
   expect(app.texts()).toContain("2");
   expect(app.texts()).toContain("暂不可按文件提交");

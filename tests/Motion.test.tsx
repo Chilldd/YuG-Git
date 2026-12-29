@@ -216,7 +216,11 @@ test("过渡期间连续切换布局和提交，只展示最后选择的内容",
     await clock.runFor(ms);
     expect(app.shows("id:file-20261211_InitTender2.sql")).toBe(false);
     expect(app.shows("id:file-PdfTemplateBuilder.cs")).toBe(true);
-    expect(app.texts()).toContain("src/Infrastructure/Export/PdfTemplateBuilder.cs");
+    // 文件头分两行，完整路径仍绑定在可复制的标题上。两个时点都必须与正文一致。
+    expect(app.accessibility("id:diffPath")?.name).toBe("复制路径 src/Infrastructure/Export/PdfTemplateBuilder.cs");
+    expect(app.texts()).toContain("PdfTemplateBuilder.cs");
+    expect(app.texts()).toContain("src/Infrastructure/Export");
+    expect(app.texts()).toContain("public sealed class PdfTemplateBuilder");
   }
 });
 

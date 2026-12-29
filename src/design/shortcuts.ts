@@ -13,6 +13,8 @@ export type ShortcutId =
   | "diffContext"
   | "diffPrevHunk"
   | "diffNextHunk"
+  | "reviewFile"
+  | "nextUnreviewed"
   | "commit"
   | "commitPush"
   | "narrowSidebar"
@@ -43,6 +45,8 @@ const specs: readonly ShortcutSpec[] = [
   { id: "diffContext", group: "差异视图", title: "切换完整 / 默认上下文", win: "ctrl+shift+e", mac: "meta+shift+e", winLabel: "Ctrl+Shift+E", macLabel: "⌘⇧E" },
   { id: "diffPrevHunk", group: "差异视图", title: "跳到上一处更改", win: "alt+up", mac: "alt+up", winLabel: "Alt+↑", macLabel: "⌥↑" },
   { id: "diffNextHunk", group: "差异视图", title: "跳到下一处更改", win: "alt+down", mac: "alt+down", winLabel: "Alt+↓", macLabel: "⌥↓" },
+  { id: "reviewFile", group: "差异视图", title: "标记或取消当前文件审阅", win: "alt+r", mac: "alt+r", winLabel: "Alt+R", macLabel: "⌥R" },
+  { id: "nextUnreviewed", group: "差异视图", title: "跳到下一可见未审阅文件", win: "alt+n", mac: "alt+n", winLabel: "Alt+N", macLabel: "⌥N" },
   { id: "commit", group: "提交区", title: "预览提交", win: "ctrl+enter", mac: "meta+enter", winLabel: "Ctrl + Enter", macLabel: "⌘ ↩" },
   { id: "commitPush", group: "提交区", title: "预览提交并推送", win: "ctrl+shift+enter", mac: "meta+shift+enter", winLabel: "Ctrl + Shift + Enter", macLabel: "⌘ ⇧ ↩" },
   { id: "narrowSidebar", group: "布局与帮助", title: "收窄侧边栏", win: "alt+shift+[", mac: "alt+shift+[", winLabel: "Alt+Shift+[", macLabel: "⌥⇧[" },

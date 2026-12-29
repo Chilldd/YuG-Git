@@ -23,8 +23,8 @@ export function RemoteSyncControls(props: { s: State; stripWidth?: () => number 
         ...row,
         ...border(dim.radius),
         height: scaledDim.control(),
-        backgroundColor: "transparent",
-        borderColor: c().controlBorder,
+        backgroundColor: c().canvas,
+        borderColor: c().lineStrong,
         flexShrink: 0,
       }}
     >
@@ -63,7 +63,7 @@ export function RemoteSyncControls(props: { s: State; stripWidth?: () => number 
             ? `推送当前分支到远端（领先 ${ahead()}）`
             : "推送当前分支到远端";
         };
-        const highlightColor = () => (highlight() ? c().ink : c().ink2);
+        const highlightColor = () => (highlight() ? c().accent : c().ink2);
         const accessibleName = () => (showCount() ? `${label()} ${count()}` : label());
         return (
           <Btn
@@ -117,7 +117,7 @@ export function RemoteSyncControls(props: { s: State; stripWidth?: () => number 
               {compact() ? null : (
                 <Text
                   style={{
-                    ...font(12.5, highlight() ? c().ink : c().ink2),
+                    ...font(12.5, highlight() ? c().accent : c().ink2),
                     lineHeight: 15,
                     fontWeight: highlight() ? 500 : 400,
                     ...tabular,

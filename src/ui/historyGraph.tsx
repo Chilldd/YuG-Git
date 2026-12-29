@@ -19,6 +19,7 @@ type GraphEdge = {
 };
 
 type GraphLayout = {
+  readonly merges: ReadonlySet<number>;
   readonly shas: readonly string[];
   readonly lanes: readonly number[];
   readonly edgeBuckets: ReadonlyMap<number, readonly GraphEdge[]>;
@@ -29,6 +30,7 @@ type GraphLayout = {
 
 // 翻页追加提交时增量扩展泳道与边索引；泳道编号由历史状态层统一计算，视图只负责增量绘制。
 export function createIncrementalGraphLayout(items: () => readonly GraphCommit[]) {
+  let merges = new Set<number>();
   let shas: string[] = [];
   let lanes: number[] = [];
   let positions = new Map<string, number>();
@@ -40,6 +42,7 @@ export function createIncrementalGraphLayout(items: () => readonly GraphCommit[]
   let snapshot: GraphLayout | undefined;
 
   function reset() {
+    merges = new Set();
     shas = [];
     lanes = [];
     positions = new Map();
@@ -79,6 +82,7 @@ export function createIncrementalGraphLayout(items: () => readonly GraphCommit[]
       const item = list[i]!;
       const lane = item.lane;
       shas.push(item.fullSha);
+      if (item.parents.length > 1) merges.add(i);
       lanes.push(lane);
       positions.set(item.fullSha, i);
       if (lane > maxLane) maxLane = lane;
@@ -132,6 +136,7 @@ export function createIncrementalGraphLayout(items: () => readonly GraphCommit[]
     }
 
     snapshot = {
+      merges,
       shas,
       lanes,
       edgeBuckets,
@@ -148,6 +153,7 @@ export function HistoryGraph(p: {
   start: number;
   end: number;
   activeSha?: string;
+  headSha?: string;
   highlightShas?: ReadonlySet<string>;
   highlightProgress?: AnimatedNode;
   highlightPulse?: AnimatedNode;
@@ -178,23 +184,12 @@ export function HistoryGraph(p: {
         const colors = [c().graphLane1, c().graphLane2, c().graphLane3, c().graphLane4];
         const dashPatterns: number[][] = [[], [6, 4], [1.5, 3.5], [7, 3, 1.5, 3]];
         const traceNode = (shape: number, cx: number, cy: number, r: number) => {
-          if (shape === 1) {
-            const half = r * 0.85;
-            ctx.rect(cx - half, cy - half, half * 2, half * 2);
-          } else if (shape === 2) {
+          if (shape === 2) {
             const d = r * 1.15;
             ctx.moveTo(cx, cy - d);
             ctx.lineTo(cx + d, cy);
             ctx.lineTo(cx, cy + d);
             ctx.lineTo(cx - d, cy);
-            ctx.closePath();
-          } else if (shape === 3) {
-            const top = r * 1.2;
-            const bot = r * 0.85;
-            const halfW = r * 1.12;
-            ctx.moveTo(cx, cy - top);
-            ctx.lineTo(cx + halfW, cy + bot);
-            ctx.lineTo(cx - halfW, cy + bot);
             ctx.closePath();
           } else {
             ctx.arc(cx, cy, r, 0, Math.PI * 2);
@@ -234,7 +229,7 @@ export function HistoryGraph(p: {
             const y1 = y(edge.fromIndex);
             const x2 = x(edge.toLane);
             const y2 = y(edge.toIndex);
-            const dy = Math.min(24, (y2 - y1) * 0.5);
+            const dy = Math.min(rowHeight, (y2 - y1) * 0.65);
             const fromSha = layout.shas[edge.fromIndex];
             if (edgeGlowAlpha && fromSha && highlightShas!.has(fromSha)) {
               ctx.save();
@@ -248,9 +243,11 @@ export function HistoryGraph(p: {
               ctx.stroke();
               ctx.restore();
             }
+            const related = activeSha === fromSha || activeSha === layout.shas[edge.toIndex];
+            ctx.globalAlpha = !activeSha || related ? 1 : 0.64;
             ctx.strokeStyle = colors[edge.laneIndex]!;
             ctx.setLineDash(dashPatterns[edge.laneIndex]!);
-            ctx.lineWidth = 1.75;
+            ctx.lineWidth = related ? 2.25 : 1.5;
             ctx.beginPath();
             ctx.moveTo(x1, y1);
             ctx.bezierCurveTo(x1, y1 + dy, x2, y2 - dy, x2, y2);
@@ -258,6 +255,7 @@ export function HistoryGraph(p: {
           }
         }
 
+        ctx.globalAlpha = 1;
         ctx.setLineDash([]);
         for (let i = start; i < end; i++) {
           const lane = layout.lanes[i]!;
@@ -267,6 +265,7 @@ export function HistoryGraph(p: {
           const color = colors[laneIndex]!;
           const sha = layout.shas[i]!;
           const isActive = sha === activeSha;
+          const node = layout.merges.has(i) ? 2 : 0;
           const isHighlighted = hasHighlights && highlightShas!.has(sha);
           if (isHighlighted && glowAlpha) {
             ctx.save();
@@ -294,14 +293,22 @@ export function HistoryGraph(p: {
             ctx.fill();
           }
           ctx.beginPath();
-          ctx.fillStyle = c().chrome;
-          traceNode(laneIndex, cx, cy, isActive ? 6 : 5.5);
+          ctx.fillStyle = c().canvas;
+          traceNode(node, cx, cy, 6);
           ctx.fill();
 
           ctx.beginPath();
           ctx.fillStyle = color;
-          traceNode(laneIndex, cx, cy, isActive ? 4.4 : 3.6);
-          ctx.fill();
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1.75;
+          traceNode(node, cx, cy, 3.75);
+          if (isActive) ctx.fill();
+          else ctx.stroke();
+          if (sha === p.headSha) {
+            ctx.beginPath();
+            ctx.arc(cx, cy, 7, 0, Math.PI * 2);
+            ctx.stroke();
+          }
         }
       }}
     />

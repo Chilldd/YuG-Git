@@ -3,7 +3,7 @@ import type { State } from "../app/state";
 import { palette as c, focusRingStyle, border, fill, row, font, monoFont, dim, scalePx, tabular } from "../design/theme";
 import { Badge, Banner, Btn, ModalDialog, type BannerTone, type ControlFocusBinder } from "../ui/controls";
 import { retainSnapshot } from "../ui/motion";
-import { createRowNavigation, createVirtualViewport, createVirtualWindow, VIRTUALIZE_MIN_ITEMS } from "../ui/virtualWindow";
+import { createRowNavigation, createVirtualViewport, createVirtualWindow, VIRTUALIZE_MIN_ITEMS, VIRTUALIZE_OVERSCAN } from "../ui/virtualWindow";
 
 const previewFileRowStep = () => scalePx(44);
 
@@ -87,7 +87,13 @@ export function PreviewDialog(props: { s: State }) {
   const previewWindow = createVirtualWindow(
     () => previewFiles().length,
     previewFileRowStep,
-    () => Math.max(0, viewport.scrollTop() - filesTop()),
+    () => {
+      // 预览行含路径、重命名和状态。让原生滚动连续移动，仅在跨过半个预渲染区后
+      // 才更新整组槽位。两端至少保留一半缓冲，键盘导航仍用实际滚动位置。
+      const y = Math.max(0, viewport.scrollTop() - filesTop());
+      const step = previewFileRowStep() * VIRTUALIZE_OVERSCAN;
+      return Math.round(y / step) * step;
+    },
     () => viewport.viewportHeight() || bodyMaxHeight(),
   );
   const nav = createRowNavigation(viewport, previewWindow, () => previewFiles().length, previewFileRowStep, filesTop);

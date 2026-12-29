@@ -1,5 +1,5 @@
 import { interactionTransition, motionDuration } from "../ui/motion";
-import { computed, effect, reduceMotion, signal, Scroll, View, Text, untracked, windowSize, type ScrollRef, type ViewRef } from "nsh";
+import { cleanup, computed, effect, keymap, reduceMotion, signal, Scroll, View, Text, untracked, windowSize, type ScrollRef, type ViewRef } from "nsh";
 import { ActiveBar, Btn, EmptyState, Flyout, FocusableRow, Icon, Search, SectionHeading, SlidingUnderline, indicatorSelection } from "../ui/controls";
 import { palette as c, row, fill, font, monoFont, controlSize, dim, scaledDim, textScale, typeScale } from "../design/theme";
 import { t } from "nsh/i18n";
@@ -37,6 +37,29 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
     }
     return next;
   });
+  // 原生滚动容器会先消费方向键，沿用分段控件的焦点范围绑定。
+  function moveTab(step: -1 | 1) {
+    if (s.activeOperation()?.blocksRepoSwitch) return;
+    const list = visible();
+    const pos = list.findIndex((entry) => entry.id === s.repo());
+    if (pos < 0 || list.length <= 1) return;
+    const id = list[(pos + step + list.length) % list.length]!.id;
+    selection.select(id);
+    tabRefs.get(id)?.focus();
+  }
+  let unbind: (() => void) | undefined;
+  function releaseKeys() {
+    unbind?.();
+    unbind = undefined;
+  }
+  cleanup(releaseKeys);
+  function bindKeys() {
+    releaseKeys();
+    unbind = keymap.bind({
+      ArrowRight: () => moveTab(1),
+      ArrowLeft: () => moveTab(-1),
+    }, { forFocus: true });
+  }
   const totalWidth = computed(() =>
     visible().reduce((max, item) => {
       const r = rects()[item.id];
@@ -138,22 +161,8 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
               <View
                 role="tablist"
                 accessibilityLabel="已置顶仓库"
-                onKeyDown={(e) => {
-                  if (s.activeOperation()?.blocksRepoSwitch) return;
-                  const list = visible();
-                  const pos = list.findIndex((entry) => entry.id === s.repo());
-                  if (pos < 0 || list.length <= 1) return;
-                  let nextId: string | undefined;
-                  if (e.key === "ArrowRight") {
-                    nextId = list[(pos + 1) % list.length]!.id;
-                  } else if (e.key === "ArrowLeft") {
-                    nextId = list[(pos - 1 + list.length) % list.length]!.id;
-                  }
-                  if (nextId) {
-                    selection.select(nextId);
-                    tabRefs.get(nextId)?.focus();
-                  }
-                }}
+                onFocusIn={bindKeys}
+                onFocusOut={releaseKeys}
                 style={{ ...row, gap: 2, height: scaledDim.bar() }}
               >
                 <Each of={visible()} key={(entry) => entry.id}>
@@ -183,7 +192,7 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                           label={s.displayName(item())}
                           weight={500}
                           size={typeScale.body}
-                          color={active() ? c().ink : c().ink3}
+                          color={active() ? c().accent : c().ink2}
                           disabled={!active() && !!s.activeOperation()?.blocksRepoSwitch}
                           tip={
                             !active() && s.activeOperation()?.blocksRepoSwitch
@@ -195,16 +204,19 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                             paddingHorizontal: 9,
                             borderRadius: dim.radiusXs,
                             borderWidth: 0,
-                            backgroundColor: "transparent",
+                            backgroundColor: active() ? c().accentSoft : "transparent",
                             boxShadow: undefined,
                           }}
-                          onPress={() => selection.select(id)}
+                          onPress={() => {
+                            tabRefs.get(id)?.focus();
+                            selection.select(id);
+                          }}
                         />
                       </View>
                     );
                   }}
                 </Each>
-                <SlidingUnderline activeKey={s.repo()} rect={activeRect()} inset={9} bottom={0} animate={selection.animate()} />
+                <SlidingUnderline activeKey={s.repo()} rect={activeRect()} inset={9} bottom={4} animate={selection.animate()} />
               </View>
             </Scroll>
             <If when={canScrollLeft()}>

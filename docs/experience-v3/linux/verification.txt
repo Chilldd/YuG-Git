@@ -1,0 +1,100 @@
+38d113d · npm run verify -- --all
+
+> verify
+> node scripts/verify.mjs --all
+
+node --test scripts/boundaries.test.mjs scripts/contrast.test.mjs scripts/verify.test.mjs 1.17 秒
+node scripts/boundaries.mjs 0.15 秒
+node scripts/nsh.mjs check 1.68 秒
+node scripts/nsh.mjs test 193.70 秒
+192 tests: 192 passed, 0 failed
+验证通过，总耗时 196.83 秒
+
+38d113d · npm run build
+✓ Built the Rust crate yug-git-native (537ms, 1 warning: -v shows it)
+warn yug-git-native exports items without a doc comment, which TSX sees in its declarations: GitClient.cloneRepository, GitClient.revertCommit, GitClient.launchExternalTool
+✓ Built App.tsx into .nsh/out (706.6 KB js, 2.8 MB bytecode, 281ms)
+
+Linux · tests/Workspace.test.tsx --filter 大列表虚拟化
+✓ Tests/Workspace.test.tsx › 大列表虚拟化限制提交预览、暂存详情与分支浮层挂载数量并支持滚动定位 (14.2s)
+✓ 1 test: 1 passed, 0 failed (16.1s)
+
+Linux · bench/repository-keyboard.test.tsx --target linux
+✓ Bench/repository-keyboard.test.tsx › 刷新仓库清单后焦点保留在标签栏，方向键可连续切换项目 (8.7s)
+✓ 1 test: 1 passed, 0 failed (8.9s)
+
+Linux · node scripts/bench/capture-surfaces.mjs
+Viewport 1280 light {"x":290,"y":121,"width":979,"height":646,"hidden":false,"clipped":false}
+Viewport 1440 light {"x":290,"y":121,"width":1139,"height":746,"hidden":false,"clipped":false}
+Viewport 900 light {"x":290,"y":121,"width":601,"height":388,"hidden":false,"clipped":false}
+Viewport 1024 light {"x":290,"y":121,"width":723,"height":566,"hidden":false,"clipped":false}
+✓ .nsh/experience-v3.test.tsx › 审阅界面 light (7.6s)
+Viewport 1280 dark {"x":290,"y":121,"width":979,"height":646,"hidden":false,"clipped":false}
+Viewport 1440 dark {"x":290,"y":121,"width":1139,"height":746,"hidden":false,"clipped":false}
+Viewport 900 dark {"x":290,"y":121,"width":601,"height":388,"hidden":false,"clipped":false}
+Viewport 1024 dark {"x":290,"y":121,"width":723,"height":566,"hidden":false,"clipped":false}
+✓ .nsh/experience-v3.test.tsx › 审阅界面 dark (7.4s)
+✓ .nsh/experience-v3.test.tsx › 文字缩放 1.25 (6.5s)
+✓ .nsh/experience-v3.test.tsx › 文字缩放 1.5 (6.3s)
+✓ 4 tests: 4 passed, 0 failed (28.0s)
+
+Linux · tests/ReviewLab.test.tsx --target linux
+✓ Tests/ReviewLab.test.tsx › 显式复核后更新进度，失败与外部变化保留待复核，选择文件不等于审阅 (25.2s)
+✓ Tests/ReviewLab.test.tsx › 切文件后丢弃迟到的复核结果，模拟截断后需扩大预览才能确认 (19.1s)
+✓ Tests/ReviewLab.test.tsx › 复制当前文件的单个差异块，不带下一块或其他文件的内容 (15.7s)
+✓ 3 tests: 3 passed, 0 failed (1m 0s)
+
+Linux · npm run test:integration
+✓ Integration.test.tsx › 桥接契约覆盖仓库读写、历史、监听与无效请求 (533ms)
+代码块、独立索引、克隆、回退提交与外部工具核对通过
+✓ Integration.test.tsx › 切换关联工作树时隔离勾选与差异，锁占用保留草稿 (3.7s)
+✓ Integration.test.tsx › 重开后读取置顶和两份草稿，只提交主工作树勾选的文件 (3.5s)
+提交树、索引、工作区、关联分支、置顶与草稿核对通过
+✓ Integration.test.tsx › 单文件撤销可还原暂存改动、删除未跟踪文件并清理草稿勾选 (3.2s)
+单文件撤销、工作区还原与草稿勾选清理核对通过
+✓ Integration.test.tsx › 远端同步、暂存创建弹出与新建切换分支真实闭环 (3.9s)
+远端推送获取、暂存创建弹出与分支新建切换核对通过
+
+Linux · npm run verify:full · Rust
+     Running unittests src/lib.rs (native/core/target/debug/deps/yug_git_core-82a1b34a742e5911)
+test result: ok. 109 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.89s
+     Running tests/branch_ops.rs (native/core/target/debug/deps/branch_ops-dca1b72f15ca6b03)
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.42s
+     Running tests/changes_status.rs (native/core/target/debug/deps/changes_status-efca36e23f91259b)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.60s
+     Running tests/commit_amend.rs (native/core/target/debug/deps/commit_amend-3608d44e3f4b57a3)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.50s
+     Running tests/commit_failures.rs (native/core/target/debug/deps/commit_failures-104073a7382c08d5)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.82s
+     Running tests/commit_flow.rs (native/core/target/debug/deps/commit_flow-f3ac14151ee5603a)
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.46s
+     Running tests/commit_preview.rs (native/core/target/debug/deps/commit_preview-1f6de863ecc550d2)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.92s
+     Running tests/discard_file.rs (native/core/target/debug/deps/discard_file-c8c239968a5639bf)
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.27s
+     Running tests/file_diff.rs (native/core/target/debug/deps/file_diff-fb67c28cc326e1e2)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.35s
+     Running tests/history.rs (native/core/target/debug/deps/history-4e366cfdde2df3c4)
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.56s
+     Running tests/locale_env.rs (native/core/target/debug/deps/locale_env-3ada2e01a76f5615)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.01s
+     Running tests/remote_sync.rs (native/core/target/debug/deps/remote_sync-114edf44e08a603b)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.25s
+     Running tests/review_operations.rs (native/core/target/debug/deps/review_operations-4619f8d379134e8f)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.31s
+     Running tests/security_config.rs (native/core/target/debug/deps/security_config-9b17e0a4f7f2b152)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.03s
+     Running tests/settings_store.rs (native/core/target/debug/deps/settings_store-7c5e1cd1c4d97e2c)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.97s
+     Running tests/stash.rs (native/core/target/debug/deps/stash-32b2f6e3b9f817aa)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.71s
+     Running tests/watch_worktree.rs (native/core/target/debug/deps/watch_worktree-0fa8a7a9c9b24110)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.36s
+     Running tests/workspace_overview.rs (native/core/target/debug/deps/workspace_overview-0fbf5aa40a1add27)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.73s
+     Running tests/worktree_manage.rs (native/core/target/debug/deps/worktree_manage-226b85c13ced5356)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.72s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (ext/yug-git-native/target/debug/deps/yug_git_native-82168b2766b640e2)
+test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.79s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

@@ -296,6 +296,7 @@ export function History(props: { s: State; h: State["logState"] }) {
                 start={win().start}
                 end={win().end}
                 activeSha={h.current()?.fullSha}
+                headSha={s.overview()?.head.commit ?? undefined}
                 highlightShas={activeHighlightShas()}
                 highlightProgress={historyHighlight.progress}
                 highlightPulse={historyHighlight.pulse}
@@ -393,7 +394,7 @@ export function History(props: { s: State; h: State["logState"] }) {
                           testID={"historySubject-" + item().fullSha}
                           style={{
                             ...fill,
-                            ...font(13, active() ? c().ink : c().ink2),
+                            ...font(typeScale.body, c().ink),
                             fontWeight: active() ? 500 : 400,
                             numberOfLines: fontScale() > 1.15 ? 2 : 1,
                           }}
@@ -515,7 +516,7 @@ export function History(props: { s: State; h: State["logState"] }) {
                           <Text
                             testID={"historySha-" + item().fullSha}
                             tooltip={item().fullSha}
-                            style={{ ...monoFont(11.5, c().ink3), minWidth: 56, textAlign: "right", flexShrink: 0 }}
+                            style={{ ...monoFont(typeScale.sm, active() ? c().accent : c().ink3), minWidth: 56, textAlign: "right", flexShrink: 0 }}
                           >
                             {item().sha}
                           </Text>
