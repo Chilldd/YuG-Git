@@ -1,0 +1,53 @@
+Linux · npm run build
+warn yug-git-native exports items without a doc comment, which TSX sees in its declarations: GitClient.cloneRepository, GitClient.revertCommit, GitClient.launchExternalTool
+✓ Built App.tsx into .nsh/out (708.6 KB js, 2.8 MB bytecode, 370ms)
+Linux · node scripts/nsh.mjs test --target linux
+✓ Tests/ReviewLab.test.tsx › 窄窗键盘复核与下一未审阅共享按钮状态，等待结果时不误跳 (6.9s)
+✓ 1 test: 1 passed, 0 failed (7.1s)
+✓ Tests/ReviewLab.test.tsx › 复核快捷键不穿透帮助、菜单及文本输入，跳转遵守过滤 (10.7s)
+✓ 1 test: 1 passed, 0 failed (10.8s)
+✓ Tests/Visual.test.tsx › 窄窗保留目录和一键换行，文件撤销仍经二次确认 (7.6s)
+✓ 1 test: 1 passed, 0 failed (7.7s)
+Native screenshots · MockApp
+light 1280 {"x":301,"y":52,"width":230,"height":41,"hidden":false,"clipped":false}
+light 1024 {"x":301,"y":52,"width":230,"height":41,"hidden":false,"clipped":false}
+light 900 {"x":301,"y":53,"width":216,"height":40,"hidden":false,"clipped":false}
+dark 1280 {"x":301,"y":52,"width":230,"height":41,"hidden":false,"clipped":false}
+dark 1024 {"x":301,"y":52,"width":230,"height":41,"hidden":false,"clipped":false}
+dark 900 {"x":301,"y":53,"width":216,"height":40,"hidden":false,"clipped":false}
+✓ 2 tests: 2 passed, 0 failed (13.5s)
+npm run dev -- --target linux · node scripts/nsh.mjs test --attach App.tsx
+await app.waitFor("id:overviewFile-src/core/审阅/changes/calculateTotals.ts");
+await app.press("id:overviewFile-src/core/审阅/changes/calculateTotals.ts");
+await app.waitFor("id:discardHunk-1");
+await app.waitFor("id:reviewFile");
+await app.keyboard.press("Alt+r");
+await app.waitFor("已审阅 1/3");
+await app.screenshot(".nsh/iter-git-reviewed.png");
+await app.keyboard.press("Alt+n");
+await app.waitUntil(() => app.accessibility("id:overviewFile-输入.txt")?.selected === true);
+await app.waitFor("id:reviewFile");
+await app.waitUntil(() => !app.accessibility("id:reviewFile")?.disabled);
+await app.keyboard.press("Alt+r");
+await app.waitFor("已审阅 2/3");
+await app.screenshot(".nsh/iter-git-next.png");
+await app.press("id:shortcutsTrigger");
+await app.waitFor("跳到下一可见未审阅文件");
+await app.screenshot(".nsh/iter-keys.png");
+await app.keyboard.press("Escape");
+✓ App.tsx › steps (4.3s)
+✓ 1 test: 1 passed, 0 failed (4.3s)
+
+node scripts/nsh.mjs test tests/Motion.test.tsx --filter 过渡期间连续切换布局
+✓ Tests/Motion.test.tsx › 过渡期间连续切换布局和提交，只展示最后选择的内容 (2.7s)
+✓ 1 test: 1 passed, 0 failed (5.0s)
+
+> verify
+> node scripts/verify.mjs --all
+
+node --test scripts/boundaries.test.mjs scripts/contrast.test.mjs scripts/verify.test.mjs 1.10 秒
+node scripts/boundaries.mjs 0.15 秒
+node scripts/nsh.mjs check 1.69 秒
+node scripts/nsh.mjs test 193.80 秒
+195 tests: 195 passed, 0 failed
+验证通过，总耗时 196.90 秒

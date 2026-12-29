@@ -142,7 +142,7 @@ export function StatusCodeMark(p: {
   const fg = () =>
     ({
       neutral: c().ink3,
-      accent: c().accent,
+      accent: c().modInk,
       add: c().addInk,
       del: c().delInk,
     })[tone()];
@@ -164,7 +164,7 @@ export function StatusCodeMark(p: {
         alignItems: "center",
         justifyContent: "center",
         flexShrink: 0,
-        backgroundColor: p.emphasize || p.blocked ? c().delBadgeBg : "transparent",
+        backgroundColor: p.emphasize || p.blocked ? c().delBadgeBg : tone() === "accent" ? c().modBadgeBg : tone() === "add" ? c().addBadgeBg : tone() === "del" ? c().delBadgeBg : c().pillBg,
       }}
     >
       <If when={!!p.blocked}>
@@ -265,11 +265,11 @@ export function Segmented(p: {
       onFocusOut={releaseKeys}
       style={{
         ...row,
-        backgroundColor: c().hover,
+        backgroundColor: c().surface,
         borderRadius: dim.radius,
         borderCurve: "continuous",
         borderWidth: 1,
-        borderColor: c().controlBorder,
+        borderColor: c().lineStrong,
         padding: 2,
       }}
     >
