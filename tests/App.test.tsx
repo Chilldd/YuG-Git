@@ -52,7 +52,7 @@ test("改动、并排与统一、撤销二次确认", async () => {
   await app.press("换行");
   await app.press("并排");
   await app.press("id:toggleFullContext");
-  await app.waitFor("默认上下文");
+  await app.waitUntil(() => app.accessibility("id:toggleFullContext")?.name === "恢复默认上下文");
   await app.press("id:overviewFile-" + PDF_EXPORTER);
   await app.waitFor("新增文件 · 展示完整内容");
   await app.press("id:discardFile");

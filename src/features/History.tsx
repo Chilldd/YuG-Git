@@ -11,7 +11,7 @@ import { Animated, cleanup, computed, effect, fontScale, Scroll, Text, View, sig
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import { shortSha, splitCommitMessage, type GitError } from "../contracts/git";
-import { border, dim, fill, font, inlineMonoSize, measure, monoFont, palette as c, row, scaledDim, tabular, textScale, typeScale } from "../design/theme";
+import { border, dim, fill, font, inlineMonoSize, measure, monoFont, palette as c, row, scaledDim, tabular, textScale, toolbarTokens, typeScale } from "../design/theme";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import { createIncrementalGraphLayout, HistoryGraph } from "../ui/historyGraph";
 import type { IconName } from "../ui/icons";
@@ -273,14 +273,14 @@ export function History(props: { s: State; h: State["logState"] }) {
         if (next > 0 && Math.abs(next - paneWidth()) > 0.5) paneWidth.set(next);
       }}
     >
-      <PanelHeader style={{ paddingHorizontal: 14, gap: 10, ...s.headerMotion }}>
+      <PanelHeader style={{ paddingHorizontal: 14, gap: toolbarTokens.groupGap, ...s.headerMotion }}>
         <Select
           id="historyScopeSelect"
           accessibilityLabel="历史范围"
           items={scopeItems()}
           value={scopeValue()}
           width={132}
-          density="lg"
+          density="md"
           disabled={!s.capabilities.historyFilter}
           onChange={(val) => {
             if (val === "scope:allBranches") h.setScope("allBranches", null);
@@ -289,7 +289,7 @@ export function History(props: { s: State; h: State["logState"] }) {
           }}
         />
         <View style={{ ...fill, maxWidth: 340 }}>
-          <Search value={h.query} focus={focusSearch()} id="historySearch" hint="搜索提交说明、作者或 SHA" accessibilityLabel="搜索提交历史" />
+          <Search value={h.query} focus={focusSearch()} id="historySearch" density="md" hint="搜索提交说明、作者或 SHA" accessibilityLabel="搜索提交历史" />
         </View>
       </PanelHeader>
       {waiting() ? (

@@ -4,7 +4,7 @@ import { linkedSignal, Scroll, Text, View } from "nsh";
 import { repoName } from "../contracts/git";
 import { CreateWorktreeForm, worktreeStatusBadges } from "../features/Worktrees";
 import type { State } from "./state";
-import { border, dim, fill, font, inlineMonoSize, measure, monoFont, palette as c, row, tabular, typeScale } from "../design/theme";
+import { border, dim, fill, font, inlineMonoSize, measure, monoFont, palette as c, row, tabular, toolbarTokens, typeScale } from "../design/theme";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import { Badge, Banner, Btn, Check, createCopyFeedback, EmptyState, Icon, PanelHeader, SectionHeading, Skeleton } from "../ui/controls";
 
@@ -76,7 +76,8 @@ export function WorktreeDetail(props: { s: State }) {
                   main={!wt().isCurrent && !wt().prunable}
                   framed={wt().isCurrent || wt().prunable}
                   label={wt().isCurrent ? "当前工作树" : "切换至此工作树"}
-                  density="sm"
+                  density="md"
+                  style={{ paddingHorizontal: toolbarTokens.buttonPadX, gap: toolbarTokens.iconGap }}
                   disabled={wt().isCurrent || wt().prunable || (w.busy() || w.blocked())}
                   tip={wt().prunable ? "目录已缺失，无法切换" : undefined}
                   onPress={() => void w.switchTo(wt().path)}
@@ -88,10 +89,10 @@ export function WorktreeDetail(props: { s: State }) {
                   label="一键清理"
                   color={removeDisabledReason() ? c().ink3 : c().delInk}
                   framed
-                  density="sm"
+                  density="md"
                   disabled={!!removeDisabledReason() || (w.busy() || w.blocked())}
                   tip={removeDisabledReason() ?? "清理该关联工作树"}
-                  style={{ backgroundColor: c().surface }}
+                  style={{ backgroundColor: c().surface, paddingHorizontal: toolbarTokens.buttonPadX, gap: toolbarTokens.iconGap }}
                   onPress={() => confirmingRemove.set(!confirmingRemove())}
                 />
               </PanelHeader>

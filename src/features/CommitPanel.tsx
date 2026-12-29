@@ -130,6 +130,13 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
     const kind = s.activeOperation()?.kind;
     return kind === "commit" || kind === "amend" || kind === "push" || s.submission.executing();
   };
+  // 提交/预览进行中保持主按钮外观与宽度稳定，只通过旋转图标与禁用态表达加载。
+  const submitActive = computed(() => canSubmit() || isSubmitting() || !!s.submission.preparing());
+  const submitMinWidth = () => {
+    const digits = String(s.chosen().length).length;
+    const base = mode() === "push" ? 140 : mode() === "amend" ? 124 : 108;
+    return scalePx(base + Math.max(0, digits - 1) * 7);
+  };
   const isPushing = computed(() => s.activeOperation()?.kind === "push");
   const pushPendingRetry = computed(() => !!s.submission.report()?.retryPush);
 
@@ -281,24 +288,25 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                   <View
                     style={{
                       ...row,
-                      backgroundColor: canSubmit() ? c().ctaBg : c().surface,
+                      backgroundColor: submitActive() ? c().ctaBg : c().surface,
                       borderRadius: dim.radius,
                       borderCurve: "continuous",
                       borderWidth: 1,
-                      borderColor: canSubmit() ? c().ctaBorder : c().lineSoft,
+                      borderColor: submitActive() ? c().ctaBorder : c().lineSoft,
                       ...interactionTransition("field", "background-color, border-color"),
                     }}
                   >
                     <Btn
-                      main={canSubmit()}
+                      main={submitActive()}
                       id="submit"
                       tip={s.commitGate.submitBlockReason() || "打开提交预览并确认"}
                       icon={isSubmitting() || s.submission.preparing() ? "refresh" : "commit"}
                       busy={isSubmitting() || s.submission.preparing()}
-                      color={canSubmit() ? undefined : c().ink3}
+                      color={submitActive() ? undefined : c().ink3}
                       style={{
                         backgroundColor: "transparent",
                         borderWidth: 0,
+                        minWidth: submitMinWidth(),
                         borderTopLeftRadius: dim.radius - 1,
                         borderBottomLeftRadius: dim.radius - 1,
                         borderTopRightRadius: 0,
@@ -314,12 +322,12 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                       s={s}
                       trigger={
                         <Btn
-                          main={canSubmit()}
+                          main={submitActive()}
                           icon="down"
                           tip={s.capabilities.commit ? "更多提交方式" : "暂不支持其他提交方式"}
                           hasPopup
                           expanded={s.popup() === "commit"}
-                          color={canSubmit() ? undefined : c().ink2}
+                          color={submitActive() ? undefined : c().ink2}
                           disabled={!s.capabilities.commit || s.commitGate.commitBusy() || s.submission.preparing()}
                           style={{
                             backgroundColor: "transparent",
@@ -333,7 +341,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                             borderBottomRightRadius: dim.radius - 1,
                             boxShadow: undefined,
                             borderLeftWidth: 1,
-                            borderColor: canSubmit() ? c().ctaHi : c().lineSoft,
+                            borderColor: submitActive() ? c().ctaHi : c().lineSoft,
                           }}
                         />
                       }
@@ -379,7 +387,6 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                       size={11.5}
                       density="dense"
                       disabled={!s.capabilities.commit || s.commitGate.commitBusy() || s.submission.preparing()}
-                      style={{ paddingHorizontal: 8 }}
                     />
                   }
                 />

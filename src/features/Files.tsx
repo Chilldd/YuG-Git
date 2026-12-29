@@ -25,7 +25,7 @@ import { pathOf, splitGitPath, type Change, type FileStatus } from "../contracts
 import { fileStatusDisplay } from "../contracts/fileStatus";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
-import { palette as c, font, monoFont, row, fill, dim, tabular, controlSize, scaledControlHeight, typeScale } from "../design/theme";
+import { palette as c, font, monoFont, row, fill, dim, tabular, controlSize, scaledControlHeight, toolbarTokens, typeScale } from "../design/theme";
 import { shortcutBinding, shortcutLabel } from "../design/shortcuts";
 import { type RowNavigation, createRowNavigation, createVirtualViewport, createVirtualWindow, VIRTUALIZE_MIN_ITEMS } from "../ui/virtualWindow";
 import { buildFileTree, flattenFileTree, TREE_BASE_PAD, TREE_INDENT_STEP, scaledTreeRow, scaledFlatRow, type TreeRow } from "../ui/fileTree";
@@ -271,7 +271,7 @@ function FileList<T>(p: {
       onMouseUp={() => p.model.s.activeSearchTarget.set("list")}
       onFocusIn={() => p.model.s.activeSearchTarget.set("list")}
     >
-      <PanelHeader style={{ paddingHorizontal: dim.barInset, paddingVertical: 4, gap: 4, flexWrap: "nowrap" }}>
+      <PanelHeader style={{ paddingHorizontal: dim.barInset, paddingVertical: 4, gap: 2, flexWrap: "nowrap" }}>
         {p.selectAll}
         <View style={{ ...row, gap: 4, flexShrink: 0 }}>
           <View style={model.s.headerMotion}>
@@ -302,7 +302,7 @@ function FileList<T>(p: {
           {!model.readOnly && model.headerExtra ? (
             <>
               {model.headerExtra}
-              <View style={{ width: 1, height: 14, backgroundColor: c().line, marginHorizontal: 2, flexShrink: 0 }} />
+              <View style={{ width: toolbarTokens.dividerWidth, height: toolbarTokens.dividerHeight, backgroundColor: c().lineSoft, marginHorizontal: 2, flexShrink: 0 }} />
             </>
           ) : null}
           {p.toolbarExtra ?? null}
@@ -311,8 +311,8 @@ function FileList<T>(p: {
             icon="tree"
             selected={tree()}
             pressed={tree()}
-            density="sm"
-            style={{ width: scaledControlHeight("sm"), paddingHorizontal: 0 }}
+            density="md"
+            style={{ width: scaledControlHeight("md"), paddingHorizontal: 0 }}
             onPress={() => model.s.save(model.readOnly ? { historyTree: !tree() } : { tree: !tree() })}
           />
           <Btn
@@ -322,8 +322,8 @@ function FileList<T>(p: {
             icon="search"
             selected={search()}
             pressed={search()}
-            density="sm"
-            style={{ width: scaledControlHeight("sm"), paddingHorizontal: 0 }}
+            density="md"
+            style={{ width: scaledControlHeight("md"), paddingHorizontal: 0 }}
             onPress={() => {
               search.set(!search());
               q.set("");
@@ -346,7 +346,7 @@ function FileList<T>(p: {
               backgroundColor: c().addInk,
             }} />
           </View>
-          <Btn id="nextUnreviewedFile" label="下一未审阅" icon="right" density="xs" size={11.5}
+          <Btn id="nextUnreviewedFile" label="下一未审阅" icon="right" density="sm" size={11.5}
             tip={`跳到下一个可见的未审阅文件（${shortcutLabel("nextUnreviewed")}），进度包含全部改动文件`} disabled={!nextReview()}
             style={{ paddingHorizontal: 6, flexShrink: 0 }}
             onPress={selectNextReview} />
@@ -843,15 +843,16 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
             id="conflictsOnlyFilter"
             label={`仅看冲突 ${conflictsCount()}`}
             tip="只显示存在合并冲突的文件"
-            size={11}
-            density="xs"
+            size={11.5}
+            density="md"
             selected={conflictsOnly()}
             pressed={conflictsOnly()}
             color={conflictsOnly() ? c().statusConflictInk : c().ink2}
             style={{
-              paddingHorizontal: 6,
+              paddingHorizontal: toolbarTokens.buttonPadX,
+              gap: toolbarTokens.iconGap,
               backgroundColor: conflictsOnly() ? c().statusConflictBg : "transparent",
-              borderWidth: conflictsOnly() ? 1 : 0,
+              borderWidth: 1,
               borderColor: conflictsOnly() ? c().statusConflictBorder : "transparent",
             }}
             onPress={() => conflictsOnly.set(!conflictsOnly())}

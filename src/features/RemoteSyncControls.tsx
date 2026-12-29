@@ -1,7 +1,7 @@
 import { interactionTransition } from "../ui/motion";
 import { View, Text } from "nsh";
 import { Btn, Icon } from "../ui/controls";
-import { palette as c, row, font, dim, scaledDim, tabular, textScale } from "../design/theme";
+import { palette as c, row, font, dim, scaledDim, tabular, textScale, toolbarTokens } from "../design/theme";
 import type { State } from "../app/state";
 
 export function RemoteSyncControls(props: { s: State; stripWidth?: () => number }) {
@@ -23,7 +23,7 @@ export function RemoteSyncControls(props: { s: State; stripWidth?: () => number 
         ...row,
         height: scaledDim.control(),
         flexShrink: 0,
-        gap: 2,
+        gap: toolbarTokens.itemGap,
       }}
     >
       {(["fetch", "pull", "push"] as const).map((kind) => {
@@ -73,8 +73,8 @@ export function RemoteSyncControls(props: { s: State; stripWidth?: () => number 
             style={{
               height: scaledDim.control(),
               width: compact() ? Math.round(30 * textScale()) : undefined,
-              paddingHorizontal: compact() ? 0 : 8,
-              borderRadius: dim.radius,
+              paddingHorizontal: compact() ? 0 : toolbarTokens.buttonPadX,
+              borderRadius: toolbarTokens.radius,
               borderWidth: 0,
               boxShadow: undefined,
             }}
@@ -87,7 +87,7 @@ export function RemoteSyncControls(props: { s: State; stripWidth?: () => number 
                   : s.requestPush()
             }
           >
-            <View style={{ ...row, gap: compact() ? 0 : 5 }}>
+            <View style={{ ...row, gap: compact() ? 0 : toolbarTokens.iconGap }}>
               <View style={{ width: 14, height: 14, alignItems: "center", justifyContent: "center" }}>
                 <Icon name={kind} color={highlightColor()} busy={s.busy() === kind} />
                 {kind !== "fetch" ? (

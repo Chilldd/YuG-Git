@@ -9,7 +9,7 @@ import {
 import { cleanup, computed, effect, linkedSignal, signal, Scroll, untracked, View, Text, windowSize, type ViewRef } from "nsh";
 import { formatHeadSummary, shortSha, type LocalBranch, type UpstreamTracking } from "../contracts/git";
 import { Badge, Btn, EmptyState, Flyout, FocusableRow, FormField, Icon, Search } from "../ui/controls";
-import { palette as c, row, fill, font, monoFont, controlSize, dim, scalePx, textScale } from "../design/theme";
+import { palette as c, row, fill, font, monoFont, controlSize, dim, scalePx, textScale, toolbarTokens } from "../design/theme";
 import { shortcutLabel } from "../design/shortcuts";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
@@ -334,11 +334,38 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
   const triggerWidth = () => {
     const strip = props.stripWidth?.() ?? 0;
     const minW = Math.round(116 * textScale());
-    const maxW = Math.round(148 * textScale());
-    if (strip > 0) {
-      return Math.max(minW, Math.min(maxW, Math.round(strip * 0.34)));
+    const maxW = Math.round(240 * textScale());
+    // 按当前仓库标签实际所需宽度预留空间，避免分支名增长时挤压仓库标签或其他操作。
+    const compact = strip > 0 && strip < 520 * textScale();
+    const groupGap = compact ? 6 : toolbarTokens.groupGap;
+    const gitWidth = Math.round((compact ? 3 * 30 + toolbarTokens.itemGap * 2 : 192) * textScale());
+    let repoTabs = 0;
+    for (const item of s.pinnedRepos()) {
+      let textWidth = 0;
+      for (const ch of s.displayName(item)) textWidth += ch.charCodeAt(0) > 0xff ? 13 : 6.5;
+      repoTabs += Math.round((16 + textWidth) * textScale());
     }
-    return Math.max(minW, Math.min(maxW, windowSize().width - s.left() - 500));
+    repoTabs += Math.max(0, s.pinnedRepos().length - 1) * toolbarTokens.itemGap;
+    const repoScroll = Math.min(Math.round(480 * textScale()), repoTabs + 4);
+    const reserved =
+      toolbarTokens.itemGap +
+      Math.round(28 * textScale()) +
+      groupGap +
+      gitWidth +
+      groupGap * 2 + toolbarTokens.dividerWidth +
+      13 + 4 +
+      repoScroll +
+      4 +
+      Math.round(78 * textScale());
+    const available = strip > 0
+      ? strip - reserved
+      : windowSize().width - s.left() - 500;
+    const cap = Math.max(minW, Math.min(maxW, Math.round(available)));
+    // 短分支名保持紧凑，长分支名在可用宽度内尽量展示，不挤压其他操作。
+    let labelWidth = 0;
+    for (const ch of branchLabel()) labelWidth += ch.charCodeAt(0) > 0xff ? 13 : 7;
+    const preferred = Math.round((6 + 14 + 4 + labelWidth + 4 + 12 + 6) * textScale());
+    return Math.max(minW, Math.min(cap, preferred));
   };
   return (
     <Flyout label="分支管理"
@@ -361,7 +388,8 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
           disabled={!s.repo() || branchBlocked()}
           style={{
             backgroundColor: "transparent",
-            paddingHorizontal: 8,
+            paddingHorizontal: toolbarTokens.buttonPadX,
+            gap: toolbarTokens.iconGap,
             justifyContent: "flex-start",
             width: triggerWidth(),
             flexShrink: 0,

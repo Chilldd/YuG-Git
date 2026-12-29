@@ -1,6 +1,6 @@
 import { cleanup, computed, Text, View, windowSize, type JSX, type Signal, type ViewStyle } from "nsh";
 import { Dialog, Menu, MenuItem, MenuSeparator, Popover, TitleBar } from "nsh/base";
-import { border, dim, focusRingStyle, font, palette as c, row } from "../design/theme";
+import { border, dim, focusRingStyle, font, palette as c, row, scaledControlHeight } from "../design/theme";
 import {
   DialogSurface,
   dialogAnimation,
@@ -127,13 +127,13 @@ export function RowActionMenu(p: {
               onMouseEnter={() => tip.enter()}
               onMouseLeave={() => tip.leave()}
               style={{
-                width: dim.minTarget,
-                height: dim.minTarget,
+                width: scaledControlHeight("md"),
+                height: scaledControlHeight("md"),
                 minWidth: dim.minTarget,
                 minHeight: dim.minTarget,
                 alignItems: "center",
                 justifyContent: "center",
-                borderRadius: dim.radiusSm,
+                borderRadius: dim.radius,
                 borderCurve: "continuous",
                 flexShrink: 0,
                 opacity: p.reveal === false ? 0 : 1,
@@ -144,7 +144,7 @@ export function RowActionMenu(p: {
                 backgroundColor: c().hover,
                 ...interactionTransition("hover", "background-color, opacity"),
               }}
-              activeStyle={{ opacity: 1, ...pressStyle("icon") }}
+              activeStyle={{ opacity: 1, backgroundColor: c().pressed, ...pressStyle("icon") }}
               focusVisibleStyle={{ opacity: 1, ...focusRingStyle() }}
               onFocus={() => p.onFocusChange?.(true)}
               onBlur={() => p.onFocusChange?.(false)}

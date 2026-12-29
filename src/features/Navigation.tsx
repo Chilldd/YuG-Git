@@ -2,7 +2,7 @@ import { FadeLabel, interactionTransition } from "../ui/motion";
 import { computed, platform, signal, View, Text, windowSize, type JSX, type Signal, type ViewRef } from "nsh";
 import { titleBar } from "nsh/desktop";
 import { BrandLogo, Btn, Icon, SlidingUnderline, TitleBarSurface, indicatorSelection } from "../ui/controls";
-import { palette as c, row, fill, focusRingStyle, font, dim, scaledDim, scaledControlHeight, tabular, textScale, typeScale } from "../design/theme";
+import { palette as c, row, fill, focusRingStyle, font, dim, space, scaledDim, scaledControlHeight, tabular, textScale, toolbarTokens, typeScale } from "../design/theme";
 import { shortcutLabel } from "../design/shortcuts";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
@@ -246,10 +246,10 @@ export function TopBar(props: {
           ...fill,
           paddingLeft: dim.barInset,
           paddingRight: dim.barInset + titleBarInsets().rightControls,
-          gap: compactStrip() ? 6 : 8,
+          gap: 0,
         }}
       >
-        <View style={{ ...row, gap: 4, flexShrink: 0 }}>
+        <View style={{ ...row, gap: toolbarTokens.itemGap, flexShrink: 0 }}>
           {props.branches}
           <Btn
             id="refresh"
@@ -263,9 +263,19 @@ export function TopBar(props: {
             }}
             onPress={() => void s.refresh()}
           />
+        </View>
+        <View style={{ marginLeft: compactStrip() ? space.sm : toolbarTokens.groupGap, flexShrink: 0 }}>
           {props.remoteSync}
         </View>
-        <View style={{ height: 16, width: 1, backgroundColor: c().line, marginHorizontal: 1 }} />
+        <View
+          style={{
+            height: toolbarTokens.dividerHeight,
+            width: toolbarTokens.dividerWidth,
+            backgroundColor: c().lineSoft,
+            marginHorizontal: compactStrip() ? space.sm : toolbarTokens.groupGap,
+            flexShrink: 0,
+          }}
+        />
         {props.repositories}
       </View>
     </TitleBarSurface>

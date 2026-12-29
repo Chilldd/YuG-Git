@@ -152,6 +152,38 @@ export const space = {
   xxl: 24,
 } as const;
 
+// 按钮体系令牌：业务组件只选择语义（main/danger/framed/selected），尺寸与状态细节集中在这里。
+export const buttonTokens = {
+  iconSize: 14,
+  gap: space.sm,
+  badgeGap: space.xs,
+  borderWidth: 1,
+  minWidth: dim.minTarget,
+  toolbarHeight: dim.control,
+  groupGap: space.xs,
+  weight: {
+    primary: 500,
+    secondary: 400,
+    selected: 500,
+    emphasis: 600,
+  },
+} as const;
+
+// 工具栏密度规范：统一高度、图标、间距与分隔线，避免各组控件叠加出不同的实际间距。
+export const toolbarTokens = {
+  height: dim.control,
+  iconButton: dim.control,
+  iconSize: 14,
+  iconGap: space.xs,
+  buttonPadX: space.sm,
+  itemGap: 2,
+  groupGap: space.md,
+  dividerHeight: space.xl,
+  dividerWidth: 1,
+  radius: dim.radius,
+  countWidth: 36,
+} as const;
+
 export const sans = '"Segoe UI Variable Text", "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", sans-serif';
 export const display = '"Segoe UI Variable Display", "Segoe UI Variable Text", "Microsoft YaHei UI", sans-serif';
 export const mono = '"JetBrains Mono", "Cascadia Code", "Consolas", "DejaVu Sans Mono", monospace';

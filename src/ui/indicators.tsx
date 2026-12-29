@@ -352,6 +352,7 @@ export function Segmented(p: {
             borderRadius: dim.radiusSm,
             borderCurve: "continuous",
             backgroundColor: c().selected,
+            boxShadow: c().segmentShadow,
             width: baseWidth(),
             ...indicator.style,
           }}
@@ -380,14 +381,19 @@ export function Segmented(p: {
                 else controls.delete(i);
               }}
               size={12}
-              density="xs"
+              density="sm"
               color={p.active === i ? c().ink : c().ink3}
               weight={p.active === i ? 600 : 500}
               accessibilityState={{ checked: p.active === i, selected: p.active === i }}
               style={{
-                paddingHorizontal: item.label ? 9 : 5,
+                paddingHorizontal: item.label ? 9 : 6,
                 borderWidth: 0,
                 backgroundColor: "transparent",
+                boxShadow: undefined,
+              }}
+              hoverStyle={{ backgroundColor: p.active === i ? "transparent" : c().hover }}
+              activeStyle={{
+                backgroundColor: p.active === i ? "transparent" : c().pressed,
                 boxShadow: undefined,
               }}
               selected={p.active === i}

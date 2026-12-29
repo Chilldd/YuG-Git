@@ -193,7 +193,6 @@ export function ThemePicker(p: {
               ? `${t("system")}，当前${labelOf(p.resolved())}`
               : t("system")
           }
-          style={{ paddingHorizontal: 8 }}
           onPress={p.onToggleSystem}
         />
         <View style={{ flex: 1 }} />
@@ -203,7 +202,6 @@ export function ThemePicker(p: {
           tip="恢复默认主题（跟随系统）"
           density="sm"
           framed
-          style={{ paddingHorizontal: 8 }}
           onPress={p.onReset}
         />
       </View>

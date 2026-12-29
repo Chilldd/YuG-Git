@@ -98,7 +98,8 @@ export function Icon(p: {
         const scale = dimSize() / 24;
         ctx.scale(scale, scale);
         ctx.strokeStyle = p.color ?? c().ink2;
-        ctx.lineWidth = p.name === "check" ? 2.8 : 1.65;
+        // 勾选图标在不同尺寸下保持同一视觉线宽，避免与其它 14px 图标并排时忽粗忽细。
+        ctx.lineWidth = p.name === "check" ? (2.8 * 10) / dimSize() : 1.65;
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
         const path = new Path2D(paths[p.name]);

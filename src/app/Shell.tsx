@@ -6,7 +6,7 @@ import {
   pathOf,
   type GitService,
 } from "../contracts/git";
-import { dim, fill, font, palette as c, scaledDim, tabular } from "../design/theme";
+import { dim, fill, font, palette as c, scaledDim, tabular, toolbarTokens } from "../design/theme";
 import { Btn, Skeleton } from "../ui/controls";
 import { Files, OverviewFiles } from "../features/Files";
 import { OverviewDetail, HistoryDetail } from "./DiffViews";
@@ -50,8 +50,8 @@ function Workspace(props: { s: State; accessory?: WorkspaceAccessory }) {
       icon="stash"
       accessibilityLabel={hasStash() ? `暂存箱 ${s.stashState.count()}` : "打开暂存箱"}
       tip={`打开暂存箱（${shortcutLabel("stash")}）`}
-      density="sm"
-      style={{ paddingHorizontal: 6, gap: 4 }}
+      density="md"
+      style={{ paddingHorizontal: toolbarTokens.buttonPadX, gap: toolbarTokens.iconGap }}
       onPress={s.stashState.openDialog}
     >
       <If when={hasStash()}>

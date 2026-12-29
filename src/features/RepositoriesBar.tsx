@@ -209,13 +209,10 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                               ? s.activeOperation()!.label
                               : undefined
                           }
+                          density="md"
                           style={{
-                            height: scaledDim.control(),
                             paddingHorizontal: 8,
-                            borderRadius: dim.radius,
-                            borderWidth: 0,
                             backgroundColor: "transparent",
-                            boxShadow: undefined,
                           }}
                           onPress={() => {
                             tabRefs.get(id)?.focus();
@@ -271,8 +268,8 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
             hasPopup
             expanded={s.popup() === "repos"}
             size={12}
-            density="sm"
-            style={{ paddingHorizontal: 8, flexShrink: 0 }}
+            density="md"
+            style={{ flexShrink: 0 }}
           >
             <Icon name="down" size={11.5} color={c().ink3} />
           </Btn>
@@ -291,14 +288,10 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
             size={12.5}
             color={c().ink}
             disabled={!!s.busy()}
-            density="lg"
-            style={{
-              borderColor: c().controlBorder,
-              backgroundColor: c().surface,
-            }}
+            density="md"
             onPress={() => void s.pickAndOpenFolder()}
           />
-          {s.cloneAvailable ? <Btn id="cloneRepository" label="克隆…" framed density="sm" disabled={!!s.busy()} onPress={s.requestClone} /> : null}
+          {s.cloneAvailable ? <Btn id="cloneRepository" label="克隆…" framed density="md" disabled={!!s.busy()} onPress={s.requestClone} /> : null}
         </View>
         <If when={!!q().trim() && matches().length > 0}>
         <Text role="status" accessibilityLiveRegion="polite" style={font(12, c().ink2)}>
