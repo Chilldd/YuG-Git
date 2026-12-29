@@ -1,0 +1,4 @@
+interface:
+  display_name: "SkelEcho"
+  short_description: "Preview and sync skeletons across Web and native apps"
+  default_prompt: "$skelecho Preview this component’s skeleton in its own framework, check for layout drift and ask before applying it."
