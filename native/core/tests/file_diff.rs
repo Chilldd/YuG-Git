@@ -602,6 +602,15 @@ fn large_tracked_and_untracked_diffs_truncate_at_preview_limit() {
         assert_eq!(untracked_patch.len(), DIFF_PREVIEW_LIMIT_BYTES);
         assert!(untracked_patch.contains("UNTRACKED_HEAD_SENTINEL"));
         assert!(!untracked_patch.contains("UNTRACKED_TAIL_SENTINEL"));
+
+        for (path, tail) in [("tracked.txt", "TRACKED_TAIL_SENTINEL"), ("untracked.txt", "UNTRACKED_TAIL_SENTINEL")] {
+            let expanded = service.file_diff_for_preview(&worktree, path, comparison, false, true).unwrap();
+            let (text, cut) = text_state(&expanded.content);
+            assert!(!cut);
+            assert!(text.contains(tail));
+            let normal = service.file_diff(&worktree, path, comparison, false).unwrap();
+            assert!(text_state(&normal.content).1, "扩大预览不得污染默认缓存");
+        }
     }
 
     sandbox.git_ok(&repo, &["add", "--", "tracked.txt"]);

@@ -51,7 +51,7 @@ impl BridgeState {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn service(&self, operation: &str, target: &str) -> BridgeResult<Arc<WorkspaceService>> {
+    pub(crate) fn service(&self, operation: &str, target: &str) -> BridgeResult<Arc<WorkspaceService>> {
         self.read_core()
             .as_ref()
             .cloned()

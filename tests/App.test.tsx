@@ -331,6 +331,16 @@ test("文件、分支、仓库与历史搜索支持清空和空结果重置", as
   await app.waitUntil(() => app.value("id:historySearch") === "");
 });
 
+test("当前差异可从更多操作复制，状态栏不展示整份补丁", async () => {
+  const app = await start();
+  await app.press("id:overviewFile-" + TENDER);
+  await app.waitFor("id:diffHeaderOverflow");
+  await app.press("id:diffHeaderOverflow");
+  await app.waitFor("id:copyDiffMenuItem");
+  await app.press("id:copyDiffMenuItem");
+  await app.waitUntil(() => app.texts().some((line) => line === "已复制 · 差异 · " + TENDER));
+});
+
 test("差异视图支持上一处与下一处更改导航及快捷键", async () => {
   const app = await start();
   const counter = () => app.accessibility("id:diffHunkCounter")?.name;

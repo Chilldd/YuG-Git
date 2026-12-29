@@ -9,7 +9,7 @@ pub use model::{
     CommitBase, CommitDetail, CommitFileChange, CommitFileDiff, CommitFileStatus, CommitSummary,
     HistoryPage, HistoryRequest, HistoryScope,
 };
-pub(crate) use query::{read_commit_detail, read_commit_file_diff, read_history};
+pub(crate) use query::{read_commit_detail, read_commit_file_diff, read_commit_file_diff_with_limit, read_history};
 
 pub(crate) fn map_commit_file_status(status: ParsedCommitStatus) -> CommitFileStatus {
     match status {

@@ -272,6 +272,10 @@ export function WorktreeDetail(props: { s: State }) {
                       </View>
                     </View>
                     <View style={{ height: 1, backgroundColor: c().lineSoft }} />
+                    {s.externalToolsAvailable ? <View style={{ ...row, gap: 8, flexWrap: "wrap" }}>
+                      <Btn label="打开编辑器" density="sm" framed disabled={wt().prunable || !!s.busy()} onPress={() => void s.openExternal("editor", wt().path)} />
+                      <Btn label="打开终端" density="sm" framed disabled={wt().prunable || !!s.busy()} onPress={() => void s.openExternal("terminal", wt().path)} />
+                    </View> : null}
                     <View style={{ ...row, flexWrap: "wrap", gap: 20 }}>
                       <View style={{ gap: 4, minWidth: 0, flexShrink: 1 }}>
                         <Text style={{ ...font(11.5, c().ink3), fontWeight: 500 }}>分支</Text>

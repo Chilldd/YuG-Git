@@ -157,6 +157,21 @@ pub(crate) fn read_commit_file_diff(
     path: &str,
     full_context: bool,
 ) -> Result<CommitFileDiff, CoreError> {
+    read_commit_file_diff_with_limit(git, cache, root, commit_id, parent_id, path, full_context, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn read_commit_file_diff_with_limit(
+    git: &GitCli,
+    cache: &HistoryCache,
+    root: &Path,
+    commit_id: &str,
+    parent_id: Option<&str>,
+    path: &str,
+    full_context: bool,
+    large: bool,
+) -> Result<CommitFileDiff, CoreError> {
+    let limit = if large { changes::DIFF_LARGE_LIMIT_BYTES } else { changes::DIFF_PREVIEW_LIMIT_BYTES };
     let ctx = resolve_worktree_context(git, cache, root, OPERATION_DIFF)?;
     if path.is_empty() {
         return Err(invalid_request(
@@ -198,7 +213,7 @@ pub(crate) fn read_commit_file_diff(
                 "从提交改动列表中选择文件后重试",
             )
         })?;
-    if let Some(stamp) = metadata_stamp {
+    if let Some(stamp) = metadata_stamp.filter(|_| !large) {
         if let Some(cached_content) = cache.get_commit_file_diff(
             &ctx.git_common_dir,
             &commit_id,
@@ -234,11 +249,11 @@ pub(crate) fn read_commit_file_diff(
         &paths,
         &excluded_paths,
         full_context,
-        changes::DIFF_PREVIEW_LIMIT_BYTES,
+        limit,
         OPERATION_DIFF,
     )?;
-    let content = changes::raw_to_content(raw, file.original_path.is_some());
-    if let Some(stamp) = metadata_stamp {
+    let content = changes::raw_to_content_with_limit(raw, file.original_path.is_some(), limit);
+    if let Some(stamp) = metadata_stamp.filter(|_| !large) {
         cache.put_commit_file_diff(
             &ctx.git_common_dir,
             commit_id.clone(),

@@ -8,6 +8,7 @@ import {
 import { createConnection, createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 const project = realpathSync(fileURLToPath(new URL("../", import.meta.url)));
@@ -16,6 +17,13 @@ const root = realpathSync(mkdtempSync(join(tmpdir(), "yug-git-ui-")));
 const main = join(root, "yug-primary");
 const linked = join(root, "yug-linked");
 const bare = join(root, "yug-remote.git");
+const review = join(root, "yug-review");
+const cloned = join(root, "yug-cloned");
+const ssh = join(root, "bridge-ssh.sh");
+const tool = "bridge-tool.cjs";
+const toolResult = join(review, "bridge-tool.json");
+const hunkBase = Array.from({ length: 24 }, (_, i) => `fixture line ${i + 1}\n`).join("");
+const remainingHunk = hunkBase.replace("fixture line 20\n", "remaining hunk\n");
 const settings = join(root, "data", "local-git.json");
 const env = { ...process.env };
 for (const key of Object.keys(env)) if (/^GIT_/i.test(key)) delete env[key];
@@ -28,7 +36,7 @@ Object.assign(env, {
 });
 
 function git(dir, ...args) {
-  assert.ok(dir === main || dir === linked || dir === bare);
+  assert.ok([main, linked, bare, review, cloned].includes(dir));
   assert.equal(realpathSync(dir), dir);
   const run = (...params) => execFileSync("git", params, { cwd: dir, env });
   if (args[0] !== "init" && dir !== bare) assert.equal(realpathSync(run("rev-parse", "--show-toplevel").toString().trim()), dir);
@@ -58,6 +66,53 @@ function prepare() {
       { id: "linked", path: linked, pinned: false, opened_order: 1 },
     ],
   }));
+}
+
+function prepareReview() {
+  mkdirSync(review);
+  git(review, "init", "-q", "-b", "main", "--template=" + join(root, "hooks"));
+  writeFileSync(join(review, "hunks.txt"), hunkBase);
+  writeFileSync(join(review, "index.txt"), "committed\n");
+  git(review, "add", ".");
+  git(review, "commit", "-qm", "Review base");
+  writeFileSync(join(review, "large.txt"), "large history fixture\n".repeat(7000) + "large history tail\n");
+  git(review, "add", "large.txt");
+  git(review, "commit", "-qm", "Large history change");
+
+  writeFileSync(join(review, "hunks.txt"), remainingHunk.replace("fixture line 2\n", "discarded hunk\n"));
+  writeFileSync(join(review, "index.txt"), "staged\n");
+  git(review, "add", "index.txt");
+
+  // Git 通过受控 SSH 夹具读取本地对象，不连接网络，也不执行远端传入的命令。
+  writeFileSync(ssh, [
+    '[ "$1" = "git@fixture.invalid" ] || exit 1',
+    '[ "$2" = "git-upload-pack \'/bridge.git\'" ] || exit 1',
+    'exec git upload-pack "$YUG_GIT_TEST_SOURCE"',
+    "",
+  ].join("\n"));
+  // 使用当前 Node 启动仓库内的测试脚本，记录实际工作目录和文件路径。
+  writeFileSync(join(review, tool), `
+const { renameSync, writeFileSync } = require("node:fs");
+writeFileSync(${JSON.stringify(toolResult + ".tmp")}, JSON.stringify({ cwd: process.cwd(), file: __filename }));
+renameSync(${JSON.stringify(toolResult + ".tmp")}, ${JSON.stringify(toolResult)});
+`);
+}
+
+async function verifyReview(head, index) {
+  assert.equal(readFileSync(join(review, "hunks.txt"), "utf8"), remainingHunk);
+  assert.deepEqual(git(review, "rev-parse", "HEAD"), head);
+  assert.deepEqual(git(review, "ls-files", "--stage"), index);
+  assert.deepEqual(git(cloned, "rev-parse", "HEAD^"), head);
+  assert.deepEqual(git(cloned, "rev-parse", "refs/remotes/origin/main"), head);
+  assert.deepEqual(git(cloned, "rev-parse", "HEAD^{tree}"), git(review, "rev-parse", "HEAD~1^{tree}"));
+  assert.equal(git(cloned, "status", "--porcelain").toString().trim(), "");
+  const deadline = Date.now() + 5000;
+  while (!existsSync(toolResult) && Date.now() < deadline) await delay(25);
+  assert.ok(existsSync(toolResult), "外部工具未写入测试结果");
+  const launched = JSON.parse(readFileSync(toolResult, "utf8"));
+  assert.equal(realpathSync(launched.cwd), review);
+  assert.equal(realpathSync(launched.file), join(review, tool));
+  console.log("代码块、独立索引、克隆、回退提交与外部工具核对通过");
 }
 
 const client = join("ext", "yug-git-native", "src", "client.rs");
@@ -104,7 +159,11 @@ function syncApp() {
   const config = JSON.parse(readFileSync(join(project, "nsh.json")));
   config.id = "dev.yug.git.integration";
   syncFile("nsh.json", Buffer.from(JSON.stringify(config)));
-  syncFile("BridgeContracts.tsx", readFileSync(join(project, "scripts/BridgeContracts.tsx")));
+  const scenario = readFileSync(join(project, "scripts/BridgeContracts.tsx"), "utf8");
+  const placeholder = 'JSON.parse("null")';
+  assert.ok(scenario.includes(placeholder));
+  syncFile("BridgeContracts.tsx", Buffer.from(scenario.replace(placeholder,
+    () => JSON.stringify({ review, cloned, tool, node: process.execPath }))));
   syncFile("Integration.test.tsx", readFileSync(join(project, "scripts/integration.tsx")));
 }
 
@@ -170,14 +229,23 @@ const pipe = process.platform === "win32" ? "\\\\.\\pipe\\yug-git-" + id : join(
 try {
   await acquireGuard(guard, pipe);
   prepare();
+  prepareReview();
   syncApp();
   const parent = git(main, "rev-parse", "HEAD");
   const staged = git(main, "ls-files", "--stage", "--", "A.txt");
+  const reviewHead = git(review, "rev-parse", "HEAD");
+  const reviewIndex = git(review, "ls-files", "--stage");
   // 两次独立启动让第二次只能从磁盘恢复仓库和草稿。
-  const run = filter => execFileSync(process.execPath,
+  const run = (filter, extraEnv = {}) => execFileSync(process.execPath,
     [join(project, "scripts/nsh.mjs"), "test", "Integration.test.tsx", "--filter", filter],
-    { cwd: app, env, stdio: "inherit" });
-  run("桥接契约");
+    { cwd: app, env: { ...env, ...extraEnv }, stdio: "inherit" });
+  run("桥接契约", {
+    GIT_SSH_COMMAND: 'sh "$YUG_GIT_TEST_SSH"',
+    GIT_SSH_VARIANT: "simple",
+    YUG_GIT_TEST_SSH: ssh.replaceAll("\\", "/"),
+    YUG_GIT_TEST_SOURCE: review.replaceAll("\\", "/"),
+  });
+  await verifyReview(reviewHead, reviewIndex);
   assert.deepEqual(git(main, "rev-parse", "HEAD"), parent);
   assert.deepEqual(git(main, "ls-files", "--stage", "--", "A.txt"), staged);
   const lock = join(main, ".git", "index.lock");

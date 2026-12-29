@@ -1,4 +1,4 @@
-import { batch, cleanup, computed, effect, signal, untracked, type Signal } from "nsh";
+import { batch, cleanup, computed, effect, linkedSignal, signal, untracked, type Signal } from "nsh";
 import { pathOf, type Change, type GitService, type ServiceResult } from "../contracts/git";
 import { hasTextPatch, type DiffContent } from "../contracts/diff";
 import type { Detail, Summary } from "../contracts/history";
@@ -410,6 +410,11 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
     );
   });
 
+  const largeDiff = linkedSignal(() => {
+    repo(); currentEpoch(); selectedId(); info()?.parentId; file() && pathOf(file()!);
+    return false;
+  });
+
   const patch = signal<{
     repoId: string;
     epoch: number;
@@ -417,6 +422,7 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
     parentId: string | null;
     file: Change;
     fullContext: boolean;
+    large?: boolean;
     response: ServiceResult<DiffContent>;
   }>();
   const activePatch = computed(() => {
@@ -434,6 +440,7 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
     const id = repo();
     const current = currentEpoch();
     const full = fullContext();
+    const large = largeDiff();
     const retryCount = retryPatch();
     if (!visible()) return;
     let active = true;
@@ -462,14 +469,14 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
       prev.commitId === target.commit.id &&
       prev.parentId === parentId &&
       pathOf(prev.file) === entryPath &&
-      prev.fullContext === full &&
+      prev.fullContext === full && !!prev.large === large &&
       prev.response.ok &&
       loadedPatchEpoch === current
     ) {
       return;
     }
     const cacheKey = `${id}\0${current}\0${target.commit.id}\0${parentId ?? ""}\0${entryPath}\0${full ? "1" : "0"}`;
-    if (!isRetry) {
+    if (!isRetry && !large) {
       const cached = diffCache.get(cacheKey);
       if (cached) {
         queueMicrotask(() => {
@@ -507,12 +514,14 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
     // 用同一次详情结果匹配补丁，避免同名文件或合并提交的不同父版本串用。
     const diff = firstPreview?.diff;
     if (firstPreview?.repoId === id) firstPreview = undefined;
-    const request = diff?.source === target && target.files[0]?.path === entryPath && !full && !isRetry
+    const request = diff?.source === target && target.files[0]?.path === entryPath && !full && !large && !isRetry
       ? diff.request
-      : service.commitFileDiff(id, target.commit.id, parentId, entryPath, full);
+      : large && service.commitFileDiffLarge
+        ? service.commitFileDiffLarge(id, target.commit.id, parentId, entryPath, full)
+        : service.commitFileDiff(id, target.commit.id, parentId, entryPath, full);
     void request.then((result) => {
       if (active && untracked(repo) === id && untracked(currentEpoch) === current) {
-        if (result.ok) diffCache.set(cacheKey, result.value);
+        if (result.ok && !large) diffCache.set(cacheKey, result.value);
         loadedPatchEpoch = current;
         patch.set({
           repoId: id,
@@ -521,6 +530,7 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
           parentId,
           file: entry,
           fullContext: full,
+          large,
           response: result,
         });
       }
@@ -541,6 +551,9 @@ export function createHistoryDetail(options: HistoryDetailOptions) {
     file,
     patch: activePatch,
     fullContext,
+    largeDiff,
+    canLoadLarge: !!service.commitFileDiffLarge,
+    toggleLargeDiff: () => largeDiff.set(!largeDiff()),
     retryDetail: () => retryDetail.update((n) => n + 1),
     retryPatch: () => retryPatch.update((n) => n + 1),
     setFullContext(full: boolean) {

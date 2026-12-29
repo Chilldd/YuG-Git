@@ -13,6 +13,9 @@ export interface UiPreferences {
   split: boolean;
   tree: boolean;
   historyTree: boolean;
+  editorExecutable?: string;
+  editorKind?: "generic" | "vscode" | "rider";
+  terminalExecutable?: string;
 }
 
 function pickUiPreferences(raw: unknown): Partial<UiPreferences> {
@@ -28,6 +31,9 @@ function pickUiPreferences(raw: unknown): Partial<UiPreferences> {
   if (typeof record.split === "boolean") next.split = record.split;
   if (typeof record.tree === "boolean") next.tree = record.tree;
   if (typeof record.historyTree === "boolean") next.historyTree = record.historyTree;
+  if (typeof record.editorExecutable === "string") next.editorExecutable = record.editorExecutable;
+  if (typeof record.terminalExecutable === "string") next.terminalExecutable = record.terminalExecutable;
+  if (record.editorKind === "generic" || record.editorKind === "vscode" || record.editorKind === "rider") next.editorKind = record.editorKind;
   return next;
 }
 
@@ -107,7 +113,8 @@ export function createPreferences(options: {
       next.wrap === prev.wrap &&
       next.split === prev.split &&
       next.tree === prev.tree &&
-      next.historyTree === prev.historyTree
+      next.historyTree === prev.historyTree && next.editorExecutable === prev.editorExecutable &&
+      next.terminalExecutable === prev.terminalExecutable && next.editorKind === prev.editorKind
     ) {
       return;
     }

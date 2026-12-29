@@ -17,6 +17,7 @@ const FOCUS_REFRESH_COOLDOWN_MS = 1500;
 
 export interface SilentRefreshDeps {
   service: GitService;
+  invalidateReviews?: (event?: WatchEvent) => void;
   isDisposed: () => boolean;
   busy: () => string;
   repo: () => string;
@@ -172,10 +173,12 @@ export function createSilentRefresh(deps: SilentRefreshDeps) {
     getWindowMode: () => windowMode(),
     isDisposed: disposed,
     onEvent: (event) => {
+      deps.invalidateReviews?.(event);
       if (!event.degradedReason) watchDegraded.set(undefined);
       enqueueSilentRefresh("watch", event);
     },
     onDegraded: (reason) => {
+      deps.invalidateReviews?.();
       watchDegraded.set(reason);
     },
   });
@@ -250,6 +253,7 @@ export function createSilentRefresh(deps: SilentRefreshDeps) {
         return;
       }
       if (!ovResult.ok || (saved && !saved.ok)) {
+        deps.invalidateReviews?.();
         // 遇到临时 Git 锁占用时保留一次短退避重试，避免锁释放事件被过滤后界面长期停留在旧态。
         if (!ovResult.ok && ovResult.error.kind === "gitLocked") {
           scheduleLockRetry(request);
@@ -259,6 +263,7 @@ export function createSilentRefresh(deps: SilentRefreshDeps) {
       markSynced();
       const nextOverview = ovResult.value;
       const unchanged = !hadWorkspaceError && overviewEquals(prevOverview, nextOverview);
+      if (request.source === "focus" && !unchanged) deps.invalidateReviews?.();
       const nextHeadKey = `${nextOverview.head.kind}:${nextOverview.head.branch ?? ""}:${nextOverview.head.commit ?? ""}`;
       const branchesChanged =
         !prevOverview || !branchesEqual(prevOverview.branches, nextOverview.branches);
@@ -329,6 +334,7 @@ export function createSilentRefresh(deps: SilentRefreshDeps) {
       });
       deps.syncSelectionAfterRefresh(id, cleared, { nextChosen, persist: chosenChanged });
     } catch {
+      deps.invalidateReviews?.();
       // 静默刷新遇到临时异常时保留当前工作区界面，不标记已同步，等待下次刷新重试。
     } finally {
       silentInFlight.set(false);
@@ -339,6 +345,7 @@ export function createSilentRefresh(deps: SilentRefreshDeps) {
   }
 
   function refreshOnFocus() {
+    if (!watchController.isOnlineFor(deps.repo()) || watchDegraded()) deps.invalidateReviews?.();
     enqueueSilentRefresh("focus");
   }
 
@@ -346,6 +353,7 @@ export function createSilentRefresh(deps: SilentRefreshDeps) {
     if (disposed()) return;
     const prevMode = windowMode();
     if (prevMode === nextMode) return;
+    if (nextMode === "background" || prevMode === "background") deps.invalidateReviews?.();
     windowMode.set(nextMode);
     const id = deps.repo();
     const canWatch = !!id && !deps.loading() && !deps.workspaceError() && !!deps.overview();
@@ -361,6 +369,7 @@ export function createSilentRefresh(deps: SilentRefreshDeps) {
 
   function onSystemWake() {
     if (disposed()) return;
+    deps.invalidateReviews?.();
     const id = deps.repo();
     if (!id) return;
     if (windowMode() !== "background" && !deps.loading() && !deps.workspaceError() && !!deps.overview()) {

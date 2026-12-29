@@ -146,6 +146,9 @@ export interface GitService {
   initialize(): Promise<ServiceResult<void>>;
   gitVersion(): Promise<ServiceResult<string>>;
   repositories(): Promise<ServiceResult<RepositoryEntry[]>>;
+  cloneRepository?(remote: string, destination: string): Promise<ServiceResult<void>>;
+  revertCommit?(id: string, branch: string, head: string, commit: string): Promise<ServiceResult<void>>;
+  launchExternalTool?(id: string, targetRoot: string | null, relative: string | null, program: string, kind: string, line: number | null): Promise<ServiceResult<void>>;
   pickFolder(): Promise<ServiceResult<string | null>>;
   openFolder(folder: string): Promise<ServiceResult<WorktreeInfo>>;
   activateRepository(id: string): Promise<ServiceResult<WorktreeInfo>>;
@@ -159,6 +162,7 @@ export interface GitService {
     comparison: Comparison,
     fullContext?: boolean,
   ): Promise<ServiceResult<DiffContent>>;
+  fileDiffForPreview?(id: string, path: string, comparison: Comparison, fullContext: boolean, large: boolean): Promise<ServiceResult<DiffContent>>;
   history(
     id: string,
     start: string | null,
@@ -176,6 +180,7 @@ export interface GitService {
     path: string,
     fullContext?: boolean,
   ): Promise<ServiceResult<DiffContent>>;
+  commitFileDiffLarge?(id: string, commit: string, parent: string | null, path: string, fullContext: boolean): Promise<ServiceResult<DiffContent>>;
   loadDraft(id: string): Promise<ServiceResult<Draft | null>>;
   saveDraft(id: string, draft: Draft): Promise<ServiceResult<void>>;
   clearDraft(id: string): Promise<ServiceResult<void>>;
@@ -183,6 +188,7 @@ export interface GitService {
   previewCommit(id: string, draft: Draft, amend?: boolean): Promise<ServiceResult<Preview>>;
   cancelPreview(): void;
   discardFile(id: string, path: string): Promise<ServiceResult<DiscardResult>>;
+  discardHunk?(id: string, path: string, branch: string, head: string, expected: string, index: number, large: boolean): Promise<ServiceResult<DiscardResult>>;
   pull(id: string): Promise<ServiceResult<PullResult>>;
   push(id: string): Promise<ServiceResult<PushResult>>;
   fetch(id: string): Promise<ServiceResult<FetchResult>>;

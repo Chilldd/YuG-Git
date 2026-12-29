@@ -42,6 +42,7 @@ test("慢速切换文件时保留上一份代码和表头，迟到的差异不�
   expect(app.texts()).toContain("new package.json");
   expect(app.texts()).toContain("正在读取差异…");
   expect(app.layout("换行")).toEqual(toolbar);
+  await expect(app.press("id:reviewFile")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
   await expect(app.press("id:discardFile")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
   await clock.runFor(160);
   expect(app.texts()).toContain("new src/features/Files.tsx");

@@ -48,7 +48,7 @@ pub(crate) fn read_file_diff(
     )? {
         fast
     } else {
-        read_file_diff_via_status(git, &ctx, path, comparison, full_context)?
+        read_file_diff_via_status(git, &ctx, path, comparison, full_context, DIFF_PREVIEW_LIMIT_BYTES)?
     };
     if let Some(before) = diff_stamp_before {
         if let Some(after) = git.capture_worktree_diff_stamp(
@@ -71,12 +71,30 @@ pub(crate) fn read_file_diff(
     Ok(result)
 }
 
+/// 审阅复核及显式扩大预览均绕过状态与差异缓存。
+pub(crate) fn read_file_diff_uncached(
+    git: &GitCli,
+    root: &Path,
+    path: &str,
+    comparison: DiffComparison,
+    full_context: bool,
+    large: bool,
+) -> Result<FileDiff, CoreError> {
+    let ctx = worktree::validate_and_resolve_paths(git, root, OPERATION)?;
+    if path.is_empty() {
+        return Err(invalid_request(path, "未指定文件路径"));
+    }
+    let limit = if large { super::model::DIFF_LARGE_LIMIT_BYTES } else { DIFF_PREVIEW_LIMIT_BYTES };
+    read_file_diff_via_status(git, &ctx, path, comparison, full_context, limit)
+}
+
 fn read_file_diff_via_status(
     git: &GitCli,
     ctx: &WorktreeContext,
     path: &str,
     comparison: DiffComparison,
     full_context: bool,
+    limit: usize,
 ) -> Result<FileDiff, CoreError> {
     let status = status::read_status_for_path(git, &ctx.root, path, OPERATION)?;
     let mut file = status
@@ -86,7 +104,7 @@ fn read_file_diff_via_status(
         .cloned()
         .ok_or_else(|| invalid_request(path, "当前工作树状态中没有该文件"))?;
     reconcile_staged_rename(git, ctx, &status.head, &mut file, true, OPERATION)?;
-    let content = build_content(git, &ctx.root, &status, &file, comparison, full_context)?;
+    let content = build_content(git, &ctx.root, &status, &file, comparison, full_context, limit)?;
     Ok(FileDiff {
         path: file.path,
         original_path: file.original_path,
@@ -170,7 +188,7 @@ fn try_read_file_diff_from_overview_snapshot(
                 files: vec![file.clone()],
             };
             let content =
-                build_content(git, &ctx.root, &synthetic_status, &file, comparison, full_context)?;
+                build_content(git, &ctx.root, &synthetic_status, &file, comparison, full_context, DIFF_PREVIEW_LIMIT_BYTES)?;
             if matches!(&content, DiffContent::Text { patch, .. } if patch.is_empty()) {
                 // 若返回空补丁，可能文件在工作区已被还原为干净状态；回退 status 复核确保不误返回空文本。
                 return Ok(None);
@@ -289,6 +307,7 @@ fn build_content(
     file: &ParsedFile,
     comparison: DiffComparison,
     full_context: bool,
+    limit: usize,
 ) -> Result<DiffContent, CoreError> {
     if file.submodule {
         return Ok(DiffContent::Limited {
@@ -307,7 +326,7 @@ fn build_content(
         ParsedFileState::Untracked => match comparison {
             DiffComparison::HeadToIndex => Ok(empty_text()),
             DiffComparison::HeadToWorktree | DiffComparison::IndexToWorktree => {
-                added_file_content(git, root, file, full_context)
+                added_file_content(git, root, file, full_context, limit)
             }
         },
         ParsedFileState::Changed {
@@ -322,8 +341,9 @@ fn build_content(
                     file,
                     &DiffMode::HeadToIndex,
                     full_context,
+                    limit,
                 ),
-                DiffComparison::IndexToWorktree => added_file_content(git, root, file, full_context),
+                DiffComparison::IndexToWorktree => added_file_content(git, root, file, full_context, limit),
                 DiffComparison::HeadToWorktree => Ok(DiffContent::Limited {
                     reason: "该路径在暂存区已删除、工作区又出现同名未跟踪文件，请分别查看 HEAD 到暂存区和暂存区到工作区的差异".to_owned(),
                 }),
@@ -331,7 +351,7 @@ fn build_content(
         }
         ParsedFileState::Changed { .. } => match comparison {
             DiffComparison::HeadToIndex => {
-                tracked_diff_content(git, root, status, file, &DiffMode::HeadToIndex, full_context)
+                tracked_diff_content(git, root, status, file, &DiffMode::HeadToIndex, full_context, limit)
             }
             DiffComparison::IndexToWorktree => tracked_diff_content(
                 git,
@@ -340,6 +360,7 @@ fn build_content(
                 file,
                 &DiffMode::IndexToWorktree,
                 full_context,
+                limit,
             ),
             DiffComparison::HeadToWorktree => {
                 let mode = match &status.head {
@@ -352,7 +373,7 @@ fn build_content(
                         }
                     }
                 };
-                tracked_diff_content(git, root, status, file, &mode, full_context)
+                tracked_diff_content(git, root, status, file, &mode, full_context, limit)
             }
         },
     }
@@ -365,6 +386,7 @@ fn tracked_diff_content(
     file: &ParsedFile,
     mode: &DiffMode,
     full_context: bool,
+    limit: usize,
 ) -> Result<DiffContent, CoreError> {
     let paths = diff_paths(file);
     let excluded_paths = if diff::needs_nested_exclusions(&paths) {
@@ -379,10 +401,10 @@ fn tracked_diff_content(
         &paths,
         &excluded_paths,
         full_context,
-        DIFF_PREVIEW_LIMIT_BYTES,
+        limit,
         OPERATION,
     )?;
-    Ok(raw_to_content(raw, file.original_path.is_some()))
+    Ok(raw_to_content_with_limit(raw, file.original_path.is_some(), limit))
 }
 
 fn collect_worktree_nested_exclusions(
@@ -415,6 +437,7 @@ fn added_file_content(
     root: &Path,
     file: &ParsedFile,
     full_context: bool,
+    limit: usize,
 ) -> Result<DiffContent, CoreError> {
     let mut full_path = PathBuf::from(root);
     for segment in file.path.split('/') {
@@ -450,9 +473,9 @@ fn added_file_content(
     }
     if git.allows_direct_git_fast_path() {
         if let Ok(raw) =
-            diff::diff_added_file_fast(&full_path, &file.path, DIFF_PREVIEW_LIMIT_BYTES)
+            diff::diff_added_file_fast(&full_path, &file.path, limit)
         {
-            return Ok(raw_to_content(raw, false));
+            return Ok(raw_to_content_with_limit(raw, false, limit));
         }
     }
     let raw = diff::diff_added_file(
@@ -460,10 +483,10 @@ fn added_file_content(
         root,
         &file.path,
         full_context,
-        DIFF_PREVIEW_LIMIT_BYTES,
+        limit,
         OPERATION,
     )?;
-    Ok(raw_to_content(raw, false))
+    Ok(raw_to_content_with_limit(raw, false, limit))
 }
 
 fn diff_paths(file: &ParsedFile) -> Vec<String> {
@@ -477,6 +500,10 @@ fn diff_paths(file: &ParsedFile) -> Vec<String> {
 }
 
 pub(crate) fn raw_to_content(raw: RawDiff, renamed: bool) -> DiffContent {
+    raw_to_content_with_limit(raw, renamed, DIFF_PREVIEW_LIMIT_BYTES)
+}
+
+pub(crate) fn raw_to_content_with_limit(raw: RawDiff, renamed: bool, limit: usize) -> DiffContent {
     if raw.is_binary {
         let summary = if renamed {
             "二进制文件已重命名或修改，无法显示文本差异".to_owned()
@@ -485,12 +512,12 @@ pub(crate) fn raw_to_content(raw: RawDiff, renamed: bool) -> DiffContent {
         };
         return DiffContent::Binary { summary };
     }
-    text_content(&raw.bytes, raw.truncated)
+    text_content(&raw.bytes, raw.truncated, limit)
 }
 
-fn text_content(bytes: &[u8], already_truncated: bool) -> DiffContent {
-    let truncated = already_truncated || bytes.len() > DIFF_PREVIEW_LIMIT_BYTES;
-    let slice = &bytes[..bytes.len().min(DIFF_PREVIEW_LIMIT_BYTES)];
+fn text_content(bytes: &[u8], already_truncated: bool, limit: usize) -> DiffContent {
+    let truncated = already_truncated || bytes.len() > limit;
+    let slice = &bytes[..bytes.len().min(limit)];
     match std::str::from_utf8(slice) {
         Ok(text) => DiffContent::Text {
             patch: text.to_owned(),
