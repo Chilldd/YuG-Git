@@ -112,3 +112,31 @@ test("窄窗保留目录和一键换行，文件撤销仍经二次确认", async
   await app.waitFor("id:confirmDiscard", { state: "gone" });
   expect(app.shows("id:overviewFile-" + path)).toBe(true);
 });
+
+test("历史提交长文案悬停提示完整收在气泡边界内不溢出", async () => {
+  const app = await open("./MockApp.tsx", {
+    width: 1280,
+    height: 800,
+    platform: "windows",
+    reducedMotion: true,
+    storage: {},
+  });
+  await app.waitFor("id:overviewFile-src/Application/Services/TenderSubmissionService.cs");
+  await app.press("历史");
+  const rowId = "id:historyRow-a7f3c918e2b40c9d1a5f8e6023a19c7b4e1120af";
+  await app.waitFor(rowId);
+  await app.hover(rowId);
+  await app.waitFor("id:tooltipBubble", { timeout: 2500 });
+  const bubble = app.layout("id:tooltipBubble")!;
+  const label = app.layout("id:tooltipLabel")!;
+  expect(bubble.width).toBeLessThanOrEqual(360);
+  expect(label.x).toBeGreaterThanOrEqual(bubble.x);
+  expect(label.x + label.width).toBeLessThanOrEqual(bubble.x + bubble.width);
+  expect(label.y + label.height).toBeLessThanOrEqual(bubble.y + bubble.height);
+
+  // 立即切换到相邻历史提交时不应跳过延迟秒弹，需重新等满延迟才展示
+  const nextRowId = "id:historyRow-d4e21a8c3f1907b6e289a0c7f5129d8374a1c902";
+  await app.hover(nextRowId);
+  expect(app.shows("id:tooltipBubble")).toBe(false);
+  await app.waitFor("id:tooltipBubble", { timeout: 2500 });
+});

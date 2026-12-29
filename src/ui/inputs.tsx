@@ -370,15 +370,27 @@ export function Check(p: {
   const checked = () => p.on || p.partial;
   const isPartial = computed(() => !!p.partial);
   const hasCaption = computed(() => !!p.caption);
+  const tip = createDelayedTip();
   return (
     <Checkbox
       testID={p.label}
       accessibilityLabel={p.label}
-      tooltip={tipBubble(p.tip)}
+      tooltip={tipBubble(p.tip, "top", tip.open())}
+      onMouseEnter={() => {
+        if (p.tip) tip.enter();
+      }}
+      onMouseLeave={() => tip.leave()}
       checked={p.on}
       indeterminate={p.partial}
       disabled={p.disabled}
-      onChange={p.disabled ? undefined : p.toggle}
+      onChange={
+        p.disabled
+          ? undefined
+          : () => {
+              tip.leave();
+              p.toggle();
+            }
+      }
       style={{
         ...(hasCaption()
           ? {
@@ -481,6 +493,7 @@ export function FocusableRow(p: {
     if (p.expanded !== undefined) merged.expanded = p.expanded;
     return Object.keys(merged).length ? merged : undefined;
   };
+  const tip = createDelayedTip();
   return (
     <View
       testID={p.id}
@@ -493,13 +506,18 @@ export function FocusableRow(p: {
       accessibilityLabel={p.accessibilityLabel}
       accessibilityHint={p.accessibilityHint}
       accessibilityState={state()}
-      tooltip={tipBubble(p.tooltip)}
+      tooltip={tipBubble(p.tooltip, "top", tip.open())}
+      onMouseEnter={() => {
+        if (p.tooltip) tip.enter();
+      }}
+      onMouseLeave={() => tip.leave()}
       onPress={p.onPress ? () => {
+        tip.leave();
         p.navigation?.focus();
         p.onPress?.();
       } : undefined}
       onFocus={() => { p.navigation?.onFocus(); p.onFocus?.(); }}
-      onBlur={() => { p.navigation?.onBlur(); p.onBlur?.(); }}
+      onBlur={() => { tip.leave(); p.navigation?.onBlur(); p.onBlur?.(); }}
       onKeyDown={p.onKeyDown}
       style={p.style}
       hoverStyle={p.hoverStyle}

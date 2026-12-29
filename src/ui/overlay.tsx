@@ -24,6 +24,55 @@ export type RowActionItem =
       onSelect: () => void;
     };
 
+function ActionMenuItem(p: { item: Exclude<RowActionItem, { type: "separator" }> }) {
+  const item = p.item;
+  const tip = createDelayedTip();
+  return (
+    <MenuItem
+      testID={item.id}
+      destructive={item.destructive}
+      disabled={item.disabled}
+      tooltip={tipBubble(item.tip, "top", tip.open())}
+      onMouseEnter={() => {
+        if (item.tip) tip.enter();
+      }}
+      onMouseLeave={() => tip.leave()}
+      onSelect={() => {
+        tip.leave();
+        item.onSelect();
+      }}
+      style={{
+        ...row,
+        minHeight: dim.control,
+        paddingHorizontal: 12,
+        paddingVertical: 4,
+        gap: 6,
+        borderRadius: dim.radiusSm,
+        borderCurve: "continuous",
+        opacity: item.disabled ? 0.45 : 1,
+        cursor: item.disabled ? "not-allowed" : "default",
+        ...interactionTransition("hover", "background-color"),
+      }}
+      hoverStyle={item.disabled ? undefined : { backgroundColor: c().hover }}
+      focusStyle={item.disabled ? undefined : { backgroundColor: c().selected }}
+    >
+      {item.checked !== undefined ? (
+        <View style={{ width: 12, alignItems: "center", justifyContent: "center" }}>
+          {item.checked ? <Icon name="check" size={10} color={c().accent} /> : null}
+        </View>
+      ) : null}
+      <Text
+        style={{
+          ...font(13, item.destructive ? c().delInk : c().ink),
+          fontWeight: item.destructive ? 500 : 400,
+        }}
+      >
+        {item.label}
+      </Text>
+    </MenuItem>
+  );
+}
+
 export function RowActionMenu(p: {
   id?: string;
   popup?: Signal<string>;
@@ -109,41 +158,7 @@ export function RowActionMenu(p: {
               "type" in item ? (
                 <MenuSeparator style={{ height: 1, marginVertical: 3, backgroundColor: c().line }} />
               ) : (
-                <MenuItem
-                  testID={item.id}
-                  destructive={item.destructive}
-                  disabled={item.disabled}
-                  tooltip={tipBubble(item.tip)}
-                  onSelect={item.onSelect}
-                  style={{
-                    ...row,
-                    minHeight: dim.control,
-                    paddingHorizontal: 12,
-                    paddingVertical: 4,
-                    gap: 6,
-                    borderRadius: dim.radiusSm,
-                    borderCurve: "continuous",
-                    opacity: item.disabled ? 0.45 : 1,
-                    cursor: item.disabled ? "not-allowed" : "default",
-                    ...interactionTransition("hover", "background-color"),
-                  }}
-                  hoverStyle={item.disabled ? undefined : { backgroundColor: c().hover }}
-                  focusStyle={item.disabled ? undefined : { backgroundColor: c().selected }}
-                >
-                  {item.checked !== undefined ? (
-                    <View style={{ width: 12, alignItems: "center", justifyContent: "center" }}>
-                      {item.checked ? <Icon name="check" size={10} color={c().accent} /> : null}
-                    </View>
-                  ) : null}
-                  <Text
-                    style={{
-                      ...font(13, item.destructive ? c().delInk : c().ink),
-                      fontWeight: item.destructive ? 500 : 400,
-                    }}
-                  >
-                    {item.label}
-                  </Text>
-                </MenuItem>
+                <ActionMenuItem item={item} />
               ),
             )}
           </>

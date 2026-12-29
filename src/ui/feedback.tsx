@@ -2,7 +2,7 @@ import { Text, View, type JSX, type TextStyle, type ViewStyle } from "nsh";
 import { dim, fill, font, palette as c, row, scaledDim } from "../design/theme";
 import { Reveal, pulse } from "./motion";
 import { Icon } from "./icons";
-import { tipBubble } from "./tooltip";
+import { createDelayedTip, tipBubble } from "./tooltip";
 import { Btn } from "./inputs";
 
 export type BannerTone = "success" | "info" | "warn" | "danger";
@@ -179,13 +179,18 @@ export function SectionHeading(p: {
   style?: TextStyle;
   children: JSX.Element | string | (string | number | JSX.Element | null)[];
 }) {
+  const tip = createDelayedTip();
   return (
     <Text
       testID={p.testID}
       role="header"
       accessibilityLevel={p.level ?? 2}
       accessibilityLabel={p.accessibilityLabel}
-      tooltip={tipBubble(p.tooltip)}
+      tooltip={tipBubble(p.tooltip, "top", tip.open())}
+      onMouseEnter={() => {
+        if (p.tooltip) tip.enter();
+      }}
+      onMouseLeave={() => tip.leave()}
       style={p.style}
     >
       {p.children}

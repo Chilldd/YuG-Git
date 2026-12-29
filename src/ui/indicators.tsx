@@ -8,7 +8,7 @@ import {
 } from "./motion";
 import { Icon, type IconName } from "./icons";
 import { Btn } from "./inputs";
-import { tipBubble } from "./tooltip";
+import { createDelayedTip, tipBubble } from "./tooltip";
 
 type Tone = "neutral" | "accent" | "add" | "del";
 
@@ -44,12 +44,18 @@ export function Badge(p: {
   const bc = () => (tone() === "accent" ? c().accentBorder : c().line);
   const textStyle = () =>
     p.mono ? monoFont(p.size ?? 11, fg()) : { ...font(p.size ?? 11, fg()), ...tabular };
+  const tip = createDelayedTip();
+  const tipText = () => p.tooltip ?? p.label;
   return (
     <View
       testID={p.testID}
       accessible={p.accessibilityLabel ? true : undefined}
       accessibilityLabel={p.accessibilityLabel}
-      tooltip={tipBubble(p.tooltip ?? p.label)}
+      tooltip={tipBubble(tipText(), "top", tip.open())}
+      onMouseEnter={() => {
+        if (tipText()) tip.enter();
+      }}
+      onMouseLeave={() => tip.leave()}
       style={{
         flexDirection: "row",
         gap: p.icon ? 3 : 0,

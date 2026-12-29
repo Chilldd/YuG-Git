@@ -55,6 +55,7 @@ export function tipBubble(
   const rowHeight = scalePx(17);
   return (
     <Tooltip
+      testID="tooltipBubble"
       open={controlled ? open : undefined}
       placement={placement}
       delay={controlled ? Infinity : 800}
@@ -74,15 +75,18 @@ export function tipBubble(
         paddingLeft: 11,
         paddingRight: parts.shortcut ? 7 : 11,
         paddingVertical: 6,
-        maxWidth: 280,
+        maxWidth: scalePx(360),
         ...transition.baseStyle(),
       }}
     >
       <Text
+        testID="tooltipLabel"
         style={{
           ...font(typeScale.sm, c().ink, "ui"),
           lineHeight: rowHeight,
           fontWeight: 500,
+          flexShrink: 1,
+          minWidth: 0,
         }}
       >
         {parts.label}
@@ -97,6 +101,7 @@ export function tipBubble(
             backgroundColor: c().surface,
             alignItems: "center",
             justifyContent: "center",
+            flexShrink: 0,
           }}
         >
           <Text
