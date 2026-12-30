@@ -1,6 +1,6 @@
 import { interactionTransition } from "./motion";
 import { computed, Text, View } from "nsh";
-import { dim, monoFont, palette as c, row, typeScale } from "../design/theme";
+import { dim, palette as c, row, textToken } from "../design/theme";
 import { FocusableRow, Icon } from "./controls";
 import { TREE_BASE_PAD, TREE_INDENT_STEP, scaledTreeRow } from "./fileTree";
 
@@ -18,7 +18,8 @@ export function TreeGuides(p: { depth: number }) {
             bottom: 0,
             left: TREE_BASE_PAD + level() * TREE_INDENT_STEP + 5,
             width: 1,
-            backgroundColor: c().lineSoft,
+            backgroundColor: c().treeGuide,
+            pointerEvents: "none",
           }}
         />
       )}
@@ -54,18 +55,17 @@ export function TreeDirRow(p: {
         marginHorizontal: 8,
         paddingLeft: TREE_BASE_PAD + p.depth * TREE_INDENT_STEP,
         paddingRight: 10,
-        paddingTop: 3,
         borderRadius: dim.radius,
         borderCurve: "continuous",
-        gap: 6,
+        gap: 5,
         ...interactionTransition("hover", "background-color"),
       }}
       hoverStyle={{ backgroundColor: c().hover }}
     >
       <TreeGuides depth={p.depth} />
-      <Icon name="down" size={11} color={c().ink3} rotate={p.collapsed} />
+      <Icon name="down" size={10} color={c().ink3} rotate={p.collapsed} />
       <Icon name="folder" size={12} color={c().ink3} />
-      <Text style={{ ...monoFont(typeScale.xs, c().ink2, "ui"), numberOfLines: 1, flex: 1 }}>{p.name}</Text>
+      <Text style={{ ...textToken("dirName", c().ink3), opacity: 0.92, numberOfLines: 1, flex: 1 }}>{p.name}</Text>
     </FocusableRow>
   );
 }

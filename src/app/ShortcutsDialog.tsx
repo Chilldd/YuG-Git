@@ -1,5 +1,5 @@
 import { Scroll, Text, View, windowSize } from "nsh";
-import { dim, font, palette as c, row, textScale } from "../design/theme";
+import { dim, palette as c, row, textScale, textToken } from "../design/theme";
 import { Btn, Kbd, ModalDialog, SectionHeading } from "../ui/controls";
 import { shortcutGroups } from "../design/shortcuts";
 import type { State } from "./state";
@@ -37,7 +37,7 @@ export function ShortcutsDialog(props: { s: State }) {
       }}
       surfaceStyle={{ width: 640, gap: 16 }}
     >
-      <SectionHeading level={2} style={{ ...font(20, c().ink), fontWeight: 600, lineHeight: 26 }}>
+      <SectionHeading level={2} style={textToken("pageTitle", c().ink)}>
         快捷键参考
       </SectionHeading>
       <Scroll style={{ maxHeight: maxBodyHeight() }} smoothWheel>
@@ -49,7 +49,7 @@ export function ShortcutsDialog(props: { s: State }) {
                   <View style={{ ...row, gap: 8 }}>
                     <SectionHeading
                       level={3}
-                      style={{ ...font(11, c().ink3), fontWeight: 600, letterSpacing: 0.4 }}
+                      style={textToken("captionStrong", c().ink3)}
                     >
                       {group.group}
                     </SectionHeading>
@@ -59,7 +59,7 @@ export function ShortcutsDialog(props: { s: State }) {
                     {group.items.map((item) => (
                       <View style={{ ...row, minHeight: 34, paddingVertical: 4, gap: 12 }}>
                         <View style={{ flex: 1, minWidth: 0 }}>
-                          <Text style={{ ...font(12.5, c().ink), lineHeight: 17 }}>{item.title}</Text>
+                          <Text style={textToken("body", c().ink)}>{item.title}</Text>
                         </View>
                         <Kbd label={item.label} variant="keycap" />
                       </View>

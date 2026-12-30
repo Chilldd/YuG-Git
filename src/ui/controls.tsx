@@ -10,6 +10,7 @@ export { Flyout, ModalDialog, RowActionMenu, TitleBarSurface, type RowActionItem
 export { tipBubble } from "./tooltip";
 export {
   Badge,
+  CountPill,
   DiffStat,
   StatusCodeMark,
   indicatorSelection,
@@ -18,7 +19,7 @@ export {
   ActiveBar,
   SlidingActiveBar,
 } from "./indicators";
-export { Banner, bannerPalette, EmptyState, PanelHeader, SectionHeading, ToolbarGroup, ToolbarSeparator } from "./feedback";
+export { Banner, bannerPalette, EmptyState, PanelHeader, SectionHeading, ToolbarCluster, ToolbarGroup, ToolbarSeparator } from "./feedback";
 export {
   CodeDiffSkeleton,
   DiffPaneSkeleton,

@@ -79,7 +79,7 @@ test("窄窗键盘复核与下一未审阅共享按钮状态，等待结果时�
   const app = await open("./ReviewLab.tsx", { platform: "windows", width: 1280, height: 800, reducedMotion: true });
   await app.waitFor("id:diffViewport");
   await app.setViewport(900, 540);
-  await app.waitUntil(() => (app.layout("id:diffViewport")?.width ?? Infinity) < 630);
+  await app.waitUntil(() => (app.layout("id:diffViewport")?.width ?? Infinity) <= 640);
   await app.waitFor("id:reviewFile");
   await app.press("id:simulate");
   await app.press("id:slowReview");

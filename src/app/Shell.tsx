@@ -6,7 +6,7 @@ import {
   pathOf,
   type GitService,
 } from "../contracts/git";
-import { dim, fill, font, palette as c, scaledDim, tabular, toolbarTokens } from "../design/theme";
+import { dim, fill, palette as c, scaledDim, textToken, toolbarTokens } from "../design/theme";
 import {
   Btn,
   DiffPaneSkeleton,
@@ -25,7 +25,7 @@ import { RepositoriesBar } from "../features/RepositoriesBar";
 import { RemoteSyncControls } from "../features/RemoteSyncControls";
 import { PreviewDialog } from "../features/PreviewDialog";
 import { CommitPanel } from "../features/CommitPanel";
-import { History, SidebarCommitCard, SidebarHistoryDetailError } from "../features/History";
+import { History, SidebarHistoryDetailError } from "../features/History";
 import { ReaderCorners } from "../ui/ReaderCorners";
 import { WorkspaceBannerSlot } from "./ShellBanners";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -67,7 +67,7 @@ function Workspace(props: { s: State; accessory?: WorkspaceAccessory }) {
         <FadeLabel value={String(s.stashState.count())}>
           <Text
             testID="stashCount"
-            style={{ ...font(11, c().accent), ...tabular, lineHeight: 14, fontWeight: 600, numberOfLines: 1 }}
+            style={{ ...textToken("badge", c().accent), numberOfLines: 1 }}
           >
             {String(s.stashState.count())}
           </Text>
@@ -119,6 +119,9 @@ function Workspace(props: { s: State; accessory?: WorkspaceAccessory }) {
         [shortcutBinding("diffWrap")]: () => {
           if (!fullCanvasState()) s.save({ wrap: !s.pref().wrap });
         },
+        [shortcutBinding("codeFontIncrease")]: () => s.adjustCodeFontSize(1),
+        [shortcutBinding("codeFontDecrease")]: () => s.adjustCodeFontSize(-1),
+        [shortcutBinding("codeFontReset")]: () => s.resetCodeFontSize(),
         [shortcutBinding("shortcuts")]: () => s.shortcutsOpen.set(!s.shortcutsOpen()),
       },
       { when: "notEditing" },
@@ -181,9 +184,9 @@ function Workspace(props: { s: State; accessory?: WorkspaceAccessory }) {
       <ResizablePanelGroup
         axis="horizontal"
         style={fill}
-        handleStyle={{ backgroundColor: "transparent" }}
-        handleThumbClass="opacity-50 group-hover:opacity-100 group-active:opacity-100 transition-opacity duration-150"
-        handleThumbStyle={{ width: 4, height: 18, borderRadius: 2, backgroundColor: c().accentBorder }}
+        handleStyle={{ backgroundColor: "transparent", width: 6 }}
+        handleThumbClass="opacity-0 group-hover:opacity-100 group-active:opacity-100 transition-opacity duration-150"
+        handleThumbStyle={{ width: 2, height: "100%", borderRadius: 1, backgroundColor: c().accentBorder }}
         handleAccessibilityLabel="调整侧边栏宽度"
       >
         <ResizablePanel
@@ -198,12 +201,7 @@ function Workspace(props: { s: State; accessory?: WorkspaceAccessory }) {
           <View
             style={{
               ...fill,
-              marginLeft: dim.readerInset,
-              marginRight: dim.readerInset / 2,
-              marginVertical: 6,
               backgroundColor: c().sidebarBg,
-              borderRadius: dim.readerRadius,
-              borderCurve: "continuous",
             }}
           >
             {s.skeleton() ? (
@@ -220,7 +218,7 @@ function Workspace(props: { s: State; accessory?: WorkspaceAccessory }) {
               ) : (
                 <View style={fill}>
                   <PanelHeaderSkeleton
-                    title="改动文件"
+                    title={s.history() ? "变更文件" : "改动文件"}
                     showCounter
                     animate={animateGlobalSkeleton()}
                     actionCount={2}
@@ -241,11 +239,6 @@ function Workspace(props: { s: State; accessory?: WorkspaceAccessory }) {
                 <SidebarHistoryDetailError
                   s={s}
                   error={h.detailError()!}
-                  footer={
-                    <If when={ready()}>
-                      <SidebarCommitCard s={s} />
-                    </If>
-                  }
                 />
               ) : (
                 <Files
@@ -257,11 +250,6 @@ function Workspace(props: { s: State; accessory?: WorkspaceAccessory }) {
                   select={(f) => h.path.set(pathOf(f))}
                   scope={listScope()}
                   revision={historyCommit()}
-                  footer={
-                    <If when={ready()}>
-                      <SidebarCommitCard s={s} />
-                    </If>
-                  }
                 />
               )
             ) : (
@@ -279,7 +267,6 @@ function Workspace(props: { s: State; accessory?: WorkspaceAccessory }) {
                 }
               />
             )}
-            <ReaderCorners />
           </View>
         </ResizablePanel>
         <ResizablePanel minSize={340}>
@@ -287,12 +274,16 @@ function Workspace(props: { s: State; accessory?: WorkspaceAccessory }) {
             testID="readerSurface"
             style={{
               ...fill,
-              marginLeft: dim.readerInset / 2,
+              marginLeft: 0,
               marginRight: dim.readerInset,
-              marginVertical: 6,
+              marginTop: 2,
+              marginBottom: 8,
               backgroundColor: c().contentBg,
               borderRadius: dim.readerRadius,
               borderCurve: "continuous",
+              borderWidth: 1,
+              borderColor: c().line,
+              boxShadow: c().surfaceShadow,
             }}
           >
             {s.skeleton() ? (
@@ -329,6 +320,7 @@ function Workspace(props: { s: State; accessory?: WorkspaceAccessory }) {
                   </View>
                   <DiffPaneSkeleton
                     split={s.pref().split}
+                    codeFontSize={s.codeFontSize()}
                     animate={animateGlobalSkeleton()}
                   />
                 </SkeletonGroup>
@@ -337,6 +329,7 @@ function Workspace(props: { s: State; accessory?: WorkspaceAccessory }) {
                   testID="changesPaneSkeleton"
                   label="正在读取仓库状态"
                   split={s.pref().split}
+                  codeFontSize={s.codeFontSize()}
                   animate={animateGlobalSkeleton()}
                 />
               )
@@ -346,9 +339,9 @@ function Workspace(props: { s: State; accessory?: WorkspaceAccessory }) {
                 <ResizablePanelGroup
                   axis="vertical"
                   style={fill}
-                  handleStyle={{ backgroundColor: "transparent" }}
-                  handleThumbClass="opacity-50 group-hover:opacity-100 group-active:opacity-100 transition-opacity duration-150"
-                  handleThumbStyle={{ width: 4, height: 18, borderRadius: 2, backgroundColor: c().accentBorder }}
+                  handleStyle={{ backgroundColor: "transparent", height: 6 }}
+                  handleThumbClass="opacity-0 group-hover:opacity-100 group-active:opacity-100 transition-opacity duration-150"
+                  handleThumbStyle={{ width: "100%", height: 2, borderRadius: 1, backgroundColor: c().accentBorder }}
                   handleAccessibilityLabel="调整历史列表高度"
                 >
                   <ResizablePanel

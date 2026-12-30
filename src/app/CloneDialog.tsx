@@ -1,6 +1,6 @@
 import { effect, signal, Text, View } from "nsh";
 import { Btn, FormField, ModalDialog, TextField } from "../ui/controls";
-import { font, palette as c, row, fill } from "../design/theme";
+import { fill, palette as c, row, textToken } from "../design/theme";
 import type { State } from "./state";
 
 export function CloneDialog(p: { s: State }) {
@@ -38,8 +38,8 @@ export function CloneDialog(p: { s: State }) {
       {field => <View style={{ ...row, gap: 6 }}><View style={fill}><TextField {...field} id="cloneDestination" value={destination} disabled={running()} /></View>
         <Btn label="浏览…" framed disabled={running()} onPress={() => void chooseParent()} /></View>}
     </FormField>
-    {error() ? <Text role="alert" style={font(12, c().delInk)}>{error()}</Text> : null}
-    {running() ? <Text role="status" accessibilityLiveRegion="polite" style={font(12, c().ink2)}>正在下载仓库，请等待 Git 完成。</Text> : null}
+    {error() ? <Text role="alert" style={textToken("caption", c().delInk)}>{error()}</Text> : null}
+    {running() ? <Text role="status" accessibilityLiveRegion="polite" style={textToken("caption", c().ink2)}>正在下载仓库，请等待 Git 完成。</Text> : null}
     <View style={{ ...row, justifyContent: "flex-end", gap: 8 }}>
       <Btn label="取消" framed disabled={running()} onPress={() => s.cloneOpen.set(false)} />
       <Btn id="cloneSubmit" label={running() ? "正在克隆…" : "克隆并打开"} main busy={running()} disabled={running() || !remote().trim() || !destination().trim()} onPress={() => void submit()} />

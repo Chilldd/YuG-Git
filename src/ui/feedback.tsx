@@ -1,5 +1,5 @@
 import { Text, View, type JSX, type TextStyle, type ViewStyle } from "nsh";
-import { dim, fill, font, palette as c, row, scaledControlHeight, scaledDim, space, toolbarTokens } from "../design/theme";
+import { dim, palette as c, row, scaledControlHeight, scaledDim, space, textToken, toolbarTokens } from "../design/theme";
 import { Reveal } from "./motion";
 import { Icon } from "./icons";
 import { createDelayedTip, tipBubble } from "./tooltip";
@@ -93,8 +93,7 @@ export function Banner(p: {
         />
         <Text
           style={{
-            ...font(12, tokens().ink),
-            fontWeight: 600,
+            ...textToken("captionStrong", tokens().ink),
             numberOfLines: 1,
           }}
         >
@@ -153,7 +152,7 @@ export function EmptyState(p: {
       {p.divider === false ? null : (
         <View style={{ width: 20, height: 1, backgroundColor: c().lineStrong }} />
       )}
-      <Text style={{ ...font(12.5, ink()), textAlign: "center" }}>{p.label}</Text>
+      <Text style={{ ...textToken("body", ink()), textAlign: "center" }}>{p.label}</Text>
       {p.children}
       {p.actionLabel && p.onAction ? (
         <Btn
@@ -239,6 +238,37 @@ export function ToolbarGroup(p: {
   );
 }
 
+/** 统一工具栏紧凑组合容器：用于顶栏 Git 操作簇与 Diff 步进导航，共享 28px 高度、圆角与 1px hairline 边界。 */
+export function ToolbarCluster(p: {
+  testID?: string;
+  tone?: "elevated" | "subtle";
+  gap?: number;
+  paddingHorizontal?: number;
+  style?: ViewStyle;
+  children: JSX.Element | (JSX.Element | null | undefined | false)[];
+}) {
+  return (
+    <View
+      testID={p.testID}
+      style={{
+        ...row,
+        height: scaledControlHeight("md"),
+        gap: p.gap ?? 0,
+        paddingHorizontal: p.paddingHorizontal ?? 1,
+        borderRadius: dim.radius,
+        borderCurve: "continuous",
+        borderWidth: 1,
+        borderColor: c().clusterBorder,
+        backgroundColor: p.tone === "subtle" ? c().clusterSubtleBg : c().clusterBg,
+        flexShrink: 0,
+        ...p.style,
+      }}
+    >
+      {p.children}
+    </View>
+  );
+}
+
 export function ToolbarSeparator(p: {
   testID?: string;
   compact?: boolean;
@@ -254,7 +284,7 @@ export function ToolbarSeparator(p: {
       style={{
         width: toolbarTokens.dividerWidth,
         height: toolbarTokens.dividerHeight,
-        backgroundColor: c().lineStrong,
+        backgroundColor: c().line,
         marginHorizontal: margin,
         alignSelf: "center",
         flexShrink: 0,

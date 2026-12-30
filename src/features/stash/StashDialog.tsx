@@ -4,7 +4,7 @@ import { FadeLabel, delayedLoading } from "../../ui/motion";
 import { hasTextPatch } from "../../contracts/diff";
 import { splitGitPath, stashFileKey } from "../../contracts/git";
 import type { State } from "../../app/state";
-import { dim, fill, font, palette as c, row, scaledControlHeight, scaledDim } from "../../design/theme";
+import { dim, fill, palette as c, row, scaledControlHeight, scaledDim, textToken } from "../../design/theme";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../../ui/diagnostics";
 import { Badge, Btn, Icon, ModalDialog, SectionHeading } from "../../ui/controls";
 import type { DiffPreviewState } from "../../ui/diff";
@@ -182,7 +182,7 @@ export function StashDialog(props: { s: State }) {
           }}
         >
           <Icon name="stash" size={14} color={c().ink} />
-          <SectionHeading level={2} style={{ ...font(14, c().ink), fontWeight: 600 }}>暂存箱</SectionHeading>
+          <SectionHeading level={2} style={textToken("sectionTitle", c().ink)}>暂存箱</SectionHeading>
           <FadeLabel value={String(st.count())}>
             <Badge label={String(st.count())} mono />
           </FadeLabel>
@@ -253,6 +253,7 @@ export function StashDialog(props: { s: State }) {
             onSelectFile={selectFileByKey}
             preview={previewState}
             softWrap={() => s.pref().wrap}
+            codeFontSize={() => s.codeFontSize()}
             layout={diffLayout}
             onLayoutChange={(next) => diffLayout.set(next)}
             canSplit={canSplit}

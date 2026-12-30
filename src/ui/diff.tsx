@@ -1,6 +1,19 @@
 import { computed, Text, View, type JSX, type Point, type Size, type ViewStyle } from "nsh";
 import { DiffView, type DiffDecoration, type DiffHunkBounds, type DiffSeparator, type DiffStats, type DiffViewRef } from "nsh/base";
-import { dim, fill, font, measure, mono, palette as c, row, scaledDim, typeScale } from "../design/theme";
+import {
+  clampDiffFontSize,
+  codeFontFeatures,
+  diffFontRange,
+  diffLineHeightFor,
+  diffLineNumberSizeFor,
+  fill,
+  measure,
+  mono,
+  palette as c,
+  row,
+  tabular,
+  textToken,
+} from "../design/theme";
 import { Banner } from "./feedback";
 import { CodeDiffSkeleton } from "./skeleton";
 
@@ -9,6 +22,7 @@ export function CodeDiffView(p: {
   language?: string;
   layout?: "split" | "unified";
   softWrap?: boolean;
+  fontSize?: number;
   decorations?: DiffDecoration[];
   diffRef?: (ref: DiffViewRef) => void;
   onStatsChange?: (stats: DiffStats) => void;
@@ -17,6 +31,10 @@ export function CodeDiffView(p: {
   renderSeparator?: (sep: DiffSeparator) => JSX.Element;
   style?: ViewStyle;
 }) {
+  const codeSize = () => clampDiffFontSize(p.fontSize ?? diffFontRange.default);
+  const lineHeight = () => diffLineHeightFor(codeSize());
+  const lineNumberSize = () => diffLineNumberSizeFor(codeSize());
+  const isSplit = () => p.layout === "split";
   return (
     <DiffView
       ref={p.diffRef}
@@ -28,19 +46,44 @@ export function CodeDiffView(p: {
       decorations={p.decorations}
       indicators="classic"
       fontFamily={mono}
-      fontSize={dim.code}
-      lineHeight={scaledDim.line()}
+      fontSize={codeSize()}
+      lineHeight={lineHeight()}
       onStatsChange={p.onStatsChange ? (e) => p.onStatsChange!(e.stats) : undefined}
       onScroll={p.onScroll}
       onHunkBoundsChange={p.onHunkBoundsChange ? (e) => p.onHunkBoundsChange!(e.hunkBounds) : undefined}
       renderSeparator={p.renderSeparator}
       styles={{
-        side: { color: c().diffInk, backgroundColor: c().diffCanvas },
-        gutter: { backgroundColor: c().diffGutter },
-        lineNumber: { color: c().diffLineNumber, fontSize: typeScale.sm },
+        side: {
+          color: c().diffInk,
+          backgroundColor: c().diffCanvas,
+          ...(isSplit()
+            ? {
+                backgroundImage: `linear-gradient(to left, ${c().diffSplitDivider} 0px, ${c().diffSplitDivider} 1px, transparent 1px)`,
+              }
+            : {}),
+          fontFeatureSettings: codeFontFeatures,
+        },
+        gutter: {
+          backgroundColor: c().diffGutter,
+          backgroundImage: isSplit()
+            ? `linear-gradient(to right, ${c().diffSplitDivider} 0px, ${c().diffSplitDivider} 1px, transparent 1px), linear-gradient(to left, ${c().diffGutterBorder} 0px, ${c().diffGutterBorder} 1px, transparent 1px)`
+            : `linear-gradient(to left, ${c().diffGutterBorder} 0px, ${c().diffGutterBorder} 1px, transparent 1px)`,
+          paddingLeft: 8,
+          paddingRight: 8,
+        },
+        lineNumber: {
+          color: c().diffLineNumber,
+          fontSize: lineNumberSize(),
+          lineHeight: lineHeight(),
+          ...tabular,
+          fontFeatureSettings: codeFontFeatures,
+        },
         lineNumberAdded: { color: c().diffLineNumberAdded },
         lineNumberDeleted: { color: c().diffLineNumberDeleted },
-        content: { paddingHorizontal: 8 },
+        content: {
+          paddingHorizontal: 12,
+          fontFeatureSettings: codeFontFeatures,
+        },
         lineAdded: { backgroundColor: c().diffAddedLine },
         lineDeleted: { backgroundColor: c().diffDeletedLine },
         wordAdded: { backgroundColor: c().diffAddedWord, borderRadius: 3 },
@@ -49,7 +92,10 @@ export function CodeDiffView(p: {
         indicatorDeleted: { color: c().diffDeletedIndicator },
         separator: { color: c().diffHunkInk, backgroundColor: c().diffHunkBg },
         lineSelected: { backgroundColor: c().diffSelected },
-        filler: { backgroundColor: c().diffPlaceholder },
+        filler: {
+          backgroundColor: c().diffPlaceholder,
+          backgroundImage: `repeating-linear-gradient(-45deg, transparent 0px, transparent 4px, ${c().diffPlaceholderStripe} 4px, ${c().diffPlaceholderStripe} 5.5px)`,
+        },
       }}
     />
   );
@@ -73,7 +119,7 @@ export type DiffPreviewState =
 export function DiffTruncatedNotice(p: { message?: string; action?: JSX.Element }) {
   return (
     <Banner style={{ ...row, gap: 10 }}>
-      <Text style={{ ...fill, ...font(12, c().warnInk) }}>
+      <Text style={{ ...fill, ...textToken("caption", c().warnInk) }}>
         {p.message ?? "差异过长，仅显示前 128 KiB，统计仅包含预览部分"}
       </Text>
       {p.action ?? null}
@@ -87,6 +133,7 @@ export function DiffPreview(p: {
   language?: () => string | undefined;
   layout?: () => "split" | "unified";
   softWrap?: () => boolean;
+  codeFontSize?: () => number;
   onStatsChange?: (stats: DiffStats) => void;
   header?: () => JSX.Element | null;
   style?: ViewStyle;
@@ -131,6 +178,7 @@ export function DiffPreview(p: {
           testID={kind() === "loading" ? "diffPreviewSkeleton" : "diffPreviewPlaceholder"}
           label={kind() === "loading" ? "正在读取差异" : undefined}
           split={p.layout?.() === "split"}
+          codeFontSize={p.codeFontSize?.()}
           animate={kind() === "loading"}
         />
       ) : kind() === "patch" ? (
@@ -143,6 +191,7 @@ export function DiffPreview(p: {
             language={p.language?.()}
             layout={p.layout?.() ?? "unified"}
             softWrap={p.softWrap?.() ?? false}
+            fontSize={p.codeFontSize?.()}
             onStatsChange={p.onStatsChange}
           />
         </View>
@@ -153,15 +202,14 @@ export function DiffPreview(p: {
             role={isError() ? "alert" : "status"}
             accessibilityLiveRegion={isError() ? "assertive" : "polite"}
             style={{
-              ...font(typeScale.heading, isError() ? c().dangerInk : c().ink, "heading"),
-              fontWeight: 500,
+              ...textToken("pageTitle", isError() ? c().dangerInk : c().ink),
               textAlign: "center",
             }}
           >
             {title()}
           </Text>
           {detail() ? (
-            <Text style={{ ...font(typeScale.body, c().ink2, "body"), maxWidth: measure.compact, textAlign: "center" }}>
+            <Text style={{ ...textToken("body", c().ink2), maxWidth: measure.compact, textAlign: "center" }}>
               {detail()}
             </Text>
           ) : null}

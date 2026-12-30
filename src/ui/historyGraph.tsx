@@ -152,6 +152,7 @@ export function HistoryGraph(p: {
   layout: GraphLayout;
   start: number;
   end: number;
+  width?: number;
   activeSha?: string;
   headSha?: string;
   highlightShas?: ReadonlySet<string>;
@@ -160,12 +161,13 @@ export function HistoryGraph(p: {
   rowHeight?: number;
 }) {
   const step = () => p.rowHeight ?? dim.row;
+  const canvasWidth = () => p.width ?? Math.max(28, 22 + p.layout.maxLane * 16);
   return (
     <Canvas
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
       style={{
-        width: Math.max(66, 24 + p.layout.maxLane * 16),
+        width: canvasWidth(),
         height: Math.max(0, p.end - p.start) * step(),
       }}
       draw={(ctx) => {
@@ -189,21 +191,23 @@ export function HistoryGraph(p: {
           c().graphLane5,
           c().graphLane6,
         ];
-        const dashPatterns: number[][] = [[], [6, 4], [1.5, 3.5], [7, 3, 1.5, 3], [4, 4], [2, 3]];
-        const traceNode = (shape: number, cx: number, cy: number, r: number) => {
-          if (shape === 2) {
-            const d = r * 1.15;
-            ctx.moveTo(cx, cy - d);
-            ctx.lineTo(cx + d, cy);
-            ctx.lineTo(cx, cy + d);
-            ctx.lineTo(cx - d, cy);
-            ctx.closePath();
-          } else {
-            ctx.arc(cx, cy, r, 0, Math.PI * 2);
-          }
-        };
-        const x = (lane: number) => 12 + lane * 16;
+        const x = (lane: number) => 14 + lane * 16;
         const y = (i: number) => (i - start + 0.5) * rowHeight;
+
+        // 选中行在分支图区域同步绘制柔和背景与 2px 左侧指示条，与右侧提交行连成整体。
+        if (activeSha) {
+          const w = canvasWidth();
+          for (let i = start; i < end; i++) {
+            if (layout.shas[i] === activeSha) {
+              const rowTop = (i - start) * rowHeight;
+              ctx.fillStyle = c().commitSelectedBg;
+              ctx.fillRect(0, rowTop, w, rowHeight);
+              ctx.fillStyle = c().selectionBar;
+              ctx.fillRect(0, rowTop + 5, 2, Math.max(12, rowHeight - 10));
+              break;
+            }
+          }
+        }
         const glowAlpha = hasHighlights ? highlightProgress.mul(motionFeedback.graphRingMaxOpacity) : undefined;
         const edgeGlowAlpha = hasHighlights ? highlightProgress.mul(0.38) : undefined;
         const ringRadius =
@@ -220,7 +224,7 @@ export function HistoryGraph(p: {
 
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
-        ctx.lineWidth = 1.75;
+        ctx.lineWidth = 1.5;
 
         // 仅绘制与当前可见切片相交的连线，避免点击或滚动时遍历全量历史。
         const firstBucket = Math.floor(start / GRAPH_BUCKET_SIZE);
@@ -242,7 +246,6 @@ export function HistoryGraph(p: {
               ctx.save();
               ctx.globalAlpha = edgeGlowAlpha;
               ctx.strokeStyle = colors[edge.laneIndex]!;
-              ctx.setLineDash([]);
               ctx.lineWidth = 4;
               ctx.beginPath();
               ctx.moveTo(x1, y1);
@@ -251,10 +254,9 @@ export function HistoryGraph(p: {
               ctx.restore();
             }
             const related = activeSha === fromSha || activeSha === layout.shas[edge.toIndex];
-            ctx.globalAlpha = !activeSha || related ? 1 : 0.64;
+            ctx.globalAlpha = !activeSha || related ? 1 : 0.62;
             ctx.strokeStyle = colors[edge.laneIndex]!;
-            ctx.setLineDash(dashPatterns[edge.laneIndex]!);
-            ctx.lineWidth = related ? 2.25 : 1.5;
+            ctx.lineWidth = related ? 2 : 1.5;
             ctx.beginPath();
             ctx.moveTo(x1, y1);
             ctx.bezierCurveTo(x1, y1 + dy, x2, y2 - dy, x2, y2);
@@ -263,7 +265,6 @@ export function HistoryGraph(p: {
         }
 
         ctx.globalAlpha = 1;
-        ctx.setLineDash([]);
         for (let i = start; i < end; i++) {
           const lane = layout.lanes[i]!;
           const cx = x(lane);
@@ -272,8 +273,9 @@ export function HistoryGraph(p: {
           const color = colors[laneIndex]!;
           const sha = layout.shas[i]!;
           const isActive = sha === activeSha;
-          const node = layout.merges.has(i) ? 2 : 0;
+          const isMerge = layout.merges.has(i);
           const isHighlighted = hasHighlights && highlightShas!.has(sha);
+          const rowBg = isActive ? c().commitSelectedBg : c().graphNodeBg;
           if (isHighlighted && glowAlpha) {
             ctx.save();
             ctx.globalAlpha = glowAlpha;
@@ -293,30 +295,38 @@ export function HistoryGraph(p: {
             ctx.stroke();
             ctx.restore();
           }
-          if (isActive) {
-            ctx.beginPath();
-            ctx.fillStyle = c().graphActiveBg;
-            ctx.arc(cx, cy, 8.5, 0, Math.PI * 2);
-            ctx.fill();
-          }
           ctx.beginPath();
-          ctx.fillStyle = c().graphNodeBg;
-          traceNode(node, cx, cy, 6);
+          ctx.fillStyle = rowBg;
+          ctx.arc(cx, cy, isMerge ? 6.25 : 5.5, 0, Math.PI * 2);
           ctx.fill();
 
-          ctx.beginPath();
-          ctx.fillStyle = color;
-          ctx.strokeStyle = color;
-          ctx.lineWidth = 1.75;
-          traceNode(node, cx, cy, 3.75);
-          if (isActive) ctx.fill();
-          else ctx.stroke();
+          if (isMerge) {
+            ctx.beginPath();
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1.5;
+            ctx.arc(cx, cy, 4.25, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.fillStyle = isActive ? color : rowBg;
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1.25;
+            ctx.arc(cx, cy, 2, 0, Math.PI * 2);
+            if (isActive) ctx.fill();
+            else ctx.stroke();
+          } else {
+            ctx.beginPath();
+            ctx.fillStyle = isActive ? color : rowBg;
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1.75;
+            ctx.arc(cx, cy, 3.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          }
           if (sha === p.headSha) {
             ctx.beginPath();
             ctx.strokeStyle = c().graphHeadRing;
-            ctx.lineWidth = 1.75;
-            ctx.setLineDash([]);
-            ctx.arc(cx, cy, 7, 0, Math.PI * 2);
+            ctx.lineWidth = 1.5;
+            ctx.arc(cx, cy, 6.75, 0, Math.PI * 2);
             ctx.stroke();
           }
         }

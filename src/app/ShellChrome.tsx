@@ -1,7 +1,20 @@
 import { delayedLoading, FadeLabel, interactionTransition, pulse } from "../ui/motion";
 import { Text, View } from "nsh";
 import { formatHeadSummary, type GitError } from "../contracts/git";
-import { activeThemeId, dim, fill, font, inlineMonoSize, measure, monoFont, palette as c, row, border, scaledDim, tabular, typeScale, type ThemeId } from "../design/theme";
+import {
+  activeThemeId,
+  border,
+  diffFontRange,
+  dim,
+  fill,
+  measure,
+  palette as c,
+  row,
+  scaledDim,
+  tabular,
+  textToken,
+  type ThemeId,
+} from "../design/theme";
 import { BrandLogo, Btn, Flyout, Icon, SectionHeading, ThemePicker, themeLabels } from "../ui/controls";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import { t } from "nsh/i18n";
@@ -28,7 +41,10 @@ export function Footer(props: { s: State }) {
       : `${t("theme")} · 当前${themeLabels[resolvedTheme()]}`;
   const layoutDisabled = () => !!s.initError() || !s.repo() || !!s.workspaceError();
   const showLoadingDot = delayedLoading(() => s.loading());
+  const dotError = () => !!(s.initError() || s.workspaceError() || s.noticeError());
   const dotActive = () => !!s.busy() || s.refreshing() || showLoadingDot();
+  const dotColor = () =>
+    dotError() ? c().dangerInk : dotActive() ? c().accent : s.repo() ? c().dotAccent : c().inkDisabled;
   return (
     <View
       style={{
@@ -37,7 +53,8 @@ export function Footer(props: { s: State }) {
         paddingHorizontal: dim.barInset,
         gap: 8,
         backgroundColor: c().toolbarBg,
-
+        borderTopWidth: 1,
+        borderColor: c().line,
       }}
     >
       <View
@@ -45,7 +62,7 @@ export function Footer(props: { s: State }) {
           width: 6,
           height: 6,
           borderRadius: 3,
-          backgroundColor: dotActive() ? c().accent : c().dotAccent,
+          backgroundColor: dotColor(),
           ...interactionTransition("status", "background-color, opacity"),
           ...(dotActive() ? pulse("status") : {}),
         }}
@@ -56,8 +73,7 @@ export function Footer(props: { s: State }) {
           style={{ flexShrink: 1, minWidth: 0, maxWidth: "42%" }}
         >
           <Text
-            tooltip={footerHeadLabel(s)}
-            style={{ ...font(typeScale.sm, c().ink2, "ui"), fontWeight: 500, numberOfLines: 1 }}
+            style={{ ...textToken("statusBarStrong", c().ink2), numberOfLines: 1 }}
           >
             {footerHeadLabel(s)}
           </Text>
@@ -65,7 +81,7 @@ export function Footer(props: { s: State }) {
         <View style={{ width: 1, height: 12, backgroundColor: c().line, flexShrink: 0 }} />
         <Text
           accessibilityLiveRegion="polite"
-          style={{ ...fill, ...font(typeScale.sm, c().ink2, "ui"), numberOfLines: 1, ...tabular }}
+          style={{ ...fill, ...textToken("statusBar", c().ink2), numberOfLines: 1 }}
         >
           {s.status()}
         </Text>
@@ -75,11 +91,11 @@ export function Footer(props: { s: State }) {
         id="shortcutsTrigger"
         label="快捷键"
         tip={`打开快捷键参考（${shortcutLabel("shortcuts")}）`}
-        size={11}
+        size={12}
         density="xs"
         onPress={() => s.shortcutsOpen.set(true)}
       />
-      {s.externalToolsAvailable ? <Btn id="externalToolsSettings" label="外部工具" density="xs" size={11} onPress={() => s.popup.set("externalTools")} /> : null}
+      {s.externalToolsAvailable ? <Btn id="externalToolsSettings" label="外部工具" density="xs" size={12} onPress={() => s.popup.set("externalTools")} /> : null}
       <View style={{ width: 1, height: 12, backgroundColor: c().line, flexShrink: 0 }} />
       <Flyout
         label="界面布局"
@@ -92,17 +108,17 @@ export function Footer(props: { s: State }) {
           <Btn
             id="layoutTrigger"
             label="布局"
-            tip={layoutDisabled() ? "打开仓库后可调整分栏尺寸" : "调整分栏尺寸（支持键盘与单击操作）"}
+            tip={layoutDisabled() ? "打开仓库后可调整分栏尺寸" : undefined}
             disabled={layoutDisabled()}
             hasPopup
             expanded={s.popup() === "layout"}
-            size={11}
+            size={12}
             density="xs"
           />
         }
       >
         <View style={{ gap: 6 }}>
-          <SectionHeading level={3} style={{ ...font(11.5, c().ink3), fontWeight: 500, paddingHorizontal: 4 }}>
+          <SectionHeading level={3} style={{ ...textToken("captionStrong", c().ink3), ...tabular, paddingHorizontal: 4 }}>
             侧栏宽度（{s.left()}px）
           </SectionHeading>
           <View style={{ ...row, gap: 4 }}>
@@ -111,7 +127,7 @@ export function Footer(props: { s: State }) {
               label="收窄"
               tip={`减小侧边栏宽度（${shortcutLabel("narrowSidebar")}）`}
               framed
-              size={11.5}
+              size={12}
               density="dense"
               disabled={s.left() <= Math.round(s.minLeft())}
               style={fill}
@@ -122,7 +138,7 @@ export function Footer(props: { s: State }) {
               label="加宽"
               tip={`增大侧边栏宽度（${shortcutLabel("widenSidebar")}）`}
               framed
-              size={11.5}
+              size={12}
               density="dense"
               disabled={s.left() >= Math.round(s.maxLeft())}
               style={fill}
@@ -133,16 +149,55 @@ export function Footer(props: { s: State }) {
               label="重置"
               tip={`重置侧边栏默认宽度（${shortcutLabel("resetSidebar")}）`}
               framed
-              size={11.5}
+              size={12}
               density="dense"
               style={fill}
               onPress={() => s.save({ left: dim.left })}
             />
           </View>
+          <View style={{ height: 1, backgroundColor: c().line, marginVertical: 2 }} />
+          <SectionHeading level={3} style={{ ...textToken("captionStrong", c().ink3), ...tabular, paddingHorizontal: 4 }}>
+            代码字号（{s.codeFontSize()}px）
+          </SectionHeading>
+          <View style={{ ...row, gap: 4 }}>
+            <Btn
+              id="decreaseCodeFont"
+              label="缩小"
+              tip={`减小 Diff 代码字号（${shortcutLabel("codeFontDecrease")}）`}
+              framed
+              size={12}
+              density="dense"
+              disabled={s.codeFontSize() <= diffFontRange.min}
+              style={fill}
+              onPress={() => s.adjustCodeFontSize(-diffFontRange.step)}
+            />
+            <Btn
+              id="increaseCodeFont"
+              label="放大"
+              tip={`增大 Diff 代码字号（${shortcutLabel("codeFontIncrease")}）`}
+              framed
+              size={12}
+              density="dense"
+              disabled={s.codeFontSize() >= diffFontRange.max}
+              style={fill}
+              onPress={() => s.adjustCodeFontSize(diffFontRange.step)}
+            />
+            <Btn
+              id="resetCodeFont"
+              label="重置"
+              tip={`重置 Diff 代码默认字号（${shortcutLabel("codeFontReset")}）`}
+              framed
+              size={12}
+              density="dense"
+              disabled={s.codeFontSize() === diffFontRange.default}
+              style={fill}
+              onPress={() => s.resetCodeFontSize()}
+            />
+          </View>
           {s.history() ? (
             <>
               <View style={{ height: 1, backgroundColor: c().line, marginVertical: 2 }} />
-              <SectionHeading level={3} style={{ ...font(11.5, c().ink3), fontWeight: 500, paddingHorizontal: 4 }}>
+              <SectionHeading level={3} style={{ ...textToken("captionStrong", c().ink3), ...tabular, paddingHorizontal: 4 }}>
                 历史列表高度（{s.log()}px）
               </SectionHeading>
               <View style={{ ...row, gap: 4 }}>
@@ -151,7 +206,7 @@ export function Footer(props: { s: State }) {
                   label="降低"
                   tip="减小历史列表高度"
                   framed
-                  size={11.5}
+                  size={12}
                   density="dense"
                   disabled={s.log() <= 140}
                   style={fill}
@@ -162,7 +217,7 @@ export function Footer(props: { s: State }) {
                   label="增高"
                   tip="增大历史列表高度"
                   framed
-                  size={11.5}
+                  size={12}
                   density="dense"
                   disabled={s.log() >= Math.round(s.maxLog())}
                   style={fill}
@@ -173,7 +228,7 @@ export function Footer(props: { s: State }) {
                   label="重置"
                   tip="重置历史列表默认高度"
                   framed
-                  size={11.5}
+                  size={12}
                   density="dense"
                   style={fill}
                   onPress={() => s.save({ log: dim.log })}
@@ -196,11 +251,10 @@ export function Footer(props: { s: State }) {
             id="themeTrigger"
             icon={themeIcon()}
             label={themeLabel()}
-            tip={themeTooltip()}
             accessibilityLabel={themeTooltip()}
             hasPopup
             expanded={s.popup() === "theme"}
-            size={11}
+            size={12}
             density="xs"
             style={{ gap: 4 }}
           />
@@ -244,15 +298,15 @@ export function ErrorPanel(props: {
           borderColor: c().line,
         }}
       >
-        <SectionHeading level={2} style={{ ...font(typeScale.title, c().ink, "ui"), fontWeight: 600 }}>
+        <SectionHeading level={2} style={textToken("sectionTitle", c().ink)}>
           {props.error.operation}失败
         </SectionHeading>
-        <Text style={{ ...font(typeScale.body, c().ink2, "body") }}>{props.error.reason}</Text>
+        <Text style={textToken("body", c().ink2)}>{props.error.reason}</Text>
         {props.error.target ? (
-          <Text style={{ ...monoFont(inlineMonoSize(typeScale.body), c().ink3, "ui"), numberOfLines: 2 }}>{props.error.target}</Text>
+          <Text style={{ ...textToken("mono", c().ink3), numberOfLines: 2 }}>{props.error.target}</Text>
         ) : null}
         {props.error.nextStep ? (
-          <Text style={{ ...font(typeScale.sm, c().ink3, "body") }}>{props.error.nextStep}</Text>
+          <Text style={textToken("caption", c().ink3)}>{props.error.nextStep}</Text>
         ) : null}
         <View style={{ ...row, flexWrap: "wrap", gap: 8, paddingTop: 4 }}>
           <Btn id="retryAction" main label={props.retryLabel} onPress={props.onRetry} />
@@ -297,10 +351,10 @@ export function EmptyRepoPanel(props: { s: State }) {
     <View style={{ ...fill, alignItems: "center", justifyContent: "center", gap: 12, padding: 36 }}>
       <BrandLogo size={36} color={c().accent} />
       <View style={{ width: 28, height: 1, backgroundColor: c().lineStrong, marginVertical: 2 }} />
-      <SectionHeading level={2} style={{ ...font(typeScale.heading, c().ink, "heading"), fontWeight: 500 }}>
+      <SectionHeading level={2} style={textToken("pageTitle", c().ink)}>
         尚未打开本地 Git 仓库
       </SectionHeading>
-      <Text style={{ ...font(typeScale.body, c().ink3, "body"), maxWidth: measure.empty, textAlign: "center" }}>
+      <Text style={{ ...textToken("body", c().ink3), maxWidth: measure.empty, textAlign: "center" }}>
         选择任意本地工作树目录或其子目录以开始查看状态
       </Text>
       <View style={{ ...row, paddingTop: 6, gap: 8 }}>

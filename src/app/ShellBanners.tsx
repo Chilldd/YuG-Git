@@ -6,7 +6,7 @@ import { shortSha, type GitError, type OngoingOperation } from "../contracts/git
 import { CommitReport, OperationStatusBanner } from "../features/PreviewDialog";
 import { Banner, Btn, type ControlFocusBinder } from "../ui/controls";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
-import { fill, font, monoFont, palette as c, row, tabular } from "../design/theme";
+import { fill, palette as c, row, tabular, textToken } from "../design/theme";
 
 const operationLabel: Record<OngoingOperation, string> = {
   merge: "合并 (Merge)",
@@ -37,11 +37,11 @@ function NoticeBanner(props: {
     <Banner reveal tone="danger" style={{ gap: 6 }}>
       <View style={{ ...row, flexWrap: "wrap", gap: 8 }}>
         <View style={{ ...fill, minWidth: 180, gap: 2 }}>
-          <Text style={{ ...font(12.5, c().dangerInk), fontWeight: 500 }}>
+          <Text style={textToken("fileTitle", c().dangerInk)}>
             {props.error()?.operation}失败 · {props.error()?.reason}
           </Text>
           {props.error()?.nextStep ? (
-            <Text style={{ ...font(12, c().ink2), lineHeight: 17 }}>
+            <Text style={textToken("caption", c().ink2)}>
               {props.error()?.nextStep}
             </Text>
           ) : null}
@@ -99,10 +99,10 @@ function NoticeBanner(props: {
       </View>
       {props.error()?.affectedPaths.length ? (
         <View style={{ gap: 2 }}>
-          <Text style={{ ...font(11.5, c().ink3), fontWeight: 500, ...tabular }}>
+          <Text style={{ ...textToken("captionStrong", c().ink3), ...tabular }}>
             受影响文件（{props.error()!.affectedPaths.length}）
           </Text>
-          <Text style={{ ...monoFont(11.5, c().dangerInk), lineHeight: 17, userSelect: "text" }}>
+          <Text style={{ ...textToken("mono", c().dangerInk), userSelect: "text" }}>
             {props.error()!.affectedPaths.join("    ")}
           </Text>
         </View>
@@ -208,7 +208,7 @@ export function WorkspaceBannerSlot(props: { s: State; fallbackFocus?: () => voi
       <View style={{ ...row, gap: 6, flexShrink: 0 }}>
         <Text
           testID="bannerOverflowCount"
-          style={{ ...monoFont(11, c().ink3), fontWeight: 500 }}
+          style={textToken("monoStrong", c().ink3)}
         >
           {`${activeIndex() + 1}/${entryKeys().length}`}
         </Text>
@@ -216,7 +216,7 @@ export function WorkspaceBannerSlot(props: { s: State; fallbackFocus?: () => voi
           id="bannerOverflowNext"
           label="下一条"
           tip={`共 ${entryKeys().length} 条提示，点击切换查看`}
-          size={11.5}
+          size={12}
           framed
           density="dense"
           style={{ backgroundColor: c().surface }}
@@ -242,7 +242,7 @@ export function WorkspaceBannerSlot(props: { s: State; fallbackFocus?: () => voi
       case "gitError":
         return (
           <Banner tone="danger" style={{ ...row, gap: 10 }}>
-            <Text style={{ ...fill, ...font(12.5, c().dangerInk), fontWeight: 500 }}>
+            <Text style={{ ...fill, ...textToken("fileTitle", c().dangerInk) }}>
               Git 不可用 · {s.gitError()?.reason ?? ""}（{s.gitError()?.nextStep ?? ""}）
             </Text>
             <Btn
@@ -272,7 +272,7 @@ export function WorkspaceBannerSlot(props: { s: State; fallbackFocus?: () => voi
       case "conflict":
         return (
           <Banner reveal tone="danger" style={{ ...row, flexWrap: "wrap", gap: 8 }}>
-            <Text style={{ ...fill, minWidth: 180, ...font(12.5, c().dangerInk), fontWeight: 500, ...tabular }}>
+            <Text style={{ ...fill, minWidth: 180, ...textToken("fileTitle", c().dangerInk), ...tabular }}>
               {(() => {
                 const ongoing = s.overview()?.operation;
                 const conflicts = s.conflictFiles();
@@ -290,7 +290,7 @@ export function WorkspaceBannerSlot(props: { s: State; fallbackFocus?: () => voi
                 <Btn
                   id="prevConflict"
                   label="上一个冲突"
-                  size={11.5}
+                  size={12}
                   framed
                   density="xs"
                   style={{ backgroundColor: c().surface }}
@@ -300,7 +300,7 @@ export function WorkspaceBannerSlot(props: { s: State; fallbackFocus?: () => voi
                 <Btn
                   id="nextConflict"
                   label="下一个冲突"
-                  size={11.5}
+                  size={12}
                   framed
                   density="xs"
                   style={{ backgroundColor: c().surface }}
@@ -331,10 +331,10 @@ export function WorkspaceBannerSlot(props: { s: State; fallbackFocus?: () => voi
         return (
           <Banner tone="warn" style={{ ...row, flexWrap: "wrap", gap: 8 }}>
             <View style={{ ...fill, minWidth: 180, gap: 2 }}>
-              <Text style={{ ...font(12.5, c().warnInk), fontWeight: 500 }}>
+              <Text style={textToken("fileTitle", c().warnInk)}>
                 {s.overview()?.operation ? `正在进行 ${operationLabel[s.overview()!.operation!]}，当前工作树只读` : ""}
               </Text>
-              <Text style={{ ...font(11.5, c().ink2), lineHeight: 16 }}>
+              <Text style={textToken("caption", c().ink2)}>
                 {s.overview()?.operation ? operationNextStep[s.overview()!.operation!] : ""}
               </Text>
             </View>
@@ -345,7 +345,7 @@ export function WorkspaceBannerSlot(props: { s: State; fallbackFocus?: () => voi
       case "detached":
         return (
           <Banner tone="warn" style={{ ...row, gap: 10 }}>
-            <Text style={{ ...fill, ...font(12.5, c().warnInk), fontWeight: 500, ...tabular }}>
+            <Text style={{ ...fill, ...textToken("fileTitle", c().warnInk), ...tabular }}>
               当前处于分离 HEAD 状态（{shortSha(s.overview()?.head.commit ?? null)}），提交功能只读
             </Text>
             {overflow}

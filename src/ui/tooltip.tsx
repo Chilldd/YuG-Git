@@ -1,6 +1,6 @@
 import { cleanup, signal, Text, View, type JSX } from "nsh";
 import { Tooltip } from "nsh/base";
-import { dim, font, monoFont, palette as c, row, scalePx, typeScale } from "../design/theme";
+import { dim, palette as c, row, scalePx, textToken } from "../design/theme";
 import { tooltipTransition, type TooltipPlacement } from "./motion";
 
 // 每个控件独立的悬停延迟控制器，关闭引擎内置的 300ms 相邻按钮秒弹宽限期。
@@ -52,7 +52,7 @@ export function tipBubble(
   const transition = tooltipTransition();
   const controlled = open !== undefined;
   const parts = splitTipShortcut(content);
-  const rowHeight = scalePx(17);
+  const chipHeight = scalePx(18);
   return (
     <Tooltip
       testID="tooltipBubble"
@@ -82,9 +82,7 @@ export function tipBubble(
       <Text
         testID="tooltipLabel"
         style={{
-          ...font(typeScale.sm, c().tooltipInk, "ui"),
-          lineHeight: rowHeight,
-          fontWeight: 500,
+          ...textToken("captionStrong", c().tooltipInk),
           flexShrink: 1,
           minWidth: 0,
         }}
@@ -94,7 +92,7 @@ export function tipBubble(
       {parts.shortcut ? (
         <View
           style={{
-            height: rowHeight,
+            height: chipHeight,
             paddingHorizontal: 6,
             borderRadius: 4,
             borderCurve: "continuous",
@@ -106,9 +104,7 @@ export function tipBubble(
         >
           <Text
             style={{
-              ...monoFont(10.5, c().tooltipChipInk, "ui"),
-              lineHeight: scalePx(13),
-              fontWeight: 500,
+              ...textToken("shortcut", c().tooltipChipInk),
               numberOfLines: 1,
             }}
           >

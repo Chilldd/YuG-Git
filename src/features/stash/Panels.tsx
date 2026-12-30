@@ -1,6 +1,6 @@
 import { createConfirmFocus } from "../../ui/inputs";
 import { cleanup, computed, effect, Scroll, Text, untracked, View, type Signal, type ViewRef } from "nsh";
-import { dim, fill, font, monoFont, palette as c, row, scalePx, tabular } from "../../design/theme";
+import { dim, fill, palette as c, row, scalePx, textToken } from "../../design/theme";
 import {
   Collapse,
   animateNextLayout,
@@ -138,12 +138,12 @@ export function StashFeedbackBar(p: {
       {p.feedback() ? (
         <Banner tone={p.feedback()!.tone} reveal style={{ gap: 4 }}>
           <View style={{ ...row, gap: 8 }}>
-            <Text style={{ ...fill, ...font(12.5, bannerPalette(p.feedback()!.tone).ink), fontWeight: 500 }}>
+            <Text style={{ ...fill, ...textToken("fileTitle", bannerPalette(p.feedback()!.tone).ink) }}>
               {p.feedback()!.title}
             </Text>
             <Btn
               label="关闭"
-              size={11.5}
+              size={12}
               framed
               density="xs"
               style={{ backgroundColor: c().surface }}
@@ -151,10 +151,10 @@ export function StashFeedbackBar(p: {
             />
           </View>
           {p.feedback()!.detail ? (
-            <Text style={{ ...font(12, c().ink2), lineHeight: 17 }}>{p.feedback()!.detail}</Text>
+            <Text style={textToken("caption", c().ink2)}>{p.feedback()!.detail}</Text>
           ) : null}
           {p.feedback()!.paths?.length ? (
-            <Text style={{ ...monoFont(11.5, c().dangerInk), lineHeight: 17, userSelect: "text" }}>
+            <Text style={{ ...textToken("mono", c().dangerInk), userSelect: "text" }}>
               {p.feedback()!.paths!.join("    ")}
             </Text>
           ) : null}
@@ -206,11 +206,7 @@ function StashConfirmBanner(p: {
         {shown() ? (
           <>
             <Text
-              style={{
-                ...font(11.5, kind() === "drop" ? c().dangerInk : c().warnInk),
-                lineHeight: scalePx(16),
-                fontWeight: 500,
-              }}
+              style={textToken("captionStrong", kind() === "drop" ? c().dangerInk : c().warnInk)}
             >
               {kind() === "drop"
                 ? `确认永久删除 ${p.entry.reference}？此操作无法撤销。`
@@ -384,25 +380,23 @@ export function StashEntryList(p: {
           style={{ gap: 3, borderRadius: dim.radiusSm }}
         >
           <View style={{ ...row, gap: 6, justifyContent: "space-between" }}>
-            <Text style={{ ...monoFont(11.5, c().accent), fontWeight: 600 }}>
+            <Text style={textToken("monoStrong", c().accent)}>
               {entry().reference}
             </Text>
-            <Text style={{ ...monoFont(10.5, c().ink3), ...tabular }}>
+            <Text style={textToken("mono", c().ink3)}>
               {entry().createdLabel}
             </Text>
           </View>
           <Text
             style={{
-              ...font(12.5, active(entry()) ? c().ink : c().ink2),
-              fontWeight: active(entry()) ? 500 : 400,
+              ...textToken(active(entry()) ? "fileListSelected" : "fileList", active(entry()) ? c().ink : c().ink2),
               numberOfLines: 2,
-              lineHeight: scalePx(17),
             }}
           >
             {entry().message || "(无说明)"}
           </Text>
           {entry().branch ? (
-            <Text style={{ ...monoFont(10.5, c().ink3), numberOfLines: 1 }}>
+            <Text style={{ ...textToken("caption", c().ink3), numberOfLines: 1 }}>
               分支 · {entry().branch}
             </Text>
           ) : null}
@@ -550,6 +544,7 @@ export function StashDetailPanel(p: {
   onSelectFile: (key: string) => void;
   preview: () => DiffPreviewState;
   softWrap: () => boolean;
+  codeFontSize?: () => number;
   layout?: () => "split" | "unified";
   onLayoutChange?: (layout: "split" | "unified") => void;
   canSplit?: () => boolean;
@@ -606,7 +601,7 @@ export function StashDetailPanel(p: {
           style={fill}
         >
           {p.detailError()!.nextStep ? (
-            <Text style={{ ...font(12, c().ink2), textAlign: "center", maxWidth: 420 }}>
+            <Text style={{ ...textToken("caption", c().ink2), textAlign: "center", maxWidth: 420 }}>
               {p.detailError()!.nextStep}
             </Text>
           ) : null}
@@ -655,7 +650,7 @@ export function StashDetailPanel(p: {
               onScroll={viewport.onScroll}
             >
               {!p.files().length ? (
-                <Text style={{ ...font(12, c().ink3), padding: 10 }}>该暂存无文件改动</Text>
+                <Text style={{ ...textToken("caption", c().ink3), padding: 10 }}>该暂存无文件改动</Text>
               ) : (
                 <>
                   {win().topSpacer > 0 ? <View style={{ height: win().topSpacer }} /> : null}
@@ -683,8 +678,7 @@ export function StashDetailPanel(p: {
                         <Text
                           style={{
                             ...fill,
-                            ...monoFont(12, active(file()) ? c().ink : c().ink2),
-                            fontWeight: active(file()) ? 600 : 400,
+                            ...textToken(active(file()) ? "fileListSelected" : "fileList", active(file()) ? c().ink : c().ink2),
                             numberOfLines: 1,
                             textOverflow: "ellipsis-middle",
                           }}
@@ -692,9 +686,9 @@ export function StashDetailPanel(p: {
                           {file().originalPath ? `${file().originalPath} → ${file().path}` : file().path}
                         </Text>
                         {file().source === "untracked" ? (
-                          <Badge label="未跟踪" tone="untracked" size={10} />
+                          <Badge label="未跟踪" tone="untracked" />
                         ) : file().source === "index" ? (
-                          <Badge label="暂存区" tone="modified" size={10} />
+                          <Badge label="暂存区" tone="modified" />
                         ) : null}
                         <StatusCodeMark
                           label={file().status}
@@ -725,7 +719,7 @@ export function StashDetailPanel(p: {
                 tooltip={p.selectedFilePath()}
                 style={{
                   ...fill,
-                  ...monoFont(11.5, c().ink2),
+                  ...textToken("captionStrong", c().ink2),
                   numberOfLines: 1,
                   textOverflow: "ellipsis-middle",
                 }}
@@ -733,7 +727,7 @@ export function StashDetailPanel(p: {
                 {p.selectedFilePath()}
               </Text>
               {p.diffStats ? (
-                <DiffStat added={p.diffStats().added} deleted={p.diffStats().deleted} size={11.5} />
+                <DiffStat added={p.diffStats().added} deleted={p.diffStats().deleted} />
               ) : null}
               {p.canSplit?.() && p.onLayoutChange ? (
                 <Segmented
@@ -750,6 +744,7 @@ export function StashDetailPanel(p: {
             language={p.selectedFilePath}
             layout={effectiveLayout}
             softWrap={p.softWrap}
+            codeFontSize={p.codeFontSize}
             onStatsChange={p.onStatsChange}
             style={fill}
           />

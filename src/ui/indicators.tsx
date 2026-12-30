@@ -1,5 +1,5 @@
 import { Text, View, cleanup, computed, keymap, signal, type ViewRef, type ViewStyle } from "nsh";
-import { dim, font, monoFont, palette as c, row, tabular } from "../design/theme";
+import { dim, palette as c, row, scaledControlHeight, textToken } from "../design/theme";
 import {
   createSelectionGate,
   createSlidingBar,
@@ -33,7 +33,7 @@ export function Badge(p: {
   mono?: boolean;
   bordered?: boolean;
   size?: number;
-  weight?: number;
+  weight?: 400 | 500 | 600;
   tooltip?: string;
   accessibilityLabel?: string;
   style?: ViewStyle;
@@ -73,9 +73,9 @@ export function Badge(p: {
     }
   };
   const textStyle = () =>
-    p.mono ? monoFont(p.size ?? 11, colors().ink) : { ...font(p.size ?? 11, colors().ink), ...tabular };
+    p.mono ? { ...textToken("shortcut", colors().ink), fontWeight: 500 as const } : textToken("badge", colors().ink);
   const tip = createDelayedTip();
-  const tipText = () => p.tooltip ?? p.label;
+  const tipText = () => p.tooltip;
   return (
     <View
       testID={p.testID}
@@ -108,13 +108,13 @@ export function Badge(p: {
       }}
     >
       <If when={hasIcon()}>
-        <Icon name={p.icon!} size={Math.max(10, (p.size ?? 11) - 1)} color={colors().ink} />
+        <Icon name={p.icon!} size={11} color={colors().ink} />
       </If>
       <Text
         accessibilityElementsHidden={p.accessibilityLabel ? true : undefined}
         style={{
           ...textStyle(),
-          fontWeight: p.weight ?? 500,
+          ...(p.weight !== undefined ? { fontWeight: p.weight } : {}),
           numberOfLines: 1,
           flexShrink: 1,
           minWidth: 0,
@@ -126,26 +126,106 @@ export function Badge(p: {
   );
 }
 
-export function DiffStat(p: { added: number; deleted: number; size?: number; accessibilityLabel?: string }) {
-  const size = () => p.size ?? 12;
+/** 统一计数徽标：用于仓库数、导航页签数与侧栏文件总数，确保高度、圆角与等宽数字完全一致。 */
+export function CountPill(p: {
+  testID?: string;
+  value: string;
+  active?: boolean;
+  tone?: "track" | "accent" | "subtle" | "transparent";
+  role?: "status";
+  liveRegion?: "polite";
+  style?: ViewStyle;
+}) {
+  const bg = () => {
+    if (p.tone === "transparent") return "transparent";
+    if (p.tone === "accent") return c().reviewCtaBg;
+    if (p.tone === "subtle") return c().subToolbarBg;
+    return c().segTrackBg;
+  };
+  const ink = () => (p.tone === "accent" ? c().reviewCtaInk : p.active ? c().ink : c().ink3);
+  return (
+    <View
+      style={{
+        minWidth: 18,
+        height: 18,
+        paddingHorizontal: 5,
+        borderRadius: dim.radiusSm,
+        borderCurve: "continuous",
+        backgroundColor: bg(),
+        alignItems: "center",
+        justifyContent: "center",
+        flexShrink: 0,
+        ...p.style,
+      }}
+    >
+      <Text
+        testID={p.testID}
+        role={p.role}
+        accessibilityLiveRegion={p.liveRegion}
+        style={{
+          ...textToken("badge", ink()),
+          numberOfLines: 1,
+        }}
+      >
+        {p.value}
+      </Text>
+    </View>
+  );
+}
+
+export function DiffStat(p: {
+  added: number;
+  deleted: number;
+  size?: number;
+  blocks?: boolean;
+  accessibilityLabel?: string;
+}) {
+  const blockTones = computed<readonly ("add" | "del" | "neutral")[]>(() => {
+    const total = p.added + p.deleted;
+    if (total <= 0) return ["neutral", "neutral", "neutral", "neutral", "neutral"];
+    let addSlots = Math.round((p.added / total) * 5);
+    if (p.added > 0 && addSlots === 0) addSlots = 1;
+    if (p.deleted > 0 && addSlots === 5) addSlots = 4;
+    const delSlots = p.deleted > 0 ? 5 - addSlots : 0;
+    return [
+      ...Array<"add">(addSlots).fill("add"),
+      ...Array<"del">(delSlots).fill("del"),
+      ...Array<"neutral">(Math.max(0, 5 - addSlots - delSlots)).fill("neutral"),
+    ];
+  });
   return (
     <View
       accessible
       accessibilityLabel={p.accessibilityLabel ?? `新增 ${p.added} 行，删除 ${p.deleted} 行`}
-      style={{ ...row, gap: 6, flexShrink: 0 }}
+      style={{ ...row, gap: 5, flexShrink: 0 }}
     >
       <Text
         accessibilityElementsHidden
-        style={{ ...monoFont(size(), c().addInk, "ui"), fontWeight: 500, numberOfLines: 1 }}
+        style={{ ...textToken("monoStrong", c().addInk), numberOfLines: 1 }}
       >
         {"+" + p.added}
       </Text>
       <Text
         accessibilityElementsHidden
-        style={{ ...monoFont(size(), c().delInk, "ui"), fontWeight: 500, numberOfLines: 1 }}
+        style={{ ...textToken("monoStrong", c().delInk), numberOfLines: 1 }}
       >
         {"−" + p.deleted}
       </Text>
+      <If when={!!p.blocks}>
+        <View accessibilityElementsHidden style={{ ...row, gap: 2, marginLeft: 2 }}>
+          {blockTones().map((tone) => (
+            <View
+              style={{
+                width: 4.5,
+                height: 4.5,
+                borderRadius: 1.5,
+                backgroundColor:
+                  tone === "add" ? c().addBar : tone === "del" ? c().delBar : c().line,
+              }}
+            />
+          ))}
+        </View>
+      </If>
     </View>
   );
 }
@@ -212,19 +292,20 @@ export function StatusCodeMark(p: {
         return { bg: "transparent", ink: t.ink3 };
     }
   };
-  const showFill = () => statusKind() === "conflict" || !!p.blocked || !!p.emphasize;
+  const showFill = () => statusKind() !== "unchanged";
   return (
     <View
       accessible
       accessibilityLabel={p.accessibilityLabel ?? describeStatusCode(p.label, p.blocked)}
       style={{
         ...row,
-        width: p.blocked ? undefined : 22,
-        minWidth: 22,
+        width: p.blocked ? undefined : 20,
+        minWidth: 20,
         height: 18,
         paddingHorizontal: p.blocked ? 4 : 0,
         gap: p.blocked ? 3 : 0,
         borderRadius: dim.radiusSm,
+        borderCurve: "continuous",
         alignItems: "center",
         justifyContent: "center",
         flexShrink: 0,
@@ -237,7 +318,7 @@ export function StatusCodeMark(p: {
       <Text
         accessibilityElementsHidden
         style={{
-          ...monoFont(11, colors().ink, "ui"),
+          ...textToken("shortcut", colors().ink),
           fontWeight: 500,
           textAlign: "center",
           numberOfLines: 1,
@@ -262,6 +343,8 @@ export function SlidingUnderline(p: {
   height?: number;
   radius?: number;
   color?: string;
+  borderWidth?: number;
+  borderColor?: string;
   boxShadow?: string;
   animate?: boolean;
 }) {
@@ -284,6 +367,7 @@ export function SlidingUnderline(p: {
         borderRadius: p.radius ?? 1,
         borderCurve: "continuous",
         backgroundColor: p.color ?? c().accent,
+        ...(p.borderWidth ? { borderWidth: p.borderWidth, borderColor: p.borderColor } : {}),
         ...(p.boxShadow ? { boxShadow: p.boxShadow } : {}),
         ...indicator.style,
       }}
@@ -336,22 +420,27 @@ export function Segmented(p: {
       onFocusOut={releaseKeys}
       style={{
         ...row,
-        backgroundColor: c().surface,
-        borderRadius: dim.radius,
+        height: scaledControlHeight("md"),
+        backgroundColor: c().segTrackBg,
+        borderRadius: dim.radius + 1,
         borderCurve: "continuous",
+        borderWidth: 1,
+        borderColor: c().segTrackBorder,
         padding: 1,
       }}
     >
-      <View style={{ ...row, gap: 2 }}>
+      <View style={{ ...row, height: "100%", gap: 2 }}>
         <View
           style={{
             position: "absolute",
             top: 0,
             bottom: 0,
             left: 0,
-            borderRadius: dim.radiusSm,
+            borderRadius: dim.radius - 1,
             borderCurve: "continuous",
-            backgroundColor: c().selected,
+            backgroundColor: c().segActiveBg,
+            borderWidth: 1,
+            borderColor: c().segActiveBorder,
             boxShadow: c().segmentShadow,
             width: baseWidth(),
             ...indicator.style,
@@ -383,9 +472,11 @@ export function Segmented(p: {
               size={12}
               density="sm"
               color={p.active === i ? c().ink : c().ink3}
-              weight={p.active === i ? 600 : 500}
+              weight={p.active === i ? 500 : 400}
               accessibilityState={{ checked: p.active === i, selected: p.active === i }}
               style={{
+                height: scaledControlHeight("md") - 4,
+                minHeight: scaledControlHeight("md") - 4,
                 paddingHorizontal: item.label ? 9 : 6,
                 borderWidth: 0,
                 backgroundColor: "transparent",

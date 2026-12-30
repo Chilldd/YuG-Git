@@ -4,9 +4,31 @@ import { linkedSignal, Scroll, Text, View } from "nsh";
 import { repoName } from "../contracts/git";
 import { CreateWorktreeForm, worktreeStatusBadges } from "../features/Worktrees";
 import type { State } from "./state";
-import { border, dim, fill, font, inlineMonoSize, measure, monoFont, palette as c, row, tabular, toolbarTokens, typeScale } from "../design/theme";
+import { border, dim, fill, palette as c, row, space, textToken, toolbarTokens } from "../design/theme";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
-import { Badge, Banner, Btn, Check, createCopyFeedback, EmptyState, Icon, PanelHeader, SectionHeading, WorktreeDetailSkeleton } from "../ui/controls";
+import { Badge, Banner, Btn, Check, createCopyFeedback, EmptyState, Icon, SectionHeading, WorktreeDetailSkeleton } from "../ui/controls";
+
+function PropertyRow(p: { label: string; children: import("nsh").JSX.Element; last?: boolean }) {
+  return (
+    <View
+      style={{
+        ...row,
+        minHeight: 40,
+        paddingVertical: 8,
+        gap: 16,
+        borderBottomWidth: p.last ? 0 : 1,
+        borderColor: c().lineSoft,
+      }}
+    >
+      <Text style={{ width: 112, flexShrink: 0, ...textToken("caption", c().ink3) }}>
+        {p.label}
+      </Text>
+      <View style={{ ...row, ...fill, gap: 8 }}>
+        {p.children}
+      </View>
+    </View>
+  );
+}
 
 export function WorktreeDetail(props: { s: State }) {
   const s = props.s;
@@ -24,6 +46,7 @@ export function WorktreeDetail(props: { s: State }) {
   });
   const showRawError = createDiagnosticsToggle(() => w.actionError());
   const pathCopy = createCopyFeedback();
+  const headCopy = createCopyFeedback();
   const showDetailSkeleton = delayedLoading(() => w.loading());
   const detailMotion = createFadeMotion({
     value: () => w.creating() ? "create" : w.selected()?.path ?? "",
@@ -66,52 +89,113 @@ export function WorktreeDetail(props: { s: State }) {
             const dirty = w.dirtyConfirm();
             return dirty && dirty.path === wt().path ? dirty : undefined;
           };
+          const title = () => wt().branch ?? (wt().detached ? "分离 HEAD" : repoName(wt().path));
+          const repoTitle = () => {
+            const entry = s.settledRepoEntry();
+            return entry ? s.displayName(entry) : repoName(wt().path);
+          };
+          const statusDotColor = () =>
+            wt().prunable ? c().delBar : wt().dirty === true ? c().warnInk : wt().dirty === false ? c().addBar : c().inkDisabled;
+          const statusText = () =>
+            wt().prunable ? "目录缺失" : wt().dirty === true ? "存在未提交改动" : wt().dirty === false ? "工作区干净" : "状态未知";
+          const worktreeKindText = () => {
+            const parts = [wt().isMain ? "主工作树" : "关联工作树"];
+            if (wt().isCurrent) parts.push("当前查看");
+            if (wt().locked) parts.push("已锁定");
+            if (wt().mergedIntoBase === true) parts.push("分支已合并");
+            return parts.join(" · ");
+          };
           return (
             <View testID="worktreeDetail" style={{ ...fill, backgroundColor: c().canvas }}>
-              <PanelHeader style={s.headerMotion}>
-                <Icon name={wt().locked ? "lock" : "worktree"} size={14} color={c().ink} />
-                <SectionHeading level={2} style={{ ...monoFont(inlineMonoSize(typeScale.title), c().ink, "ui"), fontWeight: 600, numberOfLines: 1, flexShrink: 1, minWidth: 0 }}>
-                  {wt().branch ?? (wt().detached ? "分离 HEAD" : repoName(wt().path))}
-                </SectionHeading>
-                <View style={fill} />
-                <Btn
-                  id="switchWorktreeBtn"
-                  main={!wt().isCurrent && !wt().prunable}
-                  framed={wt().isCurrent || wt().prunable}
-                  label={wt().isCurrent ? "当前工作树" : "切换至此工作树"}
-                  density="md"
-                  style={{ paddingHorizontal: toolbarTokens.buttonPadX, gap: toolbarTokens.iconGap }}
-                  disabled={wt().isCurrent || wt().prunable || (w.busy() || w.blocked())}
-                  tip={wt().prunable ? "目录已缺失，无法切换" : undefined}
-                  onPress={() => void w.switchTo(wt().path)}
-                />
-                <Btn
-                  id="removeWorktreeBtn"
-                  controlRef={removeFocus.trigger}
-                  icon="trash"
-                  label="一键清理"
-                  color={removeDisabledReason() ? c().ink3 : c().delInk}
-                  framed
-                  density="md"
-                  disabled={!!removeDisabledReason() || (w.busy() || w.blocked())}
-                  tip={removeDisabledReason() ?? "清理该关联工作树"}
-                  style={{ backgroundColor: c().surface, paddingHorizontal: toolbarTokens.buttonPadX, gap: toolbarTokens.iconGap }}
-                  onPress={() => confirmingRemove.set(!confirmingRemove())}
-                />
-              </PanelHeader>
-              <Scroll style={{ ...fill, padding: 24 }} smoothWheel>
-                <View style={{ maxWidth: measure.prose, gap: 16, opacity: detailMotion.opacity }}>
-                  {worktreeStatusBadges(wt()).length ? (
-                    <View style={{ ...row, flexWrap: "wrap", gap: 6 }}>
-                      {worktreeStatusBadges(wt()).map((badge) => (
-                        <Badge label={badge.label} tone={badge.tone} />
-                      ))}
+              <Scroll style={{ ...fill, paddingHorizontal: 32, paddingVertical: 28 }} smoothWheel>
+                <View style={{ maxWidth: 680, gap: 22, opacity: detailMotion.opacity }}>
+                  {/* 页面标题区：图标 + 所属仓库 + 16px 主标题 + 状态层级 */}
+                  <View style={{ gap: 10 }}>
+                    <View style={{ ...row, gap: 6 }}>
+                      <Icon name={wt().locked ? "lock" : "worktree"} size={14} color={c().ink3} />
+                      <Text style={textToken("caption", c().ink3)}>
+                        {repoTitle()}
+                      </Text>
+                      {repoName(wt().path) !== repoTitle() ? (
+                        <>
+                          <Text style={textToken("caption", c().inkDisabled)}>/</Text>
+                          <Text style={textToken("caption", c().ink2)}>
+                            {repoName(wt().path)}
+                          </Text>
+                        </>
+                      ) : null}
                     </View>
-                  ) : null}
+                    <View style={{ ...row, flexWrap: "wrap", gap: 10, alignItems: "center" }}>
+                      <SectionHeading
+                        level={2}
+                        style={{ ...textToken("pageTitle", c().ink), numberOfLines: 1, flexShrink: 1, minWidth: 0 }}
+                      >
+                        {title()}
+                      </SectionHeading>
+                      {worktreeStatusBadges(wt()).length ? (
+                        <View style={{ ...row, flexWrap: "wrap", gap: 5 }}>
+                          {worktreeStatusBadges(wt()).map((badge) => (
+                            <Badge label={badge.label} tone={badge.tone} />
+                          ))}
+                        </View>
+                      ) : null}
+                    </View>
+                  </View>
 
+                  {/* 主要操作栏：切换、打开外部工具与独立危险操作 */}
+                  <View style={{ ...row, flexWrap: "wrap", gap: space.md, alignItems: "center" }}>
+                    <Btn
+                      id="switchWorktreeBtn"
+                      main={!wt().isCurrent && !wt().prunable}
+                      framed={wt().isCurrent || wt().prunable}
+                      label={wt().isCurrent ? "当前工作树" : "切换至此工作树"}
+                      density="md"
+                      style={{ paddingHorizontal: 12, gap: toolbarTokens.iconGap }}
+                      disabled={wt().isCurrent || wt().prunable || (w.busy() || w.blocked())}
+                      tip={wt().prunable ? "目录已缺失，无法切换" : undefined}
+                      onPress={() => void w.switchTo(wt().path)}
+                    />
+                    {s.externalToolsAvailable ? (
+                      <>
+                        <Btn
+                          label="打开编辑器"
+                          density="md"
+                          framed
+                          disabled={wt().prunable || !!s.busy()}
+                          style={{ backgroundColor: c().canvas }}
+                          onPress={() => void s.openExternal("editor", wt().path)}
+                        />
+                        <Btn
+                          label="打开终端"
+                          density="md"
+                          framed
+                          disabled={wt().prunable || !!s.busy()}
+                          style={{ backgroundColor: c().canvas }}
+                          onPress={() => void s.openExternal("terminal", wt().path)}
+                        />
+                      </>
+                    ) : null}
+                    <View style={fill} />
+                    <Btn
+                      id="removeWorktreeBtn"
+                      controlRef={removeFocus.trigger}
+                      icon="trash"
+                      label="一键清理"
+                      color={removeDisabledReason() ? c().inkDisabled : c().ink2}
+                      density="md"
+                      disabled={!!removeDisabledReason() || (w.busy() || w.blocked())}
+                      tip={removeDisabledReason() ?? undefined}
+                      style={{ paddingHorizontal: 10, gap: toolbarTokens.iconGap }}
+                      hoverStyle={removeDisabledReason() ? undefined : { backgroundColor: c().delBg }}
+                      activeStyle={removeDisabledReason() ? undefined : { backgroundColor: c().delHi }}
+                      onPress={() => confirmingRemove.set(!confirmingRemove())}
+                    />
+                  </View>
+
+                  {/* 反馈与二次确认横幅 */}
                   {w.actionNotice() ? (
-                    <Banner tone="success" reveal style={{ ...row, gap: 8 }}>
-                      <Text style={{ ...fill, ...font(12.5, c().successInk), fontWeight: 500 }}>
+                    <Banner tone="success" reveal style={{ ...row, gap: 8, borderRadius: dim.radiusMd }}>
+                      <Text style={{ ...fill, ...textToken("fileTitle", c().successInk) }}>
                         {w.actionNotice()}
                       </Text>
                       <Btn
@@ -126,8 +210,8 @@ export function WorktreeDetail(props: { s: State }) {
                   ) : null}
 
                   {dirtyPending() ? (
-                    <Banner tone="danger" busy={w.busy()} reveal style={{ gap: 10 }}>
-                      <Text style={{ ...font(12.5, c().dangerInk), fontWeight: 500, lineHeight: 18 }}>
+                    <Banner tone="danger" busy={w.busy()} reveal style={{ gap: 10, borderRadius: dim.radiusMd }}>
+                      <Text style={textToken("fileTitle", c().dangerInk)}>
                         该工作树存在未提交改动或未跟踪文件，普通清理已中止。如确认放弃这些改动，可执行强制清理。
                       </Text>
                       <View style={{ ...row, gap: 8, flexWrap: "wrap" }}>
@@ -171,14 +255,14 @@ export function WorktreeDetail(props: { s: State }) {
                       <DiagnosticsBox open={showRawError()} text={w.actionError()?.diagnostics} />
                     </Banner>
                   ) : w.actionError() ? (
-                    <Banner tone="danger" reveal style={{ gap: 6 }}>
+                    <Banner tone="danger" reveal style={{ gap: 6, borderRadius: dim.radiusMd }}>
                       <View style={{ ...row, gap: 8 }}>
                         <View style={{ ...fill, gap: 2 }}>
-                          <Text style={{ ...font(12.5, c().dangerInk), fontWeight: 500 }}>
+                          <Text style={textToken("fileTitle", c().dangerInk)}>
                             {w.actionError()!.reason}
                           </Text>
                           {w.actionError()!.nextStep ? (
-                            <Text style={{ ...font(12, c().ink2) }}>{w.actionError()!.nextStep}</Text>
+                            <Text style={textToken("caption", c().ink2)}>{w.actionError()!.nextStep}</Text>
                           ) : null}
                         </View>
                         {w.actionError()!.diagnostics ? (
@@ -197,8 +281,8 @@ export function WorktreeDetail(props: { s: State }) {
                   ) : null}
 
                   {confirmingRemove() && !removeDisabledReason() && !dirtyPending() ? (
-                    <Banner tone="warn" busy={w.busy()} reveal style={{ gap: 10 }}>
-                      <Text style={{ ...font(12.5, c().warnInk), fontWeight: 500, lineHeight: 19 }}>
+                    <Banner tone="warn" busy={w.busy()} reveal style={{ gap: 10, borderRadius: dim.radiusMd }}>
+                      <Text style={textToken("fileTitle", c().warnInk)}>
                         {wt().prunable
                           ? "该工作树目录已缺失，清理将执行 git worktree prune，一并清理所有已缺失且未锁定的工作树残留记录。"
                           : `确定清理工作树「${repoName(wt().path)}」吗？将移除该工作树目录并同步从仓库列表清理记录。`}
@@ -242,86 +326,97 @@ export function WorktreeDetail(props: { s: State }) {
                     </Banner>
                   ) : null}
 
-                  <View
-                    style={{
-                      ...border(dim.radiusLg),
-                      borderColor: c().line,
-                      backgroundColor: c().subToolbarBg,
-                      padding: 16,
-                      gap: 12,
-                    }}
-                  >
-                    <View style={{ gap: 4 }}>
-                      <Text style={{ ...font(11.5, c().ink3), fontWeight: 500 }}>工作树路径</Text>
-                      <View style={{ ...row, gap: 8 }}>
-                        <Text
-                          testID="worktreeDetailPath"
-                          style={{ ...fill, ...monoFont(12.5, c().ink), lineHeight: 18, userSelect: "text" }}
-                        >
-                          {wt().path}
-                        </Text>
+                  {/* 统一属性列表 */}
+                  <View style={{ borderTopWidth: 1, borderBottomWidth: 1, borderColor: c().lineSoft }}>
+                    <PropertyRow label="分支">
+                      <Icon name="branch" size={13} color={c().ink3} />
+                      <Text style={{ ...textToken("fileTitle", c().ink), numberOfLines: 1, textOverflow: "ellipsis-middle", flexShrink: 1 }}>
+                        {wt().branch ?? (wt().detached ? "分离 HEAD" : "无")}
+                      </Text>
+                    </PropertyRow>
+                    <PropertyRow label="HEAD 提交">
+                      <Text style={textToken("mono", c().ink)}>
+                        {wt().headCommit ? wt().headCommit!.slice(0, 7) : "尚无提交"}
+                      </Text>
+                      {wt().headCommit ? (
                         <Btn
-                          id="copyWorktreePath"
-                          icon={pathCopy.copied() ? "check" : "copy"}
-                          label={pathCopy.copied() ? "已复制" : "复制"}
-                          color={pathCopy.copied() ? c().addInk : undefined}
-                          framed
+                          icon={headCopy.copied() ? "check" : "copy"}
+                          label={headCopy.copied() ? "已复制" : undefined}
+                          tip="复制完整 HEAD 提交 SHA"
+                          color={headCopy.copied() ? c().addInk : c().ink3}
                           density="xs"
-                          style={{ backgroundColor: c().canvas }}
+                          style={{ paddingHorizontal: headCopy.copied() ? 6 : 0 }}
                           onPress={() => {
-                            void s.copy(wt().path);
-                            pathCopy.mark();
+                            void s.copy(wt().headCommit!);
+                            headCopy.mark();
                           }}
                         />
-                      </View>
-                    </View>
-                    <View style={{ height: 1, backgroundColor: c().lineSoft }} />
-                    {s.externalToolsAvailable ? <View style={{ ...row, gap: 8, flexWrap: "wrap" }}>
-                      <Btn label="打开编辑器" density="sm" framed disabled={wt().prunable || !!s.busy()} onPress={() => void s.openExternal("editor", wt().path)} />
-                      <Btn label="打开终端" density="sm" framed disabled={wt().prunable || !!s.busy()} onPress={() => void s.openExternal("terminal", wt().path)} />
-                    </View> : null}
-                    <View style={{ ...row, flexWrap: "wrap", gap: 20 }}>
-                      <View style={{ gap: 4, minWidth: 0, flexShrink: 1 }}>
-                        <Text style={{ ...font(11.5, c().ink3), fontWeight: 500 }}>分支</Text>
-                        <Text style={{ ...monoFont(12.5, c().ink), fontWeight: 500, numberOfLines: 1, textOverflow: "ellipsis-middle" }}>
-                          {wt().branch ?? (wt().detached ? "分离 HEAD" : "无")}
-                        </Text>
-                      </View>
-                      <View style={{ gap: 4, flexShrink: 0 }}>
-                        <Text style={{ ...font(11.5, c().ink3), fontWeight: 500 }}>HEAD 提交</Text>
-                        <Text style={{ ...monoFont(12.5, c().ink2), ...tabular }}>
-                          {wt().headCommit ? wt().headCommit!.slice(0, 7) : "尚无提交"}
-                        </Text>
-                      </View>
-                      <View style={{ gap: 4, flexShrink: 0 }}>
-                        <Text style={{ ...font(11.5, c().ink3), fontWeight: 500 }}>工作区状态</Text>
-                        <Text style={{ ...font(12.5, wt().dirty ? c().accent : c().ink2) }}>
-                          {wt().prunable ? "目录缺失" : wt().dirty === true ? "存在未提交改动" : wt().dirty === false ? "干净" : "未知"}
-                        </Text>
-                      </View>
-                    </View>
+                      ) : null}
+                    </PropertyRow>
+                    <PropertyRow label="工作区状态">
+                      <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: statusDotColor() }} />
+                      <Text style={textToken("body", wt().prunable ? c().dangerInk : c().ink)}>
+                        {statusText()}
+                      </Text>
+                    </PropertyRow>
+                    <PropertyRow label="工作树类型" last={!wt().locked && !wt().prunable}>
+                      <Text style={textToken("body", c().ink2)}>
+                        {worktreeKindText()}
+                      </Text>
+                    </PropertyRow>
                     {wt().locked ? (
-                      <>
-                        <View style={{ height: 1, backgroundColor: c().lineSoft }} />
-                        <View style={{ gap: 4 }}>
-                          <Text style={{ ...font(11.5, c().delInk), fontWeight: 500 }}>锁定说明</Text>
-                          <Text style={{ ...font(12.5, c().ink2) }}>
-                            {wt().lockReason || "该工作树已锁定，需先在命令行执行 git worktree unlock 后才可清理。"}
-                          </Text>
-                        </View>
-                      </>
+                      <PropertyRow label="锁定说明" last={!wt().prunable}>
+                        <Text style={textToken("body", c().dangerInk)}>
+                          {wt().lockReason || "该工作树已锁定，需先在命令行执行 git worktree unlock 后才可清理。"}
+                        </Text>
+                      </PropertyRow>
                     ) : null}
                     {wt().prunable ? (
-                      <>
-                        <View style={{ height: 1, backgroundColor: c().lineSoft }} />
-                        <View style={{ gap: 4 }}>
-                          <Text style={{ ...font(11.5, c().delInk), fontWeight: 500 }}>缺失说明</Text>
-                          <Text style={{ ...font(12.5, c().ink2) }}>
-                            {wt().prunableReason || "工作树目录已从磁盘移除，可通过一键清理回收残留登记记录。"}
-                          </Text>
-                        </View>
-                      </>
+                      <PropertyRow label="缺失说明" last>
+                        <Text style={textToken("body", c().dangerInk)}>
+                          {wt().prunableReason || "工作树目录已从磁盘移除，可通过一键清理回收残留登记记录。"}
+                        </Text>
+                      </PropertyRow>
                     ) : null}
+                  </View>
+
+                  {/* 工作树路径独立展示区 */}
+                  <View style={{ gap: 8 }}>
+                    <Text style={textToken("captionStrong", c().ink3)}>
+                      工作树路径
+                    </Text>
+                    <View
+                      style={{
+                        ...row,
+                        ...border(dim.radiusMd),
+                        borderColor: c().line,
+                        backgroundColor: c().subToolbarBg,
+                        paddingHorizontal: 12,
+                        paddingVertical: 10,
+                        gap: 10,
+                      }}
+                    >
+                      <Icon name="folder" size={14} color={c().ink3} />
+                      <Text
+                        testID="worktreeDetailPath"
+                        style={{ ...fill, ...textToken("body", c().ink), userSelect: "text", numberOfLines: 2 }}
+                      >
+                        {wt().path}
+                      </Text>
+                      <Btn
+                        id="copyWorktreePath"
+                        icon={pathCopy.copied() ? "check" : "copy"}
+                        label={pathCopy.copied() ? "已复制" : "复制"}
+                        color={pathCopy.copied() ? c().addInk : undefined}
+                        framed
+                        density="xs"
+                        style={{ backgroundColor: c().canvas }}
+                        onPress={() => {
+                          void s.copy(wt().path);
+                          pathCopy.mark();
+                        }}
+                      />
+                    </View>
                   </View>
                 </View>
               </Scroll>

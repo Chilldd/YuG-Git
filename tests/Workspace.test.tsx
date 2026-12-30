@@ -26,7 +26,7 @@ test("首次启动空列表、打开子目录去重、尚无提交、主动刷�
   await app.press("id:repos");
   await app.waitFor("id:openRepo");
   await app.press("id:openRepo");
-  await app.waitFor("全部 1");
+  await app.waitUntil(() => !!app.accessibility("id:repos")?.name.includes("共 1 个仓库"));
 
   // 主动刷新后展示真实文件原始路径、两列状态与提交资格
   await app.press("id:refresh");
@@ -84,27 +84,31 @@ test("Git 不可用与配置读取失败可展示原因并重试恢复", async (
   await badSettings.waitFor("工作区干净，暂无未提交改动");
 });
 
+async function switchRepo(app: Awaited<ReturnType<typeof open>>, id: string) {
+  await app.press("id:repos");
+  await app.waitFor("id:repoItem-" + id);
+  await app.press("id:repoItem-" + id);
+}
+
 test("分离 HEAD 与上游数量未知、已知为零、领先落后分别清晰展示", async () => {
   const app = await openScenario("detachedAndUpstream");
   await app.waitFor("分离 HEAD · a1b2c3d");
   expect(app.texts()).toContain("当前处于分离 HEAD 状态（a1b2c3d），提交功能只读");
   expect(app.texts()).not.toContain("暂不可按文件提交");
 
-  await app.press("id:repoTab-wt-unknown");
+  await switchRepo(app, "wt-unknown");
   await app.waitFor("dev");
   await app.press("id:branch");
   await app.waitFor("origin/dev · ?");
   await app.press("id:branch");
 
-  await app.press("id:repoTab-wt-zero");
+  await switchRepo(app, "wt-zero");
   await app.waitFor("main");
   await app.press("id:branch");
   await app.waitFor("origin/main ↑0 ↓0");
   await app.press("id:branch");
 
-  await app.press("id:repos");
-  await app.waitFor("id:repoItem-wt-tracked");
-  await app.press("id:repoItem-wt-tracked");
+  await switchRepo(app, "wt-tracked");
   await app.waitFor("release");
   await app.press("id:branch");
   await app.waitFor("origin/release ↑2 ↓1");
@@ -116,15 +120,13 @@ test("失效目录不伪造干净、旧偏好不覆盖置顶、支持重新定�
   });
   await app.waitFor("目录不存在或不再是 Git 工作树");
   expect(app.texts()).not.toContain("工作区干净，暂无未提交改动");
-  // 旧 Storage 中的 pins=["wt-keep"] 不得覆盖 Rust 置顶（wt-keep 未置顶）
-  expect(app.shows("id:repoTab-wt-keep")).toBe(false);
 
   // 重新定位后恢复并保留原置顶状态
   await app.press("id:relocateCurrent");
   await app.waitFor("relocated-main");
   await app.waitFor("id:overviewFile-relocated.txt");
 
-  // 置顶走 Rust 服务而不写入 Storage
+  // 置顶走 Rust 服务而不写入 Storage（旧 Storage 中的 pins 不覆盖 Rust 置顶）
   await app.press("id:repos");
   await app.waitFor("id:pin-wt-keep");
   await app.press("id:pin-wt-keep");
@@ -135,15 +137,14 @@ test("失效目录不伪造干净、旧偏好不覆盖置顶、支持重新定�
   await app.press("id:remove-wt-broken");
   await app.waitUntil(() => app.texts().some((t) => t.includes("不会删除磁盘文件")));
   await app.press("取消");
-  expect(app.shows("id:repoTab-wt-broken")).toBe(true);
-
   await app.press("id:repos");
   await app.waitFor("id:remove-wt-broken");
   await app.press("id:remove-wt-broken");
   await app.waitUntil(() => app.texts().some((t) => t.includes("不会删除磁盘文件")));
   await app.press("id:confirmAction");
   await app.waitFor("keep-branch");
-  expect(app.shows("id:repoTab-wt-broken")).toBe(false);
+  await app.press("id:repos");
+  expect(app.shows("id:repoItem-wt-broken")).toBe(false);
 });
 
 test("打开目录期间切换工作树，迟到的打开结果只更新仓库列表", async () => {
@@ -151,17 +152,16 @@ test("打开目录期间切换工作树，迟到的打开结果只更新仓库�
   await app.waitFor("stale-branch-a");
   await app.press("id:repos");
   await app.press("id:openRepo");
-  await app.press("id:repoTab-wt-b");
+  await switchRepo(app, "wt-b");
   await app.waitFor("branch-b");
-  await app.waitFor("全部 3");
+  await app.waitUntil(() => !!app.accessibility("id:repos")?.name.includes("共 3 个仓库"));
   await app.waitFor("branch-b");
 });
 
 test("两个关联工作树快速切换与重新定位后旧响应被隔离", async () => {
   const app = await openScenario("rapidSwitchAndRelocateRace");
   // 启动后 wt-a 正在慢速读取（160ms），立即切换到 wt-b（15ms）
-  await app.waitFor("id:repoTab-wt-b");
-  await app.press("id:repoTab-wt-b");
+  await switchRepo(app, "wt-b");
   await app.waitFor("branch-b");
   await app.wait(220);
   // wt-a 迟到的旧响应不得覆盖 wt-b
@@ -170,7 +170,7 @@ test("两个关联工作树快速切换与重新定位后旧响应被隔离", as
   expect(app.texts()).not.toContain("only-in-a.txt");
 
   // 切回 wt-a（再次触发 160ms 慢读取），在旧响应返回前立刻重新定位 wt-a
-  await app.press("id:repoTab-wt-a");
+  await switchRepo(app, "wt-a");
   await app.press("id:repos");
   await app.waitFor("id:relocate-wt-a");
   await app.press("id:relocate-wt-a");
@@ -232,10 +232,10 @@ test("提交预览取消并切换工作树后仅恢复原工作树的草稿", as
   const dialog = app.layout("id:commitPreview")!;
   expect(dialog.x * 2 + dialog.width).toBe(1280);
   await app.press("取消");
-  await app.press("id:repoTab-wt-b");
+  await switchRepo(app, "wt-b");
   await app.waitFor("id:overviewFile-only-in-b.txt");
   await app.waitFor("预览提交 (0)");
-  await app.press("id:repoTab-wt-a");
+  await switchRepo(app, "wt-a");
   await app.waitFor("预览提交 (1)");
   await app.press("id:submit");
   await app.waitFor("确认提交");
@@ -249,7 +249,7 @@ test("编辑与切换工作树均丢弃迟到的预览", async () => {
   expect(app.shows("确认提交")).toBe(false);
   await app.press("全选");
   await app.press("id:submit");
-  await app.press("id:repoTab-wt-b");
+  await switchRepo(app, "wt-b");
   await app.waitFor("id:overviewFile-only-in-b.txt");
   await app.wait(260);
   expect(app.shows("确认提交")).toBe(false);
@@ -284,7 +284,10 @@ test("执行期间禁止切换、重复快捷键，完成后显示实际提交�
   await app.keyboard.press("Control+Enter");
   await app.waitFor("进行中");
   expect(app.texts()).toContain("正在提交…");
-  await expect(app.press("id:repoTab-wt-b")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+  await app.press("id:repos");
+  await app.waitFor("id:repoItem-wt-b");
+  await expect(app.press("id:repoItem-wt-b")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+  await app.keyboard.press("Escape");
   await expect(app.press("id:branch")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
   await expect(app.press("id:submit")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
   await app.waitFor("已提交 abcdef0 · 内容一致");
@@ -319,10 +322,10 @@ test("结果未知时跨工作树保留原目标与说明，核对前不允许�
   const app = await confirmScenario("通信中断");
   await app.waitFor("提交结果未知，请核对历史、暂存区和工作区");
   expect(app.texts().join(" ")).not.toContain("桥接可用后重试");
-  await app.press("id:repoTab-wt-b");
+  await switchRepo(app, "wt-b");
   await app.waitFor("branch-b");
   expect(app.shows("已人工核对")).toBe(false);
-  await app.press("id:repoTab-wt-a");
+  await switchRepo(app, "wt-a");
   await app.waitFor("id:overviewFile-only-in-a.txt");
   await app.keyboard.press("Control+Enter");
   expect(app.shows("确认提交")).toBe(false);
@@ -365,7 +368,7 @@ test("工作区横幅切换与关闭提示后保持键盘焦点", async () => {
   expect(app.texts()).toContain("1/2");
 
   // 用键盘切换横幅：重建后的“下一条”按钮仍保持焦点，可连续按回车浏览
-  for (let i = 0; i < 14; i++) await app.keyboard.press("Tab");
+  for (let i = 0; i < 11; i++) await app.keyboard.press("Tab");
   await app.keyboard.press("Enter");
   await app.waitFor("2/2");
   expect(app.texts()).toContain("成功");
@@ -397,9 +400,9 @@ test("工作区横幅切换与关闭提示后保持键盘焦点", async () => {
 
 test("旧工作树迟到的草稿不覆盖新输入", async () => {
   const app = await openScenario("lateDraft");
-  await app.waitFor("id:repoTab-wt-b");
+  await app.waitFor("id:repos");
   await app.wait(45);
-  await app.press("id:repoTab-wt-b");
+  await switchRepo(app, "wt-b");
   await app.waitFor("id:overviewFile-only-in-b.txt");
   await app.press("全选");
   await app.type("id:message", "B 的新草稿");
@@ -418,7 +421,7 @@ test("仓库切换防闪烁窗口期编辑不会覆盖目标仓库草稿与勾�
   await app.waitFor("预览提交 (1)");
 
   // 切向慢速加载的 wt-b（220ms，处于 480ms 防闪烁窗口内，界面仍展示 wt-a 内容）
-  await app.press("id:repoTab-wt-b");
+  await switchRepo(app, "wt-b");
   await app.wait(20);
   await app.press("全选");
   await app.type("id:message", "切换窗口期误输入");
@@ -429,7 +432,7 @@ test("仓库切换防闪烁窗口期编辑不会覆盖目标仓库草稿与勾�
   expect(app.texts()).toContain("预览提交 (1)");
 
   // 切回 wt-a，验证 wt-a 自身草稿和勾选完好保留
-  await app.press("id:repoTab-wt-a");
+  await switchRepo(app, "wt-a");
   await app.waitFor("id:overviewFile-a.txt");
   expect(app.value("id:message")).toBe("A 的草稿");
   expect(app.texts()).toContain("预览提交 (1)");
@@ -440,28 +443,28 @@ test("快速连续切仓不会把旧仓库草稿与勾选串写到未落定的�
   await app.waitFor("id:overviewFile-a.txt");
 
   // 先访问一次 wt-b，使其进入已缓存选择状态
-  await app.press("id:repoTab-wt-b");
+  await switchRepo(app, "wt-b");
   await app.waitFor("id:overviewFile-b.txt");
   expect(app.value("id:message")).toBe("B 的原始草稿");
   expect(app.texts()).toContain("预览提交 (1)");
 
   // 回到 wt-a 编辑草稿与勾选
-  await app.press("id:repoTab-wt-a");
+  await switchRepo(app, "wt-a");
   await app.waitFor("id:overviewFile-a.txt");
   await app.press("全选");
   await app.type("id:message", "A 独有草稿");
   await app.waitFor("预览提交 (1)");
 
   // 快速切向 wt-b（220ms 慢加载），在 wt-b 尚未落定时立即切向 wt-c
-  await app.press("id:repoTab-wt-b");
+  await switchRepo(app, "wt-b");
   await app.wait(25);
-  await app.press("id:repoTab-wt-c");
+  await switchRepo(app, "wt-c");
   await app.waitFor("id:overviewFile-c.txt");
   expect(app.value("id:message")).toBe("C 的原始草稿");
   expect(app.texts()).toContain("预览提交 (0)");
 
   // 再切回 wt-b，确认 wt-b 原始草稿与勾选未被 wt-a 覆盖
-  await app.press("id:repoTab-wt-b");
+  await switchRepo(app, "wt-b");
   await app.waitFor("id:overviewFile-b.txt");
   expect(app.value("id:message")).toBe("B 的原始草稿");
   expect(app.texts()).toContain("预览提交 (1)");
@@ -470,9 +473,10 @@ test("快速连续切仓不会把旧仓库草稿与勾选串写到未落定的�
 test("窄窗口下预览居中，中文输入和键盘焦点在取消后恢复", async () => {
   const app = await openScenario("rapidSwitchAndRelocateRace");
   await app.waitFor("id:overviewFile-only-in-a.txt");
-  await app.drag("id:titleResize", { x: 55, y: 0 });
+  await app.keyboard.press("Alt+Shift+]");
+  await app.keyboard.press("Alt+Shift+]");
   await app.setViewport(920, 590);
-  expect(app.layout("id:tabs")!.width).toBe(app.layout("id:sidebar")!.width);
+  expect(app.layout("id:repos")!.x + app.layout("id:repos")!.width).toBeLessThanOrEqual(app.layout("id:tabs")!.x + 1);
   await app.press("全选");
   await app.type("id:message", "勾选提交验证 gy");
   await app.keyboard.press("Control+Enter");
@@ -811,6 +815,8 @@ test("文件系统实时监听：保守 Diff 跳过、弹层挂起补刷、历�
 
   // 5. 切回改动并切换到仓库 B，t=1600ms 旧仓库 A 延迟事件不得污染仓库 B
   await app.press("id:tabChanges");
+  await app.press("id:repos");
+  await app.waitFor("watch-b");
   await app.press("watch-b");
   await app.waitFor("工作区干净，暂无未提交改动");
   await app.clock!.fastForward(450);
@@ -857,7 +863,10 @@ test("长耗时拉取锁定冲突控件、失败支持安全重试、成功展�
   await app.press("id:pull");
   await app.waitFor("进行中");
   expect(app.texts()).toContain("正在拉取更新…");
-  await expect(app.press("id:repoTab-wt-ux-b")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+  await app.press("id:repos");
+  await app.waitFor("id:repoItem-wt-ux-b");
+  await expect(app.press("id:repoItem-wt-ux-b")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+  await app.keyboard.press("Escape");
   await expect(app.press("id:branch")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
 
   // 3. 首次拉取失败展示错误语义 NoticeBanner 与安全重试按钮，点击重试后成功并展示持久化成功横幅
@@ -968,7 +977,7 @@ test("历史视图加载骨架屏、视图感知切仓骨架屏、提交卡片�
   await app.waitFor("id:file-首次提交.txt");
 
   // 4. 在历史视图切仓慢加载时展示匹配历史布局的视图感知骨架屏，且第 0 页失败重试后替换而非合并陈旧行
-  await app.press("id:repoTab-wt-hist-b");
+  await switchRepo(app, "wt-hist-b");
   await app.wait(500);
   expect(app.shows("id:historyPaneSkeleton")).toBe(true);
   expect(app.shows("id:changesPaneSkeleton")).toBe(false);
@@ -1191,8 +1200,7 @@ test("远程同步提供获取入口与未发布分支提示，分支行操作�
   expect(app.texts()).toContain("成功");
 
   const publish = await openScenario("busyAndBannerUX");
-  await publish.waitFor("id:repoTab-wt-ux-b");
-  await publish.press("id:repoTab-wt-ux-b");
+  await switchRepo(publish, "wt-ux-b");
   await publish.waitFor("dev");
   expect(publish.accessibility("id:push")?.name).toContain("发布");
   await publish.press("id:push");
@@ -1226,14 +1234,14 @@ test("干净工作区展示最新提交摘要，窄窗历史隐藏辅助列且�
   expect(app.shows("id:historySha-" + id)).toBe(true);
 
   await app.setViewport(900, 540);
-  await app.drag("id:titleResize", { x: 130, y: 0 });
+  for (let i = 0; i < 6; i++) await app.keyboard.press("Alt+Shift+]");
   await app.waitUntil(() => !app.shows("id:historySha-" + id));
   expect(app.shows("id:historyAuthor-" + id)).toBe(false);
   expect(app.shows("id:historyDate-" + id)).toBe(false);
   expect(app.layout("id:historySubject-" + id)!.width).toBeGreaterThan(60);
 
   await app.setViewport(1280, 800);
-  await app.drag("id:titleResize", { x: -150, y: 0 });
+  await app.keyboard.press("Alt+Shift+0");
   await app.waitUntil(() => app.shows("id:historySha-" + id));
   expect(app.shows("id:historyAuthor-" + id)).toBe(true);
   expect(app.shows("id:historyDate-" + id)).toBe(true);
@@ -1247,15 +1255,16 @@ test("分层改动把比较范围并入单一差异表头，窄面板隐藏提�
   await app.press("id:refresh");
   await app.waitFor("id:overviewFile-two-layer.txt");
   await app.waitFor("修改前 · HEAD");
-  expect(app.texts()).toContain("Ctrl + Enter");
+  await app.keyboard.press("Alt+Shift+]");
+  await app.waitUntil(() => app.texts().includes("Ctrl + Enter"));
   await app.press("id:overviewFile-two-layer.txt");
   await app.waitFor("整体改动");
   const path = app.layout("id:diffPath")!;
   const tab = app.layout("role:radio[已暂存]")!;
   expect(Math.abs(path.y + path.height / 2 - (tab.y + tab.height / 2))).toBeLessThan(14);
 
-  await app.drag("id:titleResize", { x: -30, y: 0 });
-  await app.waitUntil(() => app.layout("id:sidebar")!.width === 260);
+  await app.keyboard.press("Alt+Shift+[");
+  await app.waitUntil(() => app.layout("id:sidebar")!.width <= 260);
   expect(app.texts()).not.toContain("Ctrl + Enter");
 });
 
@@ -1298,8 +1307,8 @@ test("冲突文件列表窄侧边栏头部控件换行不重叠，切换冲突�
     }
   }
   expectHeaderContained();
-  await app.drag("id:titleResize", { x: -30, y: 0 });
-  await app.waitUntil(() => app.layout("id:sidebar")!.width === 260);
+  await app.keyboard.press("Alt+Shift+[");
+  await app.waitUntil(() => app.layout("id:sidebar")!.width <= 240);
   expectHeaderContained();
 
   expect(app.shows("id:overviewFile-src/file-120.ts")).toBe(false);

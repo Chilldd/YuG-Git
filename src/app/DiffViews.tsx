@@ -1,10 +1,11 @@
 import { computed, Text, View } from "nsh";
 import { pathOf, shortSha, type Change, type FileStatus } from "../contracts/git";
-import { palette as c, controlSize, dim, fill, font, monoFont, row, scaledControlHeight } from "../design/theme";
+import { palette as c, controlSize, dim, fill, row, scaledControlHeight, textToken } from "../design/theme";
 import { delayedLoading } from "../ui/motion";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import { Badge, Banner, Btn, DiffPaneSkeleton, EmptyState, SkeletonDecorative, SkeletonGroup } from "../ui/controls";
 import { Diff, Patch } from "../features/Diff";
+import { CommitContextBar } from "../features/History";
 import type { State } from "./state";
 import { canReviewPatch } from "./review";
 
@@ -103,7 +104,7 @@ export function OverviewDetail(p: { s: State; file?: FileStatus; reader: ReturnT
           <If when={showFileBlockedBanner()}>
             <Banner style={{ ...row, gap: 8 }}>
               <Badge label="暂不可按文件提交" tone="del" />
-              <Text style={{ ...fill, ...font(12, c().warnInk) }}>{displayedFile()!.eligibility.reasonMessage}</Text>
+              <Text style={{ ...fill, ...textToken("caption", c().warnInk) }}>{displayedFile()!.eligibility.reasonMessage}</Text>
             </Banner>
           </If>
           <Patch
@@ -167,6 +168,9 @@ export function HistoryDetail(p: { s: State }) {
   const base = computed(() => h.info()?.parentId ? "父提交 " + shortSha(h.info()!.parentId) : "空目录");
   return (
     <View style={{ ...fill, backgroundColor: c().contentBg }}>
+      <If when={hasCurrent()}>
+        <CommitContextBar s={p.s} />
+      </If>
       {waiting() ? (
         <SkeletonGroup
           testID={showDetailSkeleton() ? "historyDetailSkeleton" : "historyDetailPlaceholder"}
@@ -188,7 +192,7 @@ export function HistoryDetail(p: { s: State }) {
                 flexShrink: 0,
               }}
             >
-              <Text style={{ ...font(11.5, c().ink3), fontWeight: 500, numberOfLines: 1, flexShrink: 0 }}>
+              <Text style={{ ...textToken("captionStrong", c().ink3), numberOfLines: 1, flexShrink: 0 }}>
                 合并提交对比基准
               </Text>
               <View style={{ ...row, flexWrap: "wrap", gap: 4, minWidth: 0, flexShrink: 1 }}>
@@ -207,7 +211,7 @@ export function HistoryDetail(p: { s: State }) {
                         flexShrink: 0,
                       }}
                     >
-                      <Text style={{ ...monoFont(11.5, c().ink3), numberOfLines: 1 }}>
+                      <Text style={{ ...textToken("mono", c().ink3), numberOfLines: 1 }}>
                         {`父提交 #${idx() + 1} (${shortSha(parentId())})`}
                       </Text>
                     </View>
@@ -218,6 +222,7 @@ export function HistoryDetail(p: { s: State }) {
           </If>
           <DiffPaneSkeleton
             split={p.s.pref().split}
+            codeFontSize={p.s.codeFontSize()}
             animate={showDetailSkeleton()}
           />
         </SkeletonGroup>
@@ -225,9 +230,9 @@ export function HistoryDetail(p: { s: State }) {
         <Banner tone="danger" style={{ gap: 6 }}>
           <View style={{ ...row, gap: 10 }}>
             <View style={{ ...fill, gap: 2 }}>
-              <Text style={{ ...font(12.5, c().dangerInk), fontWeight: 500 }}>{failure()!.reason}</Text>
+              <Text style={textToken("captionStrong", c().dangerInk)}>{failure()!.reason}</Text>
               {failure()!.nextStep ? (
-                <Text style={{ ...font(12, c().ink2), lineHeight: 17 }}>{failure()!.nextStep}</Text>
+                <Text style={textToken("caption", c().ink2)}>{failure()!.nextStep}</Text>
               ) : null}
             </View>
             {failure()!.diagnostics ? (
@@ -268,7 +273,7 @@ export function HistoryDetail(p: { s: State }) {
                 borderColor: c().line,
               }}
             >
-              <Text style={{ ...font(11.5, c().ink3), fontWeight: 500, numberOfLines: 1, flexShrink: 0 }}>
+              <Text style={{ ...textToken("captionStrong", c().ink3), numberOfLines: 1, flexShrink: 0 }}>
                 合并提交对比基准
               </Text>
               <View style={{ ...row, flexWrap: "wrap", gap: 4, minWidth: 0, flexShrink: 1 }}>
@@ -279,7 +284,7 @@ export function HistoryDetail(p: { s: State }) {
                       <Btn
                         id={"mergeParent-" + idx()}
                         label={`父提交 #${idx() + 1} (${shortSha(parentId())})`}
-                        size={11.5}
+                        size={12}
                         density="xs"
                         framed={!active()}
                         selected={active()}

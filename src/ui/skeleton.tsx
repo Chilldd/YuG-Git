@@ -1,17 +1,20 @@
 import { computed, Text, View, type JSX, type ViewStyle } from "nsh";
 import {
   border,
+  diffFontRange,
+  diffMetrics,
   dim,
   fill,
-  font,
-  leadingFor,
   measure,
   palette as c,
   row,
   scalePx,
   scaledControlHeight,
+  scaledDiffLineHeight,
   scaledDim,
+  scaledLeadingFor,
   textScale,
+  textToken,
   typeScale,
   type TextRole,
 } from "../design/theme";
@@ -133,7 +136,7 @@ export function SkeletonBlock(p: {
   );
 }
 
-/** 外层行盒高度与 leadingFor(fontSize, role) 保持单源对齐，内部色条垂直居中，自动响应字号缩放。 */
+/** 外层行盒高度与 scaledLeadingFor(fontSize, role) 保持单源对齐，内部色条垂直居中，自动响应字号缩放。 */
 export function SkeletonLine(p: {
   fontSize?: number;
   role?: TextRole;
@@ -142,7 +145,7 @@ export function SkeletonLine(p: {
   align?: "flex-start" | "center" | "flex-end";
   style?: ViewStyle;
 }) {
-  const lineHeight = () => leadingFor(p.fontSize ?? typeScale.body, p.role);
+  const lineHeight = () => scaledLeadingFor(p.fontSize ?? typeScale.body, p.role);
   const barHeight = () => Math.max(6, Math.round(lineHeight() * 0.64));
   return (
     <View
@@ -188,7 +191,7 @@ export function PanelHeaderSkeleton(p: {
     >
       {p.title ? (
         <View style={{ ...row, gap: 6, flexShrink: 0 }}>
-          <SectionHeading level={2} style={{ ...font(typeScale.body, c().ink, "ui"), fontWeight: 600, numberOfLines: 1 }}>
+          <SectionHeading level={2} style={{ ...textToken("sectionTitle", c().ink), numberOfLines: 1 }}>
             {p.title}
           </SectionHeading>
           {p.showCounter ? (
@@ -390,11 +393,14 @@ const CODE_WIDTHS_SECONDARY: readonly SkeletonWidth[] = [
 
 function CodeDiffColumn(p: {
   animate?: boolean;
+  codeFontSize?: number;
   rowIndices: () => number[];
   variant: 0 | 1;
 }) {
-  const lineHeight = computed(() => scaledDim.line());
-  const hunkHeight = computed(() => Math.max(lineHeight() + 4, 28));
+  const lineHeight = computed(() => scaledDiffLineHeight(p.codeFontSize ?? diffFontRange.default));
+  const hunkHeight = computed(() =>
+    Math.max(lineHeight() + diffMetrics.hunkHeaderExtra, scalePx(diffMetrics.hunkHeaderMinHeight)),
+  );
   const gutterWidth = computed(() => scalePx(46));
   const widths = () => (p.variant === 0 ? CODE_WIDTHS_PRIMARY : CODE_WIDTHS_SECONDARY);
   return (
@@ -463,13 +469,20 @@ function CodeDiffColumn(p: {
 export function CodeDiffSkeleton(p: {
   split?: boolean;
   animate?: boolean;
+  codeFontSize?: number;
   viewportHeight?: number;
   testID?: string;
   label?: string;
   style?: ViewStyle;
 }) {
   const rowIndices = computed(() => {
-    const count = estimateSkeletonRows(p.viewportHeight, scaledDim.line(), 24, 10, 36);
+    const count = estimateSkeletonRows(
+      p.viewportHeight,
+      scaledDiffLineHeight(p.codeFontSize ?? diffFontRange.default),
+      24,
+      10,
+      36,
+    );
     return Array.from({ length: count }, (_, i) => i);
   });
   return (
@@ -479,11 +492,11 @@ export function CodeDiffSkeleton(p: {
       style={{ ...fill, flexDirection: "row", overflow: "hidden", ...p.style }}
     >
       <SkeletonDecorative style={{ ...fill, flexDirection: "row" }}>
-        <CodeDiffColumn animate={p.animate} rowIndices={rowIndices} variant={0} />
+        <CodeDiffColumn animate={p.animate} codeFontSize={p.codeFontSize} rowIndices={rowIndices} variant={0} />
         {p.split ? (
           <>
             <View style={{ width: 1, backgroundColor: c().line, flexShrink: 0 }} />
-            <CodeDiffColumn animate={p.animate} rowIndices={rowIndices} variant={1} />
+            <CodeDiffColumn animate={p.animate} codeFontSize={p.codeFontSize} rowIndices={rowIndices} variant={1} />
           </>
         ) : null}
       </SkeletonDecorative>
@@ -497,10 +510,10 @@ export function DiffSplitHeaderSkeleton(p: { labels?: readonly string[]; animate
     <View
       style={{
         ...row,
-        height: scaledDim.minTarget(),
+        height: scalePx(diffMetrics.compareBarHeight),
         backgroundColor: c().subToolbarBg,
         borderBottomWidth: 1,
-        borderColor: c().lineSoft,
+        borderColor: c().line,
         flexShrink: 0,
       }}
     >
@@ -510,22 +523,22 @@ export function DiffSplitHeaderSkeleton(p: { labels?: readonly string[]; animate
             ...row,
             ...fill,
             height: "100%",
-            paddingLeft: 16,
-            gap: 6,
+            paddingLeft: 14,
+            gap: 7,
             borderLeftWidth: idx === 1 ? 1 : 0,
-            borderColor: c().line,
+            borderColor: c().diffSplitDivider,
           }}
         >
           <View
             style={{
-              width: 12,
-              height: 3,
-              borderRadius: 1,
+              width: diffMetrics.statusDotSize,
+              height: diffMetrics.statusDotSize,
+              borderRadius: diffMetrics.statusDotSize / 2,
               backgroundColor: idx === 0 ? c().delBar : c().addBar,
             }}
           />
           {p.labels?.[idx] ? (
-            <Text style={{ ...font(typeScale.sm, c().ink2), fontWeight: 500, numberOfLines: 1 }}>
+            <Text style={{ ...textToken("captionStrong", c().ink2), numberOfLines: 1 }}>
               {p.labels[idx]}
             </Text>
           ) : (
@@ -545,6 +558,7 @@ export function DiffSplitHeaderSkeleton(p: { labels?: readonly string[]; animate
 export function DiffPaneSkeleton(p: {
   split?: boolean;
   animate?: boolean;
+  codeFontSize?: number;
   showHeader?: boolean;
   splitLabels?: readonly string[];
   viewportHeight?: number;
@@ -558,7 +572,7 @@ export function DiffPaneSkeleton(p: {
         <PanelHeaderSkeleton animate={p.animate} actionCount={3} paddingHorizontal={dim.pad} style={{ borderColor: c().lineSoft }} />
       )}
       {p.split ? <DiffSplitHeaderSkeleton labels={p.splitLabels} animate={p.animate} /> : null}
-      <CodeDiffSkeleton split={p.split} animate={p.animate} viewportHeight={p.viewportHeight} />
+      <CodeDiffSkeleton split={p.split} animate={p.animate} codeFontSize={p.codeFontSize} viewportHeight={p.viewportHeight} />
     </SkeletonGroup>
   );
 }

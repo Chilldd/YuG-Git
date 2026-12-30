@@ -106,8 +106,10 @@ export function checkFileBoundaries(rawPath, source, options = {}) {
       assert.fail(path + " 不能直接依赖 nsh/base，请通过 ui 层封装");
     }
     const nativeTypes = path.startsWith("services/native/") && specifier === "yug-git-native" && typeOnly;
+    const designFontAsset = layer === "design" && target.startsWith("../assets/fonts/");
     const ok = specifier.startsWith(".")
       ? target.startsWith(layer + "/") ||
+        designFontAsset ||
         allowed[layer].some((dir) => target === dir || target.startsWith(dir + "/"))
       : !["contracts", "services"].includes(layer)
         ? /^nsh(\/|$)/.test(specifier)

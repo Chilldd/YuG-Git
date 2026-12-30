@@ -21,16 +21,14 @@ import {
   dim,
   fill,
   focusRingStyle,
-  font,
-  monoFont,
   palette as c,
   row,
-  scalePx,
   scaledControlHeight,
   scaledDim,
   tabular,
+  textToken,
 } from "../design/theme";
-import { interactionTransition, pressStyle, springTransition } from "./motion";
+import { interactionTransition, springTransition } from "./motion";
 import { Icon, type IconName } from "./icons";
 import { createDelayedTip, tipBubble } from "./tooltip";
 
@@ -76,11 +74,15 @@ export function Btn(p: {
   accessibilityState?: AccessibilityState;
   icon?: IconName;
   dot?: string;
-  weight?: number;
+  weight?: 400 | 500 | 600;
   busy?: boolean;
   selected?: boolean;
   main?: boolean;
+  softMain?: boolean;
+  tintedMain?: boolean;
+  subtle?: boolean;
   danger?: boolean;
+  hoverDanger?: boolean;
   framed?: boolean;
   disabled?: boolean;
   onPress?: () => void;
@@ -98,13 +100,29 @@ export function Btn(p: {
   const hasDot = computed(() => !!p.dot);
   const hasIcon = computed(() => !!p.icon);
   const hasLabel = computed(() => !!p.label);
+  const hovered = signal(false);
+  const focused = signal(false);
+  const dangerHoverActive = () => !!p.hoverDanger && !p.disabled && (hovered() || focused());
   const muted = () => !!p.disabled && !p.busy;
   const selected = () => !!(p.selected || p.expanded);
-  const framed = () => !!(p.framed || p.main || p.danger);
+  const framed = () => !!(p.framed || p.main || p.softMain || p.tintedMain || p.subtle || p.danger || selected());
   const ink = () =>
     muted()
       ? c().inkDisabled
-      : (p.color ?? (p.danger ? c().dangerInk : p.main ? c().ctaInk : selected() ? c().accent : c().ink2));
+      : dangerHoverActive()
+        ? c().dangerInk
+        : (p.color ??
+          (p.danger
+            ? c().dangerInk
+            : p.tintedMain
+              ? c().reviewCtaInk
+              : p.softMain
+                ? c().ctaSoftInk
+                : p.main
+                  ? c().ctaInk
+                  : selected()
+                    ? c().controlSelectedInk
+                    : c().ink2));
   const density = () => (p.density ? controlSize[p.density] : undefined);
   // 显式无障碍名称优先于可见 label，仅纯图标按钮回退到 tip，避免提示语覆盖可见文字。
   const resolvedLabel = () => p.accessibilityLabel ?? p.label ?? p.tip;
@@ -134,17 +152,27 @@ export function Btn(p: {
       accessibilityState={resolvedState()}
       tooltip={tipBubble(p.tip, "top", tip.open())}
       onMouseEnter={() => {
+        if (p.hoverDanger) hovered.set(true);
         if (p.tip) tip.enter();
       }}
-      onMouseLeave={() => tip.leave()}
+      onMouseLeave={() => {
+        if (p.hoverDanger && hovered()) hovered.set(false);
+        tip.leave();
+      }}
       onPress={() => {
         tip.leave();
         p.onPress?.();
       }}
       disabled={p.disabled}
       ref={p.controlRef}
-      onFocusIn={p.onFocusIn}
-      onFocusOut={p.onFocusOut}
+      onFocusIn={() => {
+        if (p.hoverDanger) focused.set(true);
+        p.onFocusIn?.();
+      }}
+      onFocusOut={() => {
+        if (p.hoverDanger && focused()) focused.set(false);
+        p.onFocusOut?.();
+      }}
       style={{
         ...row,
         justifyContent: "center",
@@ -161,43 +189,77 @@ export function Btn(p: {
           ? c().disabledBorder
           : p.danger
             ? c().dangerBorder
-            : p.main
-              ? c().ctaBorder
-              : p.framed
-                ? c().buttonBorder
-                : "transparent",
+            : p.tintedMain
+              ? c().reviewCtaBorder
+              : p.softMain
+                ? c().ctaSoftBorder
+                : p.main
+                  ? c().ctaBorder
+                  : selected()
+                    ? c().controlSelectedBorder
+                    : p.subtle
+                      ? c().secondaryBtnBorder
+                      : p.framed
+                        ? c().buttonBorder
+                        : "transparent",
         backgroundColor: p.danger
           ? c().dangerBg
-          : p.main
-            ? c().ctaBg
-            : selected()
-              ? c().selected
-              : muted() && framed()
-                ? c().disabledBg
-                : "transparent",
+          : p.tintedMain
+            ? c().reviewCtaBg
+            : p.softMain
+              ? c().ctaSoftBg
+              : p.main
+                ? c().ctaBg
+                : selected()
+                  ? c().controlSelectedBg
+                  : p.subtle
+                    ? muted()
+                      ? c().disabledBg
+                      : c().secondaryBtnBg
+                    : muted() && framed()
+                      ? c().disabledBg
+                      : "transparent",
         cursor: p.disabled ? "not-allowed" : "default",
-        ...interactionTransition("release"),
+        ...interactionTransition("release", "background-color, border-color, opacity"),
         ...p.style,
       }}
       hoverStyle={
         p.disabled
           ? undefined
           : {
-              backgroundColor: p.danger
-                ? c().delBg
-                : p.main
-                  ? c().ctaHover
-                  : selected()
-                    ? c().selectedHover
-                    : c().hover,
+              backgroundColor: p.danger || p.hoverDanger
+                ? c().dangerBg
+                : p.tintedMain
+                  ? c().reviewCtaHover
+                  : p.softMain
+                    ? c().ctaSoftHover
+                    : p.main
+                      ? c().ctaHover
+                      : selected()
+                        ? c().selectedHover
+                        : p.subtle
+                          ? c().secondaryBtnHover
+                          : c().hover,
               borderColor: p.danger
                 ? c().delBar
-                : p.main
-                  ? c().ctaBorder
-                  : p.framed
-                    ? c().controlBorder
-                    : "transparent",
-              ...interactionTransition("hover"),
+                : p.hoverDanger
+                  ? p.subtle || p.framed
+                    ? c().dangerBorder
+                    : "transparent"
+                  : p.tintedMain
+                    ? c().accentBorder
+                    : p.softMain
+                      ? c().ctaSoftBorder
+                      : p.main
+                        ? c().ctaBorder
+                        : selected()
+                          ? c().controlSelectedBorder
+                          : p.subtle
+                            ? c().lineStrong
+                            : p.framed
+                              ? c().controlBorder
+                              : "transparent",
+              ...interactionTransition("hover", "background-color, border-color, opacity"),
               ...p.hoverStyle,
             }
       }
@@ -205,20 +267,23 @@ export function Btn(p: {
         p.disabled
           ? undefined
           : {
-              backgroundColor: p.danger
+              backgroundColor: p.danger || p.hoverDanger
                 ? c().delHi
-                : p.main
-                  ? c().ctaActive
-                  : selected()
-                    ? c().selectedHover
-                    : c().pressed,
-              boxShadow: p.main && !p.danger
+                : p.tintedMain
+                  ? c().reviewCtaActive
+                  : p.softMain
+                    ? c().ctaSoftActive
+                    : p.main
+                      ? c().ctaActive
+                      : selected()
+                        ? c().selectedHover
+                        : c().pressed,
+              boxShadow: (p.main || p.softMain) && !p.danger
                 ? c().ctaActiveShadow
                 : framed()
                   ? c().controlActiveShadow
                   : undefined,
-              opacity: 0.96,
-              ...pressStyle(p.label ? "subtle" : "icon"),
+              ...interactionTransition("press", "background-color, border-color, opacity"),
               ...p.activeStyle,
             }
       }
@@ -241,16 +306,14 @@ export function Btn(p: {
         <Text
           style={{
             numberOfLines: 1,
-            ...font(p.size ?? 12.5, ink(), "ui"),
+            ...textToken(
+              (p.size !== undefined ? p.size <= 12 : p.density === "xs" || p.density === "dense")
+                ? "captionStrong"
+                : "button",
+              ink(),
+            ),
             ...(p.labelLineHeight !== undefined ? { lineHeight: p.labelLineHeight } : {}),
-            textAlignVertical: "center",
-            fontWeight:
-              p.weight ??
-              (p.main
-                ? buttonTokens.weight.primary
-                : selected()
-                  ? buttonTokens.weight.selected
-                  : buttonTokens.weight.secondary),
+            ...(p.weight !== undefined ? { fontWeight: p.weight } : {}),
             flexShrink: 1,
             ...tabular,
           }}
@@ -280,9 +343,7 @@ export function Kbd(p: { label: string; variant?: "inline" | "keycap" }) {
     >
       <Text
         style={{
-          ...monoFont(11, c().ink3, "ui"),
-          lineHeight: scalePx(keycap ? 15 : 14),
-          fontWeight: 400,
+          ...textToken("shortcut", c().ink3),
           numberOfLines: 1,
         }}
       >
@@ -314,10 +375,10 @@ export function Search(p: {
           ? { paddingHorizontal: 4, gap: 6, backgroundColor: "transparent" }
           : {
               ...border(size().radius),
-              borderColor: p.invalid ? c().delInk : c().controlBorder,
+              borderColor: p.invalid ? c().delInk : c().line,
               paddingHorizontal: 10,
-              gap: 8,
-              backgroundColor: c().canvas,
+              gap: 7,
+              backgroundColor: c().subToolbarBg,
               ...interactionTransition("field", "border-color, background-color"),
             }),
         height: scaledControlHeight(p.density ?? "lg"),
@@ -326,6 +387,7 @@ export function Search(p: {
         p.bare
           ? undefined
           : {
+              backgroundColor: c().canvas,
               borderColor: p.invalid ? c().delInk : c().focusRing,
               outlineWidth: 1,
               outlineColor: p.invalid ? c().delInk : c().focusRing,
@@ -347,9 +409,7 @@ export function Search(p: {
         onChange={(e) => p.value.set(e.value)}
         style={{
           ...fill,
-          ...font(12.5, c().ink),
-          lineHeight: scalePx(16),
-          textAlignVertical: "center",
+          ...textToken("input", c().ink),
           placeholderColor: c().ink3,
           caretColor: c().accent,
           height: "100%",
@@ -434,10 +494,10 @@ export function Check(p: {
         opacity: p.disabled ? 0.42 : 1,
         cursor: p.disabled ? "not-allowed" : "default",
         flexShrink: hasCaption() ? 1 : 0,
-        ...interactionTransition("hover", "background-color, transform"),
+        ...interactionTransition("hover", "background-color"),
       }}
       hoverStyle={p.disabled ? undefined : { backgroundColor: c().hover }}
-      activeStyle={p.disabled ? undefined : pressStyle(hasCaption() ? "subtle" : "icon")}
+      activeStyle={p.disabled ? undefined : { backgroundColor: c().pressed, ...interactionTransition("press", "background-color") }}
       focusVisibleStyle={focusRingStyle()}
       indicatorStyle={{
         width: 14,
@@ -474,8 +534,7 @@ export function Check(p: {
       <If when={hasCaption()}>
         <Text
           style={{
-            ...font(12, c().ink2),
-            lineHeight: scalePx(16),
+            ...textToken("caption", c().ink2),
             flexShrink: 1,
           }}
         >

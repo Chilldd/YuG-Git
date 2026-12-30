@@ -10,15 +10,15 @@ async function start() {
   return app;
 }
 
-test("拖动左栏时顶栏与内容保持对齐", async () => {
+test("调整左栏宽度时持久保存并可重置默认值", async () => {
   const app = await start();
-  await app.drag("id:titleResize", { x: 65, y: 0 });
-  expect(app.layout("id:sidebar")!.width).toBeGreaterThan(310);
-  expect(app.layout("id:tabs")!.width).toBe(app.layout("id:sidebar")!.width);
-  await app.press("id:titleResize");
-  await app.press("id:titleResize");
-  expect(app.layout("id:sidebar")!.width).toBe(280);
-  await app.waitUntil(() => JSON.parse(app.storage().preferences ?? "{}").left === 280);
+  expect(app.layout("id:sidebar")!.width).toBe(256);
+  await app.keyboard.press("Alt+Shift+]");
+  await app.keyboard.press("Alt+Shift+]");
+  expect(app.layout("id:sidebar")!.width).toBeGreaterThan(290);
+  await app.keyboard.press("Alt+Shift+0");
+  expect(app.layout("id:sidebar")!.width).toBe(256);
+  await app.waitUntil(() => JSON.parse(app.storage().preferences ?? "{}").left === 256);
 });
 
 test("连续切换同语言文件后字符串仍保留语法高亮", async () => {
@@ -97,10 +97,13 @@ test("过滤不改变勾选，提交后历史和领先数同步", async () => {
 test("仓库切换保留草稿并可用于提交预览", async () => {
   const app = await start();
   await app.type("id:message", "草稿");
-  await app.press("yug-admin");
+  await app.press("id:repos");
+  await app.waitFor("id:repoItem-yug-admin");
+  await app.press("id:repoItem-yug-admin");
   await app.waitFor("yug-admin · Tender_2");
-  await app.waitFor("id:repoTab-yug-tender");
-  await app.press("yug-tender");
+  await app.press("id:repos");
+  await app.waitFor("id:repoItem-yug-tender");
+  await app.press("id:repoItem-yug-tender");
   await app.waitFor("yug-tender · Tender_2");
   await app.waitFor("勾选 " + CONTROLLER);
   await app.press("勾选 " + CONTROLLER);
@@ -113,8 +116,12 @@ test("仓库切换保留草稿并可用于提交预览", async () => {
 
 test("快速切换以最后选择为准，远程失败保留状态", async () => {
   const app = await start();
-  await app.press("yug-admin");
-  await app.press("yug-git");
+  await app.press("id:repos");
+  await app.waitFor("id:repoItem-yug-admin");
+  await app.press("id:repoItem-yug-admin");
+  await app.press("id:repos");
+  await app.waitFor("id:repoItem-yug-git");
+  await app.press("id:repoItem-yug-git");
   await app.waitFor("yug-git · Tender_2");
   await app.press("id:repos");
   await app.waitFor("id:repoSearch");
@@ -251,11 +258,9 @@ test("全选切换与仓库置顶星标实时响应", async () => {
   await app.waitFor("id:pin-bid-report-svc");
   await app.press("id:pin-bid-report-svc");
   await app.waitFor("id:unpin-bid-report-svc");
-  expect(app.shows("id:repoTab-bid-report-svc")).toBe(true);
   expect(JSON.parse(app.storage().preferences ?? "{}").pins).toBeUndefined();
   await app.press("id:unpin-bid-report-svc");
   await app.waitFor("id:pin-bid-report-svc");
-  expect(app.shows("id:repoTab-bid-report-svc")).toBe(false);
 });
 
 test("文件列表总数与提交区已选计数口径清晰，过滤与空状态准确，历史可复制 SHA", async () => {

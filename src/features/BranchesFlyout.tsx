@@ -9,7 +9,7 @@ import {
 import { cleanup, computed, effect, linkedSignal, signal, Scroll, untracked, View, Text, windowSize, type ViewRef } from "nsh";
 import { formatHeadSummary, shortSha, type LocalBranch, type UpstreamTracking } from "../contracts/git";
 import { Badge, Btn, EmptyState, Flyout, FocusableRow, FormField, Icon, Search } from "../ui/controls";
-import { palette as c, row, fill, font, monoFont, controlSize, dim, scalePx, textScale, toolbarTokens } from "../design/theme";
+import { palette as c, row, fill, controlSize, dim, scalePx, textScale, textToken } from "../design/theme";
 import { shortcutLabel } from "../design/shortcuts";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
@@ -94,13 +94,7 @@ function BranchRow(props: { navigation: import("../ui/virtualWindow").RowNavigat
         selected={isCurrent()}
         role="button"
         accessibilityLabel={`${b().name}${isCurrent() ? "，当前分支" : ""}，${branchUpstreamBadge(b().upstream, isCurrent())}`}
-        tooltip={
-          branchBlocked()
-            ? s.activeOperation()!.label
-            : s.capabilities.branchWrite || isCurrent()
-              ? `${b().name} · ${branchUpstreamBadge(b().upstream, isCurrent())}`
-              : "暂不支持切换分支"
-        }
+        tooltip={branchBlocked() ? s.activeOperation()!.label : undefined}
         onFocus={() => {
           focusToken++;
           focused.set(true);
@@ -136,8 +130,7 @@ function BranchRow(props: { navigation: import("../ui/virtualWindow").RowNavigat
           <View style={{ ...row, gap: 6, minWidth: 0 }}>
             <Text
               style={{
-                ...monoFont(12.5, isCurrent() || showActions() ? c().ink : c().ink2),
-                fontWeight: isCurrent() ? 500 : 400,
+                ...textToken(isCurrent() ? "fileListSelected" : "fileList", isCurrent() || showActions() ? c().ink : c().ink2),
                 numberOfLines: 1,
                 textOverflow: "ellipsis-middle",
                 flexShrink: 1,
@@ -152,7 +145,6 @@ function BranchRow(props: { navigation: import("../ui/virtualWindow").RowNavigat
               label={branchUpstreamBadge(b().upstream, isCurrent())}
               tone={upstreamHasDelta(b().upstream) ? "accent" : "neutral"}
               mono
-              size={10.5}
               style={{ flexShrink: 1 }}
             />
           </View>
@@ -163,7 +155,7 @@ function BranchRow(props: { navigation: import("../ui/virtualWindow").RowNavigat
           <Btn
             id={"updateBranch-" + b().name}
             label="更新并合入"
-            size={11.5}
+            size={12}
             main
             disabled={!!s.busy()}
             density="dense"
@@ -172,7 +164,7 @@ function BranchRow(props: { navigation: import("../ui/virtualWindow").RowNavigat
           <Btn
             id={"mergeBranch-" + b().name}
             label="合并"
-            size={11.5}
+            size={12}
             framed
             disabled={!!s.busy()}
             density="dense"
@@ -332,48 +324,24 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
   }
   const branchBlocked = () => !!s.activeOperation()?.blocksBranchOps;
   const triggerWidth = () => {
-    const strip = props.stripWidth?.() ?? 0;
-    const minW = Math.round(116 * textScale());
-    const maxW = Math.round(240 * textScale());
-    // 按当前仓库标签实际所需宽度预留空间，避免分支名增长时挤压仓库标签或其他操作。
-    const compact = strip > 0 && strip < 520 * textScale();
-    const groupGap = compact ? 6 : toolbarTokens.groupGap;
-    const gitWidth = Math.round((compact ? 3 * 30 + toolbarTokens.itemGap * 2 : 192) * textScale());
-    let repoTabs = 0;
-    for (const item of s.pinnedRepos()) {
-      let textWidth = 0;
-      for (const ch of s.displayName(item)) textWidth += ch.charCodeAt(0) > 0xff ? 13 : 6.5;
-      repoTabs += Math.round((16 + textWidth) * textScale());
-    }
-    repoTabs += Math.max(0, s.pinnedRepos().length - 1) * toolbarTokens.itemGap;
-    const repoScroll = Math.min(Math.round(480 * textScale()), repoTabs + 4);
-    const sepWidth = groupGap * 2 + toolbarTokens.dividerWidth;
-    const reserved =
-      sepWidth * 3 +
-      Math.round(28 * textScale()) +
-      gitWidth +
-      13 + 4 +
-      repoScroll +
-      4 +
-      Math.round(78 * textScale());
-    const available = strip > 0
-      ? strip - reserved
-      : windowSize().width - s.left() - 500;
-    const cap = Math.max(minW, Math.min(maxW, Math.round(available)));
-    // 短分支名保持紧凑，长分支名在可用宽度内尽量展示，不挤压其他操作。
+    const winW = windowSize().width;
+    const minW = Math.round(104 * textScale());
+    const maxW = Math.round((winW < 1040 * textScale() ? 152 : 212) * textScale());
     let labelWidth = 0;
-    for (const ch of branchLabel()) labelWidth += ch.charCodeAt(0) > 0xff ? 13 : 7;
-    const preferred = Math.round((6 + 14 + 4 + labelWidth + 4 + 12 + 6) * textScale());
-    return Math.max(minW, Math.min(cap, preferred));
+    for (const ch of branchLabel()) labelWidth += ch.charCodeAt(0) > 0xff ? 13.5 : 8;
+    const preferred = Math.round((18 + 14 + 6 + labelWidth + 6 + 12 + 10) * textScale());
+    return Math.max(minW, Math.min(maxW, preferred));
   };
   return (
     <Flyout label="分支管理"
       open={s.popup}
       id="branches"
+      end
       width={392}
       trigger={
         <Btn
           id="branch"
+          framed
           accessibilityLabel={branchLabel()}
           accessibilityHint={branchBlocked() ? s.activeOperation()!.label : "切换或管理分支"}
           tip={
@@ -386,29 +354,34 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
           busy={s.isBranchBusy()}
           disabled={!s.repo() || branchBlocked()}
           style={{
-            backgroundColor: "transparent",
-            paddingHorizontal: toolbarTokens.buttonPadX,
-            gap: toolbarTokens.iconGap,
+            backgroundColor: c().clusterBg,
+            borderColor: s.popup() === "branches" ? c().lineStrong : c().clusterBorder,
+            boxShadow: c().surfaceShadow,
+            paddingHorizontal: 9,
+            gap: 6,
             justifyContent: "flex-start",
             width: triggerWidth(),
-            flexShrink: 0,
+            flexShrink: 1,
+          }}
+          hoverStyle={{
+            backgroundColor: c().secondaryBtnHover,
+            borderColor: c().lineStrong,
           }}
         >
-          <Icon name={s.isBranchBusy() ? "refresh" : "branch"} color={c().ink} busy={s.isBranchBusy()} />
+          <Icon name={s.isBranchBusy() ? "refresh" : "branch"} size={13} color={c().ink2} busy={s.isBranchBusy()} />
           <FadeLabel value={branchLabel()} style={fill}>
             <Text
               style={{
                 ...fill,
-                ...font(12.5, c().ink),
-                lineHeight: 15,
-                fontWeight: 500,
+                ...textToken("button", c().ink),
                 numberOfLines: 1,
+                textOverflow: "ellipsis-middle",
               }}
             >
               {branchLabel()}
             </Text>
           </FadeLabel>
-          <Icon name="down" size={12} color={c().ink3} />
+          <Icon name="down" size={11} color={c().ink3} />
         </Btn>
       }
     >
@@ -417,12 +390,12 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
           <Search focus id="branchSearch" value={q} hint={t("branchSearch")} accessibilityLabel="搜索分支" />
         </View>
         <Btn
+          id="新建分支"
           icon="plus"
           label="新建"
-          tip={s.capabilities.branchWrite ? "新建分支" : "暂不支持新建分支"}
+          tip={s.capabilities.branchWrite ? undefined : "暂不支持新建分支"}
           disabled={!s.capabilities.branchWrite || branchBlocked()}
           framed
-          size={12.5}
           color={c().ink}
           density="lg"
           style={{
@@ -475,7 +448,7 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
             justifyContent: "space-between",
           }}
         >
-          <Text style={{ ...monoFont(12, c().ink), fontWeight: 500 }}>{head()?.branch ?? "main"}</Text>
+          <Text style={textToken("monoStrong", c().ink)}>{head()?.branch ?? "main"}</Text>
           <Badge label="尚无提交" tone="accent" />
         </View>
       ) : null}
@@ -490,14 +463,14 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
             justifyContent: "space-between",
           }}
         >
-          <Text style={{ ...font(12, c().warnInk), fontWeight: 500 }}>
+          <Text style={textToken("captionStrong", c().warnInk)}>
             分离 HEAD · {shortSha(head()?.commit ?? null)}
           </Text>
           <Badge label={s.capabilities.branchWrite ? "可切回分支" : "只读"} tone="neutral" />
         </View>
       ) : null}
       <If when={!!q().trim() && localBranches().length > 0}>
-        <Text role="status" accessibilityLiveRegion="polite" style={font(12, c().ink2)}>
+        <Text role="status" accessibilityLiveRegion="polite" style={textToken("caption", c().ink2)}>
           {"匹配 " + localBranches().length + " 项"}
         </Text>
       </If>

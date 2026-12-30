@@ -1,6 +1,6 @@
 import { computed, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
 import type { State } from "../app/state";
-import { palette as c, focusRingStyle, border, fill, row, font, monoFont, dim, scalePx, tabular } from "../design/theme";
+import { palette as c, focusRingStyle, border, fill, row, dim, scalePx, tabular, textToken } from "../design/theme";
 import { Badge, Banner, Btn, ModalDialog, type BannerTone, type ControlFocusBinder } from "../ui/controls";
 import { retainSnapshot } from "../ui/motion";
 import { createRowNavigation, createVirtualViewport, createVirtualWindow, VIRTUALIZE_MIN_ITEMS, VIRTUALIZE_OVERSCAN } from "../ui/virtualWindow";
@@ -19,7 +19,7 @@ function actionTone(action: string): "neutral" | "modified" | "add" | "del" | "r
 function InfoRow(p: { label: string; value: string; mono?: boolean; tip?: string }) {
   return (
     <View style={{ ...row, gap: 8, alignItems: "flex-start" }}>
-      <Text style={{ ...font(11.5, c().ink3), fontWeight: 500, width: 64, flexShrink: 0, lineHeight: 17 }}>
+      <Text style={{ ...textToken("captionStrong", c().ink3), width: 64, flexShrink: 0 }}>
         {p.label}
       </Text>
       <View
@@ -28,8 +28,7 @@ function InfoRow(p: { label: string; value: string; mono?: boolean; tip?: string
       >
         <Text
           style={{
-            ...(p.mono ? monoFont(12, c().ink) : font(12.5, c().ink)),
-            lineHeight: 17,
+            ...textToken(p.mono ? "mono" : "body", c().ink),
             numberOfLines: p.mono ? 1 : 2,
             textOverflow: "ellipsis-middle",
           }}
@@ -123,7 +122,7 @@ export function PreviewDialog(props: { s: State }) {
             paddingVertical: 8,
           }}
         >
-          <Text style={{ ...font(12.5, c().warnInk), fontWeight: 500, lineHeight: 18 }}>
+          <Text style={textToken("fileTitle", c().warnInk)}>
             上次提交可能已推送至远端，追加将改写提交历史
           </Text>
         </View>
@@ -151,11 +150,10 @@ export function PreviewDialog(props: { s: State }) {
             <InfoRow
               label={display()?.amend ? "原提交" : "基于提交"}
               value={headLabel()}
-              tip={headLabel()}
             />
           </View>
           <View style={{ gap: 5 }}>
-            <Text style={{ ...font(11.5, c().ink3), fontWeight: 500 }}>提交说明</Text>
+            <Text style={textToken("captionStrong", c().ink3)}>提交说明</Text>
             <View
               style={{
                 ...border(dim.radiusMd),
@@ -165,7 +163,7 @@ export function PreviewDialog(props: { s: State }) {
                 paddingVertical: 8,
               }}
             >
-              <Text style={{ ...font(13.5, c().ink), lineHeight: 19 }}>{display()?.message}</Text>
+              <Text style={textToken("body", c().ink)}>{display()?.message}</Text>
             </View>
           </View>
           <View
@@ -176,8 +174,8 @@ export function PreviewDialog(props: { s: State }) {
             }}
           >
             <View style={{ ...row, justifyContent: "space-between", gap: 8 }}>
-              <Text style={{ ...font(11.5, c().ink3), fontWeight: 500 }}>变更文件</Text>
-              <Text style={{ ...font(12, c().ink2), ...tabular }}>
+              <Text style={textToken("captionStrong", c().ink3)}>变更文件</Text>
+              <Text style={{ ...textToken("caption", c().ink2), ...tabular }}>
                 {display()?.amend && display()?.files.length === 0
                   ? "仅修改提交说明（不改动文件）"
                   : `已选 ${display()?.files.length ?? 0} 个文件`}
@@ -216,12 +214,12 @@ export function PreviewDialog(props: { s: State }) {
                           borderColor: c().lineSoft,
                         }}
                       >
-                        <Badge label={f().action} tone={actionTone(f().action)} size={10.5} style={{ flexShrink: 0 }} />
+                        <Badge label={f().action} tone={actionTone(f().action)} style={{ flexShrink: 0 }} />
                         <View style={{ ...fill, gap: 1 }}>
                           {f().originalPath ? (
                             <Text
                               style={{
-                                ...monoFont(11, c().ink3),
+                                ...textToken("caption", c().ink3),
                                 numberOfLines: 1,
                                 textOverflow: "ellipsis-middle",
                               }}
@@ -231,7 +229,7 @@ export function PreviewDialog(props: { s: State }) {
                           ) : null}
                           <Text
                             style={{
-                              ...monoFont(12, c().ink),
+                              ...textToken("fileList", c().ink),
                               numberOfLines: 1,
                               textOverflow: "ellipsis-middle",
                             }}
@@ -291,10 +289,10 @@ export function OperationStatusBanner(props: {
       style={{ ...row, flexWrap: "wrap", gap: 8 }}
     >
       <View style={{ ...fill, minWidth: 180, gap: 4 }}>
-        <Text style={{ ...font(13, c().ink), fontWeight: 600 }}>{props.title}</Text>
+        <Text style={textToken("sectionTitle", c().ink)}>{props.title}</Text>
         {props.details ? (
           <Scroll style={{ maxHeight: 76 }} smoothWheel>
-            <Text style={monoFont(12, c().ink2)}>{props.details}</Text>
+            <Text style={textToken("mono", c().ink2)}>{props.details}</Text>
           </Scroll>
         ) : null}
       </View>

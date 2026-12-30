@@ -1,8 +1,8 @@
-import { FadeLabel, interactionTransition } from "../ui/motion";
-import { computed, platform, signal, View, Text, windowSize, type JSX, type Signal, type ViewRef } from "nsh";
+import { FadeLabel } from "../ui/motion";
+import { computed, platform, signal, View, windowSize, type JSX, type Signal, type ViewRef } from "nsh";
 import { titleBar } from "nsh/desktop";
-import { BrandLogo, Btn, Icon, SlidingUnderline, TitleBarSurface, ToolbarGroup, ToolbarSeparator, indicatorSelection } from "../ui/controls";
-import { palette as c, row, fill, focusRingStyle, font, dim, space, scaledDim, scaledControlHeight, tabular, textScale, toolbarTokens, typeScale } from "../design/theme";
+import { BrandLogo, Btn, CountPill, SlidingUnderline, TitleBarSurface, ToolbarCluster, ToolbarGroup, ToolbarSeparator, indicatorSelection } from "../ui/controls";
+import { palette as c, row, fill, dim, space, scaledDim, scaledControlHeight, textScale } from "../design/theme";
 import { shortcutLabel } from "../design/shortcuts";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
@@ -18,7 +18,6 @@ function titleBarInsets() {
   return { left, right, rightControls };
 }
 
-
 export function TopBar(props: {
   s: State;
   stripWidth?: Signal<number>;
@@ -28,16 +27,10 @@ export function TopBar(props: {
   remoteSync: JSX.Element;
 }) {
   const s = props.s;
-  const tabGap = 4;
-  const brandWidth = 20;
   const tabRects = signal<Record<string, { x: number; width: number }>>({});
   const tabRefs = new Map<string, ViewRef>();
   const tabSelection = indicatorSelection(s.tab, s.setTab);
   const localStripWidth = props.stripWidth ?? signal(0);
-  const resizeHovered = signal(false);
-  const effectiveStripWidth = () =>
-    localStripWidth() || Math.max(0, windowSize().width - s.left() - dim.barInset * 2 - titleBarInsets().rightControls);
-  const compactStrip = () => effectiveStripWidth() < 520 * textScale();
   const changesNum = () => (s.workspaceError() || !s.repo() ? 0 : s.overviewFiles().length);
   const changesCount = () => String(changesNum());
   const tabs: { key: "changes" | "history" | "worktrees"; id: string; label: string }[] = [
@@ -46,26 +39,41 @@ export function TopBar(props: {
     { key: "worktrees", id: "tabWorktrees", label: "工作树" },
   ];
   const activeTabRect = computed(() => tabRects()[s.tab()]);
+  const compactBar = () => windowSize().width < 1060 * textScale();
+
   return (
     <TitleBarSurface style={{ height: scaledDim.bar() }}>
       <View
-        testID="tabs"
         style={{
           ...row,
-          // TitleBar 已为左侧控制按钮留白；扣除后标题栏分隔线与下方侧栏保持对齐。
-          width: Math.max(0, (s.measured() ?? s.left()) - titleBarInsets().left),
+          ...fill,
           height: "100%",
-          paddingLeft: dim.barInset + dim.readerInset,
-          gap: 6,
-          // 保留 1px 透明边，使绝对定位的分栏拖动热区落在父容器内部，避免命中被右侧工具栏覆盖。
-          borderRightWidth: 1,
-          borderColor: "transparent",
+          paddingLeft: dim.barInset,
+          paddingRight: dim.barInset + titleBarInsets().rightControls,
+          gap: compactBar() ? space.sm : space.md,
         }}
       >
-        <View style={{ ...row, width: brandWidth, flexShrink: 0 }}>
-          <BrandLogo id="brandLogo" size={20} color={c().accent} />
-        </View>
+        {/* 左侧主链路：品牌图标 + 仓库切换器 → 页面导航 */}
         <View
+          testID="topBarLeft"
+          style={{
+            ...row,
+            flexShrink: 1,
+            minWidth: 0,
+            gap: space.sm,
+          }}
+        >
+          <View style={{ ...row, width: 18, height: 18, alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+            <BrandLogo id="brandLogo" size={18} color={c().ink} />
+          </View>
+          {props.repositories}
+        </View>
+
+        <ToolbarSeparator compact={compactBar()} marginHorizontal={compactBar() ? 2 : 4} />
+
+        {/* 轻量桌面分段导航：紧随仓库切换器，形成 仓库 → 视图 → 分支 → 同步 的自然左到右结构 */}
+        <View
+          testID="tabs"
           role="tablist"
           accessibilityLabel="工作区视图"
           onKeyDown={(e) => {
@@ -91,188 +99,169 @@ export function TopBar(props: {
               tabRefs.get(nextKey)?.focus();
             }
           }}
-          style={{ ...row, height: "100%", gap: tabGap, flexShrink: 1, minWidth: 0 }}
-        >
-          <SlidingUnderline
-            activeKey={s.tab()}
-            rect={activeTabRect()}
-            inset={0}
-            top={Math.round((scaledDim.bar() - scaledControlHeight("md")) / 2)}
-            height={scaledControlHeight("md")}
-            radius={dim.radius}
-            color={c().selected}
-            animate={tabSelection.animate()}
-          />
-          {tabs.map((item) => {
-            const active = () => s.tab() === item.key;
-            const disabled = () =>
-              (item.key === "history" && !s.capabilities.history) ||
-              (item.key === "worktrees" && !s.capabilities.worktreeManage);
-            const tip = () =>
-              item.key === "history" && !s.capabilities.history
-                ? "暂不支持查看历史"
-                : item.key === "worktrees" && !s.capabilities.worktreeManage
-                  ? "暂不支持工作树管理"
-                  : item.key === "changes"
-                    ? `${item.label}（${shortcutLabel("tabChanges")}）`
-                    : item.key === "history"
-                      ? `${item.label}（${shortcutLabel("tabHistory")}）`
-                      : `${item.label}（${shortcutLabel("tabWorktrees")}）`;
-            return (
-              <View
-                style={{ flexShrink: 0, height: "100%", justifyContent: "center" }}
-                onLayout={(e) => {
-                  const { x } = e.bounds.origin;
-                  const { width } = e.bounds.size;
-                  const prev = tabRects()[item.key];
-                  if (!prev || Math.abs(prev.x - x) > 0.5 || Math.abs(prev.width - width) > 0.5) {
-                    tabRects.set({ ...tabRects(), [item.key]: { x, width } });
-                  }
-                }}
-              >
-                <Btn
-                  id={item.id}
-                  controlRef={(node) => {
-                    if (node) tabRefs.set(item.key, node);
-                    else tabRefs.delete(item.key);
-                    if (item.key === "changes") props.changesTabRef?.(node);
-                  }}
-                  role="tab"
-                  label={item.label}
-                  accessibilityLabel={item.key === "changes" ? `${item.label} ${changesCount()}` : item.label}
-                  tip={tip()}
-                  selected={active()}
-                  disabled={disabled()}
-                  size={13}
-                  weight={active() ? 600 : 500}
-                  color={active() ? c().ink : c().ink2}
-                  density="md"
-                  style={{
-                    paddingHorizontal: 8,
-                    gap: 4,
-                    backgroundColor: "transparent",
-                  }}
-                  onPress={() => tabSelection.select(item.key)}
-                >
-                  {item.key === "changes" ? (
-                    <FadeLabel
-                      value={changesCount()}
-                      style={{ minHeight: 18, justifyContent: "center", paddingHorizontal: 4, borderRadius: dim.radiusSm, backgroundColor: active() ? "transparent" : c().pillBg }}
-                    >
-                      <Text
-                        style={{
-                          ...font(typeScale.xs, active() ? c().ink2 : c().ink3, "ui"),
-                          ...tabular,
-                          fontWeight: 500,
-                          numberOfLines: 1,
-                        }}
-                      >
-                        {changesCount()}
-                      </Text>
-                    </FadeLabel>
-                  ) : null}
-                </Btn>
-              </View>
-            );
-          })}
-        </View>
-        <View
-          testID="titleResize"
-          role="adjustable"
-          focusable
-          accessibilityLabel="调整侧边栏宽度"
-          accessibilityHint="按左右方向键调整侧栏宽度，按 Enter 或 0 重置默认宽度"
-          accessibilityValue={{
-            min: Math.round(s.minLeft()),
-            max: Math.round(s.maxLeft()),
-            now: s.left(),
-            text: `${s.left()} 像素`,
+          style={{
+            ...row,
+            flexShrink: 0,
+            height: scaledControlHeight("md") + 2,
+            padding: 2,
+            borderRadius: dim.radius + 1,
+            borderCurve: "continuous",
+            borderWidth: 1,
+            borderColor: c().segTrackBorder,
+            backgroundColor: c().segTrackBg,
           }}
-          style={{ position: "absolute", right: -6, width: 12, height: "100%", cursor: "col-resize", alignItems: "center", justifyContent: "center" }}
-          focusVisibleStyle={focusRingStyle(0)}
-          onMouseEnter={() => resizeHovered.set(true)}
-          onMouseLeave={() => resizeHovered.set(false)}
-          onKeyDown={(e) => {
-            const step = e.modifiers.shift ? 40 : 16;
-            if (e.key === "ArrowLeft") {
-              s.save({ left: Math.max(s.minLeft(), s.left() - step) });
-            } else if (e.key === "ArrowRight") {
-              s.save({ left: Math.min(s.maxLeft(), s.left() + step) });
-            } else if (e.key === "Home") {
-              s.save({ left: Math.round(s.minLeft()) });
-            } else if (e.key === "End") {
-              s.save({ left: Math.round(s.maxLeft()) });
-            } else if (e.key === "Enter" || e.key === "0") {
-              s.save({ left: dim.left });
+        >
+          <View style={{ ...row, height: "100%", gap: 2 }}>
+            <SlidingUnderline
+              activeKey={s.tab()}
+              rect={activeTabRect()}
+              inset={0}
+              top={0}
+              height={scaledControlHeight("md") - 4}
+              radius={dim.radius - 1}
+              color={c().segActiveBg}
+              borderWidth={1}
+              borderColor={c().segActiveBorder}
+              boxShadow={c().segmentShadow}
+              animate={tabSelection.animate()}
+            />
+            {tabs.map((item) => {
+              const active = () => s.tab() === item.key;
+              const disabled = () =>
+                (item.key === "history" && !s.capabilities.history) ||
+                (item.key === "worktrees" && !s.capabilities.worktreeManage);
+              const tip = () =>
+                item.key === "history" && !s.capabilities.history
+                  ? "暂不支持查看历史"
+                  : item.key === "worktrees" && !s.capabilities.worktreeManage
+                    ? "暂不支持工作树管理"
+                    : item.key === "changes"
+                      ? `${item.label}（${shortcutLabel("tabChanges")}）`
+                      : item.key === "history"
+                        ? `${item.label}（${shortcutLabel("tabHistory")}）`
+                        : `${item.label}（${shortcutLabel("tabWorktrees")}）`;
+              return (
+                <View
+                  style={{ flexShrink: 0, height: "100%", justifyContent: "center" }}
+                  onLayout={(e) => {
+                    const { x } = e.bounds.origin;
+                    const { width } = e.bounds.size;
+                    const prev = tabRects()[item.key];
+                    if (!prev || Math.abs(prev.x - x) > 0.5 || Math.abs(prev.width - width) > 0.5) {
+                      tabRects.set({ ...tabRects(), [item.key]: { x, width } });
+                    }
+                  }}
+                >
+                  <Btn
+                    id={item.id}
+                    controlRef={(node) => {
+                      if (node) tabRefs.set(item.key, node);
+                      else tabRefs.delete(item.key);
+                      if (item.key === "changes") props.changesTabRef?.(node);
+                    }}
+                    role="tab"
+                    label={item.label}
+                    accessibilityLabel={item.key === "changes" ? `${item.label} ${changesCount()}` : item.label}
+                    tip={tip()}
+                    selected={active()}
+                    disabled={disabled()}
+                    size={13}
+                    weight={active() ? 600 : 500}
+                    color={active() ? c().ink : c().ink2}
+                    style={{
+                      height: scaledControlHeight("md") - 4,
+                      minHeight: scaledControlHeight("md") - 4,
+                      paddingHorizontal: compactBar() ? 8 : 11,
+                      gap: 5,
+                      borderRadius: dim.radius - 1,
+                      borderWidth: 0,
+                      backgroundColor: "transparent",
+                    }}
+                    hoverStyle={{ backgroundColor: active() ? "transparent" : c().hover }}
+                    activeStyle={{ backgroundColor: active() ? "transparent" : c().pressed }}
+                    onPress={() => tabSelection.select(item.key)}
+                  >
+                    {item.key === "changes" ? (
+                      <FadeLabel value={changesCount()}>
+                        <CountPill
+                          value={changesCount()}
+                          active={active()}
+                          tone={active() ? "accent" : "transparent"}
+                          style={{ height: 17, minWidth: 18 }}
+                        />
+                      </FadeLabel>
+                    ) : null}
+                  </Btn>
+                </View>
+              );
+            })}
+          </View>
+        </View>
+
+        {/* 弹性留白：将分支与 Git 同步操作平稳推向右侧，窄窗自动收缩 */}
+        <View style={fill} />
+
+        {/* 右区：分支选择器 + Git 同步操作簇，并与系统窗口控制键明确分隔 */}
+        <View
+          testID="topBarRight"
+          onLayout={(e) => {
+            const next = Math.max(0, e.bounds.size.width);
+            if (next > 0 && Math.abs(next - localStripWidth()) > 0.5) {
+              localStripWidth.set(next);
             }
           }}
-          onStartShouldSetResponder={() => true}
-          onResponderMove={(e) => s.dragged.set(e.pageX)}
-          onResponderRelease={() => {
-            if (s.dragged() !== undefined) s.save({ left: s.left() });
-            s.dragged.set(undefined);
-          }}
-          onResponderTerminate={() => s.dragged.set(undefined)}
-          onPress={(e) => {
-            if (e.clickCount === 2) s.save({ left: dim.left });
+          style={{
+            ...row,
+            flexShrink: 1,
+            minWidth: 0,
+            justifyContent: "flex-end",
+            gap: compactBar() ? space.sm : space.md,
           }}
         >
-          <View
+          <ToolbarGroup testID="topBarBranchGroup" style={{ flexShrink: 1, minWidth: 0 }}>
+            {props.branches}
+          </ToolbarGroup>
+          <ToolbarCluster testID="topBarGitGroup" gap={1} paddingHorizontal={2} style={{ boxShadow: c().surfaceShadow }}>
+            <Btn
+              id="refresh"
+              icon="refresh"
+              tip={`刷新当前工作树（${shortcutLabel("refresh")}）`}
+              busy={s.refreshing()}
+              disabled={!s.repo() || !!s.busy() || s.loading() || s.refreshing()}
+              style={{
+                width: scaledControlHeight("md") - 4,
+                height: scaledControlHeight("md") - 4,
+                minHeight: scaledControlHeight("md") - 4,
+                paddingHorizontal: 0,
+                borderRadius: dim.radius - 1,
+                borderWidth: 0,
+              }}
+              onPress={() => void s.refresh()}
+            />
+            <View
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+              style={{
+                width: 1,
+                height: 14,
+                backgroundColor: c().line,
+                marginHorizontal: 2,
+                flexShrink: 0,
+                pointerEvents: "none",
+              }}
+            />
+            {props.remoteSync}
+          </ToolbarCluster>
+          <ToolbarSeparator
+            testID="topBarWindowControlsSep"
             style={{
-              width: s.dragged() !== undefined ? 2 : 1,
-              height: "100%",
-              backgroundColor:
-                s.dragged() !== undefined
-                  ? c().accent
-                  : resizeHovered()
-                    ? c().accentBorder
-                    : "transparent",
-              pointerEvents: "none",
-              ...interactionTransition("press", "background-color"),
+              height: 18,
+              backgroundColor: c().lineStrong,
+              marginLeft: compactBar() ? 4 : 8,
+              marginRight: 2,
             }}
           />
         </View>
-      </View>
-      <View
-        onLayout={(e) => {
-          const inset = toolbarTokens.groupGap + dim.barInset + titleBarInsets().rightControls;
-          const next = Math.max(0, e.bounds.size.width - inset);
-          if (next > 0 && Math.abs(next - localStripWidth()) > 0.5) {
-            localStripWidth.set(next);
-          }
-        }}
-        style={{
-          ...row,
-          ...fill,
-          paddingLeft: compactStrip() ? space.sm : toolbarTokens.groupGap,
-          paddingRight: dim.barInset + titleBarInsets().rightControls,
-          gap: 0,
-        }}
-      >
-        <ToolbarGroup testID="topBarBranchGroup">
-          {props.branches}
-        </ToolbarGroup>
-        <ToolbarSeparator testID="topBarSepBranchRefresh" compact={compactStrip()} />
-        <ToolbarGroup testID="topBarRefreshGroup">
-          <Btn
-            id="refresh"
-            icon="refresh"
-            tip={`刷新当前工作树（${shortcutLabel("refresh")}）`}
-            busy={s.refreshing()}
-            disabled={!s.repo() || !!s.busy() || s.loading() || s.refreshing()}
-            style={{
-              width: dim.control,
-              paddingHorizontal: 0,
-            }}
-            onPress={() => void s.refresh()}
-          />
-        </ToolbarGroup>
-        <ToolbarSeparator testID="topBarSepRefreshGit" compact={compactStrip()} />
-        <ToolbarGroup testID="topBarGitGroup">
-          {props.remoteSync}
-        </ToolbarGroup>
-        <ToolbarSeparator testID="topBarSepGitRepos" compact={compactStrip()} />
-        {props.repositories}
       </View>
     </TitleBarSurface>
   );

@@ -1,7 +1,7 @@
 import { Text, View } from "nsh";
 import { Btn, ModalDialog, SectionHeading } from "../ui/controls";
 import { retainSnapshot } from "../ui/motion";
-import { font, palette as c, row, typeScale } from "../design/theme";
+import { palette as c, row, textToken } from "../design/theme";
 import { t } from "nsh/i18n";
 import type { State } from "./state";
 
@@ -34,11 +34,11 @@ export function ConfirmDialog(props: { s: State }) {
       }}
     >
       <View style={{ gap: 6 }}>
-        <SectionHeading level={2} style={{ ...font(typeScale.title, c().ink, "ui"), fontWeight: 600 }}>
+        <SectionHeading level={2} style={textToken("sectionTitle", c().ink)}>
           {display()?.message ?? ""}
         </SectionHeading>
         {display()?.detail ? (
-          <Text style={{ ...font(typeScale.body, c().ink2, "body") }}>{display()!.detail}</Text>
+          <Text style={textToken("body", c().ink2)}>{display()!.detail}</Text>
         ) : null}
       </View>
       <View style={{ ...row, justifyContent: "flex-end", gap: 8 }}>

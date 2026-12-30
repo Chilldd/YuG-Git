@@ -17,8 +17,6 @@ import {
 import { border, dim, palette } from "../../design/theme";
 import {
   curveTuple,
-  formatSpringTiming,
-  motionDistance,
   motionDuration,
   motionEasing,
   motionOpacity,
@@ -163,11 +161,9 @@ export function DialogSurface(p: {
 
 export const dialogAnimation = () => (reduceMotion() ? "none" : "fade");
 
-// 浮层沿触发方向轻滑并淡入，入场由高阻尼物理弹簧驱动，退场快速收起；不做 scale，保证文字始终 1:1 清晰。
-export function popupTransition(placement: PopupPlacement = "bottom") {
-  const props = "opacity, transform";
-  const enterOffsetY = placement === "top" ? motionDistance.popup : -motionDistance.popup;
-  const exitOffsetY = placement === "top" ? motionDistance.small : -motionDistance.small;
+// 浮层在最终位置平滑淡入、快速淡出；不做位移或缩放，避免亚像素合成导致展开收尾时文字发虚或跳变。
+export function popupTransition(_placement: PopupPlacement = "bottom") {
+  const props = "opacity";
 
   return {
     startingStyle: (): ViewStyle =>
@@ -175,14 +171,12 @@ export function popupTransition(placement: PopupPlacement = "bottom") {
         ? {}
         : {
             opacity: motionOpacity.hidden,
-            transform: `translateY(${enterOffsetY}px)`,
           },
     endingStyle: (): ViewStyle =>
       reduceMotion()
         ? {}
         : {
             opacity: motionOpacity.hidden,
-            transform: `translateY(${exitOffsetY}px)`,
             transitionProperty: props,
             transitionDuration: motionDuration.popupExit,
             transitionTimingFunction: motionEasing.exit,
@@ -192,9 +186,9 @@ export function popupTransition(placement: PopupPlacement = "bottom") {
         ? {}
         : {
             opacity: motionOpacity.visible,
-            transform: `translateY(${motionDistance.none}px)`,
             transitionProperty: props,
-            transitionTimingFunction: formatSpringTiming("popup"),
+            transitionDuration: motionDuration.popupEnter,
+            transitionTimingFunction: motionEasing.enter,
           },
   };
 }

@@ -11,7 +11,7 @@ import { Animated, cleanup, computed, effect, fontScale, Scroll, Text, View, sig
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import { shortSha, splitCommitMessage, type GitError } from "../contracts/git";
-import { border, dim, fill, font, inlineMonoSize, measure, monoFont, palette as c, row, scaledDim, tabular, textScale, toolbarTokens, typeScale } from "../design/theme";
+import { border, dim, fill, palette as c, row, scaledDim, tabular, textScale, textToken, toolbarTokens } from "../design/theme";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import { createIncrementalGraphLayout, HistoryGraph } from "../ui/historyGraph";
 import type { IconName } from "../ui/icons";
@@ -45,6 +45,41 @@ type HistoryRefItem = {
 };
 
 const HISTORY_REF_VISIBLE_MAX = 3;
+
+const CONVENTIONAL_COMMIT_RE =
+  /^(feat|fix|refactor|docs|test|chore|perf|style|build|ci|revert)(?:\(([^)\r\n]+)\))?(!)?:\s+(.+)$/;
+
+type ParsedConventionalCommit = {
+  type: string;
+  scope?: string;
+  breaking: boolean;
+  subject: string;
+};
+
+function parseConventionalCommit(subject: string): ParsedConventionalCommit | null {
+  const match = CONVENTIONAL_COMMIT_RE.exec(subject.trim());
+  if (!match) return null;
+  return {
+    type: match[1]!,
+    scope: match[2],
+    breaking: !!match[3],
+    subject: match[4]!,
+  };
+}
+
+function commitTypeColors(type: string) {
+  const t = c();
+  if (type === "feat") return { bg: t.commitFeatBg, ink: t.commitFeatInk };
+  if (type === "fix") return { bg: t.commitFixBg, ink: t.commitFixInk };
+  return { bg: t.commitOtherBg, ink: t.commitOtherInk };
+}
+
+function authorInitial(author: string): string {
+  const trimmed = author.trim();
+  if (!trimmed) return "?";
+  const first = Array.from(trimmed)[0] ?? "?";
+  return /[a-z]/.test(first) ? first.toUpperCase() : first;
+}
 
 function historyRefItems(
   isHead: boolean,
@@ -240,7 +275,7 @@ export function History(props: { s: State; h: State["logState"] }) {
       historyHighlight.reset();
     }
   });
-  const graphWidth = computed(() => Math.max(HISTORY_GRAPH_MIN_WIDTH, 24 + graphLayout().maxLane * 16));
+  const graphWidth = computed(() => Math.max(28, 22 + graphLayout().maxLane * 16));
   // 引用区在辅助列可见时按实际占用收缩，窄窗优先保留提交说明宽度。
   const refMaxWidth = () => {
     const columns =
@@ -279,7 +314,7 @@ export function History(props: { s: State; h: State["logState"] }) {
         if (nextH > 0 && Math.abs(nextH - paneHeight()) > 0.5) paneHeight.set(nextH);
       }}
     >
-      <PanelHeader style={{ paddingHorizontal: 14, gap: toolbarTokens.groupGap, ...s.headerMotion }}>
+      <PanelHeader style={{ paddingHorizontal: 14, gap: toolbarTokens.groupGap, borderColor: c().lineSoft, ...s.headerMotion }}>
         <Select
           id="historyScopeSelect"
           accessibilityLabel="历史范围"
@@ -297,6 +332,15 @@ export function History(props: { s: State; h: State["logState"] }) {
         <View style={{ ...fill, maxWidth: 340 }}>
           <Search value={h.query} focus={focusSearch()} id="historySearch" density="md" hint="搜索提交说明、作者或 SHA" accessibilityLabel="搜索提交历史" />
         </View>
+        <View style={fill} />
+        <If when={h.commits().length > 0}>
+          <Text
+            testID="historyCount"
+            style={{ ...textToken("captionStrong", c().ink3), ...tabular, flexShrink: 0 }}
+          >
+            {h.next() != null ? `${h.commits().length}+ 条提交` : `${h.commits().length} 条提交`}
+          </Text>
+        </If>
       </PanelHeader>
       {waiting() ? (
         <HistoryListSkeleton
@@ -328,6 +372,7 @@ export function History(props: { s: State; h: State["logState"] }) {
                 layout={graphLayout()}
                 start={win().start}
                 end={win().end}
+                width={graphWidth()}
                 activeSha={h.current()?.fullSha}
                 headSha={s.overview()?.head.commit ?? undefined}
                 highlightShas={activeHighlightShas()}
@@ -380,17 +425,6 @@ export function History(props: { s: State; h: State["logState"] }) {
                       .filter(Boolean)
                       .join("，");
                   };
-                  const rowTooltip = () => {
-                    const cur = item();
-                    return [
-                      cur.subject,
-                      `${cur.author} · ${cur.date} · ${cur.fullSha}`,
-                      refLabels().join(" · ") || null,
-                      topologyLabel(),
-                    ]
-                      .filter(Boolean)
-                      .join("\n");
-                  };
                   const isHighlightedRow = () => {
                     const shas = activeHighlightShas();
                     const refsSet = activeHighlightRefs();
@@ -400,7 +434,8 @@ export function History(props: { s: State; h: State["logState"] }) {
                     return branchRefs().some((ref) => refsSet.has(ref));
                   };
                   const rowBackground = () =>
-                    active() ? (listActive() ? c().selected : c().selectedInactive) : "transparent";
+                    active() ? (listActive() ? c().commitSelectedBg : c().commitSelectedInactiveBg) : "transparent";
+                  const parsed = computed(() => parseConventionalCommit(item().subject));
                   return (
                     <View style={{ position: "relative" }}>
                       <FocusableRow
@@ -410,7 +445,6 @@ export function History(props: { s: State; h: State["logState"] }) {
                         focusable
                         selected={active()}
                         accessibilityLabel={rowLabel()}
-                        tooltip={rowTooltip()}
                         onPress={() => {
                           h.sha.set(item().fullSha);
                         }}
@@ -418,25 +452,59 @@ export function History(props: { s: State; h: State["logState"] }) {
                           ...row,
                           minHeight: rowHeight(),
                           height: rowHeight(),
-                          gap: 10,
-                          paddingHorizontal: 10,
-                          borderRadius: dim.radius,
+                          gap: 8,
+                          paddingLeft: 8,
+                          paddingRight: 10,
+                          borderTopRightRadius: dim.radius,
+                          borderBottomRightRadius: dim.radius,
                           borderCurve: "continuous",
                           backgroundColor: rowBackground(),
                           ...interactionTransition("selection", "background-color"),
                         }}
                         hoverStyle={{ backgroundColor: active() ? rowBackground() : c().hover }}
                       >
+                        <If when={!!parsed()}>
+                          <View
+                            style={{
+                              paddingHorizontal: 6,
+                              height: 19,
+                              borderRadius: dim.radiusSm,
+                              backgroundColor: commitTypeColors(parsed()!.type).bg,
+                              alignItems: "center",
+                              justifyContent: "center",
+                              flexShrink: 0,
+                            }}
+                          >
+                            <Text
+                              style={{
+                                ...textToken("badge", commitTypeColors(parsed()!.type).ink),
+                                numberOfLines: 1,
+                              }}
+                            >
+                              {parsed()!.type + (parsed()!.breaking ? "!" : "")}
+                            </Text>
+                          </View>
+                        </If>
+                        <If when={!!parsed()?.scope}>
+                          <Text
+                            style={{
+                              ...textToken("caption", c().ink3),
+                              flexShrink: 0,
+                              numberOfLines: 1,
+                            }}
+                          >
+                            {`(${parsed()!.scope})`}
+                          </Text>
+                        </If>
                         <Text
                           testID={"historySubject-" + item().fullSha}
                           style={{
                             ...fill,
-                            ...font(typeScale.body, c().ink),
-                            fontWeight: active() ? 600 : 400,
+                            ...textToken(active() ? "fileListSelected" : "fileList", c().ink),
                             numberOfLines: fontScale() > 1.15 ? 2 : 1,
                           }}
                         >
-                          {item().subject}
+                          {parsed() ? parsed()!.subject : item().subject}
                         </Text>
                         <If when={hasRefs()}>
                           <View
@@ -469,16 +537,14 @@ export function History(props: { s: State; h: State["logState"] }) {
                                       label={ref().label}
                                       icon={ref().icon}
                                       tone={ref().tone}
-                                      mono
                                       bordered
-                                      size={10.5}
                                       tooltip={ref().tooltip}
                                       accessibilityLabel={ref().accessibilityLabel}
                                       style={{
                                         minWidth: 0,
                                         flexShrink: ref().kind === "head" ? 0 : 1,
-                                        paddingHorizontal: 7,
-                                        paddingVertical: 2,
+                                        paddingHorizontal: 6,
+                                        paddingVertical: 1.5,
                                       }}
                                     />
                                     <If when={isHighlightedRef()}>
@@ -510,7 +576,6 @@ export function History(props: { s: State; h: State["logState"] }) {
                                 tone="neutral"
                                 mono
                                 bordered
-                                size={10.5}
                                 tooltip={hiddenRefs()
                                   .map((ref) => ref.tooltip)
                                   .join(" · ")}
@@ -529,19 +594,36 @@ export function History(props: { s: State; h: State["logState"] }) {
                           </View>
                         </If>
                         <If when={showAuthor()}>
-                          <Text
-                            testID={"historyAuthor-" + item().fullSha}
-                            tooltip={item().author}
-                            style={{ ...font(12, c().ink2), minWidth: 58, maxWidth: 112, flexShrink: 1, numberOfLines: 1 }}
+                          <View
+                            style={{ ...row, gap: 6, minWidth: 74, maxWidth: 120, flexShrink: 1 }}
                           >
-                            {item().author}
-                          </Text>
+                            <View
+                              style={{
+                                width: 20,
+                                height: 20,
+                                borderRadius: 10,
+                                backgroundColor: c().avatarBg,
+                                alignItems: "center",
+                                justifyContent: "center",
+                                flexShrink: 0,
+                              }}
+                            >
+                              <Text style={{ ...textToken("badge", c().avatarInk), numberOfLines: 1 }}>
+                                {authorInitial(item().author)}
+                              </Text>
+                            </View>
+                            <Text
+                              testID={"historyAuthor-" + item().fullSha}
+                              style={{ ...textToken("caption", c().ink2), flexShrink: 1, numberOfLines: 1 }}
+                            >
+                              {item().author}
+                            </Text>
+                          </View>
                         </If>
                         <If when={showDate()}>
                           <Text
                             testID={"historyDate-" + item().fullSha}
-                            tooltip={item().date}
-                            style={{ ...font(11.5, c().ink3), ...tabular, minWidth: 72, textAlign: "right", flexShrink: 0 }}
+                            style={{ ...textToken("caption", c().ink3), ...tabular, minWidth: 74, textAlign: "right", flexShrink: 0 }}
                           >
                             {item().time}
                           </Text>
@@ -549,8 +631,7 @@ export function History(props: { s: State; h: State["logState"] }) {
                         <If when={showSha()}>
                           <Text
                             testID={"historySha-" + item().fullSha}
-                            tooltip={item().fullSha}
-                            style={{ ...monoFont(typeScale.sm, active() ? c().accent : c().ink3), minWidth: 56, textAlign: "right", flexShrink: 0 }}
+                            style={{ ...textToken("mono", active() ? c().accent : c().ink3), minWidth: 56, textAlign: "right", flexShrink: 0 }}
                           >
                             {item().sha}
                           </Text>
@@ -592,7 +673,7 @@ export function History(props: { s: State; h: State["logState"] }) {
           {h.pending() && h.commits().length ? (
             <View style={{ ...row, gap: 6, paddingHorizontal: 14, paddingVertical: 10 }}>
               <Icon name="refresh" size={12} color={c().ink3} busy />
-              <Text role="status" accessibilityLiveRegion="polite" style={{ ...font(12, c().ink3) }}>
+              <Text role="status" accessibilityLiveRegion="polite" style={textToken("caption", c().ink3)}>
                 正在读取历史…
               </Text>
             </View>
@@ -601,11 +682,11 @@ export function History(props: { s: State; h: State["logState"] }) {
             <Banner tone="danger" style={{ gap: 6 }}>
               <View style={{ ...row, gap: 10 }}>
                 <View style={{ ...fill, gap: 2 }}>
-                  <Text style={{ ...font(12.5, c().dangerInk), fontWeight: 500 }}>
+                  <Text style={textToken("fileTitle", c().dangerInk)}>
                     {h.pageError()!.reason}
                   </Text>
                   {h.pageError()!.nextStep ? (
-                    <Text style={{ ...font(12, c().ink2), lineHeight: 17 }}>
+                    <Text style={textToken("caption", c().ink2)}>
                       {h.pageError()!.nextStep}
                     </Text>
                   ) : null}
@@ -637,7 +718,7 @@ export function History(props: { s: State; h: State["logState"] }) {
               testID="historyScanTruncated"
               role="status"
               accessibilityLiveRegion="polite"
-              style={{ ...font(11.5, c().ink3), paddingHorizontal: 14, paddingVertical: 8 }}
+              style={{ ...textToken("caption", c().ink3), paddingHorizontal: 14, paddingVertical: 8 }}
             >
               已达到 50,000 条提交扫描上限，请缩小搜索范围或按分支筛选
             </Text>
@@ -661,8 +742,9 @@ export function History(props: { s: State; h: State["logState"] }) {
   );
 }
 
-export function SidebarCommitCard(props: { s: State }) {
+export function CommitContextBar(props: { s: State }) {
   const h = props.s.logState;
+  const barWidth = signal(0);
   const summaryMotion = createFadeMotion({
     value: () => h.current()?.fullSha ?? "",
     duration: motionDuration.historyDetail,
@@ -682,174 +764,226 @@ export function SidebarCommitCard(props: { s: State }) {
     return h.currentSummary()?.message ?? current.subject;
   });
   const message = computed(() => splitCommitMessage(fullMessage()));
+  const parsed = computed(() => parseConventionalCommit(message().subject));
   const hasCurrent = computed(() => !!h.current());
   const hasBody = computed(() => !!message().body);
   const hasRefs = computed(() => (h.current()?.refs.length ?? 0) > 0);
+  const showAuthorMeta = () => barWidth() === 0 || barWidth() >= 640 * textScale();
+  const showDateMeta = () => barWidth() === 0 || barWidth() >= 780 * textScale();
   return (
-    <View>
+    <View
+      onLayout={(e) => {
+        const next = e.bounds.size.width;
+        if (next > 0 && Math.abs(next - barWidth()) > 0.5) barWidth.set(next);
+      }}
+    >
       <If when={hasCurrent()}>
         <View
           testID="historyCommitCard"
           style={{
+            ...row,
             opacity: summaryMotion.opacity,
-            paddingHorizontal: dim.barInset,
-            paddingTop: 11,
-            paddingBottom: 11,
+            minHeight: Math.round(36 * textScale()),
+            paddingHorizontal: dim.pad,
+            paddingVertical: 4,
             gap: 8,
-            backgroundColor: c().sidebarBg,
-            borderTopWidth: 1,
-            borderColor: c().line,
+            backgroundColor: c().subToolbarBg,
+            borderBottomWidth: 1,
+            borderColor: c().lineSoft,
           }}
         >
-          <Scroll style={{ maxHeight: 140 }} smoothWheel>
-            <FocusableRow
-              role="button"
-              focusable
-              accessibilityLabel={`复制提交说明：${fullMessage() || "(无提交说明)"}`}
-              tooltip="点击复制提交说明"
-              onPress={() => {
-                void props.s.copy(fullMessage());
-                msgCopy.mark();
-              }}
-              style={{
-                gap: 5,
-                paddingVertical: 2,
-                borderRadius: dim.radiusSm,
-                borderCurve: "continuous",
-                ...interactionTransition("hover", "background-color"),
-              }}
-              hoverStyle={{ backgroundColor: c().hover }}
-            >
-              <View style={{ ...row, gap: 6, justifyContent: "space-between" }}>
-                <Text style={{ ...fill, ...font(typeScale.title, c().ink, "ui"), fontWeight: 600, maxWidth: measure.prose }}>
-                  {message().subject || "(无提交说明)"}
-                </Text>
-                <If when={msgCopy.copied()}>
-                  <View style={{ ...row, gap: 3, flexShrink: 0 }}>
-                    <Icon name="check" size={10} color={c().addInk} />
-                    <Text style={{ ...font(typeScale.xs, c().addInk), fontWeight: 500 }}>已复制</Text>
-                  </View>
-                </If>
-              </View>
-              <If when={hasBody()}>
-                <Text style={{ ...font(typeScale.sm, c().ink2, "body"), maxWidth: measure.prose }}>{message().body}</Text>
-              </If>
-            </FocusableRow>
-          </Scroll>
-          <View style={{ ...row, gap: 6, justifyContent: "space-between", flexWrap: "wrap" }}>
+          <If when={!!parsed()}>
             <View
-              tooltip={`${h.current()!.author} · ${h.current()!.date}`}
-              style={{ ...row, ...fill, gap: 5, minWidth: 120 }}
+              style={{
+                paddingHorizontal: 6,
+                height: 19,
+                borderRadius: dim.radiusSm,
+                backgroundColor: commitTypeColors(parsed()!.type).bg,
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0,
+              }}
             >
-              <Text style={{ ...font(11.5, c().ink2), fontWeight: 500, numberOfLines: 1, flexShrink: 1 }}>
+              <Text
+                style={{
+                  ...textToken("badge", commitTypeColors(parsed()!.type).ink),
+                  numberOfLines: 1,
+                }}
+              >
+                {parsed()!.type + (parsed()!.breaking ? "!" : "")}
+              </Text>
+            </View>
+          </If>
+          <If when={!!parsed()?.scope}>
+            <Text style={{ ...textToken("caption", c().ink3), flexShrink: 0, numberOfLines: 1 }}>
+              {`(${parsed()!.scope})`}
+            </Text>
+          </If>
+          <FocusableRow
+            role="button"
+            focusable
+            accessibilityLabel={`复制提交说明：${fullMessage() || "(无提交说明)"}`}
+            tooltip={fullMessage() ? `${fullMessage()}\n点击复制提交说明` : "点击复制提交说明"}
+            onPress={() => {
+              void props.s.copy(fullMessage());
+              msgCopy.mark();
+            }}
+            style={{
+              ...row,
+              ...fill,
+              gap: 6,
+              paddingHorizontal: 4,
+              paddingVertical: 2,
+              marginLeft: -4,
+              borderRadius: dim.radiusSm,
+              borderCurve: "continuous",
+              ...interactionTransition("hover", "background-color"),
+            }}
+            hoverStyle={{ backgroundColor: c().hover }}
+          >
+            <Text
+              style={{
+                ...fill,
+                ...textToken("fileTitle", c().ink),
+                numberOfLines: 1,
+              }}
+            >
+              {parsed() ? parsed()!.subject : (message().subject || "(无提交说明)")}
+            </Text>
+            <If when={msgCopy.copied()}>
+              <View style={{ ...row, gap: 3, flexShrink: 0 }}>
+                <Icon name="check" size={10} color={c().addInk} />
+                <Text style={textToken("captionStrong", c().addInk)}>已复制</Text>
+              </View>
+            </If>
+          </FocusableRow>
+          <If when={showAuthorMeta()}>
+            <View style={{ ...row, gap: 6, flexShrink: 0 }}>
+              <Text style={{ ...textToken("caption", c().ink2), numberOfLines: 1 }}>
                 {h.current()!.author}
               </Text>
-              <Text style={font(11, c().ink3)}>·</Text>
-              <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 1 }}>
-                {h.current()!.date}
+              <If when={showDateMeta()}>
+                <>
+                  <Text style={textToken("caption", c().ink3)}>·</Text>
+                  <Text style={{ ...textToken("caption", c().ink3), ...tabular, numberOfLines: 1 }}>
+                    {h.current()!.date}
+                  </Text>
+                </>
+              </If>
+            </View>
+          </If>
+          <Btn
+            id="copyCommitSha"
+            accessibilityLabel={"复制提交 " + h.current()!.sha}
+            tip="复制完整提交 SHA"
+            density="xs"
+            style={{
+              paddingHorizontal: 6,
+              gap: 4,
+              flexShrink: 0,
+              backgroundColor: c().segTrackBg,
+              borderRadius: dim.radiusSm,
+            }}
+            onPress={() => {
+              void props.s.copy(h.current()!.fullSha);
+              shaCopy.mark();
+            }}
+          >
+            <View style={{ ...row, gap: 3 }}>
+              <If when={shaCopy.copied()}>
+                <Icon name="check" size={9.5} color={c().addInk} />
+              </If>
+              <Text style={{ ...textToken("monoStrong", shaCopy.copied() ? c().addInk : c().ink2), numberOfLines: 1 }}>
+                {shaCopy.copied() ? "已复制" : h.current()!.sha}
               </Text>
             </View>
-            <View style={{ ...row, gap: 4, flexShrink: 0 }}>
-              {props.s.revertAvailable ? <Btn id="revertCommit" label="回退" density="xs" size={11} framed
-                tip={props.s.canRevertCommit() ? "创建反向提交，保留历史" : "需要干净工作树和普通非合并提交"}
-                disabled={!props.s.canRevertCommit()} onPress={props.s.requestRevertCommit} /> : null}
-              <Flyout label="提交元数据"
-                id="commitMeta"
-                open={props.s.popup}
-                above
-                end
-                width={340}
-                trigger={
-                  <Btn
-                    id="commitMetaDetail"
-                    label="详情"
-                    tip="查看完整提交元数据"
-                    hasPopup
-                    expanded={props.s.popup() === "commitMeta"}
-                    density="xs"
-                    size={11}
-                    style={{ paddingHorizontal: 6 }}
-                  />
-                }
-              >
-                <View style={{ gap: 8 }}>
-                  <SectionHeading level={3} style={{ ...font(13, c().ink), fontWeight: 600 }}>
-                    提交元数据
-                  </SectionHeading>
-                  <Scroll style={{ maxHeight: metaMaxHeight() }} smoothWheel>
-                    <View style={{ gap: 12, paddingRight: 4 }}>
-                      <View style={{ gap: 4 }}>
-                        <Text style={{ ...font(typeScale.body, c().ink, "body"), fontWeight: 500 }}>
-                          {message().subject || "(无提交说明)"}
-                        </Text>
-                        <If when={hasBody()}>
-                          <Text style={{ ...font(typeScale.sm, c().ink2, "body") }}>{message().body}</Text>
-                        </If>
-                      </View>
-                      <View style={{ gap: 4 }}>
-                        <Text style={{ ...font(typeScale.sm, c().ink2) }}>作者：{h.current()!.author}</Text>
-                        <Text style={{ ...monoFont(inlineMonoSize(typeScale.sm), c().ink2) }}>时间：{h.current()!.date}</Text>
-                        <Text style={{ ...monoFont(inlineMonoSize(typeScale.sm), c().ink2), userSelect: "text" }}>
-                          SHA：{h.current()!.fullSha}
-                        </Text>
-                        <If when={hasRefs()}>
-                          <Text style={{ ...monoFont(inlineMonoSize(typeScale.sm), c().ink2) }}>
-                            引用：{h.current()!.refs.join("、")}
-                          </Text>
-                        </If>
-                      </View>
+          </Btn>
+          <View style={{ ...row, gap: 4, flexShrink: 0 }}>
+            <Flyout
+              label="提交元数据"
+              id="commitMeta"
+              open={props.s.popup}
+              end
+              width={360}
+              trigger={
+                <Btn
+                  id="commitMetaDetail"
+                  label="详情"
+                  tip="查看完整提交元数据"
+                  hasPopup
+                  expanded={props.s.popup() === "commitMeta"}
+                  density="xs"
+                  size={12}
+                  style={{ paddingHorizontal: 7 }}
+                />
+              }
+            >
+              <View style={{ gap: 8 }}>
+                <SectionHeading level={3} style={textToken("sectionTitle", c().ink)}>
+                  提交元数据
+                </SectionHeading>
+                <Scroll style={{ maxHeight: metaMaxHeight() }} smoothWheel>
+                  <View style={{ gap: 12, paddingRight: 4 }}>
+                    <View style={{ gap: 4 }}>
+                      <Text style={textToken("fileTitle", c().ink)}>
+                        {message().subject || "(无提交说明)"}
+                      </Text>
+                      <If when={hasBody()}>
+                        <Text style={textToken("caption", c().ink2)}>{message().body}</Text>
+                      </If>
                     </View>
-                  </Scroll>
-                  <View
-                    style={{
-                      ...row,
-                      justifyContent: "flex-end",
-                      gap: 6,
-                      paddingTop: 8,
-                      borderTopWidth: 1,
-                      borderColor: c().line,
-                    }}
-                  >
-                    <Btn
-                      icon={shaCopy.copied() ? "check" : "copy"}
-                      label={shaCopy.copied() ? "已复制" : "复制 SHA"}
-                      color={shaCopy.copied() ? c().addInk : undefined}
-                      framed
-                      density="xs"
-                      onPress={() => {
-                        void props.s.copy(h.current()!.fullSha);
-                        shaCopy.mark();
-                        props.s.popup.set("");
-                      }}
-                    />
+                    <View style={{ gap: 4 }}>
+                      <Text style={textToken("caption", c().ink2)}>作者：{h.current()!.author}</Text>
+                      <Text style={textToken("mono", c().ink2)}>时间：{h.current()!.date}</Text>
+                      <Text style={{ ...textToken("mono", c().ink2), userSelect: "text" }}>
+                        SHA：{h.current()!.fullSha}
+                      </Text>
+                      <If when={hasRefs()}>
+                        <Text style={textToken("mono", c().ink2)}>
+                          引用：{h.current()!.refs.join("、")}
+                        </Text>
+                      </If>
+                    </View>
                   </View>
+                </Scroll>
+                <View
+                  style={{
+                    ...row,
+                    justifyContent: "flex-end",
+                    gap: 6,
+                    paddingTop: 8,
+                    borderTopWidth: 1,
+                    borderColor: c().line,
+                  }}
+                >
+                  <Btn
+                    icon={shaCopy.copied() ? "check" : "copy"}
+                    label={shaCopy.copied() ? "已复制" : "复制 SHA"}
+                    color={shaCopy.copied() ? c().addInk : undefined}
+                    framed
+                    density="xs"
+                    onPress={() => {
+                      void props.s.copy(h.current()!.fullSha);
+                      shaCopy.mark();
+                      props.s.popup.set("");
+                    }}
+                  />
                 </View>
-              </Flyout>
+              </View>
+            </Flyout>
+            {props.s.revertAvailable ? (
               <Btn
-                id="copyCommitSha"
-                accessibilityLabel={"复制提交 " + h.current()!.sha}
-                tip="复制完整提交 SHA"
+                id="revertCommit"
+                label="回退"
                 density="xs"
-                style={{
-                  paddingHorizontal: 5,
-                  gap: 4,
-                  flexShrink: 0,
-                }}
-                onPress={() => {
-                  void props.s.copy(h.current()!.fullSha);
-                  shaCopy.mark();
-                }}
-              >
-                <View style={{ ...row, gap: 3 }}>
-                  <If when={shaCopy.copied()}>
-                    <Icon name="check" size={9.5} color={c().addInk} />
-                  </If>
-                  <Text style={{ ...monoFont(11, shaCopy.copied() ? c().addInk : c().ink3), fontWeight: shaCopy.copied() ? 500 : 400, numberOfLines: 1 }}>
-                    {shaCopy.copied() ? "已复制" : h.current()!.sha}
-                  </Text>
-                </View>
-              </Btn>
-            </View>
+                size={12}
+                tip={props.s.canRevertCommit() ? undefined : "需要干净工作树和普通非合并提交"}
+                disabled={!props.s.canRevertCommit()}
+                hoverStyle={{ backgroundColor: c().delBg }}
+                activeStyle={{ backgroundColor: c().delHi }}
+                onPress={props.s.requestRevertCommit}
+              />
+            ) : null}
           </View>
         </View>
       </If>
@@ -861,9 +995,9 @@ export function SidebarHistoryDetailError(props: { s: State; error: GitError; fo
   const h = props.s.logState;
   return (
     <View style={fill}>
-      <PanelHeader style={{ paddingHorizontal: dim.barInset, gap: 8 }}>
-        <SectionHeading level={2} style={{ ...font(12.5, c().ink2), lineHeight: 16, fontWeight: 500, numberOfLines: 1 }}>
-          改动文件
+      <PanelHeader style={{ paddingHorizontal: dim.barInset, gap: 8, borderColor: c().lineSoft }}>
+        <SectionHeading level={2} style={{ ...textToken("sectionTitle", c().ink), numberOfLines: 1 }}>
+          变更文件
         </SectionHeading>
       </PanelHeader>
       <EmptyState
@@ -876,7 +1010,7 @@ export function SidebarHistoryDetailError(props: { s: State; error: GitError; fo
         actionLabel="重试读取"
         onAction={h.retryDetail}
       >
-        <Text style={{ ...font(12, c().ink2), lineHeight: 17, textAlign: "center" }}>
+        <Text style={{ ...textToken("caption", c().ink2), textAlign: "center" }}>
           {props.error.reason}
         </Text>
       </EmptyState>

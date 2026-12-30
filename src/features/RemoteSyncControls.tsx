@@ -1,15 +1,11 @@
-import { interactionTransition } from "../ui/motion";
-import { View, Text } from "nsh";
+import { View, Text, windowSize } from "nsh";
 import { Btn, Icon } from "../ui/controls";
-import { palette as c, row, font, dim, scaledDim, tabular, textScale, toolbarTokens } from "../design/theme";
+import { dim, palette as c, row, scaledControlHeight, tabular, textScale, textToken } from "../design/theme";
 import type { State } from "../app/state";
 
 export function RemoteSyncControls(props: { s: State; stripWidth?: () => number }) {
   const s = props.s;
-  const compact = () => {
-    const w = props.stripWidth?.() ?? 0;
-    return w > 0 && w < 520 * textScale();
-  };
+  const compact = () => windowSize().width < 1040 * textScale();
   const remoteDisabled = () =>
     !s.repo() ||
     !!s.busy() ||
@@ -17,13 +13,14 @@ export function RemoteSyncControls(props: { s: State; stripWidth?: () => number 
     s.refreshing() ||
     !s.capabilities.remoteSync ||
     !s.overview();
+  const itemHeight = () => scaledControlHeight("md") - 4;
   return (
     <View
       style={{
         ...row,
-        height: scaledDim.control(),
+        height: itemHeight(),
         flexShrink: 0,
-        gap: toolbarTokens.itemGap,
+        gap: 1,
       }}
     >
       {(["fetch", "pull", "push"] as const).map((kind) => {
@@ -39,11 +36,8 @@ export function RemoteSyncControls(props: { s: State; stripWidth?: () => number 
           if (kind === "fetch") return false;
           return kind === "pull" ? behindVisible() : aheadVisible();
         };
-        const highlight = () => {
-          if (kind === "fetch") return false;
-          if (kind === "pull") return behindVisible();
-          return aheadVisible() || unpublished();
-        };
+        const isPrimaryPush = () =>
+          kind === "push" && (aheadVisible() || unpublished()) && !remoteDisabled();
         const label = () =>
           kind === "fetch" ? "获取" : kind === "pull" ? "拉取" : unpublished() ? "发布" : "推送";
         const tip = () => {
@@ -61,22 +55,31 @@ export function RemoteSyncControls(props: { s: State; stripWidth?: () => number 
             ? `推送当前分支到远端（领先 ${ahead()}）`
             : "推送当前分支到远端";
         };
-        const highlightColor = () => (highlight() ? c().accent : c().ink2);
+        const fgColor = () =>
+          remoteDisabled()
+            ? c().inkDisabled
+            : isPrimaryPush()
+              ? c().reviewCtaInk
+              : kind === "pull" && behindVisible()
+                ? c().ink
+                : c().ink2;
         const accessibleName = () => (showCount() ? `${label()} ${count()}` : label());
         return (
           <Btn
             id={kind}
+            tintedMain={isPrimaryPush()}
             accessibilityLabel={accessibleName()}
             accessibilityHint={tip()}
             tip={tip()}
             busy={s.busy() === kind}
             style={{
-              height: scaledDim.control(),
-              width: compact() ? Math.round(30 * textScale()) : undefined,
-              paddingHorizontal: compact() ? 0 : toolbarTokens.buttonPadX,
-              borderRadius: toolbarTokens.radius,
-              borderWidth: 0,
-              boxShadow: undefined,
+              height: itemHeight(),
+              minHeight: itemHeight(),
+              width: compact() && !isPrimaryPush() ? itemHeight() : undefined,
+              paddingHorizontal: compact() && !isPrimaryPush() ? 0 : isPrimaryPush() ? 8 : 7,
+              marginLeft: isPrimaryPush() ? 2 : 0,
+              borderRadius: dim.radius - 1,
+              borderWidth: isPrimaryPush() ? 1 : 0,
             }}
             disabled={remoteDisabled()}
             onPress={() =>
@@ -87,48 +90,19 @@ export function RemoteSyncControls(props: { s: State; stripWidth?: () => number 
                   : s.requestPush()
             }
           >
-            <View style={{ ...row, gap: compact() ? 0 : toolbarTokens.iconGap }}>
-              <View style={{ width: 14, height: 14, alignItems: "center", justifyContent: "center" }}>
-                <Icon name={kind} color={highlightColor()} busy={s.busy() === kind} />
-                {kind !== "fetch" ? (
-                  <View
-                    style={{
-                      position: "absolute",
-                      top: -0.5,
-                      right: -2,
-                      width: 5,
-                      height: 5,
-                      borderRadius: 2.5,
-                      backgroundColor: c().dotAccent,
-                      opacity: highlight() ? 1 : 0,
-                      transform: highlight() ? "scale(1)" : "scale(0.25)",
-                      ...interactionTransition("status", "opacity, transform"),
-                    }}
-                  />
-                ) : null}
-              </View>
-              {compact() ? null : (
+            <View style={{ ...row, gap: compact() && !showCount() ? 0 : 4 }}>
+              <Icon name={kind} size={13} color={fgColor()} busy={s.busy() === kind} />
+              {compact() && !isPrimaryPush() ? null : (
                 <Text
                   style={{
-                    ...font(12.5, highlight() ? c().accent : c().ink2),
-                    lineHeight: 15,
-                    fontWeight: highlight() ? 500 : 400,
+                    ...textToken(isPrimaryPush() ? "captionStrong" : "caption", fgColor()),
+                    fontWeight: isPrimaryPush() ? 600 : kind === "pull" && behindVisible() ? 500 : 400,
                     ...tabular,
+                    numberOfLines: 1,
                   }}
                 >
-                  {label()}
-                  {kind !== "fetch" ? (
-                    <Text
-                      style={{
-                        ...font(12, highlight() ? c().dotAccent : c().ink2),
-                        fontWeight: 600,
-                        visibility: showCount() ? "visible" : "hidden",
-                        ...tabular,
-                      }}
-                    >
-                      {" " + count()}
-                    </Text>
-                  ) : null}
+                  {compact() ? "" : label()}
+                  {showCount() ? (compact() ? String(count()) : ` ${count()}`) : ""}
                 </Text>
               )}
             </View>

@@ -293,7 +293,23 @@ export function createState(service: GitService) {
     isDisposed: () => disposed,
     onStatus: (text) => status.set(text),
   });
-  const { pref, dragged, measured, minLeft, maxLeft, left, maxLog, log, save, flushSave } = preferences;
+  const {
+    pref,
+    dragged,
+    measured,
+    minLeft,
+    maxLeft,
+    left,
+    maxLog,
+    log,
+    codeFontSize,
+    codeLineHeight,
+    setCodeFontSize,
+    adjustCodeFontSize,
+    resetCodeFontSize,
+    save,
+    flushSave,
+  } = preferences;
 
   cleanup(() => {
     disposed = true;
@@ -1513,6 +1529,11 @@ export function createState(service: GitService) {
     pref,
     left,
     log,
+    codeFontSize,
+    codeLineHeight,
+    setCodeFontSize,
+    adjustCodeFontSize,
+    resetCodeFontSize,
     save,
     reset,
     bootstrap,

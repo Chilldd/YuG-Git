@@ -240,13 +240,19 @@ test("快速连续切换仓库与改动历史页签无残影并保持最终状�
     expect(app.texts()).toContain("yug-tender · Tender_2");
 
     // 连续切换仓库期间，旧工作区内容保持完整不提前闪空
-    await app.press("id:repoTab-yug-admin");
+    await app.press("id:repos");
+    await clock.runFor(60);
+    await app.press("id:repoItem-yug-admin");
     await clock.runFor(40);
     expect(app.texts()).toContain("yug-admin · Tender_2");
     expect(app.shows("id:diffPath")).toBe(true);
-    await app.press("id:repoTab-yug-git");
+    await app.press("id:repos");
+    await clock.runFor(60);
+    await app.press("id:repoItem-yug-git");
     await clock.runFor(40);
-    await app.press("id:repoTab-yug-admin");
+    await app.press("id:repos");
+    await clock.runFor(60);
+    await app.press("id:repoItem-yug-admin");
     await clock.runFor(500);
     expect(app.texts()).toContain("yug-admin · Tender_2");
     expect(app.texts()).not.toContain("yug-git · Tender_2");
@@ -260,7 +266,9 @@ test("快速连续切换仓库与改动历史页签无残影并保持最终状�
     await clock.runFor(350);
     expect(app.shows("id:log")).toBe(true);
     expect(app.shows("id:submit")).toBe(false);
-    await app.press("id:repoTab-yug-tender");
+    await app.press("id:repos");
+    await clock.runFor(60);
+    await app.press("id:repoItem-yug-tender");
     await clock.runFor(40);
     expect(app.texts()).toContain("yug-tender · Tender_2");
     expect(app.shows("id:historyCommitCard")).toBe(true);
@@ -555,15 +563,14 @@ test("窗口调整大小、连续调整侧栏宽度与主题切换后布局对�
   }
   const widened = app.layout("id:sidebar")!.width;
   expect(widened).toBeGreaterThan(initialWidth);
-  expect(app.layout("id:tabs")!.width).toBe(widened);
 
-  // 窗口缩放时顶栏与侧栏保持同步且指示器所在容器不裁切
+  // 窗口缩放时顶栏三段布局不重叠且指示器所在容器不裁切
   await app.setViewport(1024, 720);
   await clock.runFor(100);
-  expect(app.layout("id:tabs")!.width).toBe(app.layout("id:sidebar")!.width);
+  expect(app.layout("id:repos")!.x + app.layout("id:repos")!.width).toBeLessThanOrEqual(app.layout("id:tabs")!.x + 1);
   await app.setViewport(1440, 900);
   await clock.runFor(100);
-  expect(app.layout("id:tabs")!.width).toBe(app.layout("id:sidebar")!.width);
+  expect(app.layout("id:repos")!.x + app.layout("id:repos")!.width).toBeLessThanOrEqual(app.layout("id:tabs")!.x + 1);
 
   // 连续切换主题后状态正确
   await app.press("id:themeTrigger");
@@ -591,19 +598,20 @@ test("Motion V2 原语：参数规范、原位渐变、浮层过渡与延迟加�
   expect(formatSpringTiming("responsive")).toBe("spring(480, 42)");
   expect(formatSpringTiming("snappy")).toBe("spring(400, 38)");
 
-  // 浮层沿弹出方向轻滑并由弹簧入场（不做 scale），提示只改变透明度
+  // 浮层与提示均在最终位置仅改变透明度，不做位移或缩放，避免展开收尾时文字发虚或跳变
   const bottomPop = popupTransition("bottom");
   expect(bottomPop.startingStyle()).toEqual({
     opacity: motionOpacity.hidden,
-    transform: `translateY(${-motionDistance.popup}px)`,
   });
-  expect(bottomPop.baseStyle().transitionProperty).toBe("opacity, transform");
-  expect(bottomPop.baseStyle().transitionTimingFunction).toBe(formatSpringTiming("popup"));
-  expect(bottomPop.endingStyle().transform).toBe(`translateY(${-motionDistance.small}px)`);
+  expect(bottomPop.baseStyle().transitionProperty).toBe("opacity");
+  expect(bottomPop.baseStyle().transitionDuration).toBe(motionDuration.popupEnter);
+  expect(bottomPop.baseStyle().transitionTimingFunction).toBe(motionEasing.enter);
+  expect(bottomPop.baseStyle().transform).toBeUndefined();
+  expect(bottomPop.endingStyle().transform).toBeUndefined();
   expect(bottomPop.endingStyle().transitionDuration).toBe(motionDuration.popupExit);
   const topPop = popupTransition("top");
-  expect(topPop.startingStyle().transform).toBe(`translateY(${motionDistance.popup}px)`);
-  expect(topPop.endingStyle().transform).toBe(`translateY(${motionDistance.small}px)`);
+  expect(topPop.startingStyle()).toEqual({ opacity: motionOpacity.hidden });
+  expect(topPop.endingStyle().transform).toBeUndefined();
   const tip = tooltipTransition();
   expect(tip.baseStyle().transitionProperty).toBe("opacity");
   expect(tip.baseStyle().transitionDuration).toBe(motionDuration.tooltip);
@@ -1018,11 +1026,12 @@ test("CommitPanel 持续容器在提交清空后平滑形变并支持切换历�
     expect(app.shows("id:latestCommitCard")).toBe(true);
     expect(app.texts()).toContain("feat: 持续容器提交测试");
 
-    // 切换至历史页验证 Graph 与新提交行渲染对齐且无异常
+    // 切换至历史页验证 Graph 与新提交行渲染对齐且无异常（Conventional Commit 拆分展示类型与正文）
     await app.press("id:tabHistory");
     await clock.runFor(350);
     expect(app.shows("id:log")).toBe(true);
-    expect(app.texts()).toContain("feat: 持续容器提交测试");
+    expect(app.texts()).toContain("feat");
+    expect(app.texts()).toContain("持续容器提交测试");
 
     // 等待高亮自然衰减完成
     await clock.runFor(motionDuration.highlightEnter + motionDuration.highlightHold + motionDuration.highlightFade + 100);
@@ -1110,7 +1119,9 @@ test("慢切仓全局骨架保留静态侧栏标题，就绪前后位置稳定�
   expect(beforeHeading).not.toBeNull();
 
   // 切换到延迟 560ms 的仓库 B：480ms 前保留旧内容，超过 480ms 进入全局骨架并保留静态标题
-  await app.press("id:repoTab-wt-hist-b");
+  await app.press("id:repos");
+  await clock.runFor(40);
+  await app.press("id:repoItem-wt-hist-b");
   await clock.runFor(200);
   expect(app.shows("id:changesPaneSkeleton")).toBe(false);
   await clock.runFor(310);

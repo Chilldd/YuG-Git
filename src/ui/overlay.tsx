@@ -1,12 +1,11 @@
 import { cleanup, computed, Text, View, windowSize, type JSX, type Signal, type ViewStyle } from "nsh";
 import { Dialog, Menu, MenuItem, MenuSeparator, Popover, TitleBar } from "nsh/base";
-import { border, dim, focusRingStyle, font, palette as c, row, scaledControlHeight } from "../design/theme";
+import { border, dim, focusRingStyle, palette as c, row, scaledControlHeight, textToken } from "../design/theme";
 import {
   DialogSurface,
   dialogAnimation,
   interactionTransition,
   popupTransition,
-  pressStyle,
 } from "./motion";
 import { SectionHeading } from "./feedback";
 import { Icon } from "./icons";
@@ -62,10 +61,7 @@ function ActionMenuItem(p: { item: Exclude<RowActionItem, { type: "separator" }>
         </View>
       ) : null}
       <Text
-        style={{
-          ...font(13, item.destructive ? c().delInk : c().ink),
-          fontWeight: item.destructive ? 500 : 400,
-        }}
+        style={textToken(item.destructive ? "button" : "body", item.destructive ? c().delInk : c().ink)}
       >
         {item.label}
       </Text>
@@ -144,7 +140,7 @@ export function RowActionMenu(p: {
                 backgroundColor: c().hover,
                 ...interactionTransition("hover", "background-color, opacity"),
               }}
-              activeStyle={{ opacity: 1, backgroundColor: c().pressed, ...pressStyle("icon") }}
+              activeStyle={{ opacity: 1, backgroundColor: c().pressed, ...interactionTransition("press", "background-color, opacity") }}
               focusVisibleStyle={{ opacity: 1, ...focusRingStyle() }}
               onFocus={() => p.onFocusChange?.(true)}
               onBlur={() => p.onFocusChange?.(false)}
@@ -192,7 +188,7 @@ export function ModalDialog(p: {
     >
       <DialogSurface open={p.open} style={p.surfaceStyle}>
         {p.hideHeading ? null : (
-          <SectionHeading level={2} style={{ ...font(16, c().ink, "heading"), fontWeight: 600 }}>
+          <SectionHeading level={2} style={textToken("pageTitle", c().ink)}>
             {p.title}
           </SectionHeading>
         )}

@@ -8,15 +8,16 @@ import {
   motionOpacity,
 } from "../ui/motion";
 import { cleanup, computed, effect, keymap, signal, Text, untracked, View, windowSize, type JSX, type ViewRef } from "nsh";
-import { palette as c, row, fill, font, monoFont, dim, scalePx, scaledControlHeight, space, tabular, textScale, typeScale } from "../design/theme";
+import { palette as c, row, fill, dim, scalePx, scaledControlHeight, space, tabular, textScale, textToken } from "../design/theme";
 import { shortcutBinding, shortcutLabel } from "../design/shortcuts";
 import { Badge, Btn, createCopyFeedback, Flyout, FocusableRow, Icon, Kbd, TextArea } from "../ui/controls";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 
 const modes = ["commit", "push", "amend"] as const;
-const SHORTCUT_MIN_PANEL = 268;
-const PUSH_SHORTCUT_MIN_PANEL = 300;
+const SHORTCUT_MIN_PANEL = 276;
+const AMEND_SHORTCUT_MIN_PANEL = 316;
+const PUSH_SHORTCUT_MIN_PANEL = 368;
 
 export type LatestCommitSummary = {
   sha: string;
@@ -80,9 +81,16 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
   const panelWidth = () => s.measured() ?? s.left();
   // 在小窗口放大系统文字时，至少为文件列表保留一整行和滚动空间。
   const compact = computed(() => windowSize().height < 500 * textScale());
-  const showShortcut = computed(
-    () => panelWidth() >= (mode() === "push" ? PUSH_SHORTCUT_MIN_PANEL : SHORTCUT_MIN_PANEL) * textScale(),
-  );
+  const showShortcut = computed(() => {
+    const digits = String(s.chosen().length).length;
+    const base =
+      mode() === "push"
+        ? PUSH_SHORTCUT_MIN_PANEL
+        : mode() === "amend"
+          ? AMEND_SHORTCUT_MIN_PANEL
+          : SHORTCUT_MIN_PANEL;
+    return panelWidth() >= (base + Math.max(0, digits - 1) * 7) * textScale();
+  });
   const committableCount = s.committableCount;
   const chosenCount = () => s.chosen().length;
   const selectionSummary = () => {
@@ -134,7 +142,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
   const submitActive = computed(() => canSubmit() || isSubmitting() || !!s.submission.preparing());
   const submitMinWidth = () => {
     const digits = String(s.chosen().length).length;
-    const base = mode() === "push" ? 140 : mode() === "amend" ? 124 : 108;
+    const base = mode() === "push" ? 132 : mode() === "amend" ? 116 : 98;
     return scalePx(base + Math.max(0, digits - 1) * 7);
   };
   const isPushing = computed(() => s.activeOperation()?.kind === "push");
@@ -212,11 +220,23 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
           if (focusToken === token) panelFocused.set(false);
         });
       }}
-      style={{ paddingHorizontal: dim.readerInset, paddingTop: compact() ? space.xs : space.sm, paddingBottom: compact() ? space.xs : space.md }}
+      style={{
+        paddingHorizontal: 8,
+        paddingTop: compact() ? 4 : 6,
+        paddingBottom: compact() ? 6 : 8,
+      }}
     >
       <View
         testID="commitPanelCard"
         style={{
+          backgroundColor: c().commitCardBg,
+          borderWidth: 1,
+          borderColor: c().commitCardBorder,
+          borderRadius: dim.radiusLg,
+          borderCurve: "continuous",
+          boxShadow: c().surfaceShadow,
+          paddingHorizontal: 11,
+          paddingVertical: compact() ? 8 : 11,
           gap: compact() ? space.xs : space.sm,
           ...interactionTransition("field", "background-color, border-color"),
         }}
@@ -225,43 +245,71 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
           <If
             when={showCleanSummary()}
             else={
-              <View style={{ gap: compact() ? space.xs : space.sm }}>
+              <View
+                style={{
+                  gap: compact() ? space.sm : space.md,
+                }}
+              >
+                {/* 顶部：标题 + 已选文件数 */}
                 <View
                   style={{
                     ...row,
                     gap: space.sm,
-                    minHeight: 18,
+                    minHeight: 20,
                   }}
                 >
+                  <Text
+                    style={{
+                      ...textToken("repoAnchor", c().ink),
+                      numberOfLines: 1,
+                    }}
+                  >
+                    提交
+                  </Text>
+                  <If when={isAmendMode()}>
+                    <Badge label="Amend" tone="accent" />
+                  </If>
+                  <View style={fill} />
                   <FadeLabel value={selectionSummary()} style={{ flexShrink: 1, minWidth: 0 }}>
-                    <Text
-                      testID="commitSelectionCount"
+                    <View
                       style={{
-                        ...font(typeScale.sm, chosenCount() > 0 ? c().ink : c().ink3), ...tabular,
-                        fontWeight: chosenCount() > 0 ? 600 : 500,
-                        numberOfLines: 1,
+                        paddingHorizontal: 6,
+                        paddingVertical: 1.5,
+                        borderRadius: dim.radiusSm,
+                        borderCurve: "continuous",
+                        backgroundColor: chosenCount() > 0 ? c().reviewCtaBg : c().subToolbarBg,
+                        borderWidth: 1,
+                        borderColor: chosenCount() > 0 ? c().reviewCtaBorder : c().lineSoft,
                       }}
                     >
-                      {selectionSummary()}
-                    </Text>
+                      <Text
+                        testID="commitSelectionCount"
+                        style={{
+                          ...textToken(chosenCount() > 0 ? "captionStrong" : "caption", chosenCount() > 0 ? c().reviewCtaInk : c().ink3),
+                          ...tabular,
+                          numberOfLines: 1,
+                        }}
+                      >
+                        {selectionSummary()}
+                      </Text>
+                    </View>
                   </FadeLabel>
-                  <View style={fill} />
-                  <If when={isAmendMode()}>
-                    <Badge label="Amend 模式" tone="accent" size={typeScale.xs} />
-                  </If>
                 </View>
+
+                {/* 中部：内凹独立输入区，聚焦切纯白并亮起克制焦点环 */}
                 <View
                   style={{
-                    backgroundColor: c().canvas,
+                    backgroundColor: c().commitInputBg,
                     borderWidth: 1,
-                    borderColor: c().lineSoft,
+                    borderColor: c().line,
                     borderRadius: dim.radius,
                     borderCurve: "continuous",
-                    paddingHorizontal: space.md,
-                    paddingVertical: compact() ? 2 : space.xs,
-                    ...interactionTransition("field", "border-color"),
+                    paddingHorizontal: 9,
+                    paddingVertical: compact() ? 4 : 7,
+                    ...interactionTransition("field", "border-color, background-color"),
                   }}
                   focusWithinStyle={{
+                    backgroundColor: c().canvas,
                     borderColor: c().focusRing,
                     outlineWidth: 1,
                     outlineColor: c().focusRing,
@@ -270,7 +318,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                 >
                   <TextArea
                     id="message"
-                    style={compact() ? { height: scalePx(24), padding: 0 } : { height: scalePx(42), padding: 0 }}
+                    style={compact() ? { height: scalePx(26), padding: 0 } : { height: scalePx(50), padding: 0 }}
                     accessibilityLabel="提交说明"
                     value={s.draft}
                     onChange={s.submission.setMessage}
@@ -279,8 +327,10 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                     placeholder={t("message")}
                   />
                 </View>
-                <View style={{ ...row, justifyContent: "space-between", gap: space.md }}>
-                  <View style={{ ...row, ...fill, minHeight: dim.minTarget }}>
+
+                {/* 底部：左侧快捷键提示，右侧统一主操作与提交方式拆分按钮 */}
+                <View style={{ ...row, justifyContent: "space-between", alignItems: "center", gap: space.sm }}>
+                  <View style={{ ...row, ...fill, minHeight: dim.minTarget, overflow: "hidden" }}>
                     <If when={showShortcut()}>
                       <Kbd label={shortcutLabel(mode() === "push" ? "commitPush" : "commit")} />
                     </If>
@@ -288,21 +338,21 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                   <View
                     style={{
                       ...row,
-                      backgroundColor: submitActive() ? c().ctaBg : c().surface,
+                      backgroundColor: submitActive() ? c().ctaSoftBg : c().disabledBg,
                       borderRadius: dim.radius,
                       borderCurve: "continuous",
                       borderWidth: 1,
-                      borderColor: submitActive() ? c().ctaBorder : c().lineSoft,
+                      borderColor: submitActive() ? c().ctaSoftBorder : c().disabledBorder,
                       ...interactionTransition("field", "background-color, border-color"),
                     }}
                   >
                     <Btn
-                      main={submitActive()}
+                      softMain={submitActive()}
                       id="submit"
-                      tip={s.commitGate.submitBlockReason() || "打开提交预览并确认"}
+                      tip={s.commitGate.submitBlockReason() || undefined}
                       icon={isSubmitting() || s.submission.preparing() ? "refresh" : "commit"}
                       busy={isSubmitting() || s.submission.preparing()}
-                      color={submitActive() ? undefined : c().ink3}
+                      color={submitActive() ? undefined : c().inkDisabled}
                       style={{
                         backgroundColor: "transparent",
                         borderWidth: 0,
@@ -322,12 +372,12 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                       s={s}
                       trigger={
                         <Btn
-                          main={submitActive()}
+                          softMain={submitActive()}
                           icon="down"
                           tip={s.capabilities.commit ? "更多提交方式" : "暂不支持其他提交方式"}
                           hasPopup
                           expanded={s.popup() === "commit"}
-                          color={submitActive() ? undefined : c().ink2}
+                          color={submitActive() ? undefined : c().ink3}
                           disabled={!s.capabilities.commit || s.commitGate.commitBusy() || s.submission.preparing()}
                           style={{
                             backgroundColor: "transparent",
@@ -341,7 +391,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                             borderBottomRightRadius: dim.radius - 1,
                             boxShadow: undefined,
                             borderLeftWidth: 1,
-                            borderColor: submitActive() ? c().ctaHi : c().lineSoft,
+                            borderColor: submitActive() ? c().ctaHi : c().disabledBorder,
                           }}
                         />
                       }
@@ -359,15 +409,14 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                 <Text
                   testID="commitCleanHeading"
                   style={{
-                    ...font(typeScale.body, pushPendingRetry() ? c().warnInk : c().ink2, "ui"),
-                    fontWeight: 500,
+                    ...textToken("fileTitle", pushPendingRetry() ? c().warnInk : c().ink2),
                     numberOfLines: 1,
                   }}
                 >
                   {cleanHeading()}
                 </Text>
                 <If when={panelWidth() >= SHORTCUT_MIN_PANEL * textScale() && !isPushing() && !pushPendingRetry()}>
-                  <Text style={{ ...font(typeScale.sm, c().ink3, "ui"), numberOfLines: 1, flexShrink: 1 }}>
+                  <Text style={{ ...textToken("caption", c().ink3), numberOfLines: 1, flexShrink: 1 }}>
                     {cleanSubtitle()}
                   </Text>
                 </If>
@@ -376,15 +425,15 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                   s={s}
                   trigger={
                     <Btn
+                      id="更多提交方式"
                       controlRef={(el) => {
                         cleanModeBtnRef = el ?? null;
                       }}
                       icon="down"
                       label="更多提交方式"
-                      tip="更多提交方式"
                       hasPopup
                       expanded={s.popup() === "commit"}
-                      size={11.5}
+                      size={12}
                       density="dense"
                       disabled={!s.capabilities.commit || s.commitGate.commitBusy() || s.submission.preparing()}
                     />
@@ -418,23 +467,23 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                   >
                     <View style={{ ...row, gap: 6, justifyContent: "space-between" }}>
                       <View style={{ ...row, gap: 6 }}>
-                        <Text style={{ ...font(11.5, c().ink3), fontWeight: 500 }}>最新提交</Text>
-                        <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 1 }}>{latest()!.sha}</Text>
+                        <Text style={textToken("captionStrong", c().ink3)}>最新提交</Text>
+                        <Text style={{ ...textToken("mono", c().ink3), numberOfLines: 1 }}>{latest()!.sha}</Text>
                       </View>
                       <If when={latestCopy.copied()}>
                         <View style={{ ...row, gap: 3 }}>
-                          <Icon name="check" size={9.5} color={c().addInk} />
-                          <Text style={{ ...font(10.5, c().addInk), fontWeight: 500 }}>已复制</Text>
+                          <Icon name="check" size={10} color={c().addInk} />
+                          <Text style={textToken("captionStrong", c().addInk)}>已复制</Text>
                         </View>
                       </If>
                     </View>
                     <If when={!!latest()!.subject}>
-                      <Text style={{ ...font(12.5, c().ink), fontWeight: 500, numberOfLines: 2 }}>
+                      <Text style={{ ...textToken("fileTitle", c().ink), numberOfLines: 2 }}>
                         {latest()!.subject}
                       </Text>
                     </If>
                     <If when={!!(latest()!.author || latest()!.date)}>
-                      <Text style={{ ...font(11.5, c().ink3), numberOfLines: 1, ...tabular }}>
+                      <Text style={{ ...textToken("caption", c().ink3), numberOfLines: 1, ...tabular }}>
                         {[latest()!.author, latest()!.date].filter(Boolean).join(" · ")}
                       </Text>
                     </If>

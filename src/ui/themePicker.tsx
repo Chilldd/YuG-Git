@@ -2,8 +2,8 @@ import { Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import {
   dim,
-  font,
   palette as c,
+  textToken,
   themeOrder,
   themes,
   type ThemeId,
@@ -121,8 +121,8 @@ export function ThemePicker(p: {
   return (
     <View style={{ gap: 10 }}>
       <View style={{ gap: 2 }}>
-        <Text style={{ ...font(12.5, c().ink, "ui"), fontWeight: 600 }}>{t("theme")}</Text>
-        <Text style={{ ...font(11, c().ink3, "ui") }}>
+        <Text style={textToken("sectionTitle", c().ink)}>{t("theme")}</Text>
+        <Text style={textToken("caption", c().ink3)}>
           {p.preference() === "system"
             ? `${t("system")} · 当前${labelOf(p.resolved())}`
             : `当前${labelOf(p.resolved())}`}
@@ -157,8 +157,7 @@ export function ThemePicker(p: {
               <View style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 2 }}>
                 <Text
                   style={{
-                    ...font(11.5, selected() ? c().ink : c().ink2, "ui"),
-                    fontWeight: selected() ? 600 : 500,
+                    ...textToken(selected() ? "captionStrong" : "caption", selected() ? c().ink : c().ink2),
                     flex: 1,
                     numberOfLines: 1,
                   }}
@@ -205,7 +204,7 @@ export function ThemePicker(p: {
           onPress={p.onReset}
         />
       </View>
-      <Text style={{ ...font(10.5, c().ink3, "ui") }}>
+      <Text style={textToken("caption", c().ink3)}>
         选择主题后立即生效；再次点击底部的系统按钮可恢复跟随系统
       </Text>
     </View>

@@ -13,6 +13,9 @@ export type ShortcutId =
   | "diffContext"
   | "diffPrevHunk"
   | "diffNextHunk"
+  | "codeFontIncrease"
+  | "codeFontDecrease"
+  | "codeFontReset"
   | "reviewFile"
   | "nextUnreviewed"
   | "commit"
@@ -45,6 +48,9 @@ const specs: readonly ShortcutSpec[] = [
   { id: "diffContext", group: "差异视图", title: "切换完整 / 默认上下文", win: "ctrl+shift+e", mac: "meta+shift+e", winLabel: "Ctrl+Shift+E", macLabel: "⌘⇧E" },
   { id: "diffPrevHunk", group: "差异视图", title: "跳到上一处更改", win: "alt+up", mac: "alt+up", winLabel: "Alt+↑", macLabel: "⌥↑" },
   { id: "diffNextHunk", group: "差异视图", title: "跳到下一处更改", win: "alt+down", mac: "alt+down", winLabel: "Alt+↓", macLabel: "⌥↓" },
+  { id: "codeFontIncrease", group: "差异视图", title: "增大代码字号", win: "ctrl+=", mac: "meta+=", winLabel: "Ctrl+=", macLabel: "⌘=" },
+  { id: "codeFontDecrease", group: "差异视图", title: "减小代码字号", win: "ctrl+-", mac: "meta+-", winLabel: "Ctrl+-", macLabel: "⌘-" },
+  { id: "codeFontReset", group: "差异视图", title: "重置代码字号", win: "ctrl+0", mac: "meta+0", winLabel: "Ctrl+0", macLabel: "⌘0" },
   { id: "reviewFile", group: "差异视图", title: "标记或取消当前文件审阅", win: "alt+r", mac: "alt+r", winLabel: "Alt+R", macLabel: "⌥R" },
   { id: "nextUnreviewed", group: "差异视图", title: "跳到下一可见未审阅文件", win: "alt+n", mac: "alt+n", winLabel: "Alt+N", macLabel: "⌥N" },
   { id: "commit", group: "提交区", title: "预览提交", win: "ctrl+enter", mac: "meta+enter", winLabel: "Ctrl + Enter", macLabel: "⌘ ↩" },

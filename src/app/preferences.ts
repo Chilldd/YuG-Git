@@ -1,7 +1,7 @@
 import { colorScheme, computed, effect, setColorScheme, signal, Storage, untracked } from "nsh";
 import { titleBar } from "nsh/desktop";
 import { windowSize } from "nsh";
-import { applyTheme, dim, themeModes, type ThemeId } from "../design/theme";
+import { applyTheme, clampDiffFontSize, diffFontRange, diffLineHeightFor, dim, themeModes, type ThemeId } from "../design/theme";
 
 export type ThemePreference = "system" | ThemeId;
 /** 旧代码仍以 Appearance 引用主题偏好。 */
@@ -20,6 +20,7 @@ export interface UiPreferences {
   split: boolean;
   tree: boolean;
   historyTree: boolean;
+  codeFontSize: number;
   editorExecutable?: string;
   editorKind?: "generic" | "vscode" | "rider";
   terminalExecutable?: string;
@@ -41,6 +42,9 @@ function pickUiPreferences(raw: unknown): Partial<UiPreferences> {
   if (typeof record.split === "boolean") next.split = record.split;
   if (typeof record.tree === "boolean") next.tree = record.tree;
   if (typeof record.historyTree === "boolean") next.historyTree = record.historyTree;
+  if (typeof record.codeFontSize === "number" && Number.isFinite(record.codeFontSize)) {
+    next.codeFontSize = clampDiffFontSize(record.codeFontSize);
+  }
   if (typeof record.editorExecutable === "string") next.editorExecutable = record.editorExecutable;
   if (typeof record.terminalExecutable === "string") next.terminalExecutable = record.terminalExecutable;
   if (record.editorKind === "generic" || record.editorKind === "vscode" || record.editorKind === "rider") next.editorKind = record.editorKind;
@@ -61,16 +65,19 @@ export function createPreferences(options: {
     split: true,
     tree: false,
     historyTree: true,
+    codeFontSize: diffFontRange.default,
   });
   const dragged = signal<number>();
   const measured = signal<number>();
-  const minLeft = computed(() => 260 + Math.max(0, titleBar().left));
+  const minLeft = computed(() => 220 + Math.max(0, titleBar().left));
   const maxLeft = computed(() => Math.max(minLeft(), Math.min(520, windowSize().width * 0.45)));
   const left = computed(() =>
     Math.round(Math.max(minLeft(), Math.min(dragged() ?? pref().left, maxLeft()))),
   );
   const maxLog = computed(() => Math.max(140, (windowSize().height - 100) * 0.62));
   const log = computed(() => Math.round(Math.max(140, Math.min(pref().log, maxLog()))));
+  const codeFontSize = computed(() => clampDiffFontSize(pref().codeFontSize));
+  const codeLineHeight = computed(() => diffLineHeightFor(codeFontSize()));
 
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let pendingPayload: string | undefined;
@@ -115,7 +122,11 @@ export function createPreferences(options: {
 
   function save(change: Partial<UiPreferences>) {
     const prev = pref();
-    const next = { ...prev, ...change };
+    const normalized: Partial<UiPreferences> =
+      change.codeFontSize !== undefined
+        ? { ...change, codeFontSize: clampDiffFontSize(change.codeFontSize) }
+        : change;
+    const next = { ...prev, ...normalized };
     if (
       next.theme === prev.theme &&
       next.left === prev.left &&
@@ -123,17 +134,32 @@ export function createPreferences(options: {
       next.wrap === prev.wrap &&
       next.split === prev.split &&
       next.tree === prev.tree &&
-      next.historyTree === prev.historyTree && next.editorExecutable === prev.editorExecutable &&
-      next.terminalExecutable === prev.terminalExecutable && next.editorKind === prev.editorKind
+      next.historyTree === prev.historyTree &&
+      next.codeFontSize === prev.codeFontSize &&
+      next.editorExecutable === prev.editorExecutable &&
+      next.terminalExecutable === prev.terminalExecutable &&
+      next.editorKind === prev.editorKind
     ) {
       return;
     }
     pref.set(next);
     if (loadingInitial) {
-      editsBeforeLoad = { ...editsBeforeLoad, ...change };
+      editsBeforeLoad = { ...editsBeforeLoad, ...normalized };
       return;
     }
     scheduleSave(next);
+  }
+
+  function setCodeFontSize(size: number) {
+    save({ codeFontSize: clampDiffFontSize(size) });
+  }
+
+  function adjustCodeFontSize(delta: number) {
+    save({ codeFontSize: clampDiffFontSize(codeFontSize() + delta) });
+  }
+
+  function resetCodeFontSize() {
+    save({ codeFontSize: diffFontRange.default });
   }
 
   const theme = computed(() => pref().theme);
@@ -188,5 +214,22 @@ export function createPreferences(options: {
       });
   }
 
-  return { pref, dragged, measured, minLeft, maxLeft, left, maxLog, log, save, flushSave, load };
+  return {
+    pref,
+    dragged,
+    measured,
+    minLeft,
+    maxLeft,
+    left,
+    maxLog,
+    log,
+    codeFontSize,
+    codeLineHeight,
+    setCodeFontSize,
+    adjustCodeFontSize,
+    resetCodeFontSize,
+    save,
+    flushSave,
+    load,
+  };
 }

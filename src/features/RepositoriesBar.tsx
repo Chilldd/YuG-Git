@@ -1,98 +1,25 @@
 import { interactionTransition, motionDuration } from "../ui/motion";
-import { cleanup, computed, effect, keymap, reduceMotion, signal, Scroll, View, Text, untracked, windowSize, type ScrollRef, type ViewRef } from "nsh";
-import { Btn, EmptyState, Flyout, FocusableRow, Icon, Search, SectionHeading, SlidingUnderline, indicatorSelection } from "../ui/controls";
-import { palette as c, row, fill, font, monoFont, controlSize, dim, scaledDim, textScale, typeScale } from "../design/theme";
+import { computed, reduceMotion, signal, Scroll, View, Text, windowSize } from "nsh";
+import { Btn, CountPill, EmptyState, Flyout, FocusableRow, Icon, Search, SectionHeading, indicatorSelection } from "../ui/controls";
+import { palette as c, row, fill, controlSize, dim, scaledDim, space, textToken } from "../design/theme";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
+
 export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) {
   const s = props.s;
-  const collapseTabs = computed(() => {
-    const w = props.stripWidth?.() ?? 0;
-    return w > 0 && w < 420 * textScale();
-  });
-  const q = signal(""); const rects = signal<Record<string, { x: number; width: number }>>({});
-  const viewportWidth = signal(0);
-  let currentScrollX = 0;
-  const scrollEdgeTick = signal(0);
-  const edgeFadeWidth = 24;
+  const q = signal("");
   const selection = indicatorSelection(s.repo, (id) => {
-    // 首份差异就绪即原子切换，慢请求最多等到下划线选中周期结束，避免中途拆建与白屏。
     const reveal = id !== s.repo() && s.overview() && !reduceMotion()
       ? new Promise<void>((resolve) => setTimeout(resolve, motionDuration.selection))
       : undefined;
     s.switchRepo(id, reveal);
   });
-  let scroller: ScrollRef | undefined;
-  const tabRefs = new Map<string, ViewRef>();
-  const visible = computed((prev?: ReturnType<typeof s.pinnedRepos>) => {
-    const pinned = s.pinnedRepos();
-    const active = s.currentRepo();
-    const next = !active || pinned.some((item) => item.id === active.id) ? pinned : [...pinned, active];
-    if (
-      prev &&
-      prev.length === next.length &&
-      prev.every((entry, i) => entry.id === next[i]?.id && entry.path === next[i]?.path)
-    ) {
-      return prev;
-    }
-    return next;
-  });
-  // 原生滚动容器会先消费方向键，沿用分段控件的焦点范围绑定。
-  function moveTab(step: -1 | 1) {
-    if (s.activeOperation()?.blocksRepoSwitch) return;
-    const list = visible();
-    const pos = list.findIndex((entry) => entry.id === s.repo());
-    if (pos < 0 || list.length <= 1) return;
-    const id = list[(pos + step + list.length) % list.length]!.id;
-    selection.select(id);
-    tabRefs.get(id)?.focus();
-  }
-  let unbind: (() => void) | undefined;
-  function releaseKeys() {
-    unbind?.();
-    unbind = undefined;
-  }
-  cleanup(releaseKeys);
-  function bindKeys() {
-    releaseKeys();
-    unbind = keymap.bind({
-      ArrowRight: () => moveTab(1),
-      ArrowLeft: () => moveTab(-1),
-    }, { forFocus: true });
-  }
-  const totalWidth = computed(() =>
-    visible().reduce((max, item) => {
-      const r = rects()[item.id];
-      return r ? Math.max(max, r.x + r.width) : max;
-    }, 0),
-  );
-  const canScrollLeft = computed(() => {
-    void scrollEdgeTick();
-    return currentScrollX > 2;
-  });
-  const canScrollRight = computed(() => {
-    void scrollEdgeTick();
-    const total = totalWidth();
-    const viewW = viewportWidth();
-    return total > 0 && viewW > 0 && currentScrollX + viewW + 2 < total;
-  });
-  const activeRect = computed(() => rects()[s.repo()]);
-  effect(() => {
-    const rect = activeRect();
-    const viewW = viewportWidth();
-    if (!rect || !viewW || !scroller || totalWidth() <= viewW) return;
-    // 已完整显示的标签保持原位，避免滚动抵消下划线的滑动。手动滚动不触发重新定位。
-    const left = currentScrollX;
-    const right = left + viewW - (untracked(canScrollRight) ? edgeFadeWidth : 0);
-    const end = rect.x + rect.width;
-    if (rect.x >= left && end <= right) return;
-    // 边缘标签只滚动被遮住的部分，完全在视口外或过宽的项目才居中。
-    const partial = end > left && rect.x < left + viewW && rect.width <= viewW - edgeFadeWidth;
-    const targetX = partial
-      ? (rect.x < left ? rect.x : end + edgeFadeWidth - viewW)
-      : Math.max(0, Math.round(rect.x + rect.width / 2 - viewW / 2));
-    scroller.scrollTo({ x: targetX, animated: !reduceMotion() });
-  });
+  const currentRepo = () => s.currentRepo();
+  const currentLabel = () => (currentRepo() ? s.displayName(currentRepo()!) : "打开仓库");
+  const currentTip = () =>
+    currentRepo()
+      ? `${currentLabel()}\n${currentRepo()!.path}`
+      : "切换或管理仓库";
   const matches = computed(() => {
     const target = q().trim().toLowerCase();
     if (!target) return s.repos();
@@ -103,189 +30,68 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
       return i === target.length;
     });
   });
+
   return (
-    <View style={{ ...row, ...fill, gap: 4, justifyContent: collapseTabs() ? "flex-end" : "flex-start" }}>
-      <If when={!collapseTabs()}>
-        <>
-          <Icon name="folder" size={13} color={c().ink3} />
-          <View
-            style={{
-              width: totalWidth() ? totalWidth() + 4 : undefined,
-              maxWidth: 480,
-              height: scaledDim.bar(),
-              flexShrink: 1,
-              minWidth: 0,
-            }}
-          >
-            <Scroll
-              testID="pinnedRepos"
-              ref={(el) => {
-                scroller = el;
-              }}
-              onLayout={(e) => viewportWidth.set(e.bounds.size.width)}
-              onScroll={(e) => {
-                currentScrollX = e.offset.x;
-                const total = untracked(totalWidth);
-                const viewW = untracked(viewportWidth);
-                const nextLeft = currentScrollX > 2;
-                const nextRight = total > 0 && viewW > 0 && currentScrollX + viewW + 2 < total;
-                if (nextLeft !== untracked(canScrollLeft) || nextRight !== untracked(canScrollRight)) {
-                  scrollEdgeTick.update((n) => n + 1);
-                }
-              }}
-              horizontal
-              smoothWheel
-              scrollbar={{
-                mode: "always",
-                horizontal: {
-                  style: {
-                    position: "absolute",
-                    left: 0,
-                    right: 0,
-                    bottom: 2,
-                    height: 2,
-                    backgroundColor: "transparent",
-                  },
-                  thumbStyle: {
-                    height: 2,
-                    borderRadius: 1,
-                    backgroundColor: c().lineStrong,
-                  },
-                },
-              }}
-              style={{
-                width: "100%",
-                height: scaledDim.bar(),
-              }}
-            >
-              <View
-                role="tablist"
-                accessibilityLabel="已置顶仓库"
-                onFocusIn={bindKeys}
-                onFocusOut={releaseKeys}
-                style={{ ...row, gap: 2, height: scaledDim.bar() }}
-              >
-                <SlidingUnderline
-                  activeKey={s.repo()}
-                  rect={activeRect()}
-                  inset={0}
-                  top={Math.round((scaledDim.bar() - scaledDim.control()) / 2)}
-                  height={scaledDim.control()}
-                  radius={dim.radius}
-                  color={c().selected}
-                  animate={selection.animate()}
-                />
-                <Each of={visible()} key={(entry) => entry.id}>
-                  {(item) => {
-                    const id = item().id;
-                    const active = () => s.repo() === id;
-                    return (
-                      <View
-                        style={{ flexShrink: 0, height: "100%", justifyContent: "center" }}
-                        onLayout={(e) => {
-                          const { x } = e.bounds.origin;
-                          const { width } = e.bounds.size;
-                          const prev = rects()[id];
-                          if (!prev || Math.abs(prev.x - x) > 0.5 || Math.abs(prev.width - width) > 0.5) {
-                            rects.set({ ...rects(), [id]: { x, width } });
-                          }
-                        }}
-                      >
-                        <Btn
-                          id={"repoTab-" + id}
-                          controlRef={(node) => {
-                            if (node) tabRefs.set(id, node);
-                            else tabRefs.delete(id);
-                          }}
-                          role="tab"
-                          selected={active()}
-                          label={s.displayName(item())}
-                          weight={active() ? 600 : 500}
-                          size={typeScale.body}
-                          color={active() ? c().ink : c().ink2}
-                          disabled={!active() && !!s.activeOperation()?.blocksRepoSwitch}
-                          tip={
-                            !active() && s.activeOperation()?.blocksRepoSwitch
-                              ? s.activeOperation()!.label
-                              : undefined
-                          }
-                          density="md"
-                          style={{
-                            paddingHorizontal: 8,
-                            backgroundColor: "transparent",
-                          }}
-                          onPress={() => {
-                            tabRefs.get(id)?.focus();
-                            selection.select(id);
-                          }}
-                        />
-                      </View>
-                    );
-                  }}
-                </Each>
-              </View>
-            </Scroll>
-            <If when={canScrollLeft()}>
-              <View
-                style={{
-                  position: "absolute",
-                  left: 0,
-                  top: 0,
-                  bottom: 3,
-                  width: edgeFadeWidth,
-                  backgroundImage: `linear-gradient(to left, transparent, ${c().toolbarBg})`,
-                  pointerEvents: "none",
-                }}
-              />
-            </If>
-            <If when={canScrollRight()}>
-              <View
-                style={{
-                  position: "absolute",
-                  right: 0,
-                  top: 0,
-                  bottom: 3,
-                  width: edgeFadeWidth,
-                  backgroundImage: `linear-gradient(to right, transparent, ${c().toolbarBg})`,
-                  pointerEvents: "none",
-                }}
-              />
-            </If>
-          </View>
-        </>
-      </If>
-      <Flyout label="仓库管理"
+    <View style={{ ...row, flexShrink: 1, minWidth: 0 }}>
+      <Flyout
+        label="仓库管理"
         id="repos"
         open={s.popup}
-        end
-        width={412}
+        width={408}
         trigger={
           <Btn
             id="repos"
-            icon={collapseTabs() ? "folder" : undefined}
-            label={"全部 " + s.repos().length}
+            accessibilityLabel={currentRepo() ? `${currentLabel()}，共 ${s.repos().length} 个仓库` : "打开仓库"}
             accessibilityHint="切换或管理仓库"
+            tip={currentTip()}
             hasPopup
             expanded={s.popup() === "repos"}
-            size={12}
             density="md"
-            style={{ flexShrink: 0 }}
+            style={{
+              height: scaledDim.control(),
+              paddingHorizontal: 9,
+              gap: 6,
+              flexShrink: 1,
+              minWidth: 0,
+              maxWidth: 260,
+              borderWidth: 1,
+              borderColor: s.popup() === "repos" ? c().lineStrong : c().clusterBorder,
+              backgroundColor: c().clusterBg,
+              boxShadow: c().surfaceShadow,
+            }}
+            hoverStyle={{
+              backgroundColor: c().secondaryBtnHover,
+              borderColor: c().lineStrong,
+            }}
           >
-            <Icon name="down" size={11.5} color={c().ink3} />
+            <Text
+              testID="currentRepoName"
+              style={{
+                ...textToken("repoAnchor", c().ink),
+                numberOfLines: 1,
+                textOverflow: "ellipsis-middle",
+                flexShrink: 1,
+                minWidth: 0,
+              }}
+            >
+              {currentLabel()}
+            </Text>
+            <If when={s.repos().length > 1}>
+              <CountPill value={String(s.repos().length)} />
+            </If>
+            <Icon name="down" size={11} color={c().ink3} />
           </Btn>
         }
       >
         <View style={{ ...row, gap: 8 }}>
           <View style={fill}>
-            <Search focus id="repoSearch" value={q} hint={t("repoSearch")} accessibilityLabel="搜索仓库" />
+            <Search focus id="repoSearch" value={q} hint={t("repoSearch")} accessibilityLabel="搜索仓库" density="md" />
           </View>
           <Btn
             id="openRepo"
             icon="plus"
             label="打开"
-            tip="打开本地 Git 仓库目录"
             framed
-            size={12.5}
             color={c().ink}
             disabled={!!s.busy()}
             density="md"
@@ -294,11 +100,11 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
           {s.cloneAvailable ? <Btn id="cloneRepository" label="克隆…" framed density="md" disabled={!!s.busy()} onPress={s.requestClone} /> : null}
         </View>
         <If when={!!q().trim() && matches().length > 0}>
-        <Text role="status" accessibilityLiveRegion="polite" style={font(12, c().ink2)}>
-          {"匹配 " + matches().length + " 项"}
-        </Text>
-      </If>
-      <Scroll
+          <Text role="status" accessibilityLiveRegion="polite" style={textToken("caption", c().ink2)}>
+            {"匹配 " + matches().length + " 项"}
+          </Text>
+        </If>
+        <Scroll
           style={{ maxHeight: Math.min(380, Math.max(140, windowSize().height - dim.overlayMargin * 2 - 140)) }}
           smoothWheel
         >
@@ -310,8 +116,7 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                   <SectionHeading
                     level={3}
                     style={{
-                      ...font(11, c().ink3),
-                      fontWeight: 500,
+                      ...textToken("captionStrong", c().ink3),
                       paddingHorizontal: 10,
                       paddingTop: 8,
                       paddingBottom: 4,
@@ -329,7 +134,7 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                         ...row,
                         paddingHorizontal: 10,
                         paddingVertical: 6,
-                        minHeight: 48,
+                        minHeight: 46,
                         borderRadius: dim.radius,
                         borderCurve: "continuous",
                         marginBottom: 2,
@@ -346,10 +151,10 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                         selected={active()}
                         disabled={!active() && !!s.activeOperation()?.blocksRepoSwitch}
                         accessibilityLabel={`${name}，${r.path}${active() ? "，当前仓库" : ""}`}
-                        tooltip={`${name}\n${r.path}`}
                         onPress={() => {
                           if (!active() && s.activeOperation()?.blocksRepoSwitch) return;
                           q.set("");
+                          s.popup.set("");
                           selection.select(r.id);
                         }}
                         style={{
@@ -362,14 +167,14 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                       >
                         <Text
                           style={{
-                            ...font(13, active() ? c().ink : c().ink2),
-                            fontWeight: active() ? 500 : 400,
-                            numberOfLines: 2,
+                            ...textToken(active() ? "fileListSelected" : "fileList", active() ? c().ink : c().ink2),
+                            numberOfLines: 1,
+                            textOverflow: "ellipsis-middle",
                           }}
                         >
                           {name}
                         </Text>
-                        <Text style={{ ...monoFont(11, c().ink3), numberOfLines: 2 }}>{r.path}</Text>
+                        <Text style={{ ...textToken("caption", c().ink3), numberOfLines: 1, textOverflow: "ellipsis-middle" }}>{r.path}</Text>
                       </FocusableRow>
                       <Btn
                         id={(pin ? "unpin-" : "pin-") + r.id}

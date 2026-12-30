@@ -1,6 +1,6 @@
 import { effect, signal, Text, View } from "nsh";
 import { Btn, FormField, ModalDialog, TextField } from "../ui/controls";
-import { font, palette as c, row } from "../design/theme";
+import { palette as c, row, textToken } from "../design/theme";
 import type { State } from "./state";
 
 export function ExternalToolsDialog(p: { s: State }) {
@@ -27,7 +27,7 @@ export function ExternalToolsDialog(p: { s: State }) {
     <FormField label="终端可执行文件" hint="Windows 留空使用系统 PowerShell；也可指定 Windows Terminal 或其他终端的绝对路径">
       {field => <TextField {...field} value={terminal} id="terminalExecutable" />}
     </FormField>
-    <Text style={font(12, c().ink3)}>VS Code 和 Rider 支持跳转至当前差异代码块。路径仅保存在本机偏好中，不执行仓库提供的命令。</Text>
+    <Text style={textToken("caption", c().ink3)}>VS Code 和 Rider 支持跳转至当前差异代码块。路径仅保存在本机偏好中，不执行仓库提供的命令。</Text>
     <View style={{ ...row, gap: 8, justifyContent: "flex-end" }}>
       <Btn label="取消" framed onPress={close} />
       <Btn label="保存" main onPress={() => { s.save({ editorExecutable: editor().trim(), terminalExecutable: terminal().trim(), editorKind: kind() }); close(); }} />

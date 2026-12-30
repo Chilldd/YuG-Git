@@ -1,6 +1,6 @@
 import { Text, View, computed, signal, windowSize, type JSX, type Signal, type ViewRef, type ViewStyle } from "nsh";
 import { Input, Select as BaseSelect, type SelectItem } from "nsh/base";
-import { border, controlSize, dim, fill, focusRingStyle, font, monoFont, palette as c, row, scalePx, scaledControlHeight } from "../design/theme";
+import { border, controlSize, dim, fill, focusRingStyle, palette as c, row, scalePx, scaledControlHeight, textToken } from "../design/theme";
 import { interactionTransition, popupTransition } from "./motion";
 import { Icon } from "./icons";
 
@@ -34,7 +34,7 @@ export function FormField(p: {
   });
   return (
     <View style={{ gap: 6, ...p.style }}>
-      {p.label ? <Text style={{ ...font(12, c().ink2), fontWeight: 500 }}>{p.label}</Text> : null}
+      {p.label ? <Text style={textToken("captionStrong", c().ink2)}>{p.label}</Text> : null}
       {fieldContent}
       {p.error ? (
         <Text
@@ -44,7 +44,7 @@ export function FormField(p: {
           }}
           role="alert"
           accessibilityLiveRegion="assertive"
-          style={{ ...font(11.5, c().delInk), lineHeight: 16, paddingHorizontal: 2 }}
+          style={{ ...textToken("caption", c().delInk), paddingHorizontal: 2 }}
         >
           {p.error}
         </Text>
@@ -53,7 +53,7 @@ export function FormField(p: {
           ref={(el) => {
             if (descriptionRef() !== (el ?? null)) descriptionRef.set(el ?? null);
           }}
-          style={{ ...font(11.5, c().ink3), lineHeight: 16, paddingHorizontal: 2 }}
+          style={{ ...textToken("caption", c().ink3), paddingHorizontal: 2 }}
         >
           {p.hint}
         </Text>
@@ -116,9 +116,7 @@ export function TextField(p: {
         }}
         style={{
           ...fill,
-          ...(p.mono ? monoFont(12.5, p.disabled ? c().inkDisabled : c().ink) : font(12.5, p.disabled ? c().inkDisabled : c().ink)),
-          lineHeight: scalePx(16),
-          textAlignVertical: "center",
+          ...textToken(p.mono ? "code" : "input", p.disabled ? c().inkDisabled : c().ink),
           placeholderColor: c().ink3,
           caretColor: c().accent,
           height: "100%",
@@ -158,8 +156,7 @@ export function TextArea(p: {
       onChange={(e) => p.onChange(e.value)}
       onCompositionChange={(e) => p.onCompositionChange?.(e.composing)}
       style={{
-        ...font(13, c().ink),
-        lineHeight: scalePx(20),
+        ...textToken("input", c().ink),
         placeholderColor: c().ink3,
         caretColor: c().accent,
         padding: 2,
@@ -232,8 +229,7 @@ export function Select(p: {
         ...row,
         height: scalePx(30),
         paddingHorizontal: 10,
-        ...font(12.5, c().ink),
-        lineHeight: scalePx(16),
+        ...textToken("body", c().ink),
       }}
       groupStyle={{
         paddingHorizontal: 10,
@@ -248,7 +244,7 @@ export function Select(p: {
             height: scaledControlHeight(p.density ?? "md"),
             paddingHorizontal: density().paddingHorizontal,
             gap: 6,
-            borderColor: p.disabled ? c().disabledBorder : p.invalid ? c().delInk : c().controlBorder,
+            borderColor: p.disabled ? c().disabledBorder : p.invalid ? c().delInk : c().line,
             backgroundColor: p.disabled ? c().disabledBg : c().canvas,
             opacity: p.disabled ? 0.72 : 1,
             cursor: p.disabled ? "not-allowed" : "pointer",
@@ -256,15 +252,13 @@ export function Select(p: {
             ...interactionTransition("field", "border-color, background-color"),
             ...p.style,
           }}
-          hoverStyle={p.disabled ? undefined : { borderColor: c().ink2, backgroundColor: c().hover }}
+          hoverStyle={p.disabled ? undefined : { borderColor: c().lineStrong, backgroundColor: c().hover }}
           focusVisibleStyle={focusRingStyle()}
         >
           <Text
             style={{
               ...fill,
-              ...font(12.5, p.disabled ? c().inkDisabled : selectedItem() ? c().ink : c().ink3),
-              lineHeight: scalePx(16),
-              fontWeight: 500,
+              ...textToken("button", p.disabled ? c().inkDisabled : selectedItem() ? c().ink : c().ink3),
               numberOfLines: 1,
             }}
           >

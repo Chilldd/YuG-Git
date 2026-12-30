@@ -9,7 +9,7 @@ import {
 import { computed, effect, linkedSignal, signal, untracked, Scroll, Text, View, type ViewRef } from "nsh";
 import { repoName, type LinkedWorktree } from "../contracts/git";
 import type { State } from "../app/state";
-import { dim, fill, font, monoFont, palette as c, row, scalePx, tabular, toolbarTokens, typeScale } from "../design/theme";
+import { dim, fill, palette as c, row, scalePx, textToken, toolbarTokens } from "../design/theme";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import { VIRTUALIZE_MIN_ITEMS } from "../ui/virtualWindow";
 import {
@@ -87,15 +87,11 @@ export function WorktreeList(props: { s: State }) {
     <View testID="worktreeList" style={fill}>
       <PanelHeader style={{ paddingHorizontal: dim.barInset, gap: 8 }}>
         <View style={{ ...row, ...fill, gap: 7, ...s.headerMotion }}>
-          <SectionHeading level={2} style={{ ...font(12.5, c().ink2), lineHeight: 16, fontWeight: 500, numberOfLines: 1 }}>工作树</SectionHeading>
-          <FadeLabel value={String(w.items().length)} style={{ height: 16, justifyContent: "center" }}>
+          <SectionHeading level={2} style={{ ...textToken("sectionTitle", c().ink), numberOfLines: 1 }}>工作树</SectionHeading>
+          <FadeLabel value={String(w.items().length)} style={{ paddingHorizontal: 5, height: 18, borderRadius: dim.radiusSm, backgroundColor: c().segTrackBg, alignItems: "center", justifyContent: "center" }}>
             <Text
               style={{
-                ...font(11.5, c().ink3),
-                ...tabular,
-                lineHeight: 16,
-                transform: "translateY(1px)",
-                fontWeight: 500,
+                ...textToken("badge", c().ink2),
                 numberOfLines: 1,
               }}
             >
@@ -117,7 +113,6 @@ export function WorktreeList(props: { s: State }) {
           id="newWorktreeBtn"
           icon="plus"
           label="新建"
-          tip="基于指定分支新建关联工作树"
           disabled={(w.busy() || w.blocked()) || !s.repo()}
           framed
           density="md"
@@ -204,20 +199,22 @@ export function WorktreeList(props: { s: State }) {
                         paddingVertical: 7,
                         borderRadius: dim.radius,
                         borderCurve: "continuous",
+                        borderWidth: 1,
+                        borderColor: active() ? c().sidebarSelectedBorder : "transparent",
+                        boxShadow: active() ? c().sidebarSelectedShadow : undefined,
                         justifyContent: "center",
                         gap: 4,
-                        backgroundColor: active() ? c().selected : "transparent",
-                        ...interactionTransition("selection", "background-color"),
+                        backgroundColor: active() ? c().sidebarSelectedBg : "transparent",
+                        ...interactionTransition("selection", "background-color, border-color"),
                       }}
-                      hoverStyle={{ backgroundColor: active() ? c().selected : c().hover }}
+                      hoverStyle={{ backgroundColor: active() ? c().sidebarSelectedBg : c().hover }}
                     >
                       <View style={{ ...row, gap: 6, minWidth: 0 }}>
                         <Icon name={wt().locked ? "lock" : "worktree"} size={14} color={active() ? c().accent : c().ink3} />
                         <Text
                           style={{
                             ...fill,
-                            ...monoFont(12.5, active() ? c().ink : c().ink2),
-                            fontWeight: active() ? 600 : 500,
+                            ...textToken(active() ? "fileListSelected" : "fileList", active() ? c().ink : c().ink2),
                             numberOfLines: 1,
                           }}
                         >
@@ -225,20 +222,19 @@ export function WorktreeList(props: { s: State }) {
                         </Text>
                       </View>
                       <View style={{ ...row, gap: 5, minWidth: 0 }}>
-                        <Text style={{ ...monoFont(typeScale.sm, c().pathInk), textOverflow: "ellipsis-middle", numberOfLines: 1, flexShrink: 1 }}>
+                        <Text style={{ ...textToken("caption", c().ink3), textOverflow: "ellipsis-middle", numberOfLines: 1, flexShrink: 1 }}>
                           {repoName(wt().path)}
                         </Text>
                         {badges()
                           .slice(0, 2)
                           .map((badge) => (
-                            <Badge label={badge.label} tone={badge.tone} size={10} />
+                            <Badge label={badge.label} tone={badge.tone} />
                           ))}
                         {badges().length > 2 ? (
                           <Badge
                             label={`+${badges().length - 2}`}
                             tone="neutral"
                             mono
-                            size={10}
                             tooltip={badges().map((b) => b.label).join(" · ")}
                           />
                         ) : null}
@@ -327,22 +323,22 @@ export function CreateWorktreeForm(props: { s: State }) {
     <View testID="createWorktreeForm" style={{ ...fill, backgroundColor: c().canvas }}>
       <PanelHeader>
         <Icon name="worktree" size={14} color={c().ink} />
-        <SectionHeading level={2} style={{ ...font(13.5, c().ink), fontWeight: 600 }}>新建关联工作树</SectionHeading>
+        <SectionHeading level={2} style={textToken("sectionTitle", c().ink)}>新建关联工作树</SectionHeading>
       </PanelHeader>
       <Scroll style={{ ...fill, padding: 24 }} smoothWheel>
         <View style={{ maxWidth: 520, gap: 16 }}>
-          <Text style={{ ...font(12.5, c().ink2), lineHeight: 19 }}>
+          <Text style={textToken("body", c().ink2)}>
             基于现有分支在独立目录中创建关联工作树，适合并行处理多条分支任务而不打断当前工作区。
           </Text>
           {w.actionError() ? (
             <Banner tone="danger" style={{ gap: 6 }}>
               <View style={{ ...row, gap: 8 }}>
                 <View style={{ ...fill, gap: 2 }}>
-                  <Text style={{ ...font(12.5, c().dangerInk), fontWeight: 500 }}>
+                  <Text style={textToken("fileTitle", c().dangerInk)}>
                     {w.actionError()!.reason}
                   </Text>
                   {w.actionError()!.nextStep ? (
-                    <Text style={{ ...font(12, c().ink2) }}>{w.actionError()!.nextStep}</Text>
+                    <Text style={textToken("caption", c().ink2)}>{w.actionError()!.nextStep}</Text>
                   ) : null}
                 </View>
                 {w.actionError()!.diagnostics ? (

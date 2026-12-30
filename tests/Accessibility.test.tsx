@@ -156,11 +156,6 @@ test("文件行操作菜单与分栏尺寸调整均支持非拖拽、非右键�
   await app.press("复制路径");
   await app.waitFor("已复制 · " + TENDER);
 
-  // 标题栏分栏控件暴露 adjustable 角色与当前像素值
-  const resizeNode = app.accessibility("id:titleResize");
-  expect(resizeNode?.role).toBe("adjustable");
-  expect(resizeNode?.value).toContain("像素");
-
   // 底部布局弹层支持单点调整与重置侧栏宽度
   const initialWidth = app.layout("id:sidebar")!.width;
   await app.press("id:layoutTrigger");
@@ -168,14 +163,14 @@ test("文件行操作菜单与分栏尺寸调整均支持非拖拽、非右键�
   await app.press("id:widenSidebar");
   expect(app.layout("id:sidebar")!.width).toBeGreaterThan(initialWidth);
   await app.press("id:resetSidebar");
-  expect(app.layout("id:sidebar")!.width).toBe(280);
+  expect(app.layout("id:sidebar")!.width).toBe(256);
   await app.keyboard.press("Escape");
 
   // 键盘快捷键同样可调整并重置侧栏宽度
   await app.keyboard.press("Alt+Shift+]");
-  expect(app.layout("id:sidebar")!.width).toBeGreaterThan(280);
+  expect(app.layout("id:sidebar")!.width).toBeGreaterThan(256);
   await app.keyboard.press("Alt+Shift+0");
-  expect(app.layout("id:sidebar")!.width).toBe(280);
+  expect(app.layout("id:sidebar")!.width).toBe(256);
 });
 
 test("推送与合并需经二次确认，且提交快捷键仅在提交区聚焦时生效", async () => {
