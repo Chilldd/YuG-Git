@@ -644,8 +644,8 @@ test("生产入口使用真实服务，不显示模拟数据和演示控件", as
     platform: "windows",
     reducedMotion: true,
   });
-  await app.waitFor("当前运行环境没有可用的应用数据目录");
-  await app.waitFor("重试初始化");
+  await app.waitFor("尚未打开本地 Git 仓库");
+  await app.waitFor("打开仓库…");
   expect(app.texts()).not.toContain("TenderSubmissionService.cs");
   expect(app.texts()).not.toContain("工作区干净");
   expect(app.texts()).not.toContain("模拟受阻");
