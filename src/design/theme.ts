@@ -6,11 +6,10 @@ import { codeFontFeatures, monoFontFamily, registeredFonts, uiFontFamily } from 
 
 export { codeFontFeatures, motionTokens, registeredFonts, themes, type Palette, type ThemeId };
 
-/** 可供设置界面展示的主题顺序；新增主题时只需在这里登记并补齐调色板。 */
-export const themeOrder: readonly ThemeId[] = ["white", "warm", "dark"];
+/** 可供设置界面展示的主题顺序（黑白极简双主题）。 */
+export const themeOrder: readonly ThemeId[] = ["white", "dark"];
 export const themeModes: Record<ThemeId, "light" | "dark"> = {
   white: "light",
-  warm: "light",
   dark: "dark",
 };
 
@@ -123,8 +122,10 @@ export const dim = {
   readerRadius: 9,
   bar: 44,
   subbar: 40,
-  foot: 26,
-  left: 256,
+  foot: 28,
+  navSidebar: 216,
+  navSidebarCollapsed: 56,
+  left: 260,
   log: 248,
   minTarget: 24,
   control: 28,
@@ -136,7 +137,8 @@ export const dim = {
   radiusLg: 10,
   radiusOverlay: 10,
   radiusDialog: 12,
-  pad: 14,
+  pad: 16,
+  pageGutter: 20,
   dialogPad: 22,
   barInset: 12,
   overlayMargin: 16,
@@ -160,11 +162,11 @@ export const iconSize = {
 } as const;
 
 export const diffMetrics = {
-  headerMinHeight: 52,
-  compareBarHeight: 30,
+  headerMinHeight: 40,
+  compareBarHeight: 24,
   hunkHeaderMinHeight: 24,
   hunkHeaderExtra: 2,
-  statusDotSize: 7,
+  statusDotSize: 5,
 } as const;
 
 // 按钮密度：高度、左右留白与圆角成组使用，避免在调用处散写尺寸。
@@ -304,9 +306,12 @@ export interface TypographySpec {
 
 // 统一 Typography Tokens：集中定义全部界面场景的字号、字重、行高与字体特性。
 export const typography = {
-  pageTitle: { size: 16, weight: 600, lineHeight: 24, family: "sans", letterSpacing: -0.15 },
-  sectionTitle: { size: 14, weight: 600, lineHeight: 20, family: "sans", letterSpacing: 0 },
-  repoAnchor: { size: 13, weight: 600, lineHeight: 20, family: "sans", letterSpacing: -0.05 },
+  bigNum: { size: 20, weight: 600, lineHeight: 26, family: "sans", letterSpacing: -0.35, tabular: true },
+  heroTitle: { size: 17, weight: 600, lineHeight: 24, family: "sans", letterSpacing: -0.2 },
+  pageTitle: { size: 15, weight: 600, lineHeight: 22, family: "sans", letterSpacing: -0.1 },
+  sectionTitle: { size: 13, weight: 600, lineHeight: 18, family: "sans", letterSpacing: 0 },
+  navSection: { size: 11, weight: 600, lineHeight: 16, family: "sans", letterSpacing: 0.45 },
+  repoAnchor: { size: 13, weight: 600, lineHeight: 18, family: "sans", letterSpacing: -0.05 },
   fileTitle: { size: 13, weight: 500, lineHeight: 20, family: "sans", letterSpacing: 0 },
   body: { size: 13, weight: 400, lineHeight: 20, family: "sans", letterSpacing: 0 },
   navTab: { size: 13, weight: 500, lineHeight: 20, family: "sans", letterSpacing: 0 },

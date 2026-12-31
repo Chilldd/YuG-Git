@@ -87,44 +87,40 @@ function PathButton(p: { s: State; path: string; compact: boolean; blocked?: boo
         ...row,
         minHeight: dim.minTarget,
         paddingHorizontal: 6,
-        paddingVertical: 3,
+        paddingVertical: 2,
         marginLeft: -6,
-        gap: 9,
+        gap: 6,
         borderRadius: dim.radius,
         borderCurve: "continuous",
         cursor: "default",
         flexShrink: 1,
-        minWidth: p.path ? 120 : 0,
+        minWidth: p.path ? 80 : 0,
+        overflow: "hidden",
         ...interactionTransition("hover", "background-color"),
       }}
       hoverStyle={p.path ? { backgroundColor: c().hover } : undefined}
     >
-      <View
-        style={{
-          width: 28,
-          height: 28,
-          borderRadius: dim.radius,
-          borderCurve: "continuous",
-          backgroundColor: copyFeedback.copied() ? c().statusAddedBg : c().subToolbarBg,
-          borderWidth: 1,
-          borderColor: copyFeedback.copied() ? c().statusAddedBorder : c().lineSoft,
-          alignItems: "center",
-          justifyContent: "center",
-          flexShrink: 0,
-        }}
-      >
-        <Icon name={copyFeedback.copied() ? "check" : "document"} size={14} color={copyFeedback.copied() ? c().addInk : c().ink2} />
-      </View>
-      <View style={{ flexShrink: 1, minWidth: 0 }}>
-        <Text style={{ ...textToken("repoAnchor", c().ink), numberOfLines: 1, textOverflow: "ellipsis-middle" }}>
+      <View style={{ ...row, flexShrink: 1, minWidth: 0, overflow: "hidden" }}>
+        <If when={!!parts().dir}>
+          <Text style={{ ...textToken("mono", c().ink3), numberOfLines: 1, textOverflow: "ellipsis-middle", flexShrink: 1, minWidth: 0 }}>
+            {parts().dir}
+          </Text>
+          <Text style={{ ...textToken("mono", c().ink3), numberOfLines: 1, flexShrink: 0 }}>
+            /
+          </Text>
+        </If>
+        <Text style={{ ...textToken("monoStrong", c().ink), numberOfLines: 1, textOverflow: "ellipsis-middle", flexShrink: 0 }}>
           {parts().name}
         </Text>
-        <If when={!!parts().dir || !!p.blocked}>
-          <Text style={{ ...textToken("caption", c().ink3), numberOfLines: 1, textOverflow: "ellipsis-middle" }}>
-            {p.blocked ? "无法完整确认" : parts().dir}
+        <If when={!!p.blocked}>
+          <Text style={{ ...textToken("caption", c().warnInk), marginLeft: 6, numberOfLines: 1, flexShrink: 0 }}>
+            无法完整确认
           </Text>
         </If>
       </View>
+      <If when={copyFeedback.copied()}>
+        <Icon name="check" size={12} color={c().addInk} />
+      </If>
     </FocusableRow>
   );
 }
@@ -390,11 +386,11 @@ function DiffChrome(p: {
                   pressed={p.reviewAction!.reviewed}
                   disabled={p.reviewAction!.disabled || !!p.switching}
                   density="md"
-                  weight={600}
-                  color={p.reviewAction!.reviewed ? c().addInk : stale() ? c().warnInk : reviewPrimary() ? c().reviewCtaInk : c().ink}
+                  weight={500}
+                  color={p.reviewAction!.reviewed ? c().addInk : stale() ? c().warnInk : c().ink}
                   style={{
                     paddingHorizontal: 0,
-                    width: showReviewLabel() ? scalePx(90) : scaledControlHeight("md"),
+                    width: showReviewLabel() ? scalePx(88) : scaledControlHeight("md"),
                     gap: toolbarTokens.iconGap,
                     flexShrink: 0,
                     borderWidth: 1,
@@ -405,9 +401,7 @@ function DiffChrome(p: {
                           ? c().statusAddedBorder
                           : stale()
                             ? c().warnBorder
-                            : reviewPrimary()
-                              ? c().reviewCtaBorder
-                              : c().secondaryBtnBorder,
+                            : c().secondaryBtnBorder,
                     boxShadow: undefined,
                     borderRadius: toolbarTokens.radius,
                     backgroundColor:
@@ -417,29 +411,23 @@ function DiffChrome(p: {
                           ? c().statusAddedBg
                           : stale()
                             ? c().warnBg
-                            : reviewPrimary()
-                              ? c().reviewCtaBg
-                              : c().secondaryBtnBg,
+                            : c().canvas,
                   }}
                   hoverStyle={
                     p.reviewAction!.reviewed
                       ? { backgroundColor: c().statusAddedBg, borderColor: c().statusAddedInk }
                       : stale()
                         ? { backgroundColor: c().warnBg, borderColor: c().warnInk }
-                        : reviewPrimary()
-                          ? { backgroundColor: c().reviewCtaHover, borderColor: c().accentBorder }
-                          : !p.reviewAction!.disabled && !p.switching
-                            ? { backgroundColor: c().secondaryBtnHover, borderColor: c().lineStrong }
-                            : undefined
+                        : !p.reviewAction!.disabled && !p.switching
+                          ? { backgroundColor: c().secondaryBtnHover, borderColor: c().lineStrong }
+                          : undefined
                   }
                   activeStyle={
                     p.reviewAction!.reviewed
                       ? { backgroundColor: c().statusAddedBorder, borderColor: c().statusAddedInk, boxShadow: undefined }
                       : stale()
                         ? { backgroundColor: c().warnBorder, borderColor: c().warnInk, boxShadow: undefined }
-                        : reviewPrimary()
-                          ? { backgroundColor: c().reviewCtaActive, borderColor: c().accentBorder, boxShadow: undefined }
-                          : { backgroundColor: c().pressed, borderColor: c().lineStrong, boxShadow: undefined }
+                        : { backgroundColor: c().pressed, borderColor: c().lineStrong, boxShadow: undefined }
                   }
                   onPress={() => p.reviewAction?.onPress()}
                 />
@@ -459,12 +447,19 @@ function DiffChrome(p: {
                   label={t("discard")}
                   tip={discardBlocked() ?? undefined}
                   disabled={!!p.switching || !s.capabilities.discard || !!s.busy() || !!discardBlocked()}
-                  subtle
                   hoverDanger
                   size={12}
-                  color={c().ink2}
+                  color={c().dangerInk}
                   density="md"
-                  style={{ flexShrink: 0, paddingHorizontal: 9 }}
+                  style={{
+                    flexShrink: 0,
+                    paddingHorizontal: 10,
+                    backgroundColor: c().canvas,
+                    borderWidth: 1,
+                    borderColor: c().dangerBorder,
+                    borderRadius: toolbarTokens.radius,
+                  }}
+                  hoverStyle={{ backgroundColor: c().dangerBg, borderColor: c().dangerBorder }}
                   onPress={() => s.requestDiscard(p.path)}
                 />
               </If>
@@ -849,7 +844,7 @@ export function Diff(p: {
   // 窄栏下保留一键换行。比较范围内联时，给三段选择器留出空间。
   const inlineWrap = (width: number) => {
     const available = width / textScale();
-    return available >= 580 && (!p.comparisonTabs || available < 780 || available >= 1100);
+    return available >= 600 && (!p.comparisonTabs || available < 780 || available >= 1100);
   };
 
   function content() {
@@ -1208,20 +1203,14 @@ export function Diff(p: {
           const showSplitSegmented = computed(() => supportsSplit() && !compactLayout());
           const showExpandBtn = computed(() => canExpand() && !compactToggles());
           const showWrapBtn = computed(() => inlineWrap(paneWidth()));
-          const pathHasSecondLine = computed(() => {
-            const dir = splitGitPath(fileKey()).dir;
-            const blocked = !p.readOnly && !!p.fileStatus && !p.switching && !p.reviewAction;
-            return !!dir || blocked;
-          });
           return (
-            <View style={{ ...fill, ...row, gap: 0, minWidth: 0 }}>
+            <View style={{ ...row, flexGrow: 1, flexShrink: 0, gap: 0 }}>
               <View
                 style={{
                   ...row,
                   gap: 6,
-                  marginLeft: 10,
+                  marginLeft: 8,
                   marginRight: 8,
-                  paddingBottom: pathHasSecondLine() ? scalePx(17) : 0,
                   flexShrink: 0,
                 }}
               >
@@ -1232,7 +1221,7 @@ export function Diff(p: {
                       <DiffStat
                         added={stats().added}
                         deleted={stats().deleted}
-                        blocks={paneWidth() >= 760 * textScale()}
+                        blocks={false}
                       />
                       <If when={showLoading()}>
                         <Text role="status" accessibilityLiveRegion="polite" style={{ ...textToken("caption", c().ink2), flexShrink: 0 }}>
@@ -1568,33 +1557,22 @@ export function Diff(p: {
                     ...row,
                     ...fill,
                     height: "100%",
-                    paddingLeft: 14,
-                    gap: 7,
+                    paddingLeft: 12,
+                    gap: 6,
                     borderLeftWidth: idx === 1 ? 1 : 0,
                     borderColor: c().diffSplitDivider,
                   }}
                 >
                   <View
                     style={{
-                      width: 14,
-                      height: 14,
-                      borderRadius: 7,
-                      backgroundColor: idx === 0 ? c().statusDeletedBg : c().statusAddedBg,
-                      alignItems: "center",
-                      justifyContent: "center",
+                      width: diffMetrics.statusDotSize,
+                      height: diffMetrics.statusDotSize,
+                      borderRadius: diffMetrics.statusDotSize / 2,
+                      backgroundColor: idx === 0 ? c().delBar : c().addBar,
                       flexShrink: 0,
                     }}
-                  >
-                    <View
-                      style={{
-                        width: 6,
-                        height: 6,
-                        borderRadius: 3,
-                        backgroundColor: idx === 0 ? c().delBar : c().addBar,
-                      }}
-                    />
-                  </View>
-                  <Text style={{ ...textToken("captionStrong", c().ink2), fontWeight: 500, numberOfLines: 1 }}>
+                  />
+                  <Text style={{ ...textToken("shortcut", c().ink3), fontWeight: 500, numberOfLines: 1 }}>
                     {(p.labels ?? ["修改前 · HEAD", "修改后 · 工作区"])[idx] ?? ""}
                   </Text>
                 </View>

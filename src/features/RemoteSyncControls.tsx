@@ -3,9 +3,9 @@ import { Btn, Icon } from "../ui/controls";
 import { dim, palette as c, row, scaledControlHeight, tabular, textScale, textToken } from "../design/theme";
 import type { State } from "../app/state";
 
-export function RemoteSyncControls(props: { s: State; stripWidth?: () => number }) {
+export function RemoteSyncControls(props: { s: State; compact?: () => boolean; stripWidth?: () => number }) {
   const s = props.s;
-  const compact = () => windowSize().width < 1040 * textScale();
+  const compact = () => props.compact?.() ?? windowSize().width < 980 * textScale();
   const remoteDisabled = () =>
     !s.repo() ||
     !!s.busy() ||
@@ -13,14 +13,14 @@ export function RemoteSyncControls(props: { s: State; stripWidth?: () => number 
     s.refreshing() ||
     !s.capabilities.remoteSync ||
     !s.overview();
-  const itemHeight = () => scaledControlHeight("md") - 4;
+  const itemHeight = () => scaledControlHeight("md");
   return (
     <View
       style={{
         ...row,
         height: itemHeight(),
         flexShrink: 0,
-        gap: 1,
+        gap: 6,
       }}
     >
       {(["fetch", "pull", "push"] as const).map((kind) => {
@@ -59,15 +59,17 @@ export function RemoteSyncControls(props: { s: State; stripWidth?: () => number 
           remoteDisabled()
             ? c().inkDisabled
             : isPrimaryPush()
-              ? c().reviewCtaInk
+              ? c().ctaInk
               : kind === "pull" && behindVisible()
                 ? c().ink
                 : c().ink2;
         const accessibleName = () => (showCount() ? `${label()} ${count()}` : label());
+        const iconOnly = () => kind === "fetch" || (compact() && !isPrimaryPush());
         return (
           <Btn
             id={kind}
-            tintedMain={isPrimaryPush()}
+            main={isPrimaryPush()}
+            framed={!isPrimaryPush()}
             accessibilityLabel={accessibleName()}
             accessibilityHint={tip()}
             tip={tip()}
@@ -75,11 +77,15 @@ export function RemoteSyncControls(props: { s: State; stripWidth?: () => number 
             style={{
               height: itemHeight(),
               minHeight: itemHeight(),
-              width: compact() && !isPrimaryPush() ? itemHeight() : undefined,
-              paddingHorizontal: compact() && !isPrimaryPush() ? 0 : isPrimaryPush() ? 8 : 7,
-              marginLeft: isPrimaryPush() ? 2 : 0,
-              borderRadius: dim.radius - 1,
-              borderWidth: isPrimaryPush() ? 1 : 0,
+              width: iconOnly() ? itemHeight() : undefined,
+              paddingHorizontal: iconOnly() ? 0 : isPrimaryPush() ? 10 : 9,
+              borderRadius: dim.radius,
+              ...(isPrimaryPush()
+                ? {}
+                : {
+                    backgroundColor: c().secondaryBtnBg,
+                    borderColor: c().secondaryBtnBorder,
+                  }),
             }}
             disabled={remoteDisabled()}
             onPress={() =>
@@ -90,21 +96,50 @@ export function RemoteSyncControls(props: { s: State; stripWidth?: () => number 
                   : s.requestPush()
             }
           >
-            <View style={{ ...row, gap: compact() && !showCount() ? 0 : 4 }}>
-              <Icon name={kind} size={13} color={fgColor()} busy={s.busy() === kind} />
-              {compact() && !isPrimaryPush() ? null : (
+            <View style={{ ...row, gap: iconOnly() ? 0 : 5 }}>
+              <Icon
+                name={kind === "push" ? "arrowUp" : kind === "pull" ? "arrowDown" : "fetch"}
+                size={13}
+                color={fgColor()}
+                busy={s.busy() === kind}
+              />
+              {iconOnly() ? null : (
                 <Text
                   style={{
-                    ...textToken(isPrimaryPush() ? "captionStrong" : "caption", fgColor()),
-                    fontWeight: isPrimaryPush() ? 600 : kind === "pull" && behindVisible() ? 500 : 400,
+                    ...textToken(isPrimaryPush() ? "button" : "captionStrong", fgColor()),
+                    fontSize: 12.5,
+                    fontWeight: isPrimaryPush() ? 500 : kind === "pull" && behindVisible() ? 600 : 500,
                     ...tabular,
                     numberOfLines: 1,
                   }}
                 >
-                  {compact() ? "" : label()}
-                  {showCount() ? (compact() ? String(count()) : ` ${count()}`) : ""}
+                  {label()}
                 </Text>
               )}
+              {!iconOnly() && showCount() ? (
+                <View
+                  style={{
+                    minWidth: 18,
+                    height: 18,
+                    paddingHorizontal: 5,
+                    borderRadius: 5,
+                    backgroundColor: isPrimaryPush() ? c().ctaHi : c().pillBg,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Text
+                    style={{
+                      ...textToken("shortcut", fgColor()),
+                      fontSize: 11,
+                      fontWeight: 600,
+                      numberOfLines: 1,
+                    }}
+                  >
+                    {String(count())}
+                  </Text>
+                </View>
+              ) : null}
             </View>
           </Btn>
         );

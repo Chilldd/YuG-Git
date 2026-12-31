@@ -175,11 +175,13 @@ export function PanelHeaderSkeleton(p: {
   title?: string;
   animate?: boolean;
   actionCount?: number;
+  compactActions?: boolean;
   showCounter?: boolean;
   paddingHorizontal?: number;
   style?: ViewStyle;
 }) {
   const actions = computed(() => Array.from({ length: p.actionCount ?? 2 }, (_, i) => i));
+  const actionSize = () => scaledControlHeight(p.compactActions ? "xs" : "md");
   return (
     <PanelHeader
       style={{
@@ -215,8 +217,8 @@ export function PanelHeaderSkeleton(p: {
           <Each of={actions()} key="index">
             {() => (
               <SkeletonBlock
-                width={scaledControlHeight("md")}
-                height={scaledControlHeight("md")}
+                width={actionSize()}
+                height={actionSize()}
                 radius={dim.radius}
                 tone="secondary"
               />
@@ -286,13 +288,13 @@ export function FileListSkeleton(p: {
                   {p.selectable ? (
                     <SkeletonBlock width={14} height={14} radius={3} tone="secondary" />
                   ) : null}
-                  <View style={{ ...fill, justifyContent: "center" }}>
+                  <SkeletonBlock width={16} height={16} radius={dim.radiusSkeleton} tone="secondary" />
+                  <View style={{ ...row, ...fill, gap: 6 }}>
                     <SkeletonLine fontSize={typeScale.body} role="ui" width={primaryWidth()} />
                     {!p.tree ? (
                       <SkeletonLine fontSize={typeScale.sm} role="ui" width={subtitleWidth()} tone="secondary" />
                     ) : null}
                   </View>
-                  <SkeletonBlock width={14} height={14} radius={dim.radiusSkeleton} tone="secondary" />
                 </View>
               );
             }}
@@ -732,6 +734,120 @@ export function StashDetailSkeleton(p: {
         </SkeletonPulse>
       </SkeletonDecorative>
       <CodeDiffSkeleton animate={p.animate} />
+    </SkeletonGroup>
+  );
+}
+
+/** 概览页骨架：顶部页头槽 + 待处理卡片壳 + 双列（最近提交 / 仓库快览），外层静态边框不脉冲。 */
+export function OverviewSkeleton(p: {
+  animate?: boolean;
+  testID?: string;
+  label?: string;
+  style?: ViewStyle;
+}) {
+  const rows = [0, 1, 2, 3, 4, 5];
+  return (
+    <SkeletonGroup
+      testID={p.testID ?? (p.animate === false ? "overviewPlaceholder" : "overviewSkeleton")}
+      label={p.label}
+      style={{ ...fill, backgroundColor: c().contentBg, overflow: "hidden", ...p.style }}
+    >
+      <PanelHeaderSkeleton
+        animate={p.animate}
+        actionCount={2}
+        paddingHorizontal={dim.pageGutter}
+        style={{ height: scaledDim.bar(), borderColor: c().lineSoft }}
+      />
+      <SkeletonDecorative style={{ ...fill, padding: dim.pageGutter, gap: 14 }}>
+        {/* 待处理事项卡片壳 */}
+        <View
+          style={{
+            ...border(dim.radiusMd),
+            borderColor: c().cardBorder,
+            backgroundColor: c().cardSubtleBg,
+            padding: 16,
+            gap: 10,
+          }}
+        >
+          <SkeletonPulse animate={p.animate} style={{ gap: 10 }}>
+            <View style={{ ...row, gap: 8 }}>
+              <SkeletonBlock width={112} height={14} />
+              <View style={fill} />
+              <SkeletonBlock width={88} height={12} tone="secondary" />
+            </View>
+            <View
+              style={{
+                ...row,
+                height: 44,
+                paddingHorizontal: 12,
+                gap: 10,
+                borderRadius: dim.radiusMd,
+                borderWidth: 1,
+                borderColor: c().line,
+                backgroundColor: c().cardBg,
+              }}
+            >
+              <SkeletonBlock width={22} height={22} radius={11} tone="secondary" />
+              <SkeletonBlock width={180} height={13} />
+              <View style={fill} />
+              <SkeletonBlock width={72} height={12} tone="secondary" />
+            </View>
+          </SkeletonPulse>
+        </View>
+        {/* 下方主内容双列壳 */}
+        <View style={{ ...fill, flexDirection: "row", gap: 14 }}>
+          <View
+            style={{
+              flex: 1.5,
+              ...border(dim.radiusMd),
+              borderColor: c().cardBorder,
+              backgroundColor: c().cardBg,
+              padding: 16,
+              gap: 8,
+            }}
+          >
+            <SkeletonPulse animate={p.animate} style={{ gap: 8 }}>
+              <View style={{ ...row, gap: 8, marginBottom: 4 }}>
+                <SkeletonBlock width={76} height={14} />
+                <View style={fill} />
+                <SkeletonBlock width={58} height={12} tone="secondary" />
+              </View>
+              {rows.map((idx) => (
+                <View style={{ ...row, height: 34, gap: 10 }}>
+                  <SkeletonBlock width={20} height={20} radius={10} tone="secondary" />
+                  <View style={fill}>
+                    <SkeletonLine fontSize={typeScale.body} role="ui" width={HISTORY_SUBJECT_WIDTHS[idx % HISTORY_SUBJECT_WIDTHS.length]} />
+                  </View>
+                  <SkeletonBlock width={92} height={12} tone="secondary" />
+                </View>
+              ))}
+            </SkeletonPulse>
+          </View>
+          <View
+            style={{
+              flex: 1,
+              ...border(dim.radiusMd),
+              borderColor: c().cardBorder,
+              backgroundColor: c().cardBg,
+              padding: 16,
+              gap: 10,
+            }}
+          >
+            <SkeletonPulse animate={p.animate} style={{ gap: 10 }}>
+              <SkeletonBlock width={84} height={14} />
+              {[0, 1, 2].map(() => (
+                <View style={{ ...row, height: 40, gap: 10 }}>
+                  <SkeletonBlock width={26} height={26} radius={dim.radius} tone="secondary" />
+                  <View style={{ ...fill, gap: 4 }}>
+                    <SkeletonLine fontSize={typeScale.body} role="ui" width="60%" />
+                    <SkeletonLine fontSize={typeScale.sm} role="ui" width="44%" tone="secondary" />
+                  </View>
+                </View>
+              ))}
+            </SkeletonPulse>
+          </View>
+        </View>
+      </SkeletonDecorative>
     </SkeletonGroup>
   );
 }

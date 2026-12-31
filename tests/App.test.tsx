@@ -6,19 +6,41 @@ const PDF_EXPORTER = "src/Infrastructure/Export/BidPdfExporter.cs";
 
 async function start() {
   const app = await open("./MockApp.tsx", { width: 1280, height: 800, platform: "windows", reducedMotion: true });
+  await app.waitFor("id:overviewPage");
+  await app.press("id:tabChanges");
   await app.waitFor("id:overviewFile-" + TENDER);
   return app;
 }
 
+test("默认打开概览页，支持待处理事项展开、最近提交直跳历史与暂存箱独立页面", async () => {
+  const app = await open("./MockApp.tsx", { width: 1280, height: 800, platform: "windows", reducedMotion: true });
+  await app.waitFor("id:overviewPage");
+  expect(app.accessibility("id:tabOverview")?.selected).toBe(true);
+  await app.waitFor("id:overviewAttentionPanel");
+  await app.waitFor("id:overviewRecentCommits");
+  // 点击概览页「前往审阅与提交」直跳改动页
+  await app.press("id:overviewQuickChanges");
+  await app.waitFor("id:overviewFile-" + TENDER);
+  // 通过侧栏进入暂存箱第 5 主页面
+  await app.press("id:tabStash");
+  await app.waitFor("id:stashPage");
+  expect(app.accessibility("id:tabStash")?.selected).toBe(true);
+  // 回到概览页点击「全部历史」直跳历史页
+  await app.press("id:tabOverview");
+  await app.waitFor("id:overviewGoHistory");
+  await app.press("id:overviewGoHistory");
+  await app.waitFor("id:historyHeader");
+});
+
 test("调整左栏宽度时持久保存并可重置默认值", async () => {
   const app = await start();
-  expect(app.layout("id:sidebar")!.width).toBe(256);
+  expect(app.layout("id:sidebar")!.width).toBe(260);
   await app.keyboard.press("Alt+Shift+]");
   await app.keyboard.press("Alt+Shift+]");
-  expect(app.layout("id:sidebar")!.width).toBeGreaterThan(290);
+  expect(app.layout("id:sidebar")!.width).toBeGreaterThan(295);
   await app.keyboard.press("Alt+Shift+0");
-  expect(app.layout("id:sidebar")!.width).toBe(256);
-  await app.waitUntil(() => JSON.parse(app.storage().preferences ?? "{}").left === 256);
+  expect(app.layout("id:sidebar")!.width).toBe(260);
+  await app.waitUntil(() => JSON.parse(app.storage().preferences ?? "{}").left === 260);
 });
 
 test("连续切换同语言文件后字符串仍保留语法高亮", async () => {
@@ -84,7 +106,7 @@ test("过滤不改变勾选，提交后历史和领先数同步", async () => {
   await app.waitUntil(() =>
     app.texts().some((line) => line.includes("已提交") && line.includes("内容一致")),
   );
-  expect(app.texts()).toContain("推送 2");
+  expect(app.accessibility("id:push")?.name).toContain("推送 2");
   await app.press("id:tabHistory");
   await app.waitFor("当前分支");
   await app.waitFor("调整提交校验");
@@ -100,11 +122,11 @@ test("仓库切换保留草稿并可用于提交预览", async () => {
   await app.press("id:repos");
   await app.waitFor("id:repoItem-yug-admin");
   await app.press("id:repoItem-yug-admin");
-  await app.waitFor("yug-admin · Tender_2");
+  await app.waitUntil(() => app.texts().includes("yug-admin"));
   await app.press("id:repos");
   await app.waitFor("id:repoItem-yug-tender");
   await app.press("id:repoItem-yug-tender");
-  await app.waitFor("yug-tender · Tender_2");
+  await app.waitUntil(() => app.texts().includes("yug-tender"));
   await app.waitFor("勾选 " + CONTROLLER);
   await app.press("勾选 " + CONTROLLER);
   await app.press("id:submit");
@@ -122,23 +144,23 @@ test("快速切换以最后选择为准，远程失败保留状态", async () =>
   await app.press("id:repos");
   await app.waitFor("id:repoItem-yug-git");
   await app.press("id:repoItem-yug-git");
-  await app.waitFor("yug-git · Tender_2");
+  await app.waitUntil(() => app.texts().includes("yug-git"));
   await app.press("id:repos");
   await app.waitFor("id:repoSearch");
   await app.type("id:repoSearch", "lgcy");
   await app.press("legacy-sync");
-  await app.waitFor("legacy-sync · Tender_2");
+  await app.waitUntil(() => app.texts().includes("legacy-sync"));
   await app.press("id:pull");
   await app.waitFor("远程连接超时，模拟仓库 legacy-sync 当前离线");
-  expect(app.texts()).toContain("拉取 2");
+  expect(app.accessibility("id:pull")?.name).toContain("拉取 2");
 });
 
 test("持久化主题，未选文件禁止提交", async () => {
   const app = await start();
   await app.press("id:themeTrigger");
-  await app.waitFor("id:themeOption-warm");
-  await app.press("id:themeOption-warm");
-  await app.waitUntil(() => JSON.parse(app.storage().preferences ?? "{}").theme === "warm");
+  await app.waitFor("id:themeOption-dark");
+  await app.press("id:themeOption-dark");
+  await app.waitUntil(() => JSON.parse(app.storage().preferences ?? "{}").theme === "dark");
   await app.keyboard.press("Escape");
   expect(app.texts()).toContain("已选 0/6");
   expect(app.texts()).not.toContain("请先勾选要提交的文件并填写提交说明");
@@ -148,21 +170,21 @@ test("持久化主题，未选文件禁止提交", async () => {
   await expect(app.press("id:submit")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
 });
 
-test("主题预设支持实时切换、跟随系统、恢复默认并兼容旧浅色偏好", async () => {
+test("黑白主题预设支持实时切换、跟随系统、恢复默认并兼容旧浅色/暖色偏好", async () => {
   const app = await open("./MockApp.tsx", {
     width: 1280,
     height: 800,
     platform: "windows",
     reducedMotion: true,
-    storage: { preferences: JSON.stringify({ theme: "light" }) },
+    storage: { preferences: JSON.stringify({ theme: "warm" }) },
   });
-  await app.waitFor("id:overviewFile-" + TENDER);
-  expect(app.accessibility("id:themeTrigger")?.name).toContain("暖色");
-  await app.waitUntil(() => JSON.parse(app.storage().preferences ?? "{}").theme === "warm");
+  await app.waitFor("id:overviewPage");
+  expect(app.accessibility("id:themeTrigger")?.name).toContain("白色");
+  await app.waitUntil(() => JSON.parse(app.storage().preferences ?? "{}").theme === "white");
   await app.press("id:themeTrigger");
-  await app.waitFor("id:themeOption-warm");
+  await app.waitFor("id:themeOption-white");
   expect(app.layout("id:themeOption-white")!.width).toBeGreaterThan(80);
-  expect(app.accessibility("id:themeOption-warm")?.selected).toBe(true);
+  expect(app.accessibility("id:themeOption-white")?.selected).toBe(true);
 
   await app.press("id:themeOption-dark");
   await app.waitUntil(() => JSON.parse(app.storage().preferences ?? "{}").theme === "dark");
@@ -189,7 +211,7 @@ test("跟随系统在深色外观下解析为深色主题，并仍可切回浅�
     reducedMotion: true,
     colorScheme: "dark",
   });
-  await app.waitFor("id:overviewFile-" + TENDER);
+  await app.waitFor("id:overviewPage");
   expect(app.accessibility("id:themeTrigger")?.name).toContain("跟随系统");
   expect(app.accessibility("id:themeTrigger")?.name).toContain("深色");
   await app.press("id:themeTrigger");
@@ -219,7 +241,7 @@ test("追加提交需要确认，提交并推送清空领先数", async () => {
   expect(app.texts()).toContain("提交并推送到 Tender_2");
   await app.press("id:confirmCommit");
   await app.waitUntil(() => app.texts().some((line) => line.includes("并推送至 origin/Tender_2")));
-  expect(app.texts()).not.toContain("推送 1");
+  expect(app.accessibility("id:push")?.name).not.toContain("推送 1");
 });
 
 test("分支创建与删除确认，弹层关闭", async () => {
@@ -300,6 +322,8 @@ test("文件筛选输入防抖，清空输入立即恢复完整列表", async ()
   const clock = app.clock!;
   clock.pause();
   await clock.runFor(400);
+  await app.press("id:tabChanges");
+  await clock.runFor(200);
   expect(app.texts()).toContain("6");
   await app.press("id:按文件名过滤");
   await clock.runFor(200);

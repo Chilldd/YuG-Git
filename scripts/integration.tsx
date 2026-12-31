@@ -1,6 +1,17 @@
 import { expect, open, test } from "nsh/test";
 
-const launch = () => open("./App.tsx", { width: 1280, height: 800, platform: "windows", reducedMotion: true });
+const launch = async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 800, platform: "windows", reducedMotion: true });
+  await app.waitFor("id:overviewPage");
+  await app.press("id:tabChanges");
+  return app;
+};
+
+async function switchIntegrationRepo(app: Awaited<ReturnType<typeof launch>>, id: string) {
+  await app.press("id:repos");
+  await app.waitFor("id:repoItem-" + id);
+  await app.press("id:repoItem-" + id);
+}
 
 test("切换关联工作树时隔离勾选与差异，锁占用保留草稿", async () => {
   const app = await launch();
@@ -16,14 +27,13 @@ test("切换关联工作树时隔离勾选与差异，锁占用保留草稿", as
   await app.press("id:repos");
   await app.press("id:pin-linked");
   await app.waitFor("id:unpin-linked");
-  await app.press("id:repos");
-  await app.press("id:repoTab-linked");
+  await app.press("id:repoItem-linked");
   await app.waitFor("id:overviewFile-B.txt");
   await app.waitFor("预览提交 (0)");
   await app.waitFor("+2");
   await app.press("全选");
   await app.type("id:message", "关联草稿");
-  await app.press("id:repoTab-primary");
+  await switchIntegrationRepo(app, "primary");
   await app.waitFor("预览提交 (2)");
   await app.waitFor("id:overviewFile-A.txt");
   await app.type("id:message", "");
@@ -37,14 +47,14 @@ test("切换关联工作树时隔离勾选与差异，锁占用保留草稿", as
 test("重开后读取置顶和两份草稿，只提交主工作树勾选的文件", async () => {
   const app = await launch();
   await app.waitFor("id:overviewFile-A.txt");
-  await app.press("id:repoTab-linked");
+  await switchIntegrationRepo(app, "linked");
   await app.waitFor("预览提交 (1)");
   await app.press("id:submit");
   await app.waitFor("id:confirmCommit");
   expect(app.texts()).toContain("关联草稿");
   await app.keyboard.press("Escape");
   await app.waitUntil(() => !app.shows("确认提交"));
-  await app.press("id:repoTab-primary");
+  await switchIntegrationRepo(app, "primary");
   await app.waitFor("预览提交 (2)");
   await app.type("id:message", "");
   await app.keyboard.press("Control+Enter");
@@ -88,7 +98,7 @@ test("单文件撤销可还原暂存改动、删除未跟踪文件并清理草�
   await app.waitFor("工作区干净，暂无未提交改动");
 
   // 切到关联工作树，撤销原本已勾选在草稿中的 B.txt
-  await app.press("id:repoTab-linked");
+  await switchIntegrationRepo(app, "linked");
   await app.waitFor("id:overviewFile-B.txt");
   await app.waitFor("预览提交 (1)");
   await app.waitFor("linked edit");
@@ -102,8 +112,7 @@ test("单文件撤销可还原暂存改动、删除未跟踪文件并清理草�
 
 test("远端同步、暂存创建弹出与新建切换分支真实闭环", async () => {
   const app = await launch();
-  await app.waitFor("id:repoTab-primary");
-  await app.press("id:repoTab-primary");
+  await switchIntegrationRepo(app, "primary");
   await app.waitFor("id:overviewFile-stash-me.txt");
 
   // 1. 发布推送 main 到本地裸仓远端并获取
@@ -114,9 +123,9 @@ test("远端同步、暂存创建弹出与新建切换分支真实闭环", async
   await app.press("id:fetch");
   await app.waitUntil(() => app.texts().some((t) => t.includes("已获取") || t.includes("最新")));
 
-  // 2. 打开暂存弹窗（默认勾选包含未跟踪文件），创建暂存并弹出恢复
-  await app.press("id:stashTrigger");
-  await app.waitFor("id:stashDialog");
+  // 2. 打开暂存箱主页面（默认勾选包含未跟踪文件），创建暂存并弹出恢复
+  await app.press("id:tabStash");
+  await app.waitFor("id:stashPage");
   await app.type("id:stashMessageInput", "端到端暂存");
   await app.press("id:createStashBtn");
   await app.waitFor("id:stashItem-0");
@@ -124,7 +133,7 @@ test("远端同步、暂存创建弹出与新建切换分支真实闭环", async
   await app.waitFor("id:confirmPopStash");
   await app.press("id:confirmPopStash");
   await app.waitUntil(() => !app.shows("id:stashItem-0"));
-  await app.press("id:closeStashDialog");
+  await app.press("id:tabChanges");
   await app.waitFor("id:overviewFile-stash-me.txt");
 
   // 3. 打开分支弹层新建并切换到 feat-e2e

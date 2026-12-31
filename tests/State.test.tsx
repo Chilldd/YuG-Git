@@ -439,6 +439,7 @@ test("连续切仓时已就绪的同名文件差异随仓库一起更新，重�
     },
   });
   const frames: string[] = [];
+  state.setTab("changes");
   const unmount = mount(() => {
     const reader = state.createPatchReader();
     effect(() => {
@@ -479,6 +480,7 @@ test("慢仓库尚未显示就切回原仓库，文件状态相同也要显示�
     },
   });
   let reader!: ReturnType<State["createPatchReader"]>;
+  state.setTab("changes");
   const unmount = mount(() => {
     reader = state.createPatchReader();
     return <View />;
@@ -515,6 +517,7 @@ test("跨仓同名文件不沿用已暂存视图，等待上限到达后复用�
     },
   });
   let reader!: ReturnType<State["createPatchReader"]>;
+  state.setTab("changes");
   const unmount = mount(() => {
     reader = state.createPatchReader();
     return <View />;
@@ -1307,6 +1310,7 @@ test("焦点切回在监听在线且概览未变时跳过冗余 fileDiff，监�
   });
 
   let reader!: ReturnType<State["createPatchReader"]>;
+  state.setTab("changes");
   const unmountReader = mount(() => {
     reader = state.createPatchReader();
     return <View />;
@@ -2094,6 +2098,7 @@ test("监听触发概览刷新时，未改动的当前文件不重复读取 file
   });
 
   let reader!: ReturnType<State["createPatchReader"]>;
+  state.setTab("changes");
   const unmountReader = mount(() => {
     reader = state.createPatchReader();
     return <View />;

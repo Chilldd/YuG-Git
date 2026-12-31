@@ -363,8 +363,8 @@ export function StashEntryList(p: {
           borderRadius: dim.radiusMd,
           borderCurve: "continuous",
           borderWidth: 1,
-          borderColor: active(entry()) ? c().accentBorder : "transparent",
-          backgroundColor: active(entry()) ? c().selected : c().canvas,
+          borderColor: active(entry()) ? c().lineStrong : c().line,
+          backgroundColor: active(entry()) ? c().selected : c().cardBg,
           gap: 6,
           ...interactionTransition("selection", "background-color, border-color"),
         }}
@@ -470,9 +470,8 @@ export function StashEntryList(p: {
   return (
     <View
       style={{
-        width: p.width ?? 288,
-        flexShrink: 0,
-        backgroundColor: c().sidebarBg,
+        ...(p.width !== undefined ? { width: p.width, flexShrink: 0 } : fill),
+        backgroundColor: c().contentBg,
         borderRightWidth: 1,
         borderColor: c().line,
       }}

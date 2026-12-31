@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { obsidian, paper, white } from "../src/design/palettes.ts";
+import { obsidian, white } from "../src/design/palettes.ts";
 
 function parseColor(value) {
   if (value === "transparent") return [0, 0, 0, 0];
@@ -184,11 +184,10 @@ const UI_BOUNDARY_PAIRS = [
 ];
 
 describe("主题预设 Token 完整性", () => {
-  it("三套主题提供一致的语义颜色定义", () => {
+  it("黑白两套主题提供一致的语义颜色定义", () => {
     const expected = Object.keys(white).sort();
-    assert.deepEqual(Object.keys(paper).sort(), expected);
     assert.deepEqual(Object.keys(obsidian).sort(), expected);
-    for (const [themeName, tokens] of Object.entries({ white, paper, obsidian })) {
+    for (const [themeName, tokens] of Object.entries({ white, obsidian })) {
       for (const key of expected) {
         assert.equal(typeof tokens[key], "string", `${themeName}.${key} 应为颜色字符串`);
         assert.ok(tokens[key].length > 0, `${themeName}.${key} 不能为空`);
@@ -198,7 +197,7 @@ describe("主题预设 Token 完整性", () => {
   });
 });
 
-for (const [themeName, tokens] of Object.entries({ white, paper, obsidian })) {
+for (const [themeName, tokens] of Object.entries({ white, obsidian })) {
   describe(`WCAG 2.2 主题对比度校验 (${themeName})`, () => {
     const surfaces = buildSurfaces(tokens);
 

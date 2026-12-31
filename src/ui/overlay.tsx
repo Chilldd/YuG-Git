@@ -1,6 +1,7 @@
-import { cleanup, computed, Text, View, windowSize, type JSX, type Signal, type ViewStyle } from "nsh";
+import { cleanup, computed, platform, Text, View, windowSize, type JSX, type Signal, type ViewStyle } from "nsh";
 import { Dialog, Menu, MenuItem, MenuSeparator, Popover, TitleBar } from "nsh/base";
-import { border, dim, focusRingStyle, palette as c, row, scaledControlHeight, textToken } from "../design/theme";
+import { titleBar } from "nsh/desktop";
+import { border, dim, focusRingStyle, palette as c, row, scaledControlHeight, scaledDim, textToken } from "../design/theme";
 import {
   DialogSurface,
   dialogAnimation,
@@ -198,22 +199,69 @@ export function ModalDialog(p: {
   );
 }
 
+const WINDOWS_CAPTION_FALLBACK = 138;
+
+/** 计算系统隐藏标题栏右上角窗口控制按钮的安全避让宽度。 */
+export function titleBarRightInset(): number {
+  const right = Math.max(0, titleBar().right);
+  if (right > 0) return right;
+  return platform.os === "windows" ? WINDOWS_CAPTION_FALLBACK : 0;
+}
+
 export function TitleBarSurface(p: {
   style?: ViewStyle;
-  children: JSX.Element | (JSX.Element | null)[];
+  children: JSX.Element | (JSX.Element | null | undefined | false)[];
 }) {
   return (
     <TitleBar
       style={{
         ...row,
-        height: dim.bar,
+        height: scaledDim.bar(),
         backgroundColor: c().toolbarBg,
-
         ...p.style,
       }}
     >
       {p.children}
     </TitleBar>
+  );
+}
+
+/** 各主视图统一顶部页头：兼具无框窗口拖拽能力，并自动避让 Windows 右上角窗口控制按钮。 */
+export function PageHeader(p: {
+  testID?: string;
+  bordered?: boolean;
+  paddingHorizontal?: number;
+  style?: ViewStyle;
+  children: JSX.Element | (JSX.Element | null | undefined | false)[];
+}) {
+  const padX = () => p.paddingHorizontal ?? dim.pageGutter;
+  return (
+    <TitleBarSurface
+      style={{
+        height: scaledDim.bar(),
+        paddingLeft: padX(),
+        paddingRight: padX() + titleBarRightInset(),
+        gap: 10,
+        backgroundColor: c().contentBg,
+        borderBottomWidth: p.bordered === false ? 0 : 1,
+        borderColor: c().lineSoft,
+        flexShrink: 0,
+        ...p.style,
+      }}
+    >
+      <View
+        testID={p.testID}
+        style={{
+          ...row,
+          flex: 1,
+          minWidth: 0,
+          height: "100%",
+          gap: 10,
+        }}
+      >
+        {p.children}
+      </View>
+    </TitleBarSurface>
   );
 }
 

@@ -2509,4 +2509,20 @@ function createScenarioClient(): NativeGitClient {
   };
 }
 
-mount(() => <Shell service={createNativeService(createScenarioClient())} />);
+mount(() => {
+  let switched = false;
+  return (
+    <Shell
+      service={createNativeService(createScenarioClient())}
+      accessory={(s) => {
+        if (!switched) {
+          switched = true;
+          queueMicrotask(() => {
+            if (s.tab() === "overview") s.setTab("changes");
+          });
+        }
+        return <></>;
+      }}
+    />
+  );
+});

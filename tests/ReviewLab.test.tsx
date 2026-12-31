@@ -53,6 +53,8 @@ test("切文件后丢弃迟到的复核结果，模拟截断后需扩大预览�
 
 test("复制当前文件的单个差异块，不带下一块或其他文件的内容", async () => {
   const app = await open("./MockApp.tsx", { platform: "windows", width: 1280, height: 800 });
+  await app.waitFor("id:overviewPage");
+  await app.press("id:tabChanges");
   await app.waitFor("id:copyHunk-0");
   await app.press("id:copyHunk-0");
   await app.waitUntil(() => !!app.clipboard()?.startsWith("@@ "));
@@ -103,6 +105,8 @@ test("窄窗键盘复核与下一未审阅共享按钮状态，等待结果时�
 
 test("复核快捷键不穿透帮助、菜单及文本输入，跳转遵守过滤", async () => {
   const app = await open("./MockApp.tsx", { platform: "windows", width: 1280, height: 800 });
+  await app.waitFor("id:overviewPage");
+  await app.press("id:tabChanges");
   await app.waitFor("id:reviewFile");
   async function checkBlocked() {
     await app.keyboard.press("Alt+r");
@@ -110,6 +114,8 @@ test("复核快捷键不穿透帮助、菜单及文本输入，跳转遵守过�
     expect(app.accessibility(service)?.selected).toBe(true);
     expect(app.shows("已审阅 0/6")).toBe(true);
   }
+  await app.press("id:layoutTrigger");
+  await app.waitFor("id:shortcutsTrigger");
   await app.press("id:shortcutsTrigger");
   await app.waitFor("跳到下一可见未审阅文件");
   await checkBlocked();

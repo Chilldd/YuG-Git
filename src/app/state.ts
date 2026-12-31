@@ -39,7 +39,7 @@ import {
 } from "../contracts/git";
 import { errorMessage } from "../contracts/result";
 
-export type WorkspaceTab = "changes" | "history" | "worktrees";
+export type WorkspaceTab = "overview" | "changes" | "history" | "worktrees" | "stash";
 export type { UiPreferences } from "./preferences";
 
 export type ConfirmDialog =
@@ -94,7 +94,7 @@ export function createState(service: GitService) {
   const overview = signal<WorkspaceOverview | undefined>(undefined);
   const diffPrefetch = createDiffPrefetch(service, (id, ticket, epoch) =>
     !disposed && ticket === version && epoch === epochOf(id));
-  const tab = signal<WorkspaceTab>("changes");
+  const tab = signal<WorkspaceTab>("overview");
   // 两栏共用同一条过渡，切换页签重建标题时仍从当前帧继续。
   const headerMotion = createFadeMotion({
     value: settledRepo,
@@ -102,8 +102,11 @@ export function createState(service: GitService) {
     duration: motionDuration.repository,
     startOpacity: motionOpacity.headingStart,
   });
+  const overviewTab = computed(() => tab() === "overview");
   const history = computed(() => tab() === "history");
+  const historyListVisible = computed(() => tab() === "history" || tab() === "overview");
   const worktreesTab = computed(() => tab() === "worktrees");
+  const stashTab = computed(() => tab() === "stash");
   const gitVersion = signal("");
   const gitError = signal<GitError | undefined>(undefined);
   const initError = signal<GitError | undefined>(undefined);
@@ -332,10 +335,39 @@ export function createState(service: GitService) {
   function setTab(next: WorkspaceTab) {
     if (next === "history" && !capabilities.history) return;
     if (next === "worktrees" && !capabilities.worktreeManage) return;
+    if (next === "stash" && !capabilities.stash) return;
     submission.cancel();
     discardTarget.set("");
     tab.set(next);
+    if (next === "stash") {
+      if (!stashOpen()) stashState.openDialog();
+    } else if (stashOpen()) {
+      stashState.closeDialog();
+    }
   }
+
+  function openStashView() {
+    if (!capabilities.stash || !repo()) return;
+    setTab("stash");
+  }
+
+  const sidebarCollapsed = computed(() => pref().sidebarCollapsed);
+  function toggleSidebar() {
+    save({ sidebarCollapsed: !pref().sidebarCollapsed });
+  }
+
+  const needsCount = computed(() => {
+    const ov = overview();
+    if (!ov) return 0;
+    let count = 0;
+    if (conflictFiles().length > 0) count++;
+    else if (ov.operation) count++;
+    if (ov.head.kind === "detached") count++;
+    const ab = ov.head.upstream?.aheadBehind;
+    if (ab && ab.behind > 0) count++;
+    if ((ab && ab.ahead > 0) || (ov.head.kind === "branch" && !ov.head.upstream)) count++;
+    return count;
+  });
 
   function setHistory(next: boolean) {
     setTab(next ? "history" : "changes");
@@ -1341,9 +1373,10 @@ export function createState(service: GitService) {
     service,
     settledRepo,
     overview,
-    history,
+    historyListVisible,
     refsRefreshSeq,
     () => epochOf(settledRepo()),
+    history,
   );
 
   const cloneOpen = signal(false);
@@ -1486,8 +1519,15 @@ export function createState(service: GitService) {
       createPatchReader(service, settledRepo, activeOverviewFile, diffPrefetch, diffRefreshSeq, () => tab() === "changes"),
     tab,
     setTab,
+    overviewTab,
     history,
+    worktreesTab,
+    stashTab,
     setHistory,
+    openStashView,
+    sidebarCollapsed,
+    toggleSidebar,
+    needsCount,
     logState,
     worktreeState,
     stashState,

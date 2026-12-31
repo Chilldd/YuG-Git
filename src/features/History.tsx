@@ -28,6 +28,7 @@ import {
   HistoryListSkeleton,
   historyVisibleColumns,
   Icon,
+  PageHeader,
   PanelHeader,
   Search,
   SectionHeading,
@@ -314,13 +315,24 @@ export function History(props: { s: State; h: State["logState"] }) {
         if (nextH > 0 && Math.abs(nextH - paneHeight()) > 0.5) paneHeight.set(nextH);
       }}
     >
-      <PanelHeader style={{ paddingHorizontal: 14, gap: toolbarTokens.groupGap, borderColor: c().lineSoft, ...s.headerMotion }}>
+      <PageHeader testID="historyHeader" paddingHorizontal={14}>
+        <View style={{ width: 296, maxWidth: "46%", flexShrink: 1, minWidth: 160 }}>
+          <Search
+            value={h.query}
+            focus={focusSearch()}
+            id="historySearch"
+            density="md"
+            hint="过滤提交…（信息 / 作者 / SHA）"
+            accessibilityLabel="搜索提交历史"
+          />
+        </View>
+        <View style={fill} />
         <Select
           id="historyScopeSelect"
           accessibilityLabel="历史范围"
           items={scopeItems()}
           value={scopeValue()}
-          width={132}
+          width={136}
           density="md"
           disabled={!s.capabilities.historyFilter}
           onChange={(val) => {
@@ -329,19 +341,15 @@ export function History(props: { s: State; h: State["logState"] }) {
             else h.setScope("currentHead", null);
           }}
         />
-        <View style={{ ...fill, maxWidth: 340 }}>
-          <Search value={h.query} focus={focusSearch()} id="historySearch" density="md" hint="搜索提交说明、作者或 SHA" accessibilityLabel="搜索提交历史" />
-        </View>
-        <View style={fill} />
         <If when={h.commits().length > 0}>
           <Text
             testID="historyCount"
             style={{ ...textToken("captionStrong", c().ink3), ...tabular, flexShrink: 0 }}
           >
-            {h.next() != null ? `${h.commits().length}+ 条提交` : `${h.commits().length} 条提交`}
+            {h.next() != null ? `${h.commits().length}+ 条` : `${h.commits().length} 条`}
           </Text>
         </If>
-      </PanelHeader>
+      </PageHeader>
       {waiting() ? (
         <HistoryListSkeleton
           testID={showListSkeleton() ? "historyListSkeleton" : "historyListPlaceholder"}

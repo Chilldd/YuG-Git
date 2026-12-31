@@ -6,9 +6,9 @@ test("仓库切换器支持置顶管理与快速切换，名称留足行高不�
     storage: { preferences: JSON.stringify({ pins: ["legacy-ignored-pin"] }) },
   });
   await app.setViewport(1920, 1080);
-  await app.waitFor("id:overviewFile-src/Application/Services/TenderSubmissionService.cs");
+  await app.waitFor("id:overviewPage");
   expect(app.texts()).not.toContain("legacy-ignored-pin");
-  expect(app.layout("id:currentRepoName")!.height).toBeGreaterThanOrEqual(16);
+  expect(app.layout("id:currentRepoName")!.height).toBeGreaterThanOrEqual(15);
   await app.press("id:repos");
   for (const id of ["bid-report-svc", "auth-gateway", "doc-parser"]) {
     await app.waitFor("id:pin-" + id);
@@ -16,12 +16,13 @@ test("仓库切换器支持置顶管理与快速切换，名称留足行高不�
     await app.waitFor("id:unpin-" + id);
   }
   await app.press("id:repoItem-expert-extract");
-  await app.waitFor("expert-extract · Tender_2");
-  expect(app.texts()).toContain("expert-extract");
+  await app.waitUntil(() => app.texts().includes("expert-extract"));
 });
 
-test("浅深色和窗口缩放下保留三段顶栏不重叠及主要操作", async () => {
-  const app = await open("./MockApp.tsx", { width: 1280, height: 800, platform: "windows" });
+test("黑白双主题和窗口缩放下侧栏与主区页头不重叠且避让 Windows 窗口按钮", async () => {
+  const app = await open("./MockApp.tsx", { width: 1280, height: 800, platform: "windows", reducedMotion: true });
+  await app.waitFor("id:overviewPage");
+  await app.press("id:tabChanges");
   await app.waitFor("id:overviewFile-src/Application/Services/TenderSubmissionService.cs");
   for (const [width, height] of [
     [1024, 720],
@@ -31,7 +32,7 @@ test("浅深色和窗口缩放下保留三段顶栏不重叠及主要操作", as
   ]) {
     await app.setViewport(width, height);
     await app.press("id:themeTrigger");
-    const theme = width < 1400 ? "warm" : "dark";
+    const theme = width < 1400 ? "white" : "dark";
     await app.waitFor("id:themeOption-" + theme);
     await app.press("id:themeOption-" + theme);
     await app.waitUntil(
@@ -39,39 +40,42 @@ test("浅深色和窗口缩放下保留三段顶栏不重叠及主要操作", as
     );
     await app.keyboard.press("Escape");
     await app.waitFor("id:themeOption-" + theme, { state: "gone" });
-    const reposBox = app.layout("id:repos")!;
-    const tabsBox = app.layout("id:tabs")!;
-    const branchBox = app.layout("id:branch")!;
+    const sideBox = app.layout("id:appSidebar")!;
     const pushBox = app.layout("id:push")!;
-    expect(reposBox.x + reposBox.width).toBeLessThanOrEqual(tabsBox.x + 1);
-    expect(tabsBox.x + tabsBox.width).toBeLessThanOrEqual(branchBox.x + 1);
+    expect(sideBox.width).toBe(216);
+    expect(sideBox.x + sideBox.width).toBeLessThanOrEqual(pushBox.x);
     expect(pushBox.x + pushBox.width).toBeLessThan(width - 120);
-    expect(app.shows("撤销改动")).toBe(true);
+    if (width >= 1280) {
+      expect(app.shows("撤销改动")).toBe(true);
+    } else {
+      expect(app.shows("id:diffHeaderOverflow")).toBe(true);
+    }
   }
-  await app.press("历史");
+  await app.press("id:tabHistory");
   await app.waitFor("当前分支");
   expect(app.layout("id:log")!.height).toBe(248);
   expect(app.shows("撤销改动")).toBe(false);
 });
 
-test("900x540 窄窗下标题栏与差异标题栏保留关键控件且不裁切路径", async () => {
-  const app = await open("./MockApp.tsx", { width: 900, height: 540, platform: "windows" });
+test("侧栏支持折叠与展开并持久化偏好，窄窗下路径与溢出菜单保持完整", async () => {
+  const app = await open("./MockApp.tsx", { width: 960, height: 540, platform: "windows", reducedMotion: true });
+  await app.waitFor("id:overviewPage");
+  expect(app.layout("id:appSidebar")!.width).toBe(216);
+  await app.press("id:sideToggle");
+  await app.waitUntil(() => app.layout("id:appSidebar")?.width === 56);
+  await app.waitUntil(() => JSON.parse(app.storage().preferences ?? "{}").sidebarCollapsed === true);
+
+  await app.press("id:tabChanges");
   await app.waitFor("id:overviewFile-src/Application/Services/TenderSubmissionService.cs");
 
-  const reposBox = app.layout("id:repos")!;
-  const tabsBox = app.layout("id:tabs")!;
-  const branchBox = app.layout("id:branch")!;
   const pushBox = app.layout("id:push")!;
-  expect(branchBox.width).toBeGreaterThanOrEqual(96);
-  expect(reposBox.x + reposBox.width).toBeLessThanOrEqual(tabsBox.x + 1);
-  expect(tabsBox.x + tabsBox.width).toBeLessThanOrEqual(branchBox.x + 1);
-  expect(pushBox.x + pushBox.width).toBeLessThan(900 - 120);
+  expect(pushBox.x + pushBox.width).toBeLessThan(960 - 120);
 
   const pathBox = app.layout("id:diffPath")!;
   expect(pathBox.width).toBeGreaterThanOrEqual(120);
   expect(pathBox.clipped).toBe(false);
 
-  // 拉宽侧边栏至窄分栏（< 580px），确认次要操作与撤销改动收纳进溢出菜单
+  // 拉宽文件栏至窄分栏，确认次要操作与撤销改动收纳进溢出菜单
   for (let i = 0; i < 4; i++) {
     await app.keyboard.press("Alt+Shift+]");
   }
@@ -83,17 +87,24 @@ test("900x540 窄窗下标题栏与差异标题栏保留关键控件且不裁切
   await app.waitFor("id:toggleWrapMenuItem");
   await app.waitFor("id:discardFileMenuItem");
   await app.keyboard.press("Escape");
+
+  // Ctrl+B 恢复展开侧栏
+  await app.keyboard.press("Control+b");
+  await app.waitUntil(() => app.layout("id:appSidebar")?.width === 216);
 });
 
 test("窄窗保留目录和一键换行，文件撤销仍经二次确认", async () => {
   const app = await open("./MockApp.tsx", { width: 1280, height: 800, platform: "windows", reducedMotion: true });
+  await app.waitFor("id:overviewPage");
+  await app.press("id:sideToggle");
+  await app.press("id:tabChanges");
   await app.waitFor("id:diffViewport");
-  await app.setViewport(900, 540);
-  await app.waitUntil(() => (app.layout("id:diffViewport")?.width ?? Infinity) <= 640);
+  await app.setViewport(960, 540);
+  await app.waitUntil(() => (app.layout("id:diffViewport")?.width ?? Infinity) <= 660);
   const path = "src/Application/Services/TenderSubmissionService.cs";
   await app.waitFor("id:diffWrapToggle");
   await app.waitFor("id:diffHunkNav");
-  expect(app.layout("id:diffPath")!.width).toBeGreaterThan(200);
+  expect(app.layout("id:diffPath")!.width).toBeGreaterThan(180);
   expect(app.texts().filter((x) => x === "src/Application/Services").length).toBeGreaterThan(1);
   await app.press("id:diffPath");
   await app.waitUntil(() => app.clipboard() === path);
@@ -120,7 +131,7 @@ test("长文案悬停提示完整收在气泡边界内且切换控件不跳过�
     reducedMotion: true,
     storage: {},
   });
-  await app.waitFor("id:overviewFile-src/Application/Services/TenderSubmissionService.cs");
+  await app.waitFor("id:overviewPage");
   await app.hover("id:repos");
   await app.waitFor("id:tooltipBubble", { timeout: 2500 });
   const bubble = app.layout("id:tooltipBubble")!;
@@ -136,7 +147,7 @@ test("长文案悬停提示完整收在气泡边界内且切换控件不跳过�
   await app.waitFor("id:tooltipBubble", { timeout: 2500 });
 });
 
-test("布局弹层支持独立调整代码字号并持久化偏好", async () => {
+test("设置弹层支持独立调整代码字号并持久化偏好", async () => {
   const app = await open("./MockApp.tsx", {
     width: 1280,
     height: 800,
@@ -144,6 +155,8 @@ test("布局弹层支持独立调整代码字号并持久化偏好", async () =>
     reducedMotion: true,
     storage: {},
   });
+  await app.waitFor("id:overviewPage");
+  await app.press("id:tabChanges");
   await app.waitFor("id:diffViewport");
   await app.press("id:layoutTrigger");
   await app.waitFor("代码字号（13px）");

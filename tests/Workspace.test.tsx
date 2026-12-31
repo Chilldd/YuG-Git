@@ -368,7 +368,7 @@ test("工作区横幅切换与关闭提示后保持键盘焦点", async () => {
   expect(app.texts()).toContain("1/2");
 
   // 用键盘切换横幅：重建后的“下一条”按钮仍保持焦点，可连续按回车浏览
-  for (let i = 0; i < 11; i++) await app.keyboard.press("Tab");
+  for (let i = 0; i < 14; i++) await app.keyboard.press("Tab");
   await app.keyboard.press("Enter");
   await app.waitFor("2/2");
   expect(app.texts()).toContain("成功");
@@ -388,13 +388,12 @@ test("工作区横幅切换与关闭提示后保持键盘焦点", async () => {
   await app.keyboard.press("Enter");
   await app.waitUntil(() => app.texts().some((line) => line.includes("已复制 · abcdef0")));
 
-  // 关闭最后一条横幅后焦点回到顶部视图标签，可继续用 Tab/Enter 切换视图
+  // 关闭最后一条横幅后焦点回到主导航，可继续用键盘切换视图
   await app.keyboard.press("Tab");
   await app.keyboard.press("Tab");
   await app.keyboard.press("Enter");
   await app.waitUntil(() => !app.shows("id:copyCommitReportSha"));
-  await app.keyboard.press("Tab");
-  await app.keyboard.press("Enter");
+  await app.keyboard.press("Control+3");
   await app.waitFor("id:historySearch");
 });
 
@@ -476,7 +475,7 @@ test("窄窗口下预览居中，中文输入和键盘焦点在取消后恢复",
   await app.keyboard.press("Alt+Shift+]");
   await app.keyboard.press("Alt+Shift+]");
   await app.setViewport(920, 590);
-  expect(app.layout("id:repos")!.x + app.layout("id:repos")!.width).toBeLessThanOrEqual(app.layout("id:tabs")!.x + 1);
+  expect(app.layout("id:appSidebar")!.x + app.layout("id:appSidebar")!.width).toBeLessThanOrEqual(app.layout("id:sidebar")!.x + 1);
   await app.press("全选");
   await app.type("id:message", "勾选提交验证 gy");
   await app.keyboard.press("Control+Enter");
@@ -966,14 +965,13 @@ test("历史视图加载骨架屏、视图感知切仓骨架屏、提交卡片�
   expect(app.texts()).toContain("修改说明");
   await app.waitFor("id:file-修改说明.txt");
 
-  // 3. 提交详情加载失败时，侧边栏展示错误与重试入口（不伪装为空文件列表）且提交卡片保持挂载
+  // 3. 提交详情加载失败时，详情区展示错误与重试入口（不伪装为空文件列表）且提交卡片保持挂载
   await app.press("首次提交");
-  await app.waitFor("id:sidebarHistoryDetailError");
-  expect(app.texts()).toContain("提交文件读取失败");
-  expect(app.texts()).not.toContain("暂无文件");
-  expect(app.texts()).not.toContain("0/0");
+  await app.waitFor("id:retryHistoryDetail");
+  expect(app.texts()).toContain("首次提交详情损坏");
+  expect(app.texts()).not.toContain("此提交没有文件改动");
   expect(app.shows("id:historyCommitCard")).toBe(true);
-  await app.press("id:retrySidebarHistoryDetail");
+  await app.press("id:retryHistoryDetail");
   await app.waitFor("id:file-首次提交.txt");
 
   // 4. 在历史视图切仓慢加载时展示匹配历史布局的视图感知骨架屏，且第 0 页失败重试后替换而非合并陈旧行
@@ -1030,7 +1028,7 @@ test("Worktree 管理：列表状态、锁定禁用、一键清理与脏工作�
   await app.press("id:newWorktreeBtn");
   await app.waitFor("id:createWorktreeForm");
   await app.press("id:worktreeBaseSelect");
-  await app.press("develop");
+  await app.press("develop >> nth=1");
   await app.type("id:worktreeBranchInput", "feat/new-wt");
   await app.waitFor("id:createWorktreeSubmit");
   await app.press("id:createWorktreeSubmit");
@@ -1040,7 +1038,7 @@ test("Worktree 管理：列表状态、锁定禁用、一键清理与脏工作�
 test("暂存箱与受阻引导：切分支触发 localChangesBlocked 打开暂存箱、创建、预览、应用与内联确认删除", async () => {
   const app = await openScenario("stashAndBlocked");
   await app.waitFor("id:overviewFile-src/app.ts");
-  await app.waitFor("id:stashTrigger");
+  await app.waitFor("id:tabStash");
 
   // 1. 切换分支触发 localChangesBlocked，NoticeBanner 展示「打开暂存箱」快捷入口
   await app.press("id:branch");
@@ -1048,9 +1046,9 @@ test("暂存箱与受阻引导：切分支触发 localChangesBlocked 打开暂�
   await app.press("id:branch-blocked-branch");
   await app.waitFor("id:openStashFromNotice");
 
-  // 2. 点击「打开暂存箱」进入 StashDialog 并预览既有 Stash 的文件与未跟踪标记
+  // 2. 点击「打开暂存箱」进入暂存箱主页面并预览既有 Stash 的文件与未跟踪标记
   await app.press("id:openStashFromNotice");
-  await app.waitFor("id:stashDialog");
+  await app.waitFor("id:stashPage");
   await app.waitFor("既有暂存记录");
   await app.waitFor("id:stashFile-stashed.ts");
   await app.waitFor("id:stashFile-notes.txt");
@@ -1127,7 +1125,7 @@ test("历史与差异阅读增强：范围 Select、防抖搜索与扫描上限�
   await app.press("全部分支");
   await app.waitFor("功能分支专属提交");
   await app.press("id:historyScopeSelect");
-  await app.press("feature-x");
+  await app.press("feature-x >> nth=1");
   await app.waitFor("功能分支专属提交");
   expect(app.texts()).not.toContain("合并主题");
 
@@ -1233,15 +1231,13 @@ test("干净工作区展示最新提交摘要，窄窗历史隐藏辅助列且�
   expect(app.shows("id:historyDate-" + id)).toBe(true);
   expect(app.shows("id:historySha-" + id)).toBe(true);
 
-  await app.setViewport(900, 540);
-  for (let i = 0; i < 6; i++) await app.keyboard.press("Alt+Shift+]");
+  await app.setViewport(560, 540);
   await app.waitUntil(() => !app.shows("id:historySha-" + id));
   expect(app.shows("id:historyAuthor-" + id)).toBe(false);
   expect(app.shows("id:historyDate-" + id)).toBe(false);
   expect(app.layout("id:historySubject-" + id)!.width).toBeGreaterThan(60);
 
   await app.setViewport(1280, 800);
-  await app.keyboard.press("Alt+Shift+0");
   await app.waitUntil(() => app.shows("id:historySha-" + id));
   expect(app.shows("id:historyAuthor-" + id)).toBe(true);
   expect(app.shows("id:historyDate-" + id)).toBe(true);
@@ -1249,6 +1245,7 @@ test("干净工作区展示最新提交摘要，窄窗历史隐藏辅助列且�
 
 test("分层改动把比较范围并入单一差异表头，窄面板隐藏提交快捷键", async () => {
   const app = await openScenario("firstLaunch");
+  await app.setViewport(1440, 860);
   await app.waitFor("尚未打开本地 Git 仓库");
   await app.press("id:emptyOpenRepo");
   await app.waitFor("main · 尚无提交");
@@ -1264,7 +1261,7 @@ test("分层改动把比较范围并入单一差异表头，窄面板隐藏提�
   expect(Math.abs(path.y + path.height / 2 - (tab.y + tab.height / 2))).toBeLessThan(14);
 
   await app.keyboard.press("Alt+Shift+[");
-  await app.waitUntil(() => app.layout("id:sidebar")!.width <= 260);
+  await app.waitUntil(() => app.layout("id:sidebar")!.width <= 264);
   expect(app.texts()).not.toContain("Ctrl + Enter");
 });
 
@@ -1279,7 +1276,6 @@ test("冲突文件列表窄侧边栏头部控件换行不重叠，切换冲突�
     "id:全选",
     "text:改动文件",
     "id:fileCounter",
-    "id:stashTrigger",
     "id:conflictsOnlyFilter",
     "id:切换目录树 / 扁平列表",
     "id:按文件名过滤",
@@ -1370,8 +1366,8 @@ test("大列表虚拟化限制提交预览、暂存详情与分支浮层挂载�
   await app.keyboard.press("Escape");
   await app.waitFor("id:branch-main", { state: "gone" });
 
-  await app.press("id:stashTrigger");
-  await app.waitFor("id:stashDialog");
+  await app.press("id:tabStash");
+  await app.waitFor("id:stashPage");
   await app.waitFor("id:stashFile-file-000.ts");
   const mountedStashEntries = app.texts().filter((text) => /^stash@\{\d+\}$/.test(text));
   expect(mountedStashEntries.length).toBeGreaterThan(0);
@@ -1380,8 +1376,8 @@ test("大列表虚拟化限制提交预览、暂存详情与分支浮层挂载�
   const mountedStashFiles = app.texts().filter((text) => /^stash\/file-\d{3}\.ts$/.test(text));
   expect(mountedStashFiles.length).toBeGreaterThan(0);
   expect(mountedStashFiles.length).toBeLessThan(60);
-  await app.press("id:closeStashDialog");
-  await app.waitFor("id:stashDialog", { state: "gone" });
+  await app.press("id:tabChanges");
+  await app.waitFor("id:stashPage", { state: "gone" });
 
   await app.press("id:submit");
   await app.waitFor("id:commitPreview");
@@ -1397,8 +1393,8 @@ test("大列表虚拟化限制提交预览、暂存详情与分支浮层挂载�
 test("暂存箱虚拟化条目列表并在滚动后定位到末尾记录", async () => {
   const app = await openScenario("largeLists");
   await app.waitFor("id:submit");
-  await app.press("id:stashTrigger");
-  await app.waitFor("id:stashDialog");
+  await app.press("id:tabStash");
+  await app.waitFor("id:stashPage");
   await app.waitFor("id:stashFile-file-000.ts");
   const mountedEntries = app.texts().filter((text) => /^stash@\{\d+\}$/.test(text));
   expect(mountedEntries.length).toBeGreaterThan(0);
@@ -1409,8 +1405,8 @@ test("暂存箱虚拟化条目列表并在滚动后定位到末尾记录", async
   await app.waitFor("stash@{99}");
   expect(app.shows("id:stashItem-99")).toBe(true);
   expect(app.shows("id:stashItem-0")).toBe(false);
-  await app.press("id:closeStashDialog");
-  await app.waitFor("id:stashDialog", { state: "gone" });
+  await app.press("id:tabChanges");
+  await app.waitFor("id:stashPage", { state: "gone" });
 });
 
 test("历史列表滚动到底部触发翻页时保持当前滚动位置不空白，切换范围后回到顶部", async () => {

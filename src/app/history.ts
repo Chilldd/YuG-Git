@@ -14,6 +14,7 @@ export function createHistory(
   visible: () => boolean,
   refsRefreshSeq?: () => number,
   epoch?: () => number,
+  detailVisible?: () => boolean,
 ) {
   const currentEpoch = epoch ?? (() => 0);
   const query = signal("");
@@ -510,7 +511,7 @@ export function createHistory(
     service,
     repo,
     headKey,
-    visible,
+    visible: detailVisible ?? visible,
     currentEpoch,
     selectedId,
     currentSummary,

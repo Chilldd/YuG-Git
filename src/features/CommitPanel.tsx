@@ -221,21 +221,18 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
         });
       }}
       style={{
-        paddingHorizontal: 8,
-        paddingTop: compact() ? 4 : 6,
-        paddingBottom: compact() ? 6 : 8,
+        paddingHorizontal: 0,
+        paddingTop: 0,
+        paddingBottom: 0,
       }}
     >
       <View
         testID="commitPanelCard"
         style={{
-          backgroundColor: c().commitCardBg,
-          borderWidth: 1,
-          borderColor: c().commitCardBorder,
-          borderRadius: dim.radiusLg,
-          borderCurve: "continuous",
-          boxShadow: c().surfaceShadow,
-          paddingHorizontal: 11,
+          backgroundColor: c().cardSubtleBg,
+          borderTopWidth: 1,
+          borderColor: c().line,
+          paddingHorizontal: 12,
           paddingVertical: compact() ? 8 : 11,
           gap: compact() ? space.xs : space.sm,
           ...interactionTransition("field", "background-color, border-color"),
@@ -250,56 +247,45 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                   gap: compact() ? space.sm : space.md,
                 }}
               >
-                {/* 顶部：标题 + 已选文件数 */}
+                {/* 顶部：提交到 <branch> · 已选 X/Y（原型平铺小字，无框） */}
                 <View
                   style={{
                     ...row,
-                    gap: space.sm,
-                    minHeight: 20,
+                    gap: 5,
+                    minHeight: 18,
                   }}
                 >
                   <Text
                     style={{
-                      ...textToken("repoAnchor", c().ink),
+                      ...textToken("captionStrong", c().ink),
                       numberOfLines: 1,
+                      flexShrink: 1,
                     }}
                   >
-                    提交
+                    {s.overview()?.head.branch ? `提交到 ${s.overview()!.head.branch}` : "提交"}
                   </Text>
                   <If when={isAmendMode()}>
                     <Badge label="Amend" tone="accent" />
                   </If>
-                  <View style={fill} />
+                  <Text style={textToken("caption", c().ink3)}>·</Text>
                   <FadeLabel value={selectionSummary()} style={{ flexShrink: 1, minWidth: 0 }}>
-                    <View
+                    <Text
+                      testID="commitSelectionCount"
                       style={{
-                        paddingHorizontal: 6,
-                        paddingVertical: 1.5,
-                        borderRadius: dim.radiusSm,
-                        borderCurve: "continuous",
-                        backgroundColor: chosenCount() > 0 ? c().reviewCtaBg : c().subToolbarBg,
-                        borderWidth: 1,
-                        borderColor: chosenCount() > 0 ? c().reviewCtaBorder : c().lineSoft,
+                        ...textToken("caption", c().ink3),
+                        ...tabular,
+                        numberOfLines: 1,
                       }}
                     >
-                      <Text
-                        testID="commitSelectionCount"
-                        style={{
-                          ...textToken(chosenCount() > 0 ? "captionStrong" : "caption", chosenCount() > 0 ? c().reviewCtaInk : c().ink3),
-                          ...tabular,
-                          numberOfLines: 1,
-                        }}
-                      >
-                        {selectionSummary()}
-                      </Text>
-                    </View>
+                      {selectionSummary()}
+                    </Text>
                   </FadeLabel>
                 </View>
 
-                {/* 中部：内凹独立输入区，聚焦切纯白并亮起克制焦点环 */}
+                {/* 中部：纯白输入区，与原型 .commitbox textarea 一致 */}
                 <View
                   style={{
-                    backgroundColor: c().commitInputBg,
+                    backgroundColor: c().canvas,
                     borderWidth: 1,
                     borderColor: c().line,
                     borderRadius: dim.radius,
@@ -318,7 +304,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                 >
                   <TextArea
                     id="message"
-                    style={compact() ? { height: scalePx(26), padding: 0 } : { height: scalePx(50), padding: 0 }}
+                    style={compact() ? { height: scalePx(26), padding: 0 } : { height: scalePx(52), padding: 0 }}
                     accessibilityLabel="提交说明"
                     value={s.draft}
                     onChange={s.submission.setMessage}
@@ -328,31 +314,40 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                   />
                 </View>
 
-                {/* 底部：左侧快捷键提示，右侧统一主操作与提交方式拆分按钮 */}
+                {/* 底部：左侧状态/快捷键提示，右侧统一深色主操作拆分按钮 */}
                 <View style={{ ...row, justifyContent: "space-between", alignItems: "center", gap: space.sm }}>
-                  <View style={{ ...row, ...fill, minHeight: dim.minTarget, overflow: "hidden" }}>
-                    <If when={showShortcut()}>
+                  <View style={{ ...row, ...fill, gap: 6, minHeight: dim.minTarget, overflow: "hidden" }}>
+                    <If
+                      when={showShortcut()}
+                      else={
+                        <If when={committableCount() > chosenCount()}>
+                          <Text style={{ ...textToken("shortcut", c().ink3), ...tabular, numberOfLines: 1 }}>
+                            {`${committableCount() - chosenCount()} 个未选`}
+                          </Text>
+                        </If>
+                      }
+                    >
                       <Kbd label={shortcutLabel(mode() === "push" ? "commitPush" : "commit")} />
                     </If>
                   </View>
                   <View
                     style={{
                       ...row,
-                      backgroundColor: submitActive() ? c().ctaSoftBg : c().disabledBg,
+                      backgroundColor: submitActive() ? c().ctaBg : c().disabledBg,
                       borderRadius: dim.radius,
                       borderCurve: "continuous",
                       borderWidth: 1,
-                      borderColor: submitActive() ? c().ctaSoftBorder : c().disabledBorder,
+                      borderColor: submitActive() ? c().ctaBorder : c().disabledBorder,
                       ...interactionTransition("field", "background-color, border-color"),
                     }}
                   >
                     <Btn
-                      softMain={submitActive()}
+                      main={submitActive()}
                       id="submit"
                       tip={s.commitGate.submitBlockReason() || undefined}
-                      icon={isSubmitting() || s.submission.preparing() ? "refresh" : "commit"}
+                      icon={isSubmitting() || s.submission.preparing() ? "refresh" : undefined}
                       busy={isSubmitting() || s.submission.preparing()}
-                      color={submitActive() ? undefined : c().inkDisabled}
+                      color={submitActive() ? c().ctaInk : c().inkDisabled}
                       style={{
                         backgroundColor: "transparent",
                         borderWidth: 0,
@@ -372,12 +367,12 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                       s={s}
                       trigger={
                         <Btn
-                          softMain={submitActive()}
+                          main={submitActive()}
                           icon="down"
                           tip={s.capabilities.commit ? "更多提交方式" : "暂不支持其他提交方式"}
                           hasPopup
                           expanded={s.popup() === "commit"}
-                          color={submitActive() ? undefined : c().ink3}
+                          color={submitActive() ? c().ctaInk : c().ink3}
                           disabled={!s.capabilities.commit || s.commitGate.commitBusy() || s.submission.preparing()}
                           style={{
                             backgroundColor: "transparent",

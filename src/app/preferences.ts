@@ -14,6 +14,7 @@ export function resolveThemePreference(theme: ThemePreference, scheme: "light" |
 
 export interface UiPreferences {
   theme: ThemePreference;
+  sidebarCollapsed: boolean;
   left: number;
   log: number;
   wrap: boolean;
@@ -30,12 +31,13 @@ function pickUiPreferences(raw: unknown): Partial<UiPreferences> {
   if (!raw || typeof raw !== "object") return {};
   const record = raw as Record<string, unknown>;
   const next: Partial<UiPreferences> = {};
-  if (record.theme === "system" || record.theme === "white" || record.theme === "warm" || record.theme === "dark") {
+  if (record.theme === "system" || record.theme === "white" || record.theme === "dark") {
     next.theme = record.theme;
-  } else if (record.theme === "light") {
-    // 旧版浅色即暖纸白主题；升级后保留原有视觉偏好，不改写成新的白色主题。
-    next.theme = "warm";
+  } else if (record.theme === "light" || record.theme === "warm") {
+    // 统一收口到黑白主题，旧版浅色与暖色平滑迁移为白色主题。
+    next.theme = "white";
   }
+  if (typeof record.sidebarCollapsed === "boolean") next.sidebarCollapsed = record.sidebarCollapsed;
   if (typeof record.left === "number" && Number.isFinite(record.left)) next.left = record.left;
   if (typeof record.log === "number" && Number.isFinite(record.log)) next.log = record.log;
   if (typeof record.wrap === "boolean") next.wrap = record.wrap;
@@ -59,6 +61,7 @@ export function createPreferences(options: {
 }) {
   const pref = signal<UiPreferences>({
     theme: "system",
+    sidebarCollapsed: false,
     left: dim.left,
     log: dim.log,
     wrap: false,
@@ -129,6 +132,7 @@ export function createPreferences(options: {
     const next = { ...prev, ...normalized };
     if (
       next.theme === prev.theme &&
+      next.sidebarCollapsed === prev.sidebarCollapsed &&
       next.left === prev.left &&
       next.log === prev.log &&
       next.wrap === prev.wrap &&
@@ -193,7 +197,10 @@ export function createPreferences(options: {
           const parsed: unknown = JSON.parse(value);
           const stored = pickUiPreferences(parsed);
           const legacyTheme =
-            !!parsed && typeof parsed === "object" && (parsed as Record<string, unknown>).theme === "light";
+            !!parsed &&
+            typeof parsed === "object" &&
+            ((parsed as Record<string, unknown>).theme === "light" ||
+              (parsed as Record<string, unknown>).theme === "warm");
           const merged: UiPreferences = { ...pref(), ...stored, ...earlyEdits };
           pref.set(merged);
           if (hadEarlyEdits || legacyTheme) {

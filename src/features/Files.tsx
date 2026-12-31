@@ -26,14 +26,13 @@ import { pathOf, splitGitPath, type Change, type FileStatus } from "../contracts
 import { fileStatusDisplay } from "../contracts/fileStatus";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
-import { palette as c, row, fill, dim, tabular, controlSize, scaledControlHeight, textToken, toolbarTokens } from "../design/theme";
+import { palette as c, row, fill, dim, scalePx, tabular, controlSize, scaledControlHeight, textToken, toolbarTokens } from "../design/theme";
 import { shortcutBinding, shortcutLabel } from "../design/shortcuts";
 import { type RowNavigation, createRowNavigation, createVirtualViewport, createVirtualWindow, VIRTUALIZE_MIN_ITEMS } from "../ui/virtualWindow";
 import { buildFileTree, flattenFileTree, TREE_BASE_PAD, TREE_INDENT_STEP, scaledTreeRow, scaledFlatRow, type TreeRow } from "../ui/fileTree";
 import { formatVisibleCounter, TreeDirRow, TreeGuides } from "../ui/fileTreeView";
 import {
   Check,
-  CountPill,
   EmptyState,
   FileListSkeleton,
   FocusableRow,
@@ -278,7 +277,7 @@ function FileList<T>(p: {
     >
       <View
         style={{
-          backgroundColor: c().sidebarBg,
+          backgroundColor: c().contentBg,
           borderBottomWidth: 1,
           borderColor: c().line,
           flexShrink: 0,
@@ -286,11 +285,11 @@ function FileList<T>(p: {
       >
         <PanelHeader
           style={{
-            minHeight: showReviewBar() ? 36 : undefined,
-            paddingHorizontal: dim.barInset,
-            paddingTop: 6,
-            paddingBottom: showReviewBar() ? 2 : 6,
-            gap: 2,
+            minHeight: scalePx(34),
+            paddingHorizontal: 10,
+            paddingTop: 5,
+            paddingBottom: showReviewBar() ? 2 : 5,
+            gap: 4,
             flexWrap: "wrap",
             borderBottomWidth: 0,
           }}
@@ -298,18 +297,19 @@ function FileList<T>(p: {
           {p.selectAll}
           <View style={{ ...row, gap: 6, flexShrink: 0 }}>
             <View style={model.s.headerMotion}>
-              <SectionHeading level={2} style={{ ...textToken("sectionTitle", c().ink), numberOfLines: 1 }}>
+              <SectionHeading level={2} style={{ ...textToken("captionStrong", c().ink2), fontWeight: 500, numberOfLines: 1 }}>
                 {model.readOnly ? "变更文件" : "改动文件"}
               </SectionHeading>
             </View>
             <FadeLabel value={counterLabel()} style={{ flexShrink: 1 }}>
-              <CountPill
+              <Text
                 testID="fileCounter"
-                value={counterLabel()}
-                active={model.items.length > 0}
                 role="status"
-                liveRegion="polite"
-              />
+                accessibilityLiveRegion="polite"
+                style={{ ...textToken("caption", c().ink3), ...tabular, numberOfLines: 1 }}
+              >
+                {counterLabel()}
+              </Text>
             </FadeLabel>
           </View>
           <View style={{ ...row, gap: 2, marginLeft: "auto", flexShrink: 0 }}>
@@ -325,8 +325,8 @@ function FileList<T>(p: {
               icon="tree"
               selected={tree()}
               pressed={tree()}
-              density="md"
-              style={{ width: scaledControlHeight("md"), paddingHorizontal: 0 }}
+              density="xs"
+              style={{ width: scaledControlHeight("xs"), paddingHorizontal: 0 }}
               onPress={() => model.s.save(model.readOnly ? { historyTree: !tree() } : { tree: !tree() })}
             />
             <Btn
@@ -336,8 +336,8 @@ function FileList<T>(p: {
               icon="search"
               selected={search()}
               pressed={search()}
-              density="md"
-              style={{ width: scaledControlHeight("md"), paddingHorizontal: 0 }}
+              density="xs"
+              style={{ width: scaledControlHeight("xs"), paddingHorizontal: 0 }}
               onPress={() => {
                 search.set(!search());
                 q.set("");
@@ -346,26 +346,38 @@ function FileList<T>(p: {
           </View>
         </PanelHeader>
         <If when={showReviewBar()}>
-          <View style={{ ...row, gap: 8, paddingHorizontal: dim.barInset, paddingTop: 2, paddingBottom: 7, flexWrap: "nowrap" }}>
+          <View style={{ ...row, gap: 8, paddingHorizontal: 10, paddingTop: 1, paddingBottom: 5, flexWrap: "nowrap" }}>
             <FadeLabel value={String(model.s.reviewedCount())}>
               <Text testID="reviewProgress" role="status" accessibilityLiveRegion="polite"
-                style={{ ...textToken("caption", c().ink3), ...tabular }}>
+                style={{ ...textToken("shortcut", c().ink3), ...tabular }}>
                 {`已审阅 ${model.s.reviewedCount()}/${model.items.length}`}
               </Text>
             </FadeLabel>
-            <View style={{ ...fill, height: 3.5, borderRadius: 2, backgroundColor: c().line, overflow: "hidden" }}>
+            <View style={{ ...fill, height: 2.5, borderRadius: 2, backgroundColor: c().line, overflow: "hidden" }}>
               <View style={{
-                height: 3.5,
+                height: 2.5,
                 borderRadius: 2,
                 width: `${100 * model.s.reviewedCount() / Math.max(1, model.items.length)}%`,
                 backgroundColor: c().addBar,
               }} />
             </View>
-            <Btn id="nextUnreviewedFile" label="下一未审阅" icon="right" density="xs" size={12}
-              tip={`跳到下一个可见的未审阅文件（${shortcutLabel("nextUnreviewed")}），进度包含全部改动文件`} disabled={!nextReview()}
-              color={c().ink2}
-              style={{ paddingHorizontal: 6, flexShrink: 0 }}
-              onPress={selectNextReview} />
+            <Btn
+              id="nextUnreviewedFile"
+              accessibilityLabel="下一未审阅"
+              density="xs"
+              size={11}
+              tip={`跳到下一个可见的未审阅文件（${shortcutLabel("nextUnreviewed")}），进度包含全部改动文件`}
+              disabled={!nextReview()}
+              style={{ paddingHorizontal: 4, height: 20, minHeight: 20, flexShrink: 0 }}
+              onPress={selectNextReview}
+            >
+              <View style={{ ...row, gap: 2 }}>
+                <Text style={textToken("shortcut", nextReview() ? c().ink2 : c().inkDisabled)}>
+                  下一未审阅
+                </Text>
+                <Icon name="right" size={10} color={nextReview() ? c().ink3 : c().inkDisabled} />
+              </View>
+            </Btn>
           </View>
         </If>
       </View>
@@ -566,16 +578,13 @@ export function Files(p: FileListProps<Change>) {
           ...row,
           ...(tree() ? scaledTreeRow() : scaledFlatRow()),
           marginHorizontal: 8,
-          paddingLeft: tree() ? TREE_BASE_PAD + depth() * TREE_INDENT_STEP + 6 : 10,
-          paddingRight: 6,
+          paddingLeft: tree() ? TREE_BASE_PAD + depth() * TREE_INDENT_STEP + 4 : 8,
+          paddingRight: 8,
           borderRadius: dim.radius,
           borderCurve: "continuous",
-          borderWidth: 1,
-          borderColor: active() ? c().sidebarSelectedBorder : "transparent",
-          boxShadow: active() ? c().sidebarSelectedShadow : undefined,
-          gap: 8,
+          gap: 7,
           backgroundColor: rowBackground(),
-          ...interactionTransition("selection", "background-color, border-color"),
+          ...interactionTransition("selection", "background-color"),
         }}
         hoverStyle={{ backgroundColor: active() ? rowBackground() : c().hover }}
         onMouseEnter={() => hovered.set(true)}
@@ -600,25 +609,24 @@ export function Files(p: FileListProps<Change>) {
           }}
           style={{ ...row, ...fill, height: "100%", gap: 7 }}
         >
-          <Icon name="document" size={13} color={active() ? c().ink2 : c().ink3} />
-          <View style={{ ...fill, justifyContent: "center" }}>
+          <StatusCodeMark label={f().status} tone={badgeTone()} />
+          <View style={{ ...row, ...fill, gap: 6, overflow: "hidden" }}>
             <Text
               style={{
                 ...textToken(active() ? "fileListSelected" : "fileList", c().ink),
                 textOverflow: "ellipsis-middle",
                 numberOfLines: 1,
+                flexShrink: 0,
+                maxWidth: "100%",
               }}
             >
               {f().name}
             </Text>
             <If when={showSubtitle()}>
-              <Text style={{ ...textToken("caption", c().ink3), textOverflow: "ellipsis-middle", numberOfLines: 1 }}>
+              <Text style={{ ...textToken("caption", c().ink3), textOverflow: "ellipsis", numberOfLines: 1, flex: 1, minWidth: 0 }}>
                 {f().originalPath ? f().originalPath + " → " + path() : f().dir}
               </Text>
             </If>
-          </View>
-          <View style={{ opacity: showMenu() ? 0 : 1, ...interactionTransition("hover", "opacity") }}>
-            <StatusCodeMark label={f().status} tone={badgeTone()} />
           </View>
         </FocusableRow>
         <View
@@ -727,16 +735,13 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
           position: "relative",
           ...(tree() ? scaledTreeRow() : scaledFlatRow()),
           marginHorizontal: 8,
-          paddingLeft: tree() ? TREE_BASE_PAD + depth() * TREE_INDENT_STEP : 6,
+          paddingLeft: tree() ? TREE_BASE_PAD + depth() * TREE_INDENT_STEP : 8,
           paddingRight: 8,
           borderRadius: dim.radius,
           borderCurve: "continuous",
-          borderWidth: 1,
-          borderColor: active() ? c().sidebarSelectedBorder : "transparent",
-          boxShadow: active() ? c().sidebarSelectedShadow : undefined,
-          gap: 3,
+          gap: 6,
           backgroundColor: rowBackground(),
-          ...interactionTransition("selection", "background-color, border-color, opacity"),
+          ...interactionTransition("selection", "background-color, opacity"),
         }}
         hoverStyle={{ backgroundColor: active() ? rowBackground() : c().hover }}
         onMouseEnter={() => hovered.set(true)}
@@ -762,22 +767,6 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
           );
         }}
       >
-        <If when={active()}>
-          <View
-            accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants"
-            style={{
-              position: "absolute",
-              left: 3,
-              top: 7,
-              bottom: 7,
-              width: 2,
-              borderRadius: 1,
-              backgroundColor: c().selectionBar,
-              pointerEvents: "none",
-            }}
-          />
-        </If>
         <If when={tree() && !active()}>
           <TreeGuides depth={depth()} />
         </If>
@@ -802,39 +791,40 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
             if (active()) return;
             p.select(f());
           }}
-          style={{ ...row, ...fill, height: "100%", gap: 6 }}
+          style={{ ...row, ...fill, height: "100%", gap: 7 }}
         >
-          <If when={tree()}>
-            <Icon name="document" size={13} color={active() ? c().ink2 : c().ink3} />
-          </If>
-          <View style={{ ...fill, justifyContent: "center" }}>
+          <StatusCodeMark
+            label={status().label}
+            tone={status().tone}
+            emphasize={f().state.kind === "unmerged"}
+            blocked={!f().eligibility.allowed}
+            accessibilityLabel={restriction() ? `${status().summary}，${restriction()}` : status().summary}
+          />
+          <View style={{ ...row, ...fill, gap: 6, overflow: "hidden" }}>
             <Text
               style={{
                 ...textToken(active() ? "fileListSelected" : "fileList", c().ink),
                 textOverflow: "ellipsis-middle",
                 numberOfLines: 1,
+                flexShrink: 0,
+                maxWidth: "100%",
               }}
             >
               {display().name}
             </Text>
             <If when={showSubtitle()}>
-              <Text style={{ ...textToken("caption", c().ink3), textOverflow: "ellipsis-middle", numberOfLines: 1 }}>{subtitle()}</Text>
+              <Text style={{ ...textToken("caption", c().ink3), textOverflow: "ellipsis", numberOfLines: 1, flex: 1, minWidth: 0 }}>
+                {subtitle()}
+              </Text>
             </If>
           </View>
           <If when={s.review.status(f().path) !== "unreviewed"}>
-            <Icon name={s.review.status(f().path) === "reviewed" ? "check" : "refresh"}
-              color={s.review.status(f().path) === "reviewed" ? c().addInk : c().warnInk}
-              size={12} accessibilityLabel={s.review.status(f().path) === "reviewed" ? "已审阅" : "待复核"} />
+            <View style={{ opacity: showMenu() ? 0 : 1, ...interactionTransition("hover", "opacity") }}>
+              <Icon name={s.review.status(f().path) === "reviewed" ? "check" : "refresh"}
+                color={s.review.status(f().path) === "reviewed" ? c().addInk : c().warnInk}
+                size={12} accessibilityLabel={s.review.status(f().path) === "reviewed" ? "已审阅" : "待复核"} />
+            </View>
           </If>
-          <View style={{ opacity: showMenu() ? 0 : 1, ...interactionTransition("hover", "opacity") }}>
-            <StatusCodeMark
-              label={status().label}
-              tone={status().tone}
-              emphasize={f().state.kind === "unmerged"}
-              blocked={!f().eligibility.allowed}
-              accessibilityLabel={restriction() ? `${status().summary}，${restriction()}` : status().summary}
-            />
-          </View>
         </FocusableRow>
         <View
           style={{

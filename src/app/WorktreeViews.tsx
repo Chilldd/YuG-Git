@@ -1,12 +1,13 @@
+import { formatLocalDateTime } from "../contracts/history";
 import { createConfirmFocus } from "../ui/inputs";
-import { createFadeMotion, delayedLoading, motionDuration, motionOpacity } from "../ui/motion";
+import { createFadeMotion, delayedLoading, interactionTransition, motionDuration, motionOpacity } from "../ui/motion";
 import { linkedSignal, Scroll, Text, View } from "nsh";
 import { repoName } from "../contracts/git";
 import { CreateWorktreeForm, worktreeStatusBadges } from "../features/Worktrees";
 import type { State } from "./state";
-import { border, dim, fill, palette as c, row, space, textToken, toolbarTokens } from "../design/theme";
+import { border, dim, fill, palette as c, row, space, tabular, textToken, toolbarTokens } from "../design/theme";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
-import { Badge, Banner, Btn, Check, createCopyFeedback, EmptyState, Icon, SectionHeading, WorktreeDetailSkeleton } from "../ui/controls";
+import { Badge, Banner, Btn, Check, createCopyFeedback, EmptyState, FocusableRow, Icon, SectionHeading, WorktreeDetailSkeleton } from "../ui/controls";
 
 function PropertyRow(p: { label: string; children: import("nsh").JSX.Element; last?: boolean }) {
   return (
@@ -418,6 +419,80 @@ export function WorktreeDetail(props: { s: State }) {
                       />
                     </View>
                   </View>
+
+                  {/* 暂存箱摘要区（点击直达暂存箱主页面） */}
+                  {s.capabilities.stash ? (
+                    <View style={{ gap: 8 }}>
+                      <View style={{ ...row, gap: 8 }}>
+                        <Text style={{ ...fill, ...textToken("captionStrong", c().ink3) }}>
+                          {`暂存箱（${s.stashState.count()}）`}
+                        </Text>
+                        <Btn
+                          id="worktreeOpenStash"
+                          accessibilityLabel="打开暂存箱"
+                          density="xs"
+                          size={12}
+                          onPress={() => s.setTab("stash")}
+                        >
+                          <View style={{ ...row, gap: 3 }}>
+                            <Text style={textToken("captionStrong", c().ink2)}>打开暂存箱</Text>
+                            <Icon name="right" size={11} color={c().ink3} />
+                          </View>
+                        </Btn>
+                      </View>
+                      <View
+                        style={{
+                          ...border(dim.radiusMd),
+                          borderColor: c().line,
+                          backgroundColor: c().subToolbarBg,
+                          paddingHorizontal: 12,
+                          paddingVertical: 6,
+                        }}
+                      >
+                        {s.stashState.entries().length === 0 ? (
+                          <View style={{ paddingVertical: 8 }}>
+                            <Text style={textToken("caption", c().ink3)}>当前没有暂存记录</Text>
+                          </View>
+                        ) : (
+                          s.stashState
+                            .entries()
+                            .slice(0, 3)
+                            .map((entry, idx) => (
+                              <FocusableRow
+                                role="button"
+                                focusable
+                                accessibilityLabel={`${entry.reference} ${entry.message || "未命名暂存"}`}
+                                onPress={() => {
+                                  s.stashState.selectEntry(entry.commitId);
+                                  s.setTab("stash");
+                                }}
+                                style={{
+                                  ...row,
+                                  minHeight: 34,
+                                  gap: 8,
+                                  paddingHorizontal: 4,
+                                  borderRadius: dim.radiusSm,
+                                  borderTopWidth: idx === 0 ? 0 : 1,
+                                  borderColor: c().lineSoft,
+                                  ...interactionTransition("hover", "background-color"),
+                                }}
+                                hoverStyle={{ backgroundColor: c().hover }}
+                              >
+                                <Text style={{ ...textToken("mono", c().ink3), flexShrink: 0 }}>
+                                  {entry.reference}
+                                </Text>
+                                <Text style={{ ...fill, ...textToken("body", c().ink), numberOfLines: 1 }}>
+                                  {entry.message || "未命名暂存"}
+                                </Text>
+                                <Text style={{ ...textToken("caption", c().ink3), ...tabular, flexShrink: 0 }}>
+                                  {formatLocalDateTime(entry.createdAt)}
+                                </Text>
+                              </FocusableRow>
+                            ))
+                        )}
+                      </View>
+                    </View>
+                  ) : null}
                 </View>
               </Scroll>
             </View>

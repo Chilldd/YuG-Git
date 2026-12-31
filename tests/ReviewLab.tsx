@@ -33,7 +33,9 @@ mount(() => {
     }
     return read(id, path, comparison, full);
   };
-  const lab: WorkspaceAccessory = (s) => (
+  const lab: WorkspaceAccessory = (s) => {
+    if (s.tab() === "overview") queueMicrotask(() => s.setTab("changes"));
+    return (
     <View style={{ ...row, backgroundColor: c().surface, paddingHorizontal: dim.pad, paddingVertical: 3, gap: 8 }}>
       <Text style={{ ...font(typeScale.sm, c().warnInk), fontWeight: 600 }}>模拟仓库 · 不写入磁盘</Text>
       <View style={fill} />
@@ -56,6 +58,7 @@ mount(() => {
         } },
       ]} />
     </View>
-  );
+    );
+  };
   return <Shell service={service} accessory={lab} />;
 });

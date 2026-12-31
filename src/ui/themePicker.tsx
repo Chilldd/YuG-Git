@@ -14,7 +14,6 @@ import { interactionTransition } from "./motion";
 
 export const themeLabels: Record<ThemeId, string> = {
   white: "白色",
-  warm: "暖色",
   dark: "深色",
 };
 
@@ -114,10 +113,8 @@ export function ThemePicker(p: {
   onToggleSystem: () => void;
   onReset: () => void;
 }) {
-  const labelOf = (theme: ThemeId) =>
-    theme === "white" ? t("white") : theme === "warm" ? t("warm") : t("dark");
-  const descriptionOf = (theme: ThemeId) =>
-    theme === "white" ? "纯净中性" : theme === "warm" ? "暖纸白" : "石墨深色";
+  const labelOf = (theme: ThemeId) => (theme === "white" ? t("white") : t("dark"));
+  const descriptionOf = (theme: ThemeId) => (theme === "white" ? "极简纯白" : "深墨暗黑");
   return (
     <View style={{ gap: 10 }}>
       <View style={{ gap: 2 }}>
@@ -128,7 +125,7 @@ export function ThemePicker(p: {
             : `当前${labelOf(p.resolved())}`}
         </Text>
       </View>
-      <View style={{ flexDirection: "row", gap: 6 }}>
+      <View style={{ flexDirection: "row", gap: 8 }}>
         {themeOrder.map((theme) => {
           const selected = () => p.resolved() === theme;
           return (
@@ -141,9 +138,10 @@ export function ThemePicker(p: {
               accessibilityState={{ checked: selected(), selected: selected() }}
               onPress={() => p.onSelect(theme)}
               style={{
-                width: 96,
-                padding: 4,
-                gap: 4,
+                flex: 1,
+                padding: 6,
+                gap: 6,
+                alignItems: "center",
                 borderRadius: dim.radiusMd,
                 borderCurve: "continuous",
                 borderWidth: selected() ? 2 : 1,
@@ -154,7 +152,7 @@ export function ThemePicker(p: {
               hoverStyle={{ backgroundColor: selected() ? c().selectedSoft : c().hover }}
             >
               <ThemePreview theme={theme} />
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 2 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 4, width: "100%", paddingHorizontal: 2 }}>
                 <Text
                   style={{
                     ...textToken(selected() ? "captionStrong" : "caption", selected() ? c().ink : c().ink2),

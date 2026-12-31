@@ -319,7 +319,7 @@ export function WorkspaceBannerSlot(props: { s: State; fallbackFocus?: () => voi
             error={s.noticeError}
             retry={s.noticeRetry}
             disabled={() => !!s.busy() || s.refreshing()}
-            onOpenStash={s.capabilities.stash ? s.stashState.openDialog : undefined}
+            onOpenStash={s.capabilities.stash ? s.openStashView : undefined}
             overflow={overflow}
             onDismiss={s.dismissNotice}
             focusControl={bindFocus}

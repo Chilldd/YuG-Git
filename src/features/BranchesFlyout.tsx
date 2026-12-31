@@ -202,8 +202,10 @@ function BranchRow(props: { navigation: import("../ui/virtualWindow").RowNavigat
   );
 }
 
-export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
+export function BranchesFlyout(props: { s: State; compact?: () => boolean; sidebarMode?: boolean; stripWidth?: () => number }) {
   const s = props.s;
+  const compact = () => !!props.compact?.();
+  const sidebarMode = !!props.sidebarMode;
   const q = signal("");
   const name = signal("");
   const adding = signal(false);
@@ -333,56 +335,108 @@ export function BranchesFlyout(props: { s: State; stripWidth?: () => number }) {
     return Math.max(minW, Math.min(maxW, preferred));
   };
   return (
-    <Flyout label="分支管理"
+    <Flyout
+      label="分支管理"
       open={s.popup}
       id="branches"
-      end
+      end={!sidebarMode}
       width={392}
       trigger={
-        <Btn
-          id="branch"
-          framed
-          accessibilityLabel={branchLabel()}
-          accessibilityHint={branchBlocked() ? s.activeOperation()!.label : "切换或管理分支"}
-          tip={
-            branchBlocked()
-              ? s.activeOperation()!.label
-              : `${branchLabel()}（${shortcutLabel("branches")}）`
-          }
-          hasPopup
-          expanded={s.popup() === "branches"}
-          busy={s.isBranchBusy()}
-          disabled={!s.repo() || branchBlocked()}
-          style={{
-            backgroundColor: c().clusterBg,
-            borderColor: s.popup() === "branches" ? c().lineStrong : c().clusterBorder,
-            boxShadow: c().surfaceShadow,
-            paddingHorizontal: 9,
-            gap: 6,
-            justifyContent: "flex-start",
-            width: triggerWidth(),
-            flexShrink: 1,
-          }}
-          hoverStyle={{
-            backgroundColor: c().secondaryBtnHover,
-            borderColor: c().lineStrong,
-          }}
-        >
-          <Icon name={s.isBranchBusy() ? "refresh" : "branch"} size={13} color={c().ink2} busy={s.isBranchBusy()} />
-          <FadeLabel value={branchLabel()} style={fill}>
-            <Text
+        sidebarMode ? (
+          compact() ? (
+            <Btn
+              id="branch"
+              icon={s.isBranchBusy() ? "refresh" : "branch"}
+              busy={s.isBranchBusy()}
+              accessibilityLabel={`分支管理，当前 ${branchLabel()}`}
+              tip={
+                branchBlocked()
+                  ? s.activeOperation()!.label
+                  : `分支管理 · ${branchLabel()}（${shortcutLabel("branches")}）`
+              }
+              hasPopup
+              expanded={s.popup() === "branches"}
+              disabled={!s.repo() || branchBlocked()}
+              density="sm"
               style={{
-                ...fill,
-                ...textToken("button", c().ink),
-                numberOfLines: 1,
-                textOverflow: "ellipsis-middle",
+                width: 34,
+                height: 30,
+                minHeight: 30,
+                paddingHorizontal: 0,
+                borderRadius: dim.radius,
               }}
-            >
-              {branchLabel()}
-            </Text>
-          </FadeLabel>
-          <Icon name="down" size={11} color={c().ink3} />
-        </Btn>
+            />
+          ) : (
+            <Btn
+              id="branch"
+              icon={s.isBranchBusy() ? "refresh" : "plus"}
+              busy={s.isBranchBusy()}
+              accessibilityLabel={`新建或管理分支，当前 ${branchLabel()}`}
+              tip={
+                branchBlocked()
+                  ? s.activeOperation()!.label
+                  : `新建或管理分支（${shortcutLabel("branches")}）`
+              }
+              hasPopup
+              expanded={s.popup() === "branches"}
+              disabled={!s.repo() || branchBlocked()}
+              density="xs"
+              style={{
+                width: 22,
+                height: 22,
+                minWidth: 22,
+                minHeight: 22,
+                paddingHorizontal: 0,
+                borderRadius: dim.radiusXs,
+              }}
+            />
+          )
+        ) : (
+          <Btn
+            id="branch"
+            framed
+            accessibilityLabel={branchLabel()}
+            accessibilityHint={branchBlocked() ? s.activeOperation()!.label : "切换或管理分支"}
+            tip={
+              branchBlocked()
+                ? s.activeOperation()!.label
+                : `${branchLabel()}（${shortcutLabel("branches")}）`
+            }
+            hasPopup
+            expanded={s.popup() === "branches"}
+            busy={s.isBranchBusy()}
+            disabled={!s.repo() || branchBlocked()}
+            style={{
+              backgroundColor: c().clusterBg,
+              borderColor: s.popup() === "branches" ? c().lineStrong : c().clusterBorder,
+              boxShadow: c().surfaceShadow,
+              paddingHorizontal: 9,
+              gap: 6,
+              justifyContent: "flex-start",
+              width: triggerWidth(),
+              flexShrink: 1,
+            }}
+            hoverStyle={{
+              backgroundColor: c().secondaryBtnHover,
+              borderColor: c().lineStrong,
+            }}
+          >
+            <Icon name={s.isBranchBusy() ? "refresh" : "branch"} size={13} color={c().ink2} busy={s.isBranchBusy()} />
+            <FadeLabel value={branchLabel()} style={fill}>
+              <Text
+                style={{
+                  ...fill,
+                  ...textToken("button", c().ink),
+                  numberOfLines: 1,
+                  textOverflow: "ellipsis-middle",
+                }}
+              >
+                {branchLabel()}
+              </Text>
+            </FadeLabel>
+            <Icon name="down" size={11} color={c().ink3} />
+          </Btn>
+        )
       }
     >
       <View style={{ ...row, gap: 8 }}>

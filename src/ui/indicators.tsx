@@ -276,20 +276,38 @@ export function StatusCodeMark(p: {
     const t = c();
     switch (statusKind()) {
       case "added":
-        return { bg: t.statusAddedBg, ink: t.statusAddedInk };
+        return { bg: t.stAddedBg, ink: t.stSolidInk };
       case "modified":
-        return { bg: t.statusModifiedBg, ink: t.statusModifiedInk };
+        return { bg: t.stModifiedBg, ink: t.stSolidInk };
       case "deleted":
-        return { bg: t.statusDeletedBg, ink: t.statusDeletedInk };
+        return { bg: t.stDeletedBg, ink: t.stSolidInk };
       case "renamed":
-        return { bg: t.statusRenamedBg, ink: t.statusRenamedInk };
+        return { bg: t.stRenamedBg, ink: t.stSolidInk };
       case "untracked":
-        return { bg: t.statusUntrackedBg, ink: t.statusUntrackedInk };
+        return { bg: t.stUntrackedBg, ink: t.stSolidInk };
       case "conflict":
-        return { bg: t.statusConflictBg, ink: t.statusConflictInk };
+        return { bg: t.stConflictBg, ink: t.stSolidInk };
       case "unchanged":
       default:
         return { bg: "transparent", ink: t.ink3 };
+    }
+  };
+  const useTextPill = () => p.label.length > 1 || statusKind() === "renamed" || statusKind() === "unchanged";
+  const iconName = (): IconName | null => {
+    if (useTextPill()) return null;
+    switch (statusKind()) {
+      case "added":
+        return "plus";
+      case "modified":
+        return "changes";
+      case "deleted":
+        return "minus";
+      case "untracked":
+        return "question";
+      case "conflict":
+        return "blocked";
+      default:
+        return null;
     }
   };
   const showFill = () => statusKind() !== "unchanged";
@@ -299,11 +317,10 @@ export function StatusCodeMark(p: {
       accessibilityLabel={p.accessibilityLabel ?? describeStatusCode(p.label, p.blocked)}
       style={{
         ...row,
-        width: p.blocked ? undefined : 20,
-        minWidth: 20,
-        height: 18,
-        paddingHorizontal: p.blocked ? 4 : 0,
-        gap: p.blocked ? 3 : 0,
+        width: p.label.length > 1 ? undefined : 16,
+        minWidth: 16,
+        height: 16,
+        paddingHorizontal: p.label.length > 1 ? 4 : 0,
         borderRadius: dim.radiusSm,
         borderCurve: "continuous",
         alignItems: "center",
@@ -312,20 +329,23 @@ export function StatusCodeMark(p: {
         backgroundColor: showFill() ? colors().bg : "transparent",
       }}
     >
-      <If when={!!p.blocked}>
-        <Icon name="blocked" size={10} color={colors().ink} />
-      </If>
-      <Text
-        accessibilityElementsHidden
-        style={{
-          ...textToken("shortcut", colors().ink),
-          fontWeight: 500,
-          textAlign: "center",
-          numberOfLines: 1,
-        }}
-      >
-        {p.label}
-      </Text>
+      {iconName() ? (
+        <Icon name={iconName()!} size={10} color={colors().ink} />
+      ) : (
+        <Text
+          accessibilityElementsHidden
+          style={{
+            ...textToken("shortcut", colors().ink),
+            fontSize: 10,
+            lineHeight: 14,
+            fontWeight: 600,
+            textAlign: "center",
+            numberOfLines: 1,
+          }}
+        >
+          {p.label}
+        </Text>
+      )}
     </View>
   );
 }
@@ -544,5 +564,65 @@ export function SlidingActiveBar(p: {
         ...bar.style,
       }}
     />
+  );
+}
+
+/** 轻量 ahead/behind 同步计数：细线箭头 + 等宽数字，无冗余胶囊底，用于侧栏分支、概览与状态栏。 */
+export function AheadBehindBadge(p: {
+  ahead?: number | null;
+  behind?: number | null;
+  showSynced?: boolean;
+  alignRight?: boolean;
+  minWidth?: number;
+  color?: string;
+  style?: ViewStyle;
+}) {
+  const ahead = () => p.ahead ?? 0;
+  const behind = () => p.behind ?? 0;
+  const hasDelta = () => ahead() > 0 || behind() > 0;
+  const fg = () => p.color ?? c().ink3;
+  return (
+    <If when={hasDelta() || !!p.showSynced}>
+      <View
+        accessibilityLabel={
+          hasDelta()
+            ? [ahead() > 0 ? `领先 ${ahead()}` : "", behind() > 0 ? `落后 ${behind()}` : ""]
+                .filter(Boolean)
+                .join("，")
+            : "已同步"
+        }
+        style={{
+          ...row,
+          gap: 6,
+          minWidth: p.minWidth,
+          justifyContent: p.alignRight ? "flex-end" : "flex-start",
+          flexShrink: 0,
+          ...p.style,
+        }}
+      >
+        {hasDelta() ? (
+          <>
+            {ahead() > 0 ? (
+              <View style={{ ...row, gap: 2 }}>
+                <Icon name="arrowUp" size={10} color={fg()} />
+                <Text style={{ ...textToken("shortcut", fg()), fontSize: 11, fontWeight: 500, numberOfLines: 1 }}>
+                  {String(ahead())}
+                </Text>
+              </View>
+            ) : null}
+            {behind() > 0 ? (
+              <View style={{ ...row, gap: 2 }}>
+                <Icon name="arrowDown" size={10} color={fg()} />
+                <Text style={{ ...textToken("shortcut", fg()), fontSize: 11, fontWeight: 500, numberOfLines: 1 }}>
+                  {String(behind())}
+                </Text>
+              </View>
+            ) : null}
+          </>
+        ) : (
+          <Text style={{ ...textToken("caption", c().ink3), fontSize: 11, numberOfLines: 1 }}>已同步</Text>
+        )}
+      </View>
+    </If>
   );
 }

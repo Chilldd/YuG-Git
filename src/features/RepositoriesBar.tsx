@@ -1,25 +1,33 @@
 import { interactionTransition, motionDuration } from "../ui/motion";
 import { computed, reduceMotion, signal, Scroll, View, Text, windowSize } from "nsh";
-import { Btn, CountPill, EmptyState, Flyout, FocusableRow, Icon, Search, SectionHeading, indicatorSelection } from "../ui/controls";
-import { palette as c, row, fill, controlSize, dim, scaledDim, space, textToken } from "../design/theme";
+import { Btn, EmptyState, Flyout, FocusableRow, Icon, Search, SectionHeading, indicatorSelection } from "../ui/controls";
+import { palette as c, row, fill, controlSize, dim, textToken } from "../design/theme";
+import { shortcutLabel } from "../design/shortcuts";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 
-export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) {
+export function RepositoriesBar(props: { s: State; compact?: () => boolean; stripWidth?: () => number }) {
   const s = props.s;
+  const compact = () => !!props.compact?.();
   const q = signal("");
   const selection = indicatorSelection(s.repo, (id) => {
-    const reveal = id !== s.repo() && s.overview() && !reduceMotion()
-      ? new Promise<void>((resolve) => setTimeout(resolve, motionDuration.selection))
-      : undefined;
+    const reveal =
+      id !== s.repo() && s.overview() && !reduceMotion()
+        ? new Promise<void>((resolve) => setTimeout(resolve, motionDuration.selection))
+        : undefined;
     s.switchRepo(id, reveal);
   });
   const currentRepo = () => s.currentRepo();
   const currentLabel = () => (currentRepo() ? s.displayName(currentRepo()!) : "打开仓库");
+  const currentPath = () => currentRepo()?.path ?? "选择或克隆本地仓库";
+  const currentInitial = () => {
+    const label = currentLabel().trim();
+    return label ? Array.from(label)[0]!.toUpperCase() : "G";
+  };
   const currentTip = () =>
     currentRepo()
-      ? `${currentLabel()}\n${currentRepo()!.path}`
-      : "切换或管理仓库";
+      ? `${currentLabel()}（${shortcutLabel("openRepoSwitcher")}）\n${currentRepo()!.path}`
+      : `切换或管理仓库（${shortcutLabel("openRepoSwitcher")}）`;
   const matches = computed(() => {
     const target = q().trim().toLowerCase();
     if (!target) return s.repos();
@@ -32,12 +40,12 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
   });
 
   return (
-    <View style={{ ...row, flexShrink: 1, minWidth: 0 }}>
+    <View style={{ ...row, flexShrink: 1, minWidth: 0, width: compact() ? undefined : "100%" }}>
       <Flyout
         label="仓库管理"
         id="repos"
         open={s.popup}
-        width={408}
+        width={388}
         trigger={
           <Btn
             id="repos"
@@ -48,38 +56,71 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
             expanded={s.popup() === "repos"}
             density="md"
             style={{
-              height: scaledDim.control(),
-              paddingHorizontal: 9,
-              gap: 6,
-              flexShrink: 1,
-              minWidth: 0,
-              maxWidth: 260,
-              borderWidth: 1,
-              borderColor: s.popup() === "repos" ? c().lineStrong : c().clusterBorder,
-              backgroundColor: c().clusterBg,
-              boxShadow: c().surfaceShadow,
+              width: compact() ? 34 : "100%",
+              height: compact() ? 34 : 36,
+              minHeight: compact() ? 34 : 36,
+              paddingHorizontal: compact() ? 0 : 6,
+              justifyContent: compact() ? "center" : "flex-start",
+              gap: compact() ? 0 : 8,
+              borderRadius: dim.radiusMd,
+              borderWidth: 0,
+              backgroundColor: s.popup() === "repos" ? c().sideSelected : "transparent",
             }}
             hoverStyle={{
-              backgroundColor: c().secondaryBtnHover,
-              borderColor: c().lineStrong,
+              backgroundColor: s.popup() === "repos" ? c().sideSelected : c().sideHover,
             }}
           >
-            <Text
-              testID="currentRepoName"
+            <View
               style={{
-                ...textToken("repoAnchor", c().ink),
-                numberOfLines: 1,
-                textOverflow: "ellipsis-middle",
-                flexShrink: 1,
-                minWidth: 0,
+                width: 26,
+                height: 26,
+                borderRadius: 7,
+                borderCurve: "continuous",
+                backgroundColor: c().tileOverview,
+                boxShadow: c().surfaceShadow,
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0,
               }}
             >
-              {currentLabel()}
-            </Text>
-            <If when={s.repos().length > 1}>
-              <CountPill value={String(s.repos().length)} />
+              <Text
+                style={{
+                  ...textToken("captionStrong", c().tileIconInk),
+                  fontSize: 12,
+                  fontWeight: 600,
+                  numberOfLines: 1,
+                }}
+              >
+                {currentInitial()}
+              </Text>
+            </View>
+            <If when={!compact()}>
+              <View style={{ ...fill, minWidth: 0, gap: 1 }}>
+                <Text
+                  testID="currentRepoName"
+                  style={{
+                    ...textToken("repoAnchor", c().ink),
+                    lineHeight: 17,
+                    numberOfLines: 1,
+                    textOverflow: "ellipsis-middle",
+                  }}
+                >
+                  {currentLabel()}
+                </Text>
+                <Text
+                  style={{
+                    ...textToken("mono", c().ink3),
+                    fontSize: 10.5,
+                    lineHeight: 14,
+                    numberOfLines: 1,
+                    textOverflow: "ellipsis-middle",
+                  }}
+                >
+                  {currentPath()}
+                </Text>
+              </View>
+              <Icon name="chevronsUpDown" size={13} color={c().ink3} />
             </If>
-            <Icon name="down" size={11} color={c().ink3} />
           </Btn>
         }
       >
@@ -97,7 +138,9 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
             density="md"
             onPress={() => void s.pickAndOpenFolder()}
           />
-          {s.cloneAvailable ? <Btn id="cloneRepository" label="克隆…" framed density="md" disabled={!!s.busy()} onPress={s.requestClone} /> : null}
+          {s.cloneAvailable ? (
+            <Btn id="cloneRepository" label="克隆…" framed density="md" disabled={!!s.busy()} onPress={s.requestClone} />
+          ) : null}
         </View>
         <If when={!!q().trim() && matches().length > 0}>
           <Text role="status" accessibilityLiveRegion="polite" style={textToken("caption", c().ink2)}>
@@ -116,29 +159,30 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                   <SectionHeading
                     level={3}
                     style={{
-                      ...textToken("captionStrong", c().ink3),
+                      ...textToken("navSection", c().ink3),
                       paddingHorizontal: 10,
                       paddingTop: 8,
                       paddingBottom: 4,
                     }}
                   >
-                    {pin ? "常用置顶" : "最近仓库"}
+                    {pin ? "常用置顶" : "最近项目"}
                   </SectionHeading>
                 ) : null}
                 {group().map((r) => {
                   const active = () => s.repo() === r.id;
                   const name = s.displayName(r);
+                  const initial = Array.from(name.trim())[0]?.toUpperCase() ?? "G";
                   return (
                     <View
                       style={{
                         ...row,
-                        paddingHorizontal: 10,
+                        paddingHorizontal: 8,
                         paddingVertical: 6,
                         minHeight: 46,
                         borderRadius: dim.radius,
                         borderCurve: "continuous",
                         marginBottom: 2,
-                        gap: 4,
+                        gap: 8,
                         backgroundColor: active() ? c().selected : "transparent",
                         ...interactionTransition("selection", "background-color"),
                       }}
@@ -158,23 +202,48 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                           selection.select(r.id);
                         }}
                         style={{
+                          ...row,
                           ...fill,
-                          gap: 2,
+                          gap: 9,
                           cursor: !active() && s.activeOperation()?.blocksRepoSwitch ? "not-allowed" : "pointer",
                           opacity: !active() && s.activeOperation()?.blocksRepoSwitch ? 0.5 : 1,
-                          justifyContent: "center",
                         }}
                       >
-                        <Text
+                        <View
                           style={{
-                            ...textToken(active() ? "fileListSelected" : "fileList", active() ? c().ink : c().ink2),
-                            numberOfLines: 1,
-                            textOverflow: "ellipsis-middle",
+                            width: 24,
+                            height: 24,
+                            borderRadius: 6,
+                            backgroundColor: active() ? c().ctaBg : c().surface,
+                            alignItems: "center",
+                            justifyContent: "center",
+                            flexShrink: 0,
                           }}
                         >
-                          {name}
-                        </Text>
-                        <Text style={{ ...textToken("caption", c().ink3), numberOfLines: 1, textOverflow: "ellipsis-middle" }}>{r.path}</Text>
+                          <Text
+                            style={{
+                              ...textToken("captionStrong", active() ? c().ctaInk : c().ink2),
+                              fontSize: 11,
+                              fontWeight: 600,
+                            }}
+                          >
+                            {initial}
+                          </Text>
+                        </View>
+                        <View style={{ ...fill, gap: 1, justifyContent: "center" }}>
+                          <Text
+                            style={{
+                              ...textToken(active() ? "fileListSelected" : "fileList", active() ? c().ink : c().ink2),
+                              numberOfLines: 1,
+                              textOverflow: "ellipsis-middle",
+                            }}
+                          >
+                            {name}
+                          </Text>
+                          <Text style={{ ...textToken("mono", c().ink3), fontSize: 11, numberOfLines: 1, textOverflow: "ellipsis-middle" }}>
+                            {r.path}
+                          </Text>
+                        </View>
                       </FocusableRow>
                       <Btn
                         id={(pin ? "unpin-" : "pin-") + r.id}
@@ -185,7 +254,7 @@ export function RepositoriesBar(props: { s: State; stripWidth?: () => number }) 
                         style={{ width: controlSize.sm.height, height: controlSize.sm.height, paddingHorizontal: 0 }}
                         onPress={() => void s.togglePin(r.id)}
                       >
-                        <Icon name="star" size={13} solid={pin} color={pin ? c().accent : c().ink3} />
+                        <Icon name="star" size={13} solid={pin} color={pin ? c().ink : c().ink3} />
                       </Btn>
                       <Btn
                         id={"relocate-" + r.id}

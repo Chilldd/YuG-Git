@@ -68,10 +68,10 @@ mount(() => {
       <View style={{ ...row, alignItems: "center", gap: 12 }}>
         <Text style={{ ...font(18, c().ink), fontWeight: 600 }}>按钮与工具栏 · 状态总览</Text>
         <View style={fill} />
-        {(["white", "warm", "dark"] as const).map((name) => (
+        {(["white", "dark"] as const).map((name) => (
           <Btn
             id={"g-theme-" + name}
-            label={name === "white" ? "White" : name === "warm" ? "Warm" : "Dark"}
+            label={name === "white" ? "White" : "Dark"}
             density="sm"
             size={12}
             selected={theme() === name}

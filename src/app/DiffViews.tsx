@@ -3,8 +3,9 @@ import { pathOf, shortSha, type Change, type FileStatus } from "../contracts/git
 import { palette as c, controlSize, dim, fill, row, scaledControlHeight, textToken } from "../design/theme";
 import { delayedLoading } from "../ui/motion";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
-import { Badge, Banner, Btn, DiffPaneSkeleton, EmptyState, SkeletonDecorative, SkeletonGroup } from "../ui/controls";
+import { Badge, Banner, Btn, DiffPaneSkeleton, EmptyState, FileListSkeleton, ResizablePanel, ResizablePanelGroup, SkeletonDecorative, SkeletonGroup } from "../ui/controls";
 import { Diff, Patch } from "../features/Diff";
+import { Files } from "../features/Files";
 import { CommitContextBar } from "../features/History";
 import type { State } from "./state";
 import { canReviewPatch } from "./review";
@@ -149,8 +150,9 @@ export function OverviewDetail(p: { s: State; file?: FileStatus; reader: ReturnT
   );
 }
 
-export function HistoryDetail(p: { s: State }) {
-  const h = p.s.logState;
+export function HistoryDetail(p: { s: State; listScope?: string }) {
+  const s = p.s;
+  const h = s.logState;
   const failure = computed(() => {
     const result = h.detail();
     return result && !result.ok ? result.error : undefined;
@@ -166,10 +168,11 @@ export function HistoryDetail(p: { s: State }) {
   const isMergeCommit = computed(() => (h.info()?.commit.parentIds.length ?? 0) > 1);
   const displayedFile = computed(() => h.patch()?.file ?? h.file());
   const base = computed(() => h.info()?.parentId ? "父提交 " + shortSha(h.info()!.parentId) : "空目录");
+  const commitRevision = () => h.info()?.commit.id;
   return (
     <View style={{ ...fill, backgroundColor: c().contentBg }}>
       <If when={hasCurrent()}>
-        <CommitContextBar s={p.s} />
+        <CommitContextBar s={s} />
       </If>
       {waiting() ? (
         <SkeletonGroup
@@ -220,13 +223,35 @@ export function HistoryDetail(p: { s: State }) {
               </View>
             </SkeletonDecorative>
           </If>
-          <DiffPaneSkeleton
-            split={p.s.pref().split}
-            codeFontSize={p.s.codeFontSize()}
-            animate={showDetailSkeleton()}
-          />
+          <View style={{ ...fill, flexDirection: "row" }}>
+            <View
+              style={{
+                width: s.left(),
+                borderRightWidth: 1,
+                borderColor: c().line,
+                backgroundColor: c().contentBg,
+                flexShrink: 0,
+              }}
+            >
+              <FileListSkeleton
+                testID={showDetailSkeleton() ? "fileListSkeleton" : "fileListPlaceholder"}
+                tree={s.pref().historyTree}
+                selectable={false}
+                animate={showDetailSkeleton()}
+                paddingTop={6}
+                style={fill}
+              />
+            </View>
+            <DiffPaneSkeleton
+              split={s.pref().split}
+              codeFontSize={s.codeFontSize()}
+              animate={showDetailSkeleton()}
+            />
+          </View>
         </SkeletonGroup>
-      ) : !hasCurrent() ? null : failure() ? (
+      ) : !hasCurrent() ? (
+        <EmptyState label="选择上方提交查看变更文件与差异" style={fill} />
+      ) : failure() ? (
         <Banner tone="danger" style={{ gap: 6 }}>
           <View style={{ ...row, gap: 10 }}>
             <View style={{ ...fill, gap: 2 }}>
@@ -297,29 +322,64 @@ export function HistoryDetail(p: { s: State }) {
               </View>
             </View>
           </If>
-          <If when={hasFile()} else={<EmptyState label="此提交没有文件改动" style={fill} />}>
-            <Patch
-              s={p.s}
-              path={displayedFile() ? pathOf(displayedFile()!) : ""}
-              switching={
-                displayedFile() !== h.file() ||
-                (h.patch()?.fullContext ?? false) !== h.fullContext() ||
-                !!h.patch()?.large !== h.largeDiff() ||
-                (h.patch()?.parentId ?? null) !== (h.info()?.parentId ?? null)
-              }
-              status={displayedFile()?.status}
-              readOnly
-              fullContext={h.fullContext()}
-              onToggleFullContext={h.toggleFullContext}
-              largeDiff={h.largeDiff()}
-              largeDiffLoading={!!h.patch()?.large !== h.largeDiff()}
-              onToggleLargeDiff={h.canLoadLarge ? h.toggleLargeDiff : undefined}
-              result={h.patch()?.response}
-              retry={h.retryPatch}
-              labels={["修改前 · " + base(), "修改后 · 当前提交"]}
-              emptyHint={displayedFile() ? historyEmptyHint(displayedFile()!) : undefined}
-            />
-          </If>
+          <ResizablePanelGroup
+            axis="horizontal"
+            style={fill}
+            handleStyle={{ backgroundColor: "transparent", width: 6 }}
+            handleThumbClass="opacity-0 group-hover:opacity-100 group-active:opacity-100 transition-opacity duration-150"
+            handleThumbStyle={{ width: 2, height: "100%", borderRadius: 1, backgroundColor: c().accentBorder }}
+            handleAccessibilityLabel="调整提交文件栏宽度"
+          >
+            <ResizablePanel
+              testID="sidebar"
+              onLayout={(e) => s.measured.set(e.bounds.size.width)}
+              size={s.left()}
+              minSize={s.minLeft()}
+              maxSize={s.maxLeft()}
+              onResize={(e) => s.save({ left: e.size })}
+              style={{
+                backgroundColor: c().contentBg,
+                borderRightWidth: 1,
+                borderColor: c().line,
+              }}
+            >
+              <Files
+                s={s}
+                items={h.files()}
+                active={h.file()}
+                readOnly
+                loading={h.detailLoading()}
+                select={(f) => h.path.set(pathOf(f))}
+                scope={p.listScope ?? `${s.settledRepo()}:h`}
+                revision={commitRevision()}
+              />
+            </ResizablePanel>
+            <ResizablePanel minSize={320}>
+              <If when={hasFile()} else={<EmptyState label="此提交没有文件改动" style={fill} />}>
+                <Patch
+                  s={s}
+                  path={displayedFile() ? pathOf(displayedFile()!) : ""}
+                  switching={
+                    displayedFile() !== h.file() ||
+                    (h.patch()?.fullContext ?? false) !== h.fullContext() ||
+                    !!h.patch()?.large !== h.largeDiff() ||
+                    (h.patch()?.parentId ?? null) !== (h.info()?.parentId ?? null)
+                  }
+                  status={displayedFile()?.status}
+                  readOnly
+                  fullContext={h.fullContext()}
+                  onToggleFullContext={h.toggleFullContext}
+                  largeDiff={h.largeDiff()}
+                  largeDiffLoading={!!h.patch()?.large !== h.largeDiff()}
+                  onToggleLargeDiff={h.canLoadLarge ? h.toggleLargeDiff : undefined}
+                  result={h.patch()?.response}
+                  retry={h.retryPatch}
+                  labels={["修改前 · " + base(), "修改后 · 当前提交"]}
+                  emptyHint={displayedFile() ? historyEmptyHint(displayedFile()!) : undefined}
+                />
+              </If>
+            </ResizablePanel>
+          </ResizablePanelGroup>
         </View>
       )}
     </View>

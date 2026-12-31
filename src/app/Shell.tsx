@@ -1,40 +1,43 @@
-import { delayedLoading, FadeLabel } from "../ui/motion";
+import { animateNextLayout, delayedLoading, FadeLabel } from "../ui/motion";
 import { cleanup, computed, effect, keymap, lifecycle, signal, wakeCount, windowSize, Text, View, type JSX, type ViewRef } from "nsh";
-import { ResizablePanelGroup, ResizablePanel } from "../ui/controls";
 import { Window } from "nsh/desktop";
+import { type GitService } from "../contracts/git";
+import { dim, fill, palette as c, row, scalePx, scaledControlHeight, scaledDim, tabular, textScale, textToken, toolbarTokens } from "../design/theme";
 import {
-  pathOf,
-  type GitService,
-} from "../contracts/git";
-import { dim, fill, palette as c, scaledDim, textToken, toolbarTokens } from "../design/theme";
-import {
+  Badge,
   Btn,
   DiffPaneSkeleton,
   FileListSkeleton,
   HistoryListSkeleton,
+  Icon,
+  OverviewSkeleton,
+  PageHeader,
   PanelHeaderSkeleton,
+  ResizablePanel,
+  ResizablePanelGroup,
+  SectionHeading,
   SkeletonGroup,
   WorktreeDetailSkeleton,
   WorktreeListSkeleton,
 } from "../ui/controls";
-import { Files, OverviewFiles } from "../features/Files";
+import { OverviewFiles } from "../features/Files";
 import { OverviewDetail, HistoryDetail } from "./DiffViews";
-import { TopBar } from "../features/Navigation";
+import { Sidebar } from "../features/Sidebar";
+import { Overview } from "../features/Overview";
 import { BranchesFlyout } from "../features/BranchesFlyout";
 import { RepositoriesBar } from "../features/RepositoriesBar";
 import { RemoteSyncControls } from "../features/RemoteSyncControls";
 import { PreviewDialog } from "../features/PreviewDialog";
 import { CommitPanel } from "../features/CommitPanel";
-import { History, SidebarHistoryDetailError } from "../features/History";
-import { ReaderCorners } from "../ui/ReaderCorners";
+import { History } from "../features/History";
 import { WorkspaceBannerSlot } from "./ShellBanners";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ExternalToolsDialog } from "./ExternalToolsDialog";
 import { CloneDialog } from "./CloneDialog";
-import { EmptyRepoPanel, ErrorPanel, Footer } from "./ShellChrome";
+import { EmptyRepoPanel, ErrorPanel, Footer, SidebarSettingsControl, SidebarThemeControl } from "./ShellChrome";
 import { ShortcutsDialog } from "./ShortcutsDialog";
-import { shortcutBinding, shortcutLabel } from "../design/shortcuts";
-import { StashDialog } from "../features/stash/StashDialog";
+import { shortcutBinding } from "../design/shortcuts";
+import { StashView } from "../features/stash/StashView";
 import { WorktreeList } from "../features/Worktrees";
 import { WorktreeDetail } from "./WorktreeViews";
 import { createState, type State } from "./state";
@@ -42,104 +45,37 @@ import { createState, type State } from "./state";
 /** Optional in-window accessory sharing the mounted reader. No second data fetch. */
 export type WorkspaceAccessory = (state: State) => JSX.Element;
 
-function Workspace(props: { s: State; accessory?: WorkspaceAccessory }) {
+function WorkspaceMain(props: { s: State; accessory?: WorkspaceAccessory }) {
   const s = props.s;
   const h = s.logState;
+  const w = s.worktreeState;
   const reader = s.createPatchReader();
   const hasRepo = computed(() => !!s.repo());
   const hasInitError = computed(() => !!s.initError());
   const hasWorkspaceError = computed(() => !!s.workspaceError());
   const ready = computed(() => !!s.overview());
   const hasFiles = computed(() => s.overviewFiles().length > 0);
-  const view = () => (s.tab() === "worktrees" ? "w" : s.tab() === "history" ? "h" : "c");
-  const hasStash = computed(() => s.stashState.count() > 0);
-  const stashTrigger = s.capabilities.stash ? (
-    <Btn
-      id="stashTrigger"
-      icon="stash"
-      accessibilityLabel={hasStash() ? `暂存箱 ${s.stashState.count()}` : "打开暂存箱"}
-      tip={`打开暂存箱（${shortcutLabel("stash")}）`}
-      density="md"
-      style={{ paddingHorizontal: toolbarTokens.buttonPadX, gap: toolbarTokens.iconGap }}
-      onPress={s.stashState.openDialog}
-    >
-      <If when={hasStash()}>
-        <FadeLabel value={String(s.stashState.count())}>
-          <Text
-            testID="stashCount"
-            style={{ ...textToken("badge", c().accent), numberOfLines: 1 }}
-          >
-            {String(s.stashState.count())}
-          </Text>
-        </FadeLabel>
-      </If>
-    </Btn>
-  ) : null;
   const showCommitPanel = computed(() => ready() && (hasFiles() || s.commitGate.canAmend()));
   const animateGlobalSkeleton = delayedLoading(() => s.skeleton());
-  const readerEstimatedWidth = computed(() => Math.max(340, windowSize().width - (s.measured() ?? s.left())));
-  const listScope = computed(() => `${s.settledRepo()}:${view()}:${hasFiles() ? "1" : "0"}`);
-  const historyCommit = () => h.info()?.commit.id;
-  const fullCanvasState = computed(() => hasInitError() || !hasRepo() || hasWorkspaceError());
-  cleanup(
-    keymap.bind(
-      {
-        [shortcutBinding("narrowSidebar")]: () => s.save({ left: Math.max(s.minLeft(), s.left() - 24) }),
-        [shortcutBinding("widenSidebar")]: () => s.save({ left: Math.min(s.maxLeft(), s.left() + 24) }),
-        [shortcutBinding("resetSidebar")]: () => s.save(s.history() ? { left: dim.left, log: dim.log } : { left: dim.left }),
-        [shortcutBinding("tabChanges")]: () => s.setTab("changes"),
-        [shortcutBinding("tabHistory")]: () => {
-          if (s.capabilities.history) s.setTab("history");
-        },
-        [shortcutBinding("tabWorktrees")]: () => {
-          if (s.capabilities.worktreeManage) s.setTab("worktrees");
-        },
-        [shortcutBinding("refresh")]: () => {
-          if (s.repo() && !s.busy() && !s.loading() && !s.refreshing()) void s.refresh();
-        },
-        [shortcutBinding("branches")]: () => {
-          if (s.repo() && !s.activeOperation()?.blocksBranchOps) {
-            s.popup.set(s.popup() === "branches" ? "" : "branches");
-          }
-        },
-        [shortcutBinding("stash")]: () => {
-          if (s.capabilities.stash && s.repo() && !s.activeOperation()) s.stashState.openDialog();
-        },
-        [shortcutBinding("search")]: () => {
-          if (fullCanvasState()) return;
-          if (s.activeSearchTarget() === "diff") {
-            s.diffSearchRequestSeq.update((n) => n + 1);
-          } else if (s.tab() === "changes" || s.tab() === "history") {
-            s.searchRequestSeq.update((n) => n + 1);
-          }
-        },
-        [shortcutBinding("diffSplit")]: () => {
-          if (!fullCanvasState()) s.save({ split: !s.pref().split });
-        },
-        [shortcutBinding("diffWrap")]: () => {
-          if (!fullCanvasState()) s.save({ wrap: !s.pref().wrap });
-        },
-        [shortcutBinding("codeFontIncrease")]: () => s.adjustCodeFontSize(1),
-        [shortcutBinding("codeFontDecrease")]: () => s.adjustCodeFontSize(-1),
-        [shortcutBinding("codeFontReset")]: () => s.resetCodeFontSize(),
-        [shortcutBinding("shortcuts")]: () => s.shortcutsOpen.set(!s.shortcutsOpen()),
-      },
-      { when: "notEditing" },
-    ),
+  const readerEstimatedWidth = computed(() =>
+    Math.max(360, windowSize().width - (s.sidebarCollapsed() ? dim.navSidebarCollapsed : dim.navSidebar)),
   );
+  const listScope = computed(() => `${s.settledRepo()}:${s.tab()}:${hasFiles() ? "1" : "0"}`);
+  const fullCanvasState = computed(() => hasInitError() || !hasRepo() || hasWorkspaceError());
+
   let lastAxis = "";
   let lastTime = 0;
 
   return (
     <View
       testID="workspace"
-      style={fill}
+      style={{ ...fill, backgroundColor: c().contentBg }}
       onTouchStartCapture={(e) => {
         if (fullCanvasState()) return;
         const axis =
-          Math.abs(e.locationX - s.left()) < 5
+          s.tab() === "changes" && Math.abs(e.locationX - s.left()) < 5
             ? "left"
-            : s.history() && e.locationX > s.left() && Math.abs(e.locationY - s.log()) < 5
+            : s.history() && Math.abs(e.locationY - s.log()) < 5
               ? "log"
               : "";
         if (axis && axis === lastAxis && Date.now() - lastTime < 400) {
@@ -154,6 +90,9 @@ function Workspace(props: { s: State; accessory?: WorkspaceAccessory }) {
       {props.accessory?.(s) ?? null}
       {fullCanvasState() ? (
         <View style={fill}>
+          <PageHeader bordered={false}>
+            <View style={fill} />
+          </PageHeader>
           {hasInitError() ? (
             <ErrorPanel
               error={s.initError()!}
@@ -180,190 +119,281 @@ function Workspace(props: { s: State; accessory?: WorkspaceAccessory }) {
             />
           )}
         </View>
-      ) : (
-      <ResizablePanelGroup
-        axis="horizontal"
-        style={fill}
-        handleStyle={{ backgroundColor: "transparent", width: 6 }}
-        handleThumbClass="opacity-0 group-hover:opacity-100 group-active:opacity-100 transition-opacity duration-150"
-        handleThumbStyle={{ width: 2, height: "100%", borderRadius: 1, backgroundColor: c().accentBorder }}
-        handleAccessibilityLabel="调整侧边栏宽度"
-      >
-        <ResizablePanel
-          testID="sidebar"
-          onLayout={(e) => s.measured.set(e.bounds.size.width)}
-          size={s.left()}
-          minSize={s.minLeft()}
-          maxSize={s.maxLeft()}
-          onResize={(e) => s.save({ left: e.size })}
-          style={{ backgroundColor: c().windowBg }}
-        >
-          <View
-            style={{
-              ...fill,
-              backgroundColor: c().sidebarBg,
-            }}
+      ) : s.skeleton() ? (
+        s.overviewTab() ? (
+          <OverviewSkeleton
+            testID="overviewPaneSkeleton"
+            label="正在读取仓库概览"
+            animate={animateGlobalSkeleton()}
+          />
+        ) : s.tab() === "worktrees" ? (
+          <View style={fill}>
+            <PanelHeaderSkeleton
+              title="工作树"
+              showCounter
+              animate={animateGlobalSkeleton()}
+              actionCount={2}
+              paddingHorizontal={dim.pageGutter}
+              style={{ height: scaledDim.bar(), borderColor: c().lineSoft }}
+            />
+            <View style={{ ...fill, flexDirection: "row" }}>
+              <View style={{ width: s.left(), borderRightWidth: 1, borderColor: c().line, flexShrink: 0 }}>
+                <WorktreeListSkeleton animate={animateGlobalSkeleton()} />
+              </View>
+              <WorktreeDetailSkeleton
+                animate={animateGlobalSkeleton()}
+                label="正在读取工作树"
+              />
+            </View>
+          </View>
+        ) : s.history() ? (
+          <SkeletonGroup
+            testID="historyPaneSkeleton"
+            label="正在读取提交历史"
+            style={fill}
           >
-            {s.skeleton() ? (
-              s.tab() === "worktrees" ? (
-                <View style={fill}>
-                  <PanelHeaderSkeleton
-                    title="工作树"
-                    showCounter
-                    animate={animateGlobalSkeleton()}
-                    actionCount={2}
-                  />
-                  <WorktreeListSkeleton animate={animateGlobalSkeleton()} />
-                </View>
-              ) : (
-                <View style={fill}>
-                  <PanelHeaderSkeleton
-                    title={s.history() ? "变更文件" : "改动文件"}
-                    showCounter
-                    animate={animateGlobalSkeleton()}
-                    actionCount={2}
-                  />
-                  <FileListSkeleton
-                    tree={s.history() ? s.pref().historyTree : s.pref().tree}
-                    selectable={!s.history()}
-                    animate={animateGlobalSkeleton()}
-                    paddingTop={6}
-                    style={fill}
-                  />
-                </View>
-              )
-            ) : s.tab() === "worktrees" ? (
-              <WorktreeList s={s} />
-            ) : s.history() ? (
-              h.detailError() ? (
-                <SidebarHistoryDetailError
-                  s={s}
-                  error={h.detailError()!}
+            <View
+              style={{
+                height: s.log(),
+                backgroundColor: c().historyBg,
+                borderBottomWidth: 1,
+                borderColor: c().lineSoft,
+                flexShrink: 0,
+              }}
+            >
+              <PanelHeaderSkeleton
+                animate={animateGlobalSkeleton()}
+                actionCount={1}
+                paddingHorizontal={14}
+              />
+              <HistoryListSkeleton
+                width={readerEstimatedWidth()}
+                height={Math.max(0, s.log() - scaledDim.subbar())}
+                animate={animateGlobalSkeleton()}
+              />
+            </View>
+            <View style={{ ...fill, flexDirection: "row" }}>
+              <View style={{ width: s.left(), borderRightWidth: 1, borderColor: c().line, flexShrink: 0 }}>
+                <FileListSkeleton
+                  tree={s.pref().historyTree}
+                  selectable={false}
+                  animate={animateGlobalSkeleton()}
+                  paddingTop={6}
+                  style={fill}
                 />
-              ) : (
-                <Files
-                  s={s}
-                  items={h.files()}
-                  active={h.file()}
-                  readOnly
-                  loading={h.detailLoading()}
-                  select={(f) => h.path.set(pathOf(f))}
-                  scope={listScope()}
-                  revision={historyCommit()}
+              </View>
+              <DiffPaneSkeleton
+                split={s.pref().split}
+                codeFontSize={s.codeFontSize()}
+                animate={animateGlobalSkeleton()}
+              />
+            </View>
+          </SkeletonGroup>
+        ) : s.stashTab() ? (
+          <StashView s={s} />
+        ) : (
+          <View testID="changesPaneSkeleton" style={fill}>
+            <PanelHeaderSkeleton
+              title="改动"
+              showCounter
+              animate={animateGlobalSkeleton()}
+              actionCount={2}
+              paddingHorizontal={dim.pageGutter}
+              style={{ height: scaledDim.bar(), borderColor: c().lineSoft }}
+            />
+            <View style={{ ...fill, flexDirection: "row" }}>
+              <View style={{ width: s.left(), borderRightWidth: 1, borderColor: c().line, flexShrink: 0 }}>
+                <PanelHeaderSkeleton
+                  title="改动文件"
+                  showCounter
+                  animate={animateGlobalSkeleton()}
+                  actionCount={2}
+                  compactActions
+                  paddingHorizontal={10}
+                  style={{ minHeight: scalePx(34), paddingTop: 5, paddingBottom: 5 }}
                 />
-              )
-            ) : (
+                <FileListSkeleton
+                  tree={s.pref().tree}
+                  selectable
+                  animate={animateGlobalSkeleton()}
+                  paddingTop={6}
+                  style={fill}
+                />
+              </View>
+              <DiffPaneSkeleton
+                label="正在读取仓库状态"
+                split={s.pref().split}
+                codeFontSize={s.codeFontSize()}
+                animate={animateGlobalSkeleton()}
+              />
+            </View>
+          </View>
+        )
+      ) : s.overviewTab() ? (
+        <Overview s={s} remoteSync={<RemoteSyncControls s={s} />} />
+      ) : s.stashTab() ? (
+        <StashView s={s} />
+      ) : s.tab() === "worktrees" ? (
+        <View testID="worktreesPage" style={fill}>
+          <PageHeader testID="worktreesHeader">
+            <View style={{ ...row, gap: 8, ...s.headerMotion }}>
+              <SectionHeading level={1} style={textToken("pageTitle", c().ink)}>
+                工作树
+              </SectionHeading>
+              <FadeLabel value={String(w.items().length)}>
+                <Badge label={String(w.items().length)} mono />
+              </FadeLabel>
+            </View>
+            <View style={fill} />
+            <Btn
+              id="refreshWorktrees"
+              icon="refresh"
+              tip="刷新工作树列表"
+              framed
+              busy={w.loading()}
+              disabled={w.loading() || w.busy() || w.blocked()}
+              density="md"
+              style={{
+                width: scaledControlHeight("md"),
+                paddingHorizontal: 0,
+                backgroundColor: c().secondaryBtnBg,
+                borderColor: c().secondaryBtnBorder,
+              }}
+              onPress={() => void w.refresh()}
+            />
+            <Btn
+              id="newWorktreeBtn"
+              icon="plus"
+              label="新建工作树"
+              main
+              disabled={w.busy() || w.blocked() || !s.repo()}
+              density="md"
+              style={{ paddingHorizontal: 11, gap: toolbarTokens.iconGap }}
+              onPress={w.startCreate}
+            />
+          </PageHeader>
+          <ResizablePanelGroup
+            axis="horizontal"
+            style={fill}
+            handleStyle={{ backgroundColor: "transparent", width: 6 }}
+            handleThumbClass="opacity-0 group-hover:opacity-100 group-active:opacity-100 transition-opacity duration-150"
+            handleThumbStyle={{ width: 2, height: "100%", borderRadius: 1, backgroundColor: c().accentBorder }}
+            handleAccessibilityLabel="调整工作树列表宽度"
+          >
+            <ResizablePanel
+              testID="sidebar"
+              onLayout={(e) => s.measured.set(e.bounds.size.width)}
+              size={Math.max(280, s.left())}
+              minSize={240}
+              maxSize={480}
+              onResize={(e) => s.save({ left: e.size })}
+              style={{
+                backgroundColor: c().contentBg,
+                borderRightWidth: 1,
+                borderColor: c().line,
+              }}
+            >
+              <WorktreeList s={s} hideHeader />
+            </ResizablePanel>
+            <ResizablePanel minSize={340}>
+              <WorktreeDetail s={s} />
+            </ResizablePanel>
+          </ResizablePanelGroup>
+        </View>
+      ) : s.history() ? (
+        <ResizablePanelGroup
+          axis="vertical"
+          style={fill}
+          handleStyle={{ backgroundColor: "transparent", height: 6 }}
+          handleThumbClass="opacity-0 group-hover:opacity-100 group-active:opacity-100 transition-opacity duration-150"
+          handleThumbStyle={{ width: "100%", height: 2, borderRadius: 1, backgroundColor: c().accentBorder }}
+          handleAccessibilityLabel="调整历史列表高度"
+        >
+          <ResizablePanel
+            testID="log"
+            size={s.log()}
+            minSize={150}
+            maxSize={s.maxLog()}
+            onResize={(e) => s.save({ log: e.size })}
+          >
+            <History s={s} h={h} />
+          </ResizablePanel>
+          <ResizablePanel minSize={180}>
+            <HistoryDetail s={s} listScope={listScope()} />
+          </ResizablePanel>
+        </ResizablePanelGroup>
+      ) : (
+        <View testID="changesPage" style={fill}>
+          <PageHeader testID="changesHeader">
+            <View style={{ ...row, gap: 8, minWidth: 0, flexShrink: 1, ...s.headerMotion }}>
+              <If
+                when={s.overviewFiles().length > 0}
+                else={
+                  <View style={{ ...row, gap: 6 }}>
+                    <Icon name="check" size={13} color={c().successInk} />
+                    <SectionHeading level={1} style={textToken("pageTitle", c().ink)}>
+                      工作区干净
+                    </SectionHeading>
+                  </View>
+                }
+              >
+                <View style={{ ...row, gap: 7, alignItems: "baseline" }}>
+                  <FadeLabel value={String(s.overviewFiles().length)}>
+                    <SectionHeading level={1} style={textToken("bigNum", c().ink)}>
+                      {String(s.overviewFiles().length)}
+                    </SectionHeading>
+                  </FadeLabel>
+                  <Text style={{ ...textToken("body", c().ink2), numberOfLines: 1 }}>
+                    个文件已改动
+                  </Text>
+                </View>
+                <Text style={{ ...textToken("caption", c().ink3), ...tabular, numberOfLines: 1 }}>
+                  {`· 已选 ${s.chosen().length}`}
+                </Text>
+              </If>
+            </View>
+            <View style={fill} />
+            <RemoteSyncControls s={s} />
+          </PageHeader>
+          <ResizablePanelGroup
+            axis="horizontal"
+            style={fill}
+            handleStyle={{ backgroundColor: "transparent", width: 6 }}
+            handleThumbClass="opacity-0 group-hover:opacity-100 group-active:opacity-100 transition-opacity duration-150"
+            handleThumbStyle={{ width: 2, height: "100%", borderRadius: 1, backgroundColor: c().accentBorder }}
+            handleAccessibilityLabel="调整文件列表宽度"
+          >
+            <ResizablePanel
+              testID="sidebar"
+              onLayout={(e) => s.measured.set(e.bounds.size.width)}
+              size={s.left()}
+              minSize={s.minLeft()}
+              maxSize={s.maxLeft()}
+              onResize={(e) => s.save({ left: e.size })}
+              style={{
+                backgroundColor: c().contentBg,
+                borderRightWidth: 1,
+                borderColor: c().line,
+              }}
+            >
               <OverviewFiles
                 s={s}
                 items={s.overviewFiles()}
                 active={s.activeOverviewFile()}
                 select={(f) => s.selected.set(f.path)}
                 scope={listScope()}
-                headerExtra={stashTrigger}
                 footer={
                   <If when={showCommitPanel()}>
                     <CommitPanel s={s} />
                   </If>
                 }
               />
-            )}
-          </View>
-        </ResizablePanel>
-        <ResizablePanel minSize={340}>
-          <View
-            testID="readerSurface"
-            style={{
-              ...fill,
-              marginLeft: 0,
-              marginRight: dim.readerInset,
-              marginTop: 2,
-              marginBottom: 8,
-              backgroundColor: c().contentBg,
-              borderRadius: dim.readerRadius,
-              borderCurve: "continuous",
-              borderWidth: 1,
-              borderColor: c().line,
-              boxShadow: c().surfaceShadow,
-            }}
-          >
-            {s.skeleton() ? (
-              s.tab() === "worktrees" ? (
-                <WorktreeDetailSkeleton
-                  animate={animateGlobalSkeleton()}
-                  label="正在读取工作树"
-                />
-              ) : s.history() ? (
-                <SkeletonGroup
-                  testID="historyPaneSkeleton"
-                  label="正在读取提交历史"
-                  style={fill}
-                >
-                  <View
-                    style={{
-                      height: s.log(),
-                      backgroundColor: c().historyBg,
-                      borderBottomWidth: 1,
-                      borderColor: c().lineSoft,
-                      flexShrink: 0,
-                    }}
-                  >
-                    <PanelHeaderSkeleton
-                      animate={animateGlobalSkeleton()}
-                      actionCount={1}
-                      paddingHorizontal={14}
-                    />
-                    <HistoryListSkeleton
-                      width={readerEstimatedWidth()}
-                      height={Math.max(0, s.log() - scaledDim.subbar())}
-                      animate={animateGlobalSkeleton()}
-                    />
-                  </View>
-                  <DiffPaneSkeleton
-                    split={s.pref().split}
-                    codeFontSize={s.codeFontSize()}
-                    animate={animateGlobalSkeleton()}
-                  />
-                </SkeletonGroup>
-              ) : (
-                <DiffPaneSkeleton
-                  testID="changesPaneSkeleton"
-                  label="正在读取仓库状态"
-                  split={s.pref().split}
-                  codeFontSize={s.codeFontSize()}
-                  animate={animateGlobalSkeleton()}
-                />
-              )
-            ) : s.tab() === "worktrees" ? (
-              <WorktreeDetail s={s} />
-            ) : s.history() ? (
-                <ResizablePanelGroup
-                  axis="vertical"
-                  style={fill}
-                  handleStyle={{ backgroundColor: "transparent", height: 6 }}
-                  handleThumbClass="opacity-0 group-hover:opacity-100 group-active:opacity-100 transition-opacity duration-150"
-                  handleThumbStyle={{ width: "100%", height: 2, borderRadius: 1, backgroundColor: c().accentBorder }}
-                  handleAccessibilityLabel="调整历史列表高度"
-                >
-                  <ResizablePanel
-                    testID="log"
-                    size={s.log()}
-                    minSize={140}
-                    maxSize={s.maxLog()}
-                    onResize={(e) => s.save({ log: e.size })}
-                  >
-                    <History s={s} h={h} />
-                  </ResizablePanel>
-                  <ResizablePanel minSize={160}>
-                    <HistoryDetail s={s} />
-                  </ResizablePanel>
-                </ResizablePanelGroup>
-            ) : (
+            </ResizablePanel>
+            <ResizablePanel minSize={340}>
               <OverviewDetail s={s} file={s.activeOverviewFile()} reader={reader} />
-            )}
-            <ReaderCorners />
-          </View>
-        </ResizablePanel>
-      </ResizablePanelGroup>
+            </ResizablePanel>
+          </ResizablePanelGroup>
+        </View>
       )}
     </View>
   );
@@ -374,8 +404,8 @@ export function Shell(props: { service: GitService; accessory?: WorkspaceAccesso
   const s = createState(service);
   const focused = signal(true);
   const minimized = signal(false);
-  const stripWidth = signal(0);
-  let changesTab: ViewRef | null = null;
+  let overviewTabNode: ViewRef | null = null;
+  let appRowRef: ViewRef | null = null;
   const currentWindowMode = computed(() => {
     const appState = lifecycle();
     return minimized() || appState === "background"
@@ -403,6 +433,77 @@ export function Shell(props: { service: GitService; accessory?: WorkspaceAccesso
     }
   });
 
+  const effectiveSidebarCollapsed = computed(
+    () => s.sidebarCollapsed() || windowSize().width < 960 * textScale(),
+  );
+
+  // 侧栏折叠/展开原生弹簧布局动画：仅在状态实际变化时触发，不干扰初始挂载。
+  let prevCollapsed: boolean | undefined;
+  effect(() => {
+    const collapsed = effectiveSidebarCollapsed();
+    if (prevCollapsed !== undefined && prevCollapsed !== collapsed && appRowRef) {
+      animateNextLayout({ target: appRowRef, mode: "spring" });
+    }
+    prevCollapsed = collapsed;
+  });
+
+  const fullCanvasState = computed(() => !!s.initError() || !s.repo() || !!s.workspaceError());
+
+  cleanup(
+    keymap.bind(
+      {
+        [shortcutBinding("tabOverview")]: () => s.setTab("overview"),
+        [shortcutBinding("tabChanges")]: () => s.setTab("changes"),
+        [shortcutBinding("tabHistory")]: () => {
+          if (s.capabilities.history) s.setTab("history");
+        },
+        [shortcutBinding("tabWorktrees")]: () => {
+          if (s.capabilities.worktreeManage) s.setTab("worktrees");
+        },
+        [shortcutBinding("tabStash")]: () => {
+          if (s.capabilities.stash) s.setTab("stash");
+        },
+        [shortcutBinding("toggleSidebar")]: () => s.toggleSidebar(),
+        [shortcutBinding("openRepoSwitcher")]: () => {
+          s.popup.set(s.popup() === "repos" ? "" : "repos");
+        },
+        [shortcutBinding("narrowSidebar")]: () => s.save({ left: Math.max(s.minLeft(), s.left() - 24) }),
+        [shortcutBinding("widenSidebar")]: () => s.save({ left: Math.min(s.maxLeft(), s.left() + 24) }),
+        [shortcutBinding("resetSidebar")]: () => s.save(s.history() ? { left: dim.left, log: dim.log } : { left: dim.left }),
+        [shortcutBinding("refresh")]: () => {
+          if (s.repo() && !s.busy() && !s.loading() && !s.refreshing()) void s.refresh();
+        },
+        [shortcutBinding("branches")]: () => {
+          if (s.repo() && !s.activeOperation()?.blocksBranchOps) {
+            s.popup.set(s.popup() === "branches" ? "" : "branches");
+          }
+        },
+        [shortcutBinding("stash")]: () => {
+          if (s.capabilities.stash && s.repo()) s.setTab("stash");
+        },
+        [shortcutBinding("search")]: () => {
+          if (fullCanvasState()) return;
+          if (s.activeSearchTarget() === "diff") {
+            s.diffSearchRequestSeq.update((n) => n + 1);
+          } else if (s.tab() === "changes" || s.tab() === "history") {
+            s.searchRequestSeq.update((n) => n + 1);
+          }
+        },
+        [shortcutBinding("diffSplit")]: () => {
+          if (!fullCanvasState()) s.save({ split: !s.pref().split });
+        },
+        [shortcutBinding("diffWrap")]: () => {
+          if (!fullCanvasState()) s.save({ wrap: !s.pref().wrap });
+        },
+        [shortcutBinding("codeFontIncrease")]: () => s.adjustCodeFontSize(1),
+        [shortcutBinding("codeFontDecrease")]: () => s.adjustCodeFontSize(-1),
+        [shortcutBinding("codeFontReset")]: () => s.resetCodeFontSize(),
+        [shortcutBinding("shortcuts")]: () => s.shortcutsOpen.set(!s.shortcutsOpen()),
+      },
+      { when: "notEditing" },
+    ),
+  );
+
   const windowTitle = computed(() => {
     const repo = s.currentRepo();
     if (!repo) return "yug-git";
@@ -415,7 +516,15 @@ export function Shell(props: { service: GitService; accessory?: WorkspaceAccesso
           ? `HEAD@${head.commit.slice(0, 7)}`
           : "";
     const tabLabel =
-      s.tab() === "history" ? "历史" : s.tab() === "worktrees" ? "工作树" : "改动";
+      s.tab() === "overview"
+        ? "概览"
+        : s.tab() === "history"
+          ? "历史"
+          : s.tab() === "worktrees"
+            ? "工作树"
+            : s.tab() === "stash"
+              ? "暂存箱"
+              : "改动";
     return headLabel ? `${name} (${headLabel}) · ${tabLabel} — yug-git` : `${name} · ${tabLabel} — yug-git`;
   });
 
@@ -436,21 +545,30 @@ export function Shell(props: { service: GitService; accessory?: WorkspaceAccesso
       }}
     >
       <View style={{ ...fill, backgroundColor: c().windowBg }}>
-        <TopBar
-          s={s}
-          stripWidth={stripWidth}
-          changesTabRef={(node) => {
-            changesTab = node;
+        <View
+          ref={(el) => {
+            appRowRef = el ?? null;
           }}
-          branches={<BranchesFlyout s={s} stripWidth={stripWidth} />}
-          repositories={<RepositoriesBar s={s} stripWidth={stripWidth} />}
-          remoteSync={<RemoteSyncControls s={s} stripWidth={stripWidth} />}
-        />
-        <WorkspaceBannerSlot s={s} fallbackFocus={() => changesTab?.focus()} />
-        <Workspace s={s} accessory={props.accessory} />
+          style={{ ...fill, flexDirection: "row" }}
+        >
+          <Sidebar
+            s={s}
+            collapsed={effectiveSidebarCollapsed}
+            overviewTabRef={(node) => {
+              overviewTabNode = node;
+            }}
+            projectSwitcher={<RepositoriesBar s={s} compact={effectiveSidebarCollapsed} />}
+            branchesTrigger={<BranchesFlyout s={s} sidebarMode compact={effectiveSidebarCollapsed} />}
+            themeControl={<SidebarThemeControl s={s} collapsed={effectiveSidebarCollapsed} />}
+            settingsControl={<SidebarSettingsControl s={s} />}
+          />
+          <View style={{ ...fill, backgroundColor: c().contentBg }}>
+            <WorkspaceBannerSlot s={s} fallbackFocus={() => overviewTabNode?.focus()} />
+            <WorkspaceMain s={s} accessory={props.accessory} />
+          </View>
+        </View>
         <Footer s={s} />
         <PreviewDialog s={s} />
-        <StashDialog s={s} />
         <ShortcutsDialog s={s} />
         <ConfirmDialog s={s} />
         <ExternalToolsDialog s={s} />

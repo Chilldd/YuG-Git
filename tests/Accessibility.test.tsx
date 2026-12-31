@@ -18,6 +18,8 @@ async function start(options?: { fontScale?: number; colorScheme?: "light" | "da
     reducedMotion: true,
     ...options,
   });
+  await app.waitFor("id:overviewPage");
+  await app.press("id:tabChanges");
   await app.waitFor("id:overviewFile-" + TENDER);
   return app;
 }
@@ -115,10 +117,14 @@ test("输入框、对话框、章节标题与状态码具备完整语义与实�
 test("页签、目录树、分段开关与可选行暴露完整语义状态且隐藏纯装饰画布", async () => {
   const app = await start();
 
+  expect(app.accessibility("id:tabOverview")?.role).toBe("tab");
+  expect(app.accessibility("id:tabOverview")?.selected).toBe(false);
   expect(app.accessibility("id:tabChanges")?.role).toBe("tab");
   expect(app.accessibility("id:tabChanges")?.selected).toBe(true);
   expect(app.accessibility("id:tabHistory")?.role).toBe("tab");
   expect(app.accessibility("id:tabHistory")?.selected).toBe(false);
+  expect(app.accessibility("id:tabStash")?.role).toBe("tab");
+  expect(app.accessibility("id:tabStash")?.selected).toBe(false);
 
   // 可选文件行暴露 selected 状态
   expect(app.accessibility("id:overviewFile-" + TENDER)?.selected).toBe(true);
@@ -163,27 +169,27 @@ test("文件行操作菜单与分栏尺寸调整均支持非拖拽、非右键�
   await app.press("id:widenSidebar");
   expect(app.layout("id:sidebar")!.width).toBeGreaterThan(initialWidth);
   await app.press("id:resetSidebar");
-  expect(app.layout("id:sidebar")!.width).toBe(256);
+  expect(app.layout("id:sidebar")!.width).toBe(260);
   await app.keyboard.press("Escape");
 
   // 键盘快捷键同样可调整并重置侧栏宽度
   await app.keyboard.press("Alt+Shift+]");
-  expect(app.layout("id:sidebar")!.width).toBeGreaterThan(256);
+  expect(app.layout("id:sidebar")!.width).toBeGreaterThan(260);
   await app.keyboard.press("Alt+Shift+0");
-  expect(app.layout("id:sidebar")!.width).toBe(256);
+  expect(app.layout("id:sidebar")!.width).toBe(260);
 });
 
 test("推送与合并需经二次确认，且提交快捷键仅在提交区聚焦时生效", async () => {
   const app = await start();
 
   // 顶部推送按钮需经二次确认：取消不推送，确认才推送
-  expect(app.texts()).toContain("推送 1");
+  expect(app.accessibility("id:push")?.name).toContain("推送 1");
   await app.press("id:push");
   await app.waitFor("id:confirmDialog");
   expect(app.accessibility("id:confirmDialog")?.role).toBe("alertdialog");
   await app.press("取消");
   expect(app.shows("id:confirmDialog")).toBe(false);
-  expect(app.texts()).toContain("推送 1");
+  expect(app.accessibility("id:push")?.name).toContain("推送 1");
   await app.press("id:push");
   await app.waitFor("id:confirmAction");
   await app.press("id:confirmAction");
@@ -224,6 +230,8 @@ test("底部快捷键参考与主题触发器显示当前状态并支持键盘�
   await app.keyboard.press("Escape");
   await app.waitFor("id:themeOption-dark", { state: "gone" });
 
+  await app.press("id:layoutTrigger");
+  await app.waitFor("id:shortcutsTrigger");
   await app.press("id:shortcutsTrigger");
   await app.waitFor("id:shortcutsDialog");
   expect(app.texts()).toContain("快捷键参考");

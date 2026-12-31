@@ -165,6 +165,8 @@ test("展开上下文后连续切换文件，分隔行跟随当前补丁", async
   const clock = app.clock!;
   clock.pause();
   await clock.runFor(400);
+  await app.press("id:tabChanges");
+  await clock.runFor(200);
   const collapsed = "@@ -84,4 +86,5 @@ public sealed class TenderSubmissionService";
   const expanded = "@@ -80,8 +82,9 @@ public sealed class TenderSubmissionService";
   const controller = "@@ -22,6 +22,11 @@ public class BidController : ControllerBase";
@@ -195,6 +197,8 @@ test("过渡期间连续切换布局和提交，只展示最后选择的内容",
   const clock = app.clock!;
   clock.pause();
   await clock.runFor(400);
+  await app.press("id:tabChanges");
+  await clock.runFor(200);
   async function switchTo(label: string) {
     await app.press(label);
     await clock.runFor(60);
@@ -237,14 +241,16 @@ test("快速连续切换仓库与改动历史页签无残影并保持最终状�
     const clock = app.clock!;
     clock.pause();
     await clock.runFor(400);
-    expect(app.texts()).toContain("yug-tender · Tender_2");
+    await app.press("id:tabChanges");
+    await clock.runFor(200);
+    expect(app.texts()).toContain("yug-tender");
 
     // 连续切换仓库期间，旧工作区内容保持完整不提前闪空
     await app.press("id:repos");
     await clock.runFor(60);
     await app.press("id:repoItem-yug-admin");
     await clock.runFor(40);
-    expect(app.texts()).toContain("yug-admin · Tender_2");
+    expect(app.texts()).toContain("yug-admin");
     expect(app.shows("id:diffPath")).toBe(true);
     await app.press("id:repos");
     await clock.runFor(60);
@@ -254,8 +260,8 @@ test("快速连续切换仓库与改动历史页签无残影并保持最终状�
     await clock.runFor(60);
     await app.press("id:repoItem-yug-admin");
     await clock.runFor(500);
-    expect(app.texts()).toContain("yug-admin · Tender_2");
-    expect(app.texts()).not.toContain("yug-git · Tender_2");
+    expect(app.texts()).toContain("yug-admin");
+    expect(app.texts()).not.toContain("yug-git");
 
     // 改动与历史页签快速往返切换后最终停留页签正确
     await app.press("id:tabHistory");
@@ -270,7 +276,7 @@ test("快速连续切换仓库与改动历史页签无残影并保持最终状�
     await clock.runFor(60);
     await app.press("id:repoItem-yug-tender");
     await clock.runFor(40);
-    expect(app.texts()).toContain("yug-tender · Tender_2");
+    expect(app.texts()).toContain("yug-tender");
     expect(app.shows("id:historyCommitCard")).toBe(true);
     expect(app.shows("id:diffPath")).toBe(true);
     expect(app.shows("id:log")).toBe(true);
@@ -293,6 +299,8 @@ test("上下切文件时表头保持固定，遵循 reduceMotion 且无关操作
     const clock = app.clock!;
     clock.pause();
     await clock.runFor(400);
+    await app.press("id:tabChanges");
+    await clock.runFor(200);
     expect(app.texts()).toContain("6");
     const wrap = app.layout("换行");
     const counter = app.layout("id:fileCounter");
@@ -338,6 +346,8 @@ test("折叠区域、弹层与确认对话框在开关动画期间快速往返�
     const clock = app.clock!;
     clock.pause();
     await clock.runFor(400);
+    await app.press("id:tabChanges");
+    await clock.runFor(200);
 
     // 搜索栏连续展开/收起/再展开后可正常输入过滤
     await app.press("id:按文件名过滤");
@@ -432,11 +442,11 @@ test("三页签中途改变目标与反向切换，对话框与多浮层快速�
     expect(app.shows("id:submit")).toBe(true);
 
     // 对话框快速打开 -> 关闭 -> 再次打开（验证 DialogSurface Entering <-> Exiting 可中断）
-    await app.press("id:shortcutsTrigger");
+    await app.keyboard.press("Control+/");
     await clock.runFor(45);
     await app.keyboard.press("Escape");
     await clock.runFor(40);
-    await app.press("id:shortcutsTrigger");
+    await app.keyboard.press("Control+/");
     await clock.runFor(260);
     expect(app.texts()).toContain("快捷键参考");
     await app.keyboard.press("Escape");
@@ -554,6 +564,8 @@ test("窗口调整大小、连续调整侧栏宽度与主题切换后布局对�
   const clock = app.clock!;
   clock.pause();
   await clock.runFor(400);
+  await app.press("id:tabChanges");
+  await clock.runFor(200);
 
   // 连续通过快捷键调整侧栏宽度（直接操控无滞后）
   const initialWidth = app.layout("id:sidebar")!.width;
@@ -564,15 +576,15 @@ test("窗口调整大小、连续调整侧栏宽度与主题切换后布局对�
   const widened = app.layout("id:sidebar")!.width;
   expect(widened).toBeGreaterThan(initialWidth);
 
-  // 窗口缩放时顶栏三段布局不重叠且指示器所在容器不裁切
+  // 窗口缩放时左侧栏与右侧页头不重叠且避让窗口控制键
   await app.setViewport(1024, 720);
   await clock.runFor(100);
-  expect(app.layout("id:repos")!.x + app.layout("id:repos")!.width).toBeLessThanOrEqual(app.layout("id:tabs")!.x + 1);
+  expect(app.layout("id:appSidebar")!.x + app.layout("id:appSidebar")!.width).toBeLessThanOrEqual(app.layout("id:push")!.x);
   await app.setViewport(1440, 900);
   await clock.runFor(100);
-  expect(app.layout("id:repos")!.x + app.layout("id:repos")!.width).toBeLessThanOrEqual(app.layout("id:tabs")!.x + 1);
+  expect(app.layout("id:appSidebar")!.x + app.layout("id:appSidebar")!.width).toBeLessThanOrEqual(app.layout("id:push")!.x);
 
-  // 连续切换主题后状态正确
+  // 连续切换黑白双主题后状态正确
   await app.press("id:themeTrigger");
   await clock.runFor(200);
   await app.press("id:themeOption-dark");
@@ -581,9 +593,9 @@ test("窗口调整大小、连续调整侧栏宽度与主题切换后布局对�
   await clock.runFor(150);
   await app.press("id:themeTrigger");
   await clock.runFor(200);
-  await app.press("id:themeOption-warm");
+  await app.press("id:themeOption-white");
   await clock.runFor(250);
-  expect(JSON.parse(app.storage().preferences ?? "{}").theme).toBe("warm");
+  expect(JSON.parse(app.storage().preferences ?? "{}").theme).toBe("white");
 });
 
 test("Motion V2 原语：参数规范、原位渐变、浮层过渡与延迟加载卸载清理", async () => {
@@ -905,6 +917,8 @@ test("ConfirmDialog 与 PreviewDialog 退场快照在退场期间保留内容不
   const clock = app.clock!;
   clock.pause();
   await clock.runFor(400);
+  await app.press("id:tabChanges");
+  await clock.runFor(200);
 
   await app.press("全选");
   await app.type("id:message", "退场快照测试");
@@ -1003,6 +1017,8 @@ test("CommitPanel 持续容器在提交清空后平滑形变并支持切换历�
     const clock = app.clock!;
     clock.pause();
     await clock.runFor(400);
+    await app.press("id:tabChanges");
+    await clock.runFor(200);
 
     // 初始处于表单态，持久外层卡片存在
     expect(app.shows("id:commitPanelCard")).toBe(true);
