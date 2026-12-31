@@ -670,6 +670,7 @@ export function History(props: { s: State; h: State["logState"] }) {
               {win().bottomSpacer > 0 ? <View style={{ height: win().bottomSpacer }} /> : null}
               <If when={!h.commits().length && !h.pending() && !h.pageError()}>
                 <EmptyState
+                  illustration="history"
                   label={h.query() ? "没有匹配的提交" : "暂无提交"}
                   actionLabel={h.query() ? "重置筛选" : undefined}
                   onAction={h.query() ? () => h.query.set("") : undefined}
@@ -931,25 +932,37 @@ export function CommitContextBar(props: { s: State }) {
                   提交元数据
                 </SectionHeading>
                 <Scroll style={{ maxHeight: metaMaxHeight() }} smoothWheel>
-                  <View style={{ gap: 12, paddingRight: 4 }}>
-                    <View style={{ gap: 4 }}>
-                      <Text style={textToken("fileTitle", c().ink)}>
+                  <View style={{ gap: 14, paddingRight: 4 }}>
+                    <View style={{ gap: 6 }}>
+                      <Text style={textToken("fileListSelected", c().ink)}>
                         {message().subject || "(无提交说明)"}
                       </Text>
                       <If when={hasBody()}>
-                        <Text style={textToken("caption", c().ink2)}>{message().body}</Text>
+                        <Text style={textToken("prose", c().ink2)}>{message().body}</Text>
                       </If>
                     </View>
-                    <View style={{ gap: 4 }}>
-                      <Text style={textToken("caption", c().ink2)}>作者：{h.current()!.author}</Text>
-                      <Text style={textToken("mono", c().ink2)}>时间：{h.current()!.date}</Text>
-                      <Text style={{ ...textToken("mono", c().ink2), userSelect: "text" }}>
-                        SHA：{h.current()!.fullSha}
-                      </Text>
-                      <If when={hasRefs()}>
-                        <Text style={textToken("mono", c().ink2)}>
-                          引用：{h.current()!.refs.join("、")}
+                    <View style={{ gap: 6, borderTopWidth: 1, borderColor: c().lineSoft, paddingTop: 10 }}>
+                      <View style={{ ...row, gap: 8, alignItems: "flex-start" }}>
+                        <Text style={{ ...textToken("captionStrong", c().ink3), width: 48, flexShrink: 0 }}>作者：</Text>
+                        <Text style={{ ...fill, ...textToken("caption", c().ink) }}>{h.current()!.author}</Text>
+                      </View>
+                      <View style={{ ...row, gap: 8, alignItems: "flex-start" }}>
+                        <Text style={{ ...textToken("captionStrong", c().ink3), width: 48, flexShrink: 0 }}>时间：</Text>
+                        <Text style={{ ...fill, ...textToken("mono", c().ink2) }}>{h.current()!.date}</Text>
+                      </View>
+                      <View style={{ ...row, gap: 8, alignItems: "flex-start" }}>
+                        <Text style={{ ...textToken("captionStrong", c().ink3), width: 48, flexShrink: 0 }}>SHA：</Text>
+                        <Text style={{ ...fill, ...textToken("mono", c().ink2), userSelect: "text" }}>
+                          {h.current()!.fullSha}
                         </Text>
+                      </View>
+                      <If when={hasRefs()}>
+                        <View style={{ ...row, gap: 8, alignItems: "flex-start" }}>
+                          <Text style={{ ...textToken("captionStrong", c().ink3), width: 48, flexShrink: 0 }}>引用：</Text>
+                          <Text style={{ ...fill, ...textToken("mono", c().ink2) }}>
+                            {h.current()!.refs.join("、")}
+                          </Text>
+                        </View>
                       </If>
                     </View>
                   </View>

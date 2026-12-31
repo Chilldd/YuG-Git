@@ -42,7 +42,7 @@ test("黑白双主题和窗口缩放下侧栏与主区页头不重叠且避让 W
     await app.waitFor("id:themeOption-" + theme, { state: "gone" });
     const sideBox = app.layout("id:appSidebar")!;
     const pushBox = app.layout("id:push")!;
-    expect(sideBox.width).toBe(216);
+    expect(sideBox.width).toBe(204);
     expect(sideBox.x + sideBox.width).toBeLessThanOrEqual(pushBox.x);
     expect(pushBox.x + pushBox.width).toBeLessThan(width - 120);
     if (width >= 1280) {
@@ -60,9 +60,9 @@ test("黑白双主题和窗口缩放下侧栏与主区页头不重叠且避让 W
 test("侧栏支持折叠与展开并持久化偏好，窄窗下路径与溢出菜单保持完整", async () => {
   const app = await open("./MockApp.tsx", { width: 960, height: 540, platform: "windows", reducedMotion: true });
   await app.waitFor("id:overviewPage");
-  expect(app.layout("id:appSidebar")!.width).toBe(216);
+  expect(app.layout("id:appSidebar")!.width).toBe(204);
   await app.press("id:sideToggle");
-  await app.waitUntil(() => app.layout("id:appSidebar")?.width === 56);
+  await app.waitUntil(() => app.layout("id:appSidebar")?.width === 52);
   await app.waitUntil(() => JSON.parse(app.storage().preferences ?? "{}").sidebarCollapsed === true);
 
   await app.press("id:tabChanges");
@@ -88,9 +88,13 @@ test("侧栏支持折叠与展开并持久化偏好，窄窗下路径与溢出�
   await app.waitFor("id:discardFileMenuItem");
   await app.keyboard.press("Escape");
 
-  // Ctrl+B 恢复展开侧栏
+  // 点击折叠态的展开按钮与 Ctrl+B 均可恢复展开侧栏
+  await app.press("id:sideToggle");
+  await app.waitUntil(() => app.layout("id:appSidebar")?.width === 204);
   await app.keyboard.press("Control+b");
-  await app.waitUntil(() => app.layout("id:appSidebar")?.width === 216);
+  await app.waitUntil(() => app.layout("id:appSidebar")?.width === 52);
+  await app.keyboard.press("Control+b");
+  await app.waitUntil(() => app.layout("id:appSidebar")?.width === 204);
 });
 
 test("窄窗保留目录和一键换行，文件撤销仍经二次确认", async () => {

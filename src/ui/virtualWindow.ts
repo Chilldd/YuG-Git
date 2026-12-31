@@ -120,6 +120,26 @@ export function createRowNavigation(
     return null;
   }
 
+  function focusIndex(targetIndex: number) {
+    const total = count();
+    if (total <= 0) return;
+    const next = Math.max(0, Math.min(total - 1, targetIndex));
+    const height = viewport.viewportHeight();
+    const top = inset() + step() * next;
+    const y = Math.max(0, Math.min(top, Math.max(viewport.scrollTop(), top + step() - height)));
+    if (scroll && height > 0 && y !== viewport.scrollTop()) {
+      viewport.scrollTop.set(y);
+      scroll.scrollTo({ y, animated: false });
+    }
+    const token = ++request;
+    queueMicrotask(() => {
+      if (token !== request || next >= count()) return;
+      const target = findBySlot(next - window().start);
+      target?.focus();
+      target?.reveal({ vertical: "nearest", animated: false });
+    });
+  }
+
   function bind(slot: () => number): RowNavigation {
     let current: ViewRef | null = null;
     let unbind: (() => void) | undefined;
@@ -165,21 +185,8 @@ export function createRowNavigation(
         case "PageUp": next = from - page; break;
         default: return;
       }
-      next = Math.max(0, Math.min(count() - 1, next));
-      const top = inset() + step() * next;
-      const y = Math.max(0, Math.min(top, Math.max(viewport.scrollTop(), top + step() - height)));
-      if (scroll && height > 0 && y !== viewport.scrollTop()) {
-        viewport.scrollTop.set(y);
-        scroll.scrollTo({ y, animated: false });
-      }
-      const token = ++request;
-      queueMicrotask(() => {
-        if (token !== request || next >= count()) return;
-        const target = findBySlot(next - window().start);
-        target?.focus();
-        target?.reveal({ vertical: "nearest", animated: false });
-      });
+      focusIndex(next);
     }
   }
-  return { bind, attach: (ref: ScrollRef | null) => { scroll = ref; } };
+  return { bind, focusIndex, attach: (ref: ScrollRef | null) => { scroll = ref; } };
 }

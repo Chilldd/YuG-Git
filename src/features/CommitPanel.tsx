@@ -233,7 +233,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
           borderTopWidth: 1,
           borderColor: c().line,
           paddingHorizontal: 12,
-          paddingVertical: compact() ? 8 : 11,
+          paddingVertical: compact() ? 8 : 12,
           gap: compact() ? space.xs : space.sm,
           ...interactionTransition("field", "background-color, border-color"),
         }}
@@ -451,8 +451,8 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                       latestCopy.mark();
                     }}
                     style={{
-                      gap: 4,
-                      padding: 8,
+                      gap: 5,
+                      padding: 10,
                       borderRadius: dim.radius,
                       borderCurve: "continuous",
                       backgroundColor: c().surface,

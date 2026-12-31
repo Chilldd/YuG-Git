@@ -1,9 +1,9 @@
 import { scalePx } from "../design/theme";
 
 export const TREE_BASE_PAD = 6;
-export const TREE_INDENT_STEP = 13;
-export const treeRow = { height: 30, marginBottom: 1 };
-export const flatRow = { height: 32, marginBottom: 1 };
+export const TREE_INDENT_STEP = 14;
+export const treeRow = { height: 32, marginBottom: 2 };
+export const flatRow = { height: 34, marginBottom: 2 };
 export const scaledTreeRow = () => ({ height: scalePx(treeRow.height), marginBottom: treeRow.marginBottom });
 export const scaledFlatRow = () => ({ height: scalePx(flatRow.height), marginBottom: flatRow.marginBottom });
 

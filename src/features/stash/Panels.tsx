@@ -72,6 +72,7 @@ export interface StashPendingActionView {
 export function StashCreateBar(p: {
   message: Signal<string>;
   includeUntracked: Signal<boolean>;
+  focusMessage?: () => boolean;
   creating: () => boolean;
   busy: () => boolean;
   blocked: () => boolean;
@@ -92,21 +93,22 @@ export function StashCreateBar(p: {
       }}
     >
       <View style={{ ...fill, minWidth: 180 }}>
-        <FormField label="暂存说明" hint="可选，留空时由 Git 生成说明">
+        <FormField label="暂存说明">
           {(field) => (
             <TextField
               accessibilityDescribedBy={field.accessibilityDescribedBy}
               id="stashMessageInput"
               accessibilityLabel={field.accessibilityLabel}
               value={p.message}
-              hint="暂存说明（可选）"
+              focus={p.focusMessage?.()}
+              hint="暂存说明（可选，留空由 Git 生成）"
               disabled={disabled()}
               submit={p.onCreate}
             />
           )}
         </FormField>
       </View>
-      <View style={{ ...row, gap: 10, flexShrink: 0 }}>
+      <View style={{ ...row, gap: 10, flexShrink: 0, alignSelf: "flex-end" }}>
         <Check
           label="包含未跟踪文件"
           caption="包含未跟踪文件"
@@ -377,13 +379,13 @@ export function StashEntryList(p: {
           selected={active(entry())}
           accessibilityLabel={`${entry().reference}，${entry().message || "无说明"}${entry().branch ? `，分支 ${entry().branch}` : ""}`}
           onPress={() => p.onSelect(entry().commitId)}
-          style={{ gap: 3, borderRadius: dim.radiusSm }}
+          style={{ gap: 4, borderRadius: dim.radiusSm }}
         >
-          <View style={{ ...row, gap: 6, justifyContent: "space-between" }}>
+          <View style={{ ...row, gap: 8, justifyContent: "space-between" }}>
             <Text style={textToken("monoStrong", c().accent)}>
               {entry().reference}
             </Text>
-            <Text style={textToken("mono", c().ink3)}>
+            <Text style={textToken("microMono", c().ink3)}>
               {entry().createdLabel}
             </Text>
           </View>
@@ -494,7 +496,7 @@ export function StashEntryList(p: {
           style={fill}
         />
       ) : !p.entries().length ? (
-        <EmptyState label="当前没有暂存记录" style={fill} />
+        <EmptyState illustration="archive" label="当前没有暂存记录" style={fill} />
       ) : (
         <Scroll
           ref={nav.attach}
@@ -662,6 +664,7 @@ export function StashDetailPanel(p: {
                         focusable
                         selected={active(file())}
                         accessibilityLabel={file().originalPath ? `${file().originalPath} 重命名为 ${file().path}` : file().path}
+                        tooltip={file().originalPath ? `${file().originalPath} → ${file().path}` : file().path}
                         onPress={() => p.onSelectFile(file().key)}
                         style={{
                           ...row,

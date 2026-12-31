@@ -170,7 +170,7 @@ test("持久化主题，未选文件禁止提交", async () => {
   await expect(app.press("id:submit")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
 });
 
-test("黑白主题预设支持实时切换、跟随系统、恢复默认并兼容旧浅色/暖色偏好", async () => {
+test("黑白主题预设支持实时切换、跟随系统并兼容旧浅色/暖色偏好", async () => {
   const app = await open("./MockApp.tsx", {
     width: 1280,
     height: 800,
@@ -185,6 +185,7 @@ test("黑白主题预设支持实时切换、跟随系统、恢复默认并兼�
   await app.waitFor("id:themeOption-white");
   expect(app.layout("id:themeOption-white")!.width).toBeGreaterThan(80);
   expect(app.accessibility("id:themeOption-white")?.selected).toBe(true);
+  expect(app.accessibility("id:themeFollowSystem")?.selected).toBe(false);
 
   await app.press("id:themeOption-dark");
   await app.waitUntil(() => JSON.parse(app.storage().preferences ?? "{}").theme === "dark");
@@ -193,12 +194,15 @@ test("黑白主题预设支持实时切换、跟随系统、恢复默认并兼�
 
   await app.press("id:themeFollowSystem");
   await app.waitUntil(() => JSON.parse(app.storage().preferences ?? "{}").theme === "system");
+  expect(app.accessibility("id:themeFollowSystem")?.selected).toBe(true);
+  expect(app.accessibility("id:themeOption-white")?.selected).toBe(false);
+  expect(app.accessibility("id:themeOption-dark")?.selected).toBe(false);
   expect(app.accessibility("id:themeTrigger")?.name).toContain("跟随系统");
 
   await app.press("id:themeOption-white");
   await app.waitUntil(() => JSON.parse(app.storage().preferences ?? "{}").theme === "white");
   expect(app.accessibility("id:themeOption-white")?.selected).toBe(true);
-  await app.press("id:themeResetDefault");
+  await app.press("id:themeFollowSystem");
   await app.waitUntil(() => JSON.parse(app.storage().preferences ?? "{}").theme === "system");
   expect(app.accessibility("id:themeTrigger")?.name).toContain("跟随系统");
 });
@@ -216,10 +220,12 @@ test("跟随系统在深色外观下解析为深色主题，并仍可切回浅�
   expect(app.accessibility("id:themeTrigger")?.name).toContain("深色");
   await app.press("id:themeTrigger");
   await app.waitFor("id:themeOption-dark");
-  expect(app.accessibility("id:themeOption-dark")?.selected).toBe(true);
+  expect(app.accessibility("id:themeFollowSystem")?.selected).toBe(true);
+  expect(app.accessibility("id:themeOption-dark")?.selected).toBe(false);
   await app.press("id:themeOption-white");
   await app.waitUntil(() => JSON.parse(app.storage().preferences ?? "{}").theme === "white");
   expect(app.accessibility("id:themeOption-white")?.selected).toBe(true);
+  expect(app.accessibility("id:themeFollowSystem")?.selected).toBe(false);
 });
 
 test("追加提交需要确认，提交并推送清空领先数", async () => {

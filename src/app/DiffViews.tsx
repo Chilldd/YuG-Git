@@ -250,7 +250,7 @@ export function HistoryDetail(p: { s: State; listScope?: string }) {
           </View>
         </SkeletonGroup>
       ) : !hasCurrent() ? (
-        <EmptyState label="选择上方提交查看变更文件与差异" style={fill} />
+        <EmptyState illustration="diff" label="选择上方提交查看变更文件与差异" style={fill} />
       ) : failure() ? (
         <Banner tone="danger" style={{ gap: 6 }}>
           <View style={{ ...row, gap: 10 }}>

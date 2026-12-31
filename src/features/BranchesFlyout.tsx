@@ -8,7 +8,7 @@ import {
 } from "../ui/motion";
 import { cleanup, computed, effect, linkedSignal, signal, Scroll, untracked, View, Text, windowSize, type ViewRef } from "nsh";
 import { formatHeadSummary, shortSha, type LocalBranch, type UpstreamTracking } from "../contracts/git";
-import { Badge, Btn, EmptyState, Flyout, FocusableRow, FormField, Icon, Search } from "../ui/controls";
+import { AniterialIcon, Badge, Btn, EmptyState, Flyout, FocusableRow, FormField, Icon, Search } from "../ui/controls";
 import { palette as c, row, fill, controlSize, dim, scalePx, textScale, textToken } from "../design/theme";
 import { shortcutLabel } from "../design/shortcuts";
 import { t } from "nsh/i18n";
@@ -110,11 +110,7 @@ function BranchRow(props: { navigation: import("../ui/virtualWindow").RowNavigat
           gap: 8,
           height: "100%",
           opacity: branchBlocked() && !isCurrent() ? 0.5 : 1,
-          cursor: branchBlocked()
-            ? "not-allowed"
-            : s.capabilities.branchWrite || isCurrent()
-              ? "pointer"
-              : "default",
+          cursor: branchBlocked() ? "not-allowed" : "default",
         }}
       >
         <View
@@ -205,6 +201,7 @@ function BranchRow(props: { navigation: import("../ui/virtualWindow").RowNavigat
 export function BranchesFlyout(props: { s: State; compact?: () => boolean; sidebarMode?: boolean; stripWidth?: () => number }) {
   const s = props.s;
   const compact = () => !!props.compact?.();
+  const branchPlaySeq = signal(0);
   const sidebarMode = !!props.sidebarMode;
   const q = signal("");
   const name = signal("");
@@ -343,54 +340,44 @@ export function BranchesFlyout(props: { s: State; compact?: () => boolean; sideb
       width={392}
       trigger={
         sidebarMode ? (
-          compact() ? (
-            <Btn
-              id="branch"
-              icon={s.isBranchBusy() ? "refresh" : "branch"}
-              busy={s.isBranchBusy()}
-              accessibilityLabel={`分支管理，当前 ${branchLabel()}`}
-              tip={
-                branchBlocked()
-                  ? s.activeOperation()!.label
-                  : `分支管理 · ${branchLabel()}（${shortcutLabel("branches")}）`
-              }
-              hasPopup
-              expanded={s.popup() === "branches"}
-              disabled={!s.repo() || branchBlocked()}
-              density="sm"
-              style={{
-                width: 34,
-                height: 30,
-                minHeight: 30,
-                paddingHorizontal: 0,
-                borderRadius: dim.radius,
-              }}
-            />
-          ) : (
-            <Btn
-              id="branch"
-              icon={s.isBranchBusy() ? "refresh" : "plus"}
-              busy={s.isBranchBusy()}
-              accessibilityLabel={`新建或管理分支，当前 ${branchLabel()}`}
-              tip={
-                branchBlocked()
-                  ? s.activeOperation()!.label
+          <Btn
+            id="branch"
+            icon={s.isBranchBusy() ? "refresh" : compact() ? undefined : "plus"}
+            busy={s.isBranchBusy()}
+            accessibilityLabel={
+              compact()
+                ? `分支管理，当前 ${branchLabel()}`
+                : `新建或管理分支，当前 ${branchLabel()}`
+            }
+            tip={
+              branchBlocked()
+                ? s.activeOperation()!.label
+                : compact()
+                  ? `分支管理 · ${branchLabel()}（${shortcutLabel("branches")}）`
                   : `新建或管理分支（${shortcutLabel("branches")}）`
+            }
+            hasPopup
+            expanded={s.popup() === "branches"}
+            disabled={!s.repo() || branchBlocked()}
+            density={compact() ? "sm" : "xs"}
+            onMouseEnter={() => {
+              if (compact() && !s.isBranchBusy() && s.repo() && !branchBlocked()) {
+                branchPlaySeq.update((n) => n + 1);
               }
-              hasPopup
-              expanded={s.popup() === "branches"}
-              disabled={!s.repo() || branchBlocked()}
-              density="xs"
-              style={{
-                width: 22,
-                height: 22,
-                minWidth: 22,
-                minHeight: 22,
-                paddingHorizontal: 0,
-                borderRadius: dim.radiusXs,
-              }}
-            />
-          )
+            }}
+            style={{
+              width: compact() ? 39 : 22,
+              height: compact() ? 30 : 22,
+              minWidth: compact() ? 39 : 22,
+              minHeight: compact() ? 30 : 22,
+              paddingHorizontal: 0,
+              borderRadius: compact() ? dim.radius + 1 : dim.radiusXs,
+            }}
+          >
+            {compact() && !s.isBranchBusy() ? (
+              <AniterialIcon name="branch" size={18} playSeq={branchPlaySeq} />
+            ) : null}
+          </Btn>
         ) : (
           <Btn
             id="branch"

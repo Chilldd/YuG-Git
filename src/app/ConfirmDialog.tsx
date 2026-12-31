@@ -33,12 +33,12 @@ export function ConfirmDialog(props: { s: State }) {
         width: 388,
       }}
     >
-      <View style={{ gap: 6 }}>
-        <SectionHeading level={2} style={textToken("sectionTitle", c().ink)}>
+      <View style={{ gap: 8 }}>
+        <SectionHeading level={2} style={textToken("pageTitle", c().ink)}>
           {display()?.message ?? ""}
         </SectionHeading>
         {display()?.detail ? (
-          <Text style={textToken("body", c().ink2)}>{display()!.detail}</Text>
+          <Text style={textToken("prose", c().ink2)}>{display()!.detail}</Text>
         ) : null}
       </View>
       <View style={{ ...row, justifyContent: "flex-end", gap: 8 }}>

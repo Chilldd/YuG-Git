@@ -109,9 +109,9 @@ export function WorktreeDetail(props: { s: State }) {
           return (
             <View testID="worktreeDetail" style={{ ...fill, backgroundColor: c().canvas }}>
               <Scroll style={{ ...fill, paddingHorizontal: 32, paddingVertical: 28 }} smoothWheel>
-                <View style={{ maxWidth: 680, gap: 22, opacity: detailMotion.opacity }}>
-                  {/* 页面标题区：图标 + 所属仓库 + 16px 主标题 + 状态层级 */}
-                  <View style={{ gap: 10 }}>
+                <View style={{ maxWidth: 680, gap: 24, opacity: detailMotion.opacity }}>
+                  {/* 页面标题区：所属仓库面包屑 + 17px 对象主标题 + 状态徽标 */}
+                  <View style={{ gap: 8 }}>
                     <View style={{ ...row, gap: 6 }}>
                       <Icon name={wt().locked ? "lock" : "worktree"} size={14} color={c().ink3} />
                       <Text style={textToken("caption", c().ink3)}>
@@ -129,7 +129,7 @@ export function WorktreeDetail(props: { s: State }) {
                     <View style={{ ...row, flexWrap: "wrap", gap: 10, alignItems: "center" }}>
                       <SectionHeading
                         level={2}
-                        style={{ ...textToken("pageTitle", c().ink), numberOfLines: 1, flexShrink: 1, minWidth: 0 }}
+                        style={{ ...textToken("heroTitle", c().ink), numberOfLines: 1, flexShrink: 1, minWidth: 0 }}
                       >
                         {title()}
                       </SectionHeading>

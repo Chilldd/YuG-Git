@@ -1,5 +1,5 @@
 import { formatLocalDateTime } from "../../contracts/history";
-import { computed, signal, View, windowSize } from "nsh";
+import { computed, effect, signal, untracked, View, windowSize } from "nsh";
 import { FadeLabel, delayedLoading } from "../../ui/motion";
 import { hasTextPatch } from "../../contracts/diff";
 import { splitGitPath, stashFileKey } from "../../contracts/git";
@@ -30,7 +30,17 @@ export function StashView(props: { s: State }) {
   const diffLayout = signal<"split" | "unified">("unified");
   const diffStats = signal({ added: 0, deleted: 0 });
   const listWidth = signal(296);
+  const focusMessage = signal(false);
   const showRawDiffError = createDiagnosticsToggle(() => st.fileDiff());
+  let lastFocusSeq = untracked(() => s.stashFocusRequestSeq());
+  effect(() => {
+    const seq = s.stashFocusRequestSeq();
+    if (seq !== lastFocusSeq) {
+      lastFocusSeq = seq;
+      focusMessage.set(false);
+      queueMicrotask(() => focusMessage.set(true));
+    }
+  });
 
   const detailError = computed(() => {
     const res = st.detail();
@@ -190,6 +200,7 @@ export function StashView(props: { s: State }) {
       <StashCreateBar
         message={message}
         includeUntracked={includeUntracked}
+        focusMessage={focusMessage}
         creating={st.creating}
         busy={st.busy}
         blocked={st.blocked}

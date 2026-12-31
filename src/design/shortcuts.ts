@@ -50,7 +50,7 @@ const specs: readonly ShortcutSpec[] = [
   { id: "search", group: "导航与视图", title: "聚焦当前区域搜索", win: "ctrl+f", mac: "meta+f", winLabel: "Ctrl+F", macLabel: "⌘F" },
   { id: "refresh", group: "仓库与分支", title: "刷新当前工作树", win: "ctrl+r", mac: "meta+r", winLabel: "Ctrl+R", macLabel: "⌘R" },
   { id: "branches", group: "仓库与分支", title: "打开分支管理面板", win: "ctrl+shift+b", mac: "meta+shift+b", winLabel: "Ctrl+Shift+B", macLabel: "⌘⇧B" },
-  { id: "stash", group: "仓库与分支", title: "打开暂存箱", win: "ctrl+shift+s", mac: "meta+shift+s", winLabel: "Ctrl+Shift+S", macLabel: "⌘⇧S" },
+  { id: "stash", group: "仓库与分支", title: "快速创建暂存", win: "ctrl+shift+s", mac: "meta+shift+s", winLabel: "Ctrl+Shift+S", macLabel: "⌘⇧S" },
   { id: "diffSplit", group: "差异视图", title: "切换并排 / 统一视图", win: "ctrl+shift+v", mac: "meta+shift+v", winLabel: "Ctrl+Shift+V", macLabel: "⌘⇧V" },
   { id: "diffWrap", group: "差异视图", title: "切换自动换行", win: "ctrl+shift+w", mac: "meta+shift+w", winLabel: "Ctrl+Shift+W", macLabel: "⌘⇧W" },
   { id: "diffContext", group: "差异视图", title: "切换完整 / 默认上下文", win: "ctrl+shift+e", mac: "meta+shift+e", winLabel: "Ctrl+Shift+E", macLabel: "⌘⇧E" },

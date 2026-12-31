@@ -34,8 +34,8 @@ function splitTipShortcut(text: string): { label: string; shortcut?: string } {
   const match = /^(.+?)（([^（）]{1,24})）$/.exec(text);
   if (!match) return { label: text };
   const candidate = match[2]!.trim();
-  // 仅拆分快捷键样式（含修饰键或纯 ASCII 按键），避免误拆普通中文补充说明。
-  if (/^[A-Za-z0-9+\-\s/↑↓←→]+$/.test(candidate)) {
+  // 仅拆分快捷键样式（含 Windows 修饰键、macOS 修饰符与方向/回车键），避免误拆普通中文补充说明。
+  if (/^[A-Za-z0-9+\-\s/↑↓←→⌘⇧⌥⌃↩⌫⏎[\]]+$/.test(candidate)) {
     return { label: match[1]!.trim(), shortcut: candidate };
   }
   return { label: text };

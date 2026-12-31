@@ -2,7 +2,7 @@ import { animateNextLayout, delayedLoading, FadeLabel } from "../ui/motion";
 import { cleanup, computed, effect, keymap, lifecycle, signal, wakeCount, windowSize, Text, View, type JSX, type ViewRef } from "nsh";
 import { Window } from "nsh/desktop";
 import { type GitService } from "../contracts/git";
-import { dim, fill, palette as c, row, scalePx, scaledControlHeight, scaledDim, tabular, textScale, textToken, toolbarTokens } from "../design/theme";
+import { diffMetrics, dim, fill, palette as c, row, scalePx, scaledControlHeight, scaledDim, textScale, textToken, toolbarTokens } from "../design/theme";
 import {
   Badge,
   Btn,
@@ -128,14 +128,12 @@ function WorkspaceMain(props: { s: State; accessory?: WorkspaceAccessory }) {
           />
         ) : s.tab() === "worktrees" ? (
           <View style={fill}>
-            <PanelHeaderSkeleton
-              title="工作树"
-              showCounter
-              animate={animateGlobalSkeleton()}
-              actionCount={2}
-              paddingHorizontal={dim.pageGutter}
-              style={{ height: scaledDim.bar(), borderColor: c().lineSoft }}
-            />
+            <PageHeader>
+              <SectionHeading level={1} style={textToken("pageTitle", c().ink)}>
+                工作树
+              </SectionHeading>
+              <View style={fill} />
+            </PageHeader>
             <View style={{ ...fill, flexDirection: "row" }}>
               <View style={{ width: s.left(), borderRightWidth: 1, borderColor: c().line, flexShrink: 0 }}>
                 <WorktreeListSkeleton animate={animateGlobalSkeleton()} />
@@ -193,24 +191,23 @@ function WorkspaceMain(props: { s: State; accessory?: WorkspaceAccessory }) {
           <StashView s={s} />
         ) : (
           <View testID="changesPaneSkeleton" style={fill}>
-            <PanelHeaderSkeleton
-              title="改动"
-              showCounter
-              animate={animateGlobalSkeleton()}
-              actionCount={2}
-              paddingHorizontal={dim.pageGutter}
-              style={{ height: scaledDim.bar(), borderColor: c().lineSoft }}
-            />
+            <PageHeader>
+              <SectionHeading level={1} style={textToken("pageTitle", c().ink)}>
+                改动
+              </SectionHeading>
+              <View style={fill} />
+            </PageHeader>
             <View style={{ ...fill, flexDirection: "row" }}>
               <View style={{ width: s.left(), borderRightWidth: 1, borderColor: c().line, flexShrink: 0 }}>
                 <PanelHeaderSkeleton
                   title="改动文件"
+                  titleRole="captionStrong"
                   showCounter
                   animate={animateGlobalSkeleton()}
                   actionCount={2}
                   compactActions
                   paddingHorizontal={10}
-                  style={{ minHeight: scalePx(34), paddingTop: 5, paddingBottom: 5 }}
+                  style={{ minHeight: scalePx(diffMetrics.headerMinHeight), paddingTop: 4, paddingBottom: 4 }}
                 />
                 <FileListSkeleton
                   tree={s.pref().tree}
@@ -337,19 +334,14 @@ function WorkspaceMain(props: { s: State; accessory?: WorkspaceAccessory }) {
                   </View>
                 }
               >
-                <View style={{ ...row, gap: 7, alignItems: "baseline" }}>
-                  <FadeLabel value={String(s.overviewFiles().length)}>
-                    <SectionHeading level={1} style={textToken("bigNum", c().ink)}>
-                      {String(s.overviewFiles().length)}
-                    </SectionHeading>
-                  </FadeLabel>
-                  <Text style={{ ...textToken("body", c().ink2), numberOfLines: 1 }}>
-                    个文件已改动
+                <SectionHeading level={1} style={textToken("pageTitle", c().ink)}>
+                  改动
+                </SectionHeading>
+                <If when={!!s.overview()?.head.branch}>
+                  <Text style={{ ...textToken("caption", c().ink3), numberOfLines: 1, flexShrink: 1 }}>
+                    {s.overview()!.head.branch}
                   </Text>
-                </View>
-                <Text style={{ ...textToken("caption", c().ink3), ...tabular, numberOfLines: 1 }}>
-                  {`· 已选 ${s.chosen().length}`}
-                </Text>
+                </If>
               </If>
             </View>
             <View style={fill} />
@@ -405,7 +397,7 @@ export function Shell(props: { service: GitService; accessory?: WorkspaceAccesso
   const focused = signal(true);
   const minimized = signal(false);
   let overviewTabNode: ViewRef | null = null;
-  let appRowRef: ViewRef | null = null;
+  let sidebarRef: ViewRef | null = null;
   const currentWindowMode = computed(() => {
     const appState = lifecycle();
     return minimized() || appState === "background"
@@ -437,52 +429,72 @@ export function Shell(props: { service: GitService; accessory?: WorkspaceAccesso
     () => s.sidebarCollapsed() || windowSize().width < 960 * textScale(),
   );
 
-  // 侧栏折叠/展开原生弹簧布局动画：仅在状态实际变化时触发，不干扰初始挂载。
+  // 侧栏折叠/展开原生平滑布局动画：仅锚定侧栏自身及其推移的右侧工作区，不干扰初始挂载。
   let prevCollapsed: boolean | undefined;
   effect(() => {
     const collapsed = effectiveSidebarCollapsed();
-    if (prevCollapsed !== undefined && prevCollapsed !== collapsed && appRowRef) {
-      animateNextLayout({ target: appRowRef, mode: "spring" });
+    if (prevCollapsed !== undefined && prevCollapsed !== collapsed && sidebarRef) {
+      animateNextLayout({ target: sidebarRef, mode: "sidebar" });
     }
     prevCollapsed = collapsed;
   });
 
   const fullCanvasState = computed(() => !!s.initError() || !s.repo() || !!s.workspaceError());
 
+  const canUseGlobalShortcut = () => !s.hasBlockingModal();
+
   cleanup(
     keymap.bind(
       {
-        [shortcutBinding("tabOverview")]: () => s.setTab("overview"),
-        [shortcutBinding("tabChanges")]: () => s.setTab("changes"),
+        [shortcutBinding("tabOverview")]: () => {
+          if (canUseGlobalShortcut()) s.setTab("overview");
+        },
+        [shortcutBinding("tabChanges")]: () => {
+          if (canUseGlobalShortcut()) s.setTab("changes");
+        },
         [shortcutBinding("tabHistory")]: () => {
-          if (s.capabilities.history) s.setTab("history");
+          if (canUseGlobalShortcut() && s.capabilities.history) s.setTab("history");
         },
         [shortcutBinding("tabWorktrees")]: () => {
-          if (s.capabilities.worktreeManage) s.setTab("worktrees");
+          if (canUseGlobalShortcut() && s.capabilities.worktreeManage) s.setTab("worktrees");
         },
         [shortcutBinding("tabStash")]: () => {
-          if (s.capabilities.stash) s.setTab("stash");
+          if (canUseGlobalShortcut() && s.capabilities.stash) s.setTab("stash");
         },
-        [shortcutBinding("toggleSidebar")]: () => s.toggleSidebar(),
+        [shortcutBinding("toggleSidebar")]: () => {
+          if (canUseGlobalShortcut()) s.toggleSidebar();
+        },
         [shortcutBinding("openRepoSwitcher")]: () => {
+          if (!canUseGlobalShortcut()) return;
           s.popup.set(s.popup() === "repos" ? "" : "repos");
         },
-        [shortcutBinding("narrowSidebar")]: () => s.save({ left: Math.max(s.minLeft(), s.left() - 24) }),
-        [shortcutBinding("widenSidebar")]: () => s.save({ left: Math.min(s.maxLeft(), s.left() + 24) }),
-        [shortcutBinding("resetSidebar")]: () => s.save(s.history() ? { left: dim.left, log: dim.log } : { left: dim.left }),
+        [shortcutBinding("narrowSidebar")]: () => {
+          if (canUseGlobalShortcut()) s.save({ left: Math.max(s.minLeft(), s.left() - 24) });
+        },
+        [shortcutBinding("widenSidebar")]: () => {
+          if (canUseGlobalShortcut()) s.save({ left: Math.min(s.maxLeft(), s.left() + 24) });
+        },
+        [shortcutBinding("resetSidebar")]: () => {
+          if (canUseGlobalShortcut()) {
+            s.save(s.history() ? { left: dim.left, log: dim.log } : { left: dim.left });
+          }
+        },
         [shortcutBinding("refresh")]: () => {
-          if (s.repo() && !s.busy() && !s.loading() && !s.refreshing()) void s.refresh();
+          if (canUseGlobalShortcut() && s.repo() && !s.busy() && !s.loading() && !s.refreshing()) void s.refresh();
         },
         [shortcutBinding("branches")]: () => {
-          if (s.repo() && !s.activeOperation()?.blocksBranchOps) {
+          if (canUseGlobalShortcut() && s.repo() && !s.activeOperation()?.blocksBranchOps) {
             s.popup.set(s.popup() === "branches" ? "" : "branches");
           }
         },
         [shortcutBinding("stash")]: () => {
-          if (s.capabilities.stash && s.repo()) s.setTab("stash");
+          if (canUseGlobalShortcut() && s.capabilities.stash && s.repo()) {
+            s.setTab("stash");
+            s.stashFocusRequestSeq.update((n) => n + 1);
+          }
         },
         [shortcutBinding("search")]: () => {
-          if (fullCanvasState()) return;
+          if (!canUseGlobalShortcut() || fullCanvasState()) return;
           if (s.activeSearchTarget() === "diff") {
             s.diffSearchRequestSeq.update((n) => n + 1);
           } else if (s.tab() === "changes" || s.tab() === "history") {
@@ -490,15 +502,23 @@ export function Shell(props: { service: GitService; accessory?: WorkspaceAccesso
           }
         },
         [shortcutBinding("diffSplit")]: () => {
-          if (!fullCanvasState()) s.save({ split: !s.pref().split });
+          if (canUseGlobalShortcut() && !fullCanvasState()) s.save({ split: !s.pref().split });
         },
         [shortcutBinding("diffWrap")]: () => {
-          if (!fullCanvasState()) s.save({ wrap: !s.pref().wrap });
+          if (canUseGlobalShortcut() && !fullCanvasState()) s.save({ wrap: !s.pref().wrap });
         },
-        [shortcutBinding("codeFontIncrease")]: () => s.adjustCodeFontSize(1),
-        [shortcutBinding("codeFontDecrease")]: () => s.adjustCodeFontSize(-1),
-        [shortcutBinding("codeFontReset")]: () => s.resetCodeFontSize(),
-        [shortcutBinding("shortcuts")]: () => s.shortcutsOpen.set(!s.shortcutsOpen()),
+        [shortcutBinding("codeFontIncrease")]: () => {
+          if (canUseGlobalShortcut()) s.adjustCodeFontSize(1);
+        },
+        [shortcutBinding("codeFontDecrease")]: () => {
+          if (canUseGlobalShortcut()) s.adjustCodeFontSize(-1);
+        },
+        [shortcutBinding("codeFontReset")]: () => {
+          if (canUseGlobalShortcut()) s.resetCodeFontSize();
+        },
+        [shortcutBinding("shortcuts")]: () => {
+          if (s.shortcutsOpen() || !s.hasBlockingModal()) s.shortcutsOpen.set(!s.shortcutsOpen());
+        },
       },
       { when: "notEditing" },
     ),
@@ -545,15 +565,13 @@ export function Shell(props: { service: GitService; accessory?: WorkspaceAccesso
       }}
     >
       <View style={{ ...fill, backgroundColor: c().windowBg }}>
-        <View
-          ref={(el) => {
-            appRowRef = el ?? null;
-          }}
-          style={{ ...fill, flexDirection: "row" }}
-        >
+        <View style={{ ...fill, flexDirection: "row" }}>
           <Sidebar
             s={s}
             collapsed={effectiveSidebarCollapsed}
+            sidebarRef={(el) => {
+              sidebarRef = el ?? null;
+            }}
             overviewTabRef={(node) => {
               overviewTabNode = node;
             }}

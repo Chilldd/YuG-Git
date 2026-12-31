@@ -1,6 +1,7 @@
 export { ResizablePanelGroup, ResizablePanel, type ResizeHandleContext } from "nsh/base";
 export type { DiffDecoration, DiffHunk, DiffHunkBounds, DiffSeparator, DiffStats, DiffViewRef, SelectItem } from "nsh/base";
 export { BrandLogo, Icon } from "./icons";
+export { AniterialIcon, type AniterialIconName } from "./aniterial";
 export { Btn, Kbd, Search, Check, FocusableRow, createCopyFeedback } from "./inputs";
 export type { ControlFocusBinder, ControlFocusProps } from "./inputs";
 export { FormField, TextArea, TextField, Select } from "./fields";

@@ -251,3 +251,37 @@ test("字符快捷键 ? 不再全局触发快捷键参考，Ctrl+/ 仍可打开"
   await app.keyboard.press("Escape");
   await app.waitFor("id:shortcutsDialog", { state: "gone" });
 });
+
+test("侧栏分支操作菜单非悬停可达、目录树支持左右键折叠展开、模态框拦截全局快捷键", async () => {
+  const app = await start();
+
+  // 1. 侧栏非当前分支操作菜单始终挂载在焦点树中，无需悬停即可打开
+  await app.waitFor("id:sideBranchMenu-master");
+  await app.press("id:sideBranchMenu-master");
+  await app.waitFor("id:sideMergeBranch-master");
+  await app.keyboard.press("Escape");
+
+  // 2. 目录树模式支持 ArrowLeft / ArrowRight 折叠与展开目录
+  await app.press("id:切换目录树 / 扁平列表");
+  await app.waitFor("id:treeDir-src");
+  await app.press("id:treeDir-src");
+  expect(app.accessibility("id:treeDir-src")?.expanded).toBe(false);
+  await app.keyboard.press("ArrowRight");
+  await app.waitUntil(() => app.accessibility("id:treeDir-src")?.expanded === true);
+  await app.keyboard.press("ArrowLeft");
+  await app.waitUntil(() => app.accessibility("id:treeDir-src")?.expanded === false);
+
+  // 3. 模态确认对话框打开期间，全局切页快捷键不应穿透操作背后页面
+  await app.press("id:push");
+  await app.waitFor("id:confirmDialog");
+  await app.keyboard.press("Control+3");
+  expect(app.shows("id:confirmDialog")).toBe(true);
+  expect(app.shows("id:historyHeader")).toBe(false);
+  await app.press("取消");
+  await app.waitFor("id:confirmDialog", { state: "gone" });
+
+  // 4. 概览页在工作区存在未提交改动时准确提示待审阅，不谎报工作区干净
+  await app.press("id:tabOverview");
+  await app.waitFor("id:overviewAttention-dirty");
+  expect(app.shows("id:overviewAllReady")).toBe(false);
+});

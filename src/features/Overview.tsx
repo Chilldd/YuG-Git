@@ -4,6 +4,7 @@ import {
   border,
   dim,
   fill,
+  measure,
   palette as c,
   row,
   scalePx,
@@ -14,6 +15,7 @@ import {
 } from "../design/theme";
 import {
   AheadBehindBadge,
+  AniterialIcon,
   Badge,
   Btn,
   createCopyFeedback,
@@ -119,8 +121,7 @@ function AttentionRow(p: { item: AttentionItem; expanded: boolean; onToggle: () 
         </View>
         <Text
           style={{
-            ...textToken("fileTitle", c().ink),
-            fontWeight: 600,
+            ...textToken("fileListSelected", c().ink),
             numberOfLines: 1,
             flexShrink: 1,
           }}
@@ -159,13 +160,13 @@ function AttentionRow(p: { item: AttentionItem; expanded: boolean; onToggle: () 
             borderTopWidth: 1,
             borderColor: c().lineSoft,
             paddingTop: 12,
-            paddingBottom: 12,
+            paddingBottom: 14,
             paddingLeft: 46,
-            paddingRight: 14,
+            paddingRight: 16,
             gap: 12,
           }}
         >
-          <Text style={{ ...textToken("caption", c().ink2), maxWidth: 620 }}>
+          <Text style={{ ...textToken("prose", c().ink2), maxWidth: measure.prose }}>
             {item().description}
           </Text>
           <View style={{ ...row, gap: 8, flexWrap: "wrap" }}>
@@ -208,6 +209,7 @@ function RecentCommitRow(p: {
       role="button"
       focusable
       accessibilityLabel={`${cmt.subject}，${cmt.author}，${cmt.sha}`}
+      tooltip={`${cmt.subject || "(无提交说明)"} · ${cmt.author} (${cmt.sha})`}
       onPress={p.onOpen}
       style={{
         ...row,
@@ -231,7 +233,7 @@ function RecentCommitRow(p: {
           flexShrink: 0,
         }}
       >
-        <Text style={{ ...textToken("shortcut", c().avatarInk), fontSize: 10, fontWeight: 600 }}>
+        <Text style={textToken("micro", c().avatarInk)}>
           {authorInitial(cmt.author)}
         </Text>
       </View>
@@ -243,19 +245,18 @@ function RecentCommitRow(p: {
         <Text
           style={{
             ...fill,
-            ...textToken("fileList", c().ink),
-            fontWeight: 500,
+            ...textToken("fileTitle", c().ink),
             numberOfLines: 1,
           }}
         >
           {cmt.subject || "(无提交说明)"}
         </Text>
       </View>
-      <View style={{ ...row, gap: 6, flexShrink: 0 }}>
-        <Text style={{ ...textToken("mono", c().ink3), fontSize: 12, numberOfLines: 1 }}>
+      <View style={{ ...row, gap: 12, flexShrink: 0 }}>
+        <Text style={{ ...textToken("mono", c().ink3), minWidth: 58, textAlign: "right", numberOfLines: 1 }}>
           {cmt.sha}
         </Text>
-        <Text style={{ ...textToken("caption", c().ink3), ...tabular, numberOfLines: 1 }}>
+        <Text style={{ ...textToken("caption", c().ink3), ...tabular, minWidth: 116, textAlign: "right", numberOfLines: 1 }}>
           {cmt.date || cmt.time}
         </Text>
       </View>
@@ -283,7 +284,7 @@ function QuickActionRow(p: {
       style={{
         ...row,
         paddingHorizontal: 12,
-        paddingVertical: 10,
+        paddingVertical: 11,
         gap: 12,
         borderRadius: dim.radiusMd,
         borderCurve: "continuous",
@@ -310,7 +311,7 @@ function QuickActionRow(p: {
       >
         <Icon name={p.icon} size={14} color={c().tileIconInk} />
       </View>
-      <View style={{ ...fill, gap: 1 }}>
+      <View style={{ ...fill, gap: 2 }}>
         <Text style={{ ...textToken("fileTitle", c().ink), numberOfLines: 1 }}>{p.title}</Text>
         <Text style={{ ...textToken("caption", c().ink3), numberOfLines: 1 }}>{p.subtitle}</Text>
       </View>
@@ -405,6 +406,32 @@ export function Overview(props: { s: State; remoteSync: JSX.Element }) {
           label: "打开分支管理",
           onPress: () => s.popup.set("branches"),
         },
+      });
+    }
+
+    const dirtyFiles = s.overviewFiles().length;
+    if (dirtyFiles > 0 && conflicts.length === 0) {
+      const reviewed = s.reviewedCount();
+      items.push({
+        key: "dirty",
+        tone: "info",
+        icon: "changes",
+        title: `工作区存在 ${dirtyFiles} 个未提交改动`,
+        statusLabel: "待审阅与提交",
+        meta: reviewed > 0 ? `已审阅 ${reviewed}/${dirtyFiles}` : `已选 ${s.chosen().length}/${dirtyFiles}`,
+        description: "可前往「改动」页逐文件审阅差异并勾选提交，或将当前改动先收入暂存箱。",
+        primaryAction: {
+          id: "overviewReviewChanges",
+          label: "审阅并提交改动",
+          onPress: () => s.setTab("changes"),
+        },
+        secondaryAction: s.capabilities.stash
+          ? {
+              id: "overviewOpenStashFromDirty",
+              label: "前往暂存箱",
+              onPress: () => s.setTab("stash"),
+            }
+          : undefined,
       });
     }
 
@@ -539,9 +566,9 @@ export function Overview(props: { s: State; remoteSync: JSX.Element }) {
         <View
           style={{
             paddingHorizontal: dim.pageGutter,
-            paddingTop: 16,
-            paddingBottom: 24,
-            gap: 14,
+            paddingTop: 20,
+            paddingBottom: 28,
+            gap: 16,
             maxWidth: 1240,
             width: "100%",
           }}
@@ -553,8 +580,8 @@ export function Overview(props: { s: State; remoteSync: JSX.Element }) {
               ...border(dim.radiusMd),
               borderColor: c().cardBorder,
               backgroundColor: c().cardSubtleBg,
-              padding: 16,
-              gap: 10,
+              padding: 18,
+              gap: 12,
             }}
           >
             <View style={{ ...row, gap: 8 }}>
@@ -583,7 +610,7 @@ export function Overview(props: { s: State; remoteSync: JSX.Element }) {
                     backgroundColor: c().successBg,
                   }}
                 >
-                  <Icon name="check" size={13} color={c().successInk} />
+                  <AniterialIcon name="check" size={18} playOnMount />
                   <Text style={textToken("fileTitle", c().successInk)}>
                     工作区干净且已与远端同步，当前无需额外处理
                   </Text>
@@ -610,7 +637,7 @@ export function Overview(props: { s: State; remoteSync: JSX.Element }) {
             style={{
               flexDirection: wideLayout() ? "row" : "column",
               alignItems: "stretch",
-              gap: 14,
+              gap: 16,
             }}
           >
             {/* 最近提交卡片 */}
@@ -622,8 +649,8 @@ export function Overview(props: { s: State; remoteSync: JSX.Element }) {
                 ...border(dim.radiusMd),
                 borderColor: c().cardBorder,
                 backgroundColor: c().cardBg,
-                padding: 16,
-                gap: 8,
+                padding: 18,
+                gap: 10,
               }}
             >
               <View style={{ ...row, gap: 8, marginBottom: 2 }}>
@@ -687,12 +714,12 @@ export function Overview(props: { s: State; remoteSync: JSX.Element }) {
               </If>
             </View>
 
-            {/* 右侧：工作区概览与快捷操作 */}
+            {/* 右侧：常用操作（聚焦外部工具与跨视图直达，避免与侧栏机械重复） */}
             <View
               style={{
                 flex: wideLayout() ? 1 : undefined,
                 minWidth: wideLayout() ? 280 : 0,
-                gap: 14,
+                gap: 16,
               }}
             >
               <View
@@ -700,40 +727,8 @@ export function Overview(props: { s: State; remoteSync: JSX.Element }) {
                   ...border(dim.radiusMd),
                   borderColor: c().cardBorder,
                   backgroundColor: c().cardBg,
-                  padding: 16,
-                  gap: 6,
-                }}
-              >
-                <SectionHeading level={2} style={{ ...textToken("sectionTitle", c().ink), marginBottom: 4 }}>
-                  当前仓库摘要
-                </SectionHeading>
-                <View style={{ ...row, height: 32, borderBottomWidth: 1, borderColor: c().lineSoft }}>
-                  <Text style={{ ...fill, ...textToken("body", c().ink2) }}>工作区改动</Text>
-                  <Text style={{ ...textToken("captionStrong", c().ink), ...tabular }}>
-                    {s.overviewFiles().length > 0 ? `${s.overviewFiles().length} 个文件` : "工作区干净"}
-                  </Text>
-                </View>
-                <View style={{ ...row, height: 32, borderBottomWidth: 1, borderColor: c().lineSoft }}>
-                  <Text style={{ ...fill, ...textToken("body", c().ink2) }}>本地分支</Text>
-                  <Text style={{ ...textToken("captionStrong", c().ink), ...tabular }}>
-                    {`${(ov()?.branches ?? []).length} 个`}
-                  </Text>
-                </View>
-                <View style={{ ...row, height: 32 }}>
-                  <Text style={{ ...fill, ...textToken("body", c().ink2) }}>暂存箱</Text>
-                  <Text style={{ ...textToken("captionStrong", c().ink), ...tabular }}>
-                    {`${s.stashState.count()} 条`}
-                  </Text>
-                </View>
-              </View>
-
-              <View
-                style={{
-                  ...border(dim.radiusMd),
-                  borderColor: c().cardBorder,
-                  backgroundColor: c().cardBg,
-                  padding: 16,
-                  gap: 8,
+                  padding: 18,
+                  gap: 10,
                 }}
               >
                 <SectionHeading level={2} style={{ ...textToken("sectionTitle", c().ink), marginBottom: 2 }}>
@@ -747,7 +742,7 @@ export function Overview(props: { s: State; remoteSync: JSX.Element }) {
                   subtitle={
                     s.overviewFiles().length > 0
                       ? `${s.overviewFiles().length} 个文件待查看 · 已选 ${s.chosen().length} 个`
-                      : "查看工作区状态与提交面板"
+                      : "工作区干净 · 查看提交面板"
                   }
                   onPress={() => s.setTab("changes")}
                 />
@@ -778,9 +773,12 @@ export function Overview(props: { s: State; remoteSync: JSX.Element }) {
                     id="overviewQuickWorktrees"
                     icon="worktree"
                     tileBg={c().tileWorktree}
-                    title="管理工作树"
-                    subtitle="并行分支工作区创建与一键清理"
-                    onPress={() => s.setTab("worktrees")}
+                    title="新建关联工作树…"
+                    subtitle={`当前共 ${s.worktreeState.items().length} 个工作树，支持并行分支开发`}
+                    onPress={() => {
+                      s.setTab("worktrees");
+                      s.worktreeState.startCreate();
+                    }}
                   />
                 ) : null}
               </View>

@@ -61,11 +61,7 @@ export function SidebarThemeControl(props: { s: State; collapsed?: () => boolean
         preference={themeMode}
         resolved={resolvedTheme}
         onSelect={(theme) => s.save({ theme })}
-        onToggleSystem={() => {
-          if (themeMode() === "system") s.save({ theme: resolvedTheme() });
-          else s.save({ theme: "system" });
-        }}
-        onReset={() => s.save({ theme: "system" })}
+        onToggleSystem={() => s.save({ theme: "system" })}
       />
     </Flyout>
   );
@@ -360,10 +356,10 @@ export function ErrorPanel(props: {
           borderColor: c().line,
         }}
       >
-        <SectionHeading level={2} style={textToken("sectionTitle", c().ink)}>
+        <SectionHeading level={2} style={textToken("pageTitle", c().ink)}>
           {props.error.operation}失败
         </SectionHeading>
-        <Text style={textToken("body", c().ink2)}>{props.error.reason}</Text>
+        <Text style={textToken("prose", c().ink2)}>{props.error.reason}</Text>
         {props.error.target ? (
           <Text style={{ ...textToken("mono", c().ink3), numberOfLines: 2 }}>{props.error.target}</Text>
         ) : null}
@@ -416,7 +412,7 @@ export function EmptyRepoPanel(props: { s: State }) {
       <SectionHeading level={2} style={textToken("pageTitle", c().ink)}>
         尚未打开本地 Git 仓库
       </SectionHeading>
-      <Text style={{ ...textToken("body", c().ink3), maxWidth: measure.empty, textAlign: "center" }}>
+      <Text style={{ ...textToken("prose", c().ink3), maxWidth: measure.empty, textAlign: "center" }}>
         选择任意本地工作树目录或其子目录以开始查看状态
       </Text>
       <View style={{ ...row, paddingTop: 6, gap: 8 }}>

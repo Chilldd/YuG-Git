@@ -88,10 +88,13 @@ export function Collapse(p: { open: boolean; style?: ViewStyle; children: JSX.El
   );
 }
 
-function resolveLayoutUpdate(mode: "spring" | "ease"): LayoutAnimationAnimation {
+function resolveLayoutUpdate(mode: "spring" | "ease" | "sidebar"): LayoutAnimationAnimation {
   if (mode === "spring") {
     const { stiffness, damping, mass } = motionSpring.layout;
     return { type: "spring", stiffness, damping, mass };
+  }
+  if (mode === "sidebar") {
+    return { type: "bezier", duration: motionDuration.sidebar, bezier: curveTuple("sidebar") };
   }
   return { type: "bezier", duration: motionDuration.layout, bezier: curveTuple("standard") };
 }
@@ -103,7 +106,7 @@ function resolveLayoutUpdate(mode: "spring" | "ease"): LayoutAnimationAnimation 
 export function animateNextLayout(options?: {
   target?: ViewRef | null;
   itemDelta?: number;
-  mode?: "spring" | "ease";
+  mode?: "spring" | "ease" | "sidebar";
   onEnd?: () => void;
 }) {
   if (reduceMotion()) return;

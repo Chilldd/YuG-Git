@@ -105,11 +105,11 @@ export function clampDiffFontSize(size: number): number {
   return Math.max(diffFontRange.min, Math.min(diffFontRange.max, Math.round(size)));
 }
 
-/** Diff 代码行高：默认 13px 对应 22px，字号变化时按整数像素同步扩展，确保左右面板与虚拟列表对齐。 */
+/** Diff 代码行高：默认 13px 对应 23px，字号变化时按整数像素同步扩展，确保左右面板与虚拟列表对齐。 */
 export function diffLineHeightFor(codeSize: number = diffFontRange.default): number {
   const size = clampDiffFontSize(codeSize);
-  if (size === diffFontRange.default) return 22;
-  return Math.max(size + 9, Math.round(size * 1.66));
+  if (size === diffFontRange.default) return 23;
+  return Math.max(size + 10, Math.round(size * 1.72));
 }
 
 /** Diff 行号比代码小 1px（不低于 11px），并与代码共享同一行高。 */
@@ -120,11 +120,11 @@ export function diffLineNumberSizeFor(codeSize: number = diffFontRange.default):
 export const dim = {
   readerInset: 8,
   readerRadius: 9,
-  bar: 44,
+  bar: 56,
   subbar: 40,
   foot: 28,
-  navSidebar: 216,
-  navSidebarCollapsed: 56,
+  navSidebar: 204,
+  navSidebarCollapsed: 52,
   left: 260,
   log: 248,
   minTarget: 24,
@@ -162,7 +162,7 @@ export const iconSize = {
 } as const;
 
 export const diffMetrics = {
-  headerMinHeight: 40,
+  headerMinHeight: 44,
   compareBarHeight: 24,
   hunkHeaderMinHeight: 24,
   hunkHeaderExtra: 2,
@@ -305,19 +305,21 @@ export interface TypographySpec {
 }
 
 // 统一 Typography Tokens：集中定义全部界面场景的字号、字重、行高与字体特性。
+// 层级采用克制的桌面工具比例（11 / 12 / 13 / 14 / 16 / 17 / 18），保证标题、板块、正文与元信息一眼可分。
 export const typography = {
-  bigNum: { size: 20, weight: 600, lineHeight: 26, family: "sans", letterSpacing: -0.35, tabular: true },
-  heroTitle: { size: 17, weight: 600, lineHeight: 24, family: "sans", letterSpacing: -0.2 },
-  pageTitle: { size: 15, weight: 600, lineHeight: 22, family: "sans", letterSpacing: -0.1 },
-  sectionTitle: { size: 13, weight: 600, lineHeight: 18, family: "sans", letterSpacing: 0 },
-  navSection: { size: 11, weight: 600, lineHeight: 16, family: "sans", letterSpacing: 0.45 },
+  bigNum: { size: 18, weight: 600, lineHeight: 24, family: "sans", letterSpacing: -0.3, tabular: true },
+  heroTitle: { size: 17, weight: 600, lineHeight: 24, family: "sans", letterSpacing: -0.22 },
+  pageTitle: { size: 16, weight: 600, lineHeight: 22, family: "sans", letterSpacing: -0.18 },
+  sectionTitle: { size: 14, weight: 600, lineHeight: 20, family: "sans", letterSpacing: -0.08 },
+  navSection: { size: 11, weight: 500, lineHeight: 16, family: "sans", letterSpacing: 0.3 },
   repoAnchor: { size: 13, weight: 600, lineHeight: 18, family: "sans", letterSpacing: -0.05 },
   fileTitle: { size: 13, weight: 500, lineHeight: 20, family: "sans", letterSpacing: 0 },
+  prose: { size: 13, weight: 400, lineHeight: 21, family: "sans", letterSpacing: 0 },
   body: { size: 13, weight: 400, lineHeight: 20, family: "sans", letterSpacing: 0 },
   navTab: { size: 13, weight: 500, lineHeight: 20, family: "sans", letterSpacing: 0 },
   button: { size: 13, weight: 500, lineHeight: 20, family: "sans", letterSpacing: 0 },
   fileList: { size: 13, weight: 400, lineHeight: 20, family: "sans", letterSpacing: 0 },
-  fileListSelected: { size: 13, weight: 500, lineHeight: 20, family: "sans", letterSpacing: 0 },
+  fileListSelected: { size: 13, weight: 600, lineHeight: 20, family: "sans", letterSpacing: 0 },
   dirName: { size: 12, weight: 500, lineHeight: 18, family: "sans", letterSpacing: 0 },
   input: { size: 13, weight: 400, lineHeight: 20, family: "sans", letterSpacing: 0 },
   caption: { size: 12, weight: 400, lineHeight: 18, family: "sans", letterSpacing: 0 },
@@ -325,6 +327,8 @@ export const typography = {
   statusBar: { size: 12, weight: 400, lineHeight: 18, family: "sans", letterSpacing: 0, tabular: true },
   statusBarStrong: { size: 12, weight: 500, lineHeight: 18, family: "sans", letterSpacing: 0, tabular: true },
   badge: { size: 12, weight: 500, lineHeight: 16, family: "sans", letterSpacing: 0, tabular: true },
+  micro: { size: 11, weight: 600, lineHeight: 16, family: "sans", letterSpacing: 0.05, tabular: true },
+  microMono: { size: 11, weight: 500, lineHeight: 16, family: "mono", letterSpacing: 0, tabular: true },
   shortcut: { size: 12, weight: 400, lineHeight: 16, family: "mono", letterSpacing: 0, tabular: true },
   code: { size: diffFontRange.default, weight: 400, lineHeight: diffLineHeightFor(diffFontRange.default), family: "mono", letterSpacing: 0, tabular: true },
   diffLineNumber: { size: diffLineNumberSizeFor(diffFontRange.default), weight: 400, lineHeight: diffLineHeightFor(diffFontRange.default), family: "mono", letterSpacing: 0, tabular: true },
@@ -369,6 +373,10 @@ export const monoFont = (size: number = typeScale.sm, color = palette().ink2, ro
 export const textToken = (role: TypographyRole, color = palette().ink) => {
   const spec: TypographySpec = typography[role];
   const isMono = spec.family === "mono";
+  // 小字号 UI 文本增加轻柔字距透气，避免中英文混排紧贴成团；深色底面再加轻微光学补偿。
+  const uiBreath = !isMono && spec.size <= 13 && spec.letterSpacing === 0 ? 0.12 : 0;
+  const darkTrackingBoost =
+    themeModes[activeTheme()] === "dark" && spec.size <= 13 && spec.letterSpacing >= 0 ? 0.1 : 0;
   return {
     fontFamily: isMono ? mono : sans,
     fontSize: spec.size,
@@ -376,7 +384,7 @@ export const textToken = (role: TypographyRole, color = palette().ink) => {
     fontWeight: spec.weight,
     textAlignVertical: "center" as const,
     fontSmoothing: platformFontSmoothing(),
-    letterSpacing: spec.letterSpacing,
+    letterSpacing: spec.letterSpacing + uiBreath + darkTrackingBoost,
     ...(spec.tabular || isMono ? tabular : {}),
     ...(isMono ? { fontFeatureSettings: codeFontFeatures } : {}),
     color,

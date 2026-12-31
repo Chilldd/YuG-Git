@@ -1,4 +1,4 @@
-import { interactionTransition, motionDuration } from "../ui/motion";
+import { interactionTransition, motionDuration, motionEasing } from "../ui/motion";
 import { computed, reduceMotion, signal, Scroll, View, Text, windowSize } from "nsh";
 import { Btn, EmptyState, Flyout, FocusableRow, Icon, Search, SectionHeading, indicatorSelection } from "../ui/controls";
 import { palette as c, row, fill, controlSize, dim, textToken } from "../design/theme";
@@ -40,7 +40,7 @@ export function RepositoriesBar(props: { s: State; compact?: () => boolean; stri
   });
 
   return (
-    <View style={{ ...row, flexShrink: 1, minWidth: 0, width: compact() ? undefined : "100%" }}>
+    <View style={{ ...row, flexShrink: 1, minWidth: 0, width: "100%" }}>
       <Flyout
         label="仓库管理"
         id="repos"
@@ -56,12 +56,14 @@ export function RepositoriesBar(props: { s: State; compact?: () => boolean; stri
             expanded={s.popup() === "repos"}
             density="md"
             style={{
-              width: compact() ? 34 : "100%",
-              height: compact() ? 34 : 36,
-              minHeight: compact() ? 34 : 36,
-              paddingHorizontal: compact() ? 0 : 6,
-              justifyContent: compact() ? "center" : "flex-start",
-              gap: compact() ? 0 : 8,
+              width: "100%",
+              height: 40,
+              minHeight: 40,
+              paddingLeft: 5.5,
+              paddingRight: 4,
+              justifyContent: "flex-start",
+              gap: 8,
+              overflow: "hidden",
               borderRadius: dim.radiusMd,
               borderWidth: 0,
               backgroundColor: s.popup() === "repos" ? c().sideSelected : "transparent",
@@ -72,12 +74,11 @@ export function RepositoriesBar(props: { s: State; compact?: () => boolean; stri
           >
             <View
               style={{
-                width: 26,
-                height: 26,
+                width: 28,
+                height: 28,
                 borderRadius: 7,
                 borderCurve: "continuous",
                 backgroundColor: c().tileOverview,
-                boxShadow: c().surfaceShadow,
                 alignItems: "center",
                 justifyContent: "center",
                 flexShrink: 0,
@@ -86,21 +87,37 @@ export function RepositoriesBar(props: { s: State; compact?: () => boolean; stri
               <Text
                 style={{
                   ...textToken("captionStrong", c().tileIconInk),
-                  fontSize: 12,
-                  fontWeight: 600,
                   numberOfLines: 1,
                 }}
               >
                 {currentInitial()}
               </Text>
             </View>
-            <If when={!compact()}>
+            <View
+              accessibilityElementsHidden={compact()}
+              style={{
+                ...row,
+                ...fill,
+                minWidth: 114,
+                gap: 4,
+                overflow: "hidden",
+                opacity: compact() ? 0 : 1,
+                pointerEvents: compact() ? "none" : "auto",
+                transitionProperty: "opacity",
+                transitionDuration: reduceMotion()
+                  ? 0
+                  : compact()
+                    ? motionDuration.sidebarFadeOut
+                    : motionDuration.sidebarFadeIn,
+                transitionDelay: reduceMotion() ? 0 : compact() ? 0 : motionDuration.sidebarFadeInDelay,
+                transitionTimingFunction: compact() ? motionEasing.sidebar : motionEasing.enter,
+              }}
+            >
               <View style={{ ...fill, minWidth: 0, gap: 1 }}>
                 <Text
                   testID="currentRepoName"
                   style={{
                     ...textToken("repoAnchor", c().ink),
-                    lineHeight: 17,
                     numberOfLines: 1,
                     textOverflow: "ellipsis-middle",
                   }}
@@ -109,9 +126,7 @@ export function RepositoriesBar(props: { s: State; compact?: () => boolean; stri
                 </Text>
                 <Text
                   style={{
-                    ...textToken("mono", c().ink3),
-                    fontSize: 10.5,
-                    lineHeight: 14,
+                    ...textToken("microMono", c().sideSectionInk),
                     numberOfLines: 1,
                     textOverflow: "ellipsis-middle",
                   }}
@@ -119,8 +134,8 @@ export function RepositoriesBar(props: { s: State; compact?: () => boolean; stri
                   {currentPath()}
                 </Text>
               </View>
-              <Icon name="chevronsUpDown" size={13} color={c().ink3} />
-            </If>
+              <Icon name="chevronsUpDown" size={12} color={c().sideSectionInk} />
+            </View>
           </Btn>
         }
       >
@@ -131,7 +146,7 @@ export function RepositoriesBar(props: { s: State; compact?: () => boolean; stri
           <Btn
             id="openRepo"
             icon="plus"
-            label="打开"
+            label="打开…"
             framed
             color={c().ink}
             disabled={!!s.busy()}
@@ -205,7 +220,7 @@ export function RepositoriesBar(props: { s: State; compact?: () => boolean; stri
                           ...row,
                           ...fill,
                           gap: 9,
-                          cursor: !active() && s.activeOperation()?.blocksRepoSwitch ? "not-allowed" : "pointer",
+                          cursor: !active() && s.activeOperation()?.blocksRepoSwitch ? "not-allowed" : "default",
                           opacity: !active() && s.activeOperation()?.blocksRepoSwitch ? 0.5 : 1,
                         }}
                       >
@@ -222,15 +237,13 @@ export function RepositoriesBar(props: { s: State; compact?: () => boolean; stri
                         >
                           <Text
                             style={{
-                              ...textToken("captionStrong", active() ? c().ctaInk : c().ink2),
-                              fontSize: 11,
-                              fontWeight: 600,
+                              ...textToken("micro", active() ? c().ctaInk : c().ink2),
                             }}
                           >
                             {initial}
                           </Text>
                         </View>
-                        <View style={{ ...fill, gap: 1, justifyContent: "center" }}>
+                        <View style={{ ...fill, gap: 2, justifyContent: "center" }}>
                           <Text
                             style={{
                               ...textToken(active() ? "fileListSelected" : "fileList", active() ? c().ink : c().ink2),
@@ -240,7 +253,7 @@ export function RepositoriesBar(props: { s: State; compact?: () => boolean; stri
                           >
                             {name}
                           </Text>
-                          <Text style={{ ...textToken("mono", c().ink3), fontSize: 11, numberOfLines: 1, textOverflow: "ellipsis-middle" }}>
+                          <Text style={{ ...textToken("microMono", c().ink3), numberOfLines: 1, textOverflow: "ellipsis-middle" }}>
                             {r.path}
                           </Text>
                         </View>

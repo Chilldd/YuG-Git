@@ -173,6 +173,7 @@ export function SkeletonLine(p: {
 /** 面板顶部静态标题栏骨架：保留静态标题和底部分割线，右侧仅对未知按钮槽做脉冲。 */
 export function PanelHeaderSkeleton(p: {
   title?: string;
+  titleRole?: "sectionTitle" | "captionStrong";
   animate?: boolean;
   actionCount?: number;
   compactActions?: boolean;
@@ -193,7 +194,13 @@ export function PanelHeaderSkeleton(p: {
     >
       {p.title ? (
         <View style={{ ...row, gap: 6, flexShrink: 0 }}>
-          <SectionHeading level={2} style={{ ...textToken("sectionTitle", c().ink), numberOfLines: 1 }}>
+          <SectionHeading
+            level={2}
+            style={{
+              ...textToken(p.titleRole ?? "sectionTitle", p.titleRole === "captionStrong" ? c().ink2 : c().ink),
+              numberOfLines: 1,
+            }}
+          >
             {p.title}
           </SectionHeading>
           {p.showCounter ? (

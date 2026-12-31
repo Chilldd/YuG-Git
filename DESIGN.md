@@ -1,6 +1,6 @@
-# YuG-Git · Experience V3
+# YuG-Git · 设计与交互约定
 
-桌面端的主任务是读懂当前工作树的改动，选择要提交的文件，再核对预览。沿用 [设计规范](docs/design-system.md) 和 [Motion V2.1 清单](docs/motion-system.md#5-业务场景清单motion-inventory)。窗口与导航使用同一底色，只有可调整的阅读区内收。关闭装饰性动画也能从文字、图标和控件状态判断结果。
+桌面端的主任务是掌握当前工作树状态、读懂代码改动、选择要提交的文件，再核对预览。沿用 [设计规范](docs/design-system.md) 和 [Motion V2.1 清单](docs/motion-system.md#5-业务场景清单motion-inventory)。应用采用黑白极简三层中性表面与左侧常驻导航栏，导航和工具图标统一单色线性风格，仅在 Git 业务状态与差异阅读中使用克制语义色。关闭装饰性动画也能从文字、图标和控件状态判断结果。
 
 ## 交互与动效清单
 

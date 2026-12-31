@@ -40,8 +40,17 @@ export function RemoteSyncControls(props: { s: State; compact?: () => boolean; s
           kind === "push" && (aheadVisible() || unpublished()) && !remoteDisabled();
         const label = () =>
           kind === "fetch" ? "获取" : kind === "pull" ? "拉取" : unpublished() ? "发布" : "推送";
-        const tip = () => {
+        const disabledReason = () => {
           if (!s.capabilities.remoteSync) return "暂不支持远程同步";
+          if (!s.repo()) return "请先打开本地仓库";
+          if (s.busy()) return s.activeOperation()?.label ?? "当前正在执行操作，请稍候";
+          if (s.refreshing()) return "正在刷新仓库状态，请稍候";
+          if (s.loading() || !s.overview()) return "正在读取仓库状态，请稍候";
+          return "";
+        };
+        const tip = () => {
+          const reason = disabledReason();
+          if (reason) return reason;
           if (kind === "fetch") {
             return "从远端获取分支与提交状态（不改动本地）";
           }
@@ -106,9 +115,10 @@ export function RemoteSyncControls(props: { s: State; compact?: () => boolean; s
               {iconOnly() ? null : (
                 <Text
                   style={{
-                    ...textToken(isPrimaryPush() ? "button" : "captionStrong", fgColor()),
-                    fontSize: 12.5,
-                    fontWeight: isPrimaryPush() ? 500 : kind === "pull" && behindVisible() ? 600 : 500,
+                    ...textToken(
+                      isPrimaryPush() ? "button" : kind === "pull" && behindVisible() ? "fileListSelected" : "captionStrong",
+                      fgColor(),
+                    ),
                     ...tabular,
                     numberOfLines: 1,
                   }}
@@ -130,9 +140,7 @@ export function RemoteSyncControls(props: { s: State; compact?: () => boolean; s
                 >
                   <Text
                     style={{
-                      ...textToken("shortcut", fgColor()),
-                      fontSize: 11,
-                      fontWeight: 600,
+                      ...textToken("micro", fgColor()),
                       numberOfLines: 1,
                     }}
                   >

@@ -32,6 +32,11 @@ export const motionDuration = {
   dialogFade: 90,
   dialogExit: 180,
   layout: 280,
+  sidebar: 220,
+  sidebarFadeOut: 75,
+  sidebarFadeIn: 160,
+  sidebarFadeInDelay: 55,
+  jelly: 620,
   status: 200,
   highlightEnter: 180,
   highlightHold: 1100,
@@ -43,12 +48,14 @@ export const motionCurve = {
   standard: [0.3, 0, 0.2, 1] as CubicBezierCurve,
   enter: [0.25, 0.4, 0.35, 1] as CubicBezierCurve,
   exit: [0.4, 0, 1, 1] as CubicBezierCurve,
+  sidebar: [0.22, 1, 0.36, 1] as CubicBezierCurve,
 } as const;
 
 export const motionEasing = {
   standard: formatCubicBezier(motionCurve.standard),
   enter: formatCubicBezier(motionCurve.enter),
   exit: formatCubicBezier(motionCurve.exit),
+  sidebar: formatCubicBezier(motionCurve.sidebar),
   linear: "linear" as const,
 } as const;
 
@@ -95,6 +102,7 @@ export const motionLoading = {
   skeletonPulse: 1500,
   busyPulse: 720,
   statusPulse: 900,
+  branchBreath: 2400,
   spinnerRotation: 820,
   pulseFrameRate: 30,
   spinnerFrameRate: 60,

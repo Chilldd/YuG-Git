@@ -2,6 +2,7 @@ import { Text, View, type JSX, type TextStyle, type ViewStyle } from "nsh";
 import { dim, palette as c, row, scaledControlHeight, scaledDim, space, textToken, toolbarTokens } from "../design/theme";
 import { Reveal } from "./motion";
 import { Icon } from "./icons";
+import { AniterialIcon, type AniterialIconName } from "./aniterial";
 import { createDelayedTip, tipBubble } from "./tooltip";
 import { Btn } from "./inputs";
 
@@ -127,6 +128,7 @@ export function EmptyState(p: {
   label: string;
   tone?: "muted" | "danger";
   divider?: boolean;
+  illustration?: AniterialIconName;
   actionId?: string;
   actionLabel?: string;
   onAction?: () => void;
@@ -149,7 +151,9 @@ export function EmptyState(p: {
         ...p.style,
       }}
     >
-      {p.divider === false ? null : (
+      {p.illustration ? (
+        <AniterialIcon name={p.illustration} size={34} playOnMount />
+      ) : p.divider === false ? null : (
         <View style={{ width: 20, height: 1, backgroundColor: c().lineStrong }} />
       )}
       <Text style={{ ...textToken("body", ink()), textAlign: "center" }}>{p.label}</Text>

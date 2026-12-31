@@ -73,7 +73,7 @@ export function Badge(p: {
     }
   };
   const textStyle = () =>
-    p.mono ? { ...textToken("shortcut", colors().ink), fontWeight: 500 as const } : textToken("badge", colors().ink);
+    p.mono ? textToken("microMono", colors().ink) : textToken("badge", colors().ink);
   const tip = createDelayedTip();
   const tipText = () => p.tooltip;
   return (
@@ -262,9 +262,8 @@ export function StatusCodeMark(p: {
 }) {
   const statusKind = () => {
     if (p.blocked || p.label.includes("!")) return "conflict";
-    if (p.label.includes("?") || p.label.includes("U")) return "untracked";
     if (p.label.includes("R") || p.label.includes("C")) return "renamed";
-    if (p.label.includes("A")) return "added";
+    if (p.label.includes("A") || p.label.includes("U") || p.label.includes("?")) return "added";
     if (p.label.includes("D")) return "deleted";
     if (p.label.includes("M") || p.label.includes("T")) return "modified";
     if (p.tone === "add") return "added";
@@ -283,8 +282,6 @@ export function StatusCodeMark(p: {
         return { bg: t.stDeletedBg, ink: t.stSolidInk };
       case "renamed":
         return { bg: t.stRenamedBg, ink: t.stSolidInk };
-      case "untracked":
-        return { bg: t.stUntrackedBg, ink: t.stSolidInk };
       case "conflict":
         return { bg: t.stConflictBg, ink: t.stSolidInk };
       case "unchanged":
@@ -302,13 +299,15 @@ export function StatusCodeMark(p: {
         return "changes";
       case "deleted":
         return "minus";
-      case "untracked":
-        return "question";
       case "conflict":
         return "blocked";
       default:
         return null;
     }
+  };
+  const iconStrokeWidth = () => {
+    const icon = iconName();
+    return icon === "plus" || icon === "minus" ? 2.4 : 1.95;
   };
   const showFill = () => statusKind() !== "unchanged";
   return (
@@ -330,15 +329,13 @@ export function StatusCodeMark(p: {
       }}
     >
       {iconName() ? (
-        <Icon name={iconName()!} size={10} color={colors().ink} />
+        <Icon name={iconName()!} size={10.5} color={colors().ink} strokeWidth={iconStrokeWidth()} />
       ) : (
         <Text
           accessibilityElementsHidden
           style={{
-            ...textToken("shortcut", colors().ink),
-            fontSize: 10,
+            ...textToken("micro", colors().ink),
             lineHeight: 14,
-            fontWeight: 600,
             textAlign: "center",
             numberOfLines: 1,
           }}
@@ -605,7 +602,7 @@ export function AheadBehindBadge(p: {
             {ahead() > 0 ? (
               <View style={{ ...row, gap: 2 }}>
                 <Icon name="arrowUp" size={10} color={fg()} />
-                <Text style={{ ...textToken("shortcut", fg()), fontSize: 11, fontWeight: 500, numberOfLines: 1 }}>
+                <Text style={{ ...textToken("microMono", fg()), numberOfLines: 1 }}>
                   {String(ahead())}
                 </Text>
               </View>
@@ -613,14 +610,14 @@ export function AheadBehindBadge(p: {
             {behind() > 0 ? (
               <View style={{ ...row, gap: 2 }}>
                 <Icon name="arrowDown" size={10} color={fg()} />
-                <Text style={{ ...textToken("shortcut", fg()), fontSize: 11, fontWeight: 500, numberOfLines: 1 }}>
+                <Text style={{ ...textToken("microMono", fg()), numberOfLines: 1 }}>
                   {String(behind())}
                 </Text>
               </View>
             ) : null}
           </>
         ) : (
-          <Text style={{ ...textToken("caption", c().ink3), fontSize: 11, numberOfLines: 1 }}>已同步</Text>
+          <Text style={{ ...textToken("micro", c().ink3), fontWeight: 400, numberOfLines: 1 }}>已同步</Text>
         )}
       </View>
     </If>

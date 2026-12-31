@@ -111,99 +111,95 @@ export function ThemePicker(p: {
   resolved: () => ThemeId;
   onSelect: (theme: ThemeId) => void;
   onToggleSystem: () => void;
-  onReset: () => void;
+  onReset?: () => void;
 }) {
   const labelOf = (theme: ThemeId) => (theme === "white" ? t("white") : t("dark"));
   const descriptionOf = (theme: ThemeId) => (theme === "white" ? "极简纯白" : "深墨暗黑");
+  const isSystem = () => p.preference() === "system";
   return (
     <View style={{ gap: 10 }}>
       <View style={{ gap: 2 }}>
         <Text style={textToken("sectionTitle", c().ink)}>{t("theme")}</Text>
         <Text style={textToken("caption", c().ink3)}>
-          {p.preference() === "system"
+          {isSystem()
             ? `${t("system")} · 当前${labelOf(p.resolved())}`
-            : `当前${labelOf(p.resolved())}`}
+            : `固定为${labelOf(p.resolved())}`}
         </Text>
       </View>
-      <View style={{ flexDirection: "row", gap: 8 }}>
-        {themeOrder.map((theme) => {
-          const selected = () => p.resolved() === theme;
-          return (
-            <FocusableRow
-              id={`themeOption-${theme}`}
-              role="radio"
-              focusable
-              selected={selected()}
-              accessibilityLabel={`${labelOf(theme)} ${descriptionOf(theme)}${selected() ? "，当前主题" : ""}`}
-              accessibilityState={{ checked: selected(), selected: selected() }}
-              onPress={() => p.onSelect(theme)}
-              style={{
-                flex: 1,
-                padding: 6,
-                gap: 6,
-                alignItems: "center",
-                borderRadius: dim.radiusMd,
-                borderCurve: "continuous",
-                borderWidth: selected() ? 2 : 1,
-                borderColor: selected() ? c().accent : c().line,
-                backgroundColor: selected() ? c().selectedSoft : "transparent",
-                ...interactionTransition("hover", "background-color, border-color"),
-              }}
-              hoverStyle={{ backgroundColor: selected() ? c().selectedSoft : c().hover }}
-            >
-              <ThemePreview theme={theme} />
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 4, width: "100%", paddingHorizontal: 2 }}>
-                <Text
-                  style={{
-                    ...textToken(selected() ? "captionStrong" : "caption", selected() ? c().ink : c().ink2),
-                    flex: 1,
-                    numberOfLines: 1,
-                  }}
-                >
-                  {labelOf(theme)}
-                </Text>
-                {selected() ? <Icon name="check" size={10} color={c().accent} /> : null}
-              </View>
-            </FocusableRow>
-          );
-        })}
-      </View>
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 8,
-          paddingTop: 8,
-          borderTopWidth: 1,
-          borderTopColor: c().lineSoft,
-        }}
-      >
-        <Btn
-          id="themeFollowSystem"
-          label={t("system")}
-          icon="monitor"
-          density="sm"
-          selected={p.preference() === "system"}
-          pressed={p.preference() === "system"}
-          accessibilityLabel={
-            p.preference() === "system"
-              ? `${t("system")}，当前${labelOf(p.resolved())}`
-              : t("system")
-          }
-          onPress={p.onToggleSystem}
-        />
-        <View style={{ flex: 1 }} />
-        <Btn
-          id="themeResetDefault"
-          label="恢复默认"
-          tip="恢复默认主题（跟随系统）"
-          density="sm"
-          framed
-          onPress={p.onReset}
-        />
+      <View role="radiogroup" accessibilityLabel="主题外观" style={{ gap: 8 }}>
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          {themeOrder.map((theme) => {
+            const selected = () => p.preference() === theme;
+            return (
+              <FocusableRow
+                id={`themeOption-${theme}`}
+                role="radio"
+                focusable
+                selected={selected()}
+                accessibilityLabel={`${labelOf(theme)} ${descriptionOf(theme)}${selected() ? "，当前已选" : ""}`}
+                accessibilityState={{ checked: selected(), selected: selected() }}
+                onPress={() => p.onSelect(theme)}
+                style={{
+                  flex: 1,
+                  padding: 6,
+                  gap: 6,
+                  alignItems: "center",
+                  borderRadius: dim.radiusMd,
+                  borderCurve: "continuous",
+                  borderWidth: selected() ? 2 : 1,
+                  borderColor: selected() ? c().accent : c().line,
+                  backgroundColor: selected() ? c().selectedSoft : "transparent",
+                  ...interactionTransition("hover", "background-color, border-color"),
+                }}
+                hoverStyle={{ backgroundColor: selected() ? c().selectedSoft : c().hover }}
+              >
+                <ThemePreview theme={theme} />
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 4, width: "100%", paddingHorizontal: 2 }}>
+                  <Text
+                    style={{
+                      ...textToken(selected() ? "captionStrong" : "caption", selected() ? c().ink : c().ink2),
+                      flex: 1,
+                      numberOfLines: 1,
+                    }}
+                  >
+                    {labelOf(theme)}
+                  </Text>
+                  {selected() ? <Icon name="check" size={10} color={c().accent} /> : null}
+                </View>
+              </FocusableRow>
+            );
+          })}
+        </View>
+        <View
+          style={{
+            paddingTop: 8,
+            borderTopWidth: 1,
+            borderTopColor: c().lineSoft,
+          }}
+        >
+          <Btn
+            id="themeFollowSystem"
+            role="radio"
+            label={isSystem() ? `${t("system")}（当前${labelOf(p.resolved())}）` : t("system")}
+            icon="monitor"
+            density="md"
+            framed={!isSystem()}
+            selected={isSystem()}
+            accessibilityState={{ checked: isSystem(), selected: isSystem() }}
+            accessibilityLabel={
+              isSystem()
+                ? `${t("system")}，当前${labelOf(p.resolved())}`
+                : t("system")
+            }
+            style={{ width: "100%", justifyContent: "flex-start" }}
+            onPress={() => {
+              if (!isSystem()) p.onToggleSystem();
+            }}
+          />
+        </View>
       </View>
       <Text style={textToken("caption", c().ink3)}>
-        选择主题后立即生效；再次点击底部的系统按钮可恢复跟随系统
+        选择后立即生效；切换为「{t("system")}」将自动匹配操作系统深浅色。
       </Text>
     </View>
   );

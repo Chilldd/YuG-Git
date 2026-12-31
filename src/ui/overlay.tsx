@@ -201,10 +201,14 @@ export function ModalDialog(p: {
 
 const WINDOWS_CAPTION_FALLBACK = 138;
 
-/** 计算系统隐藏标题栏右上角窗口控制按钮的安全避让宽度。 */
+/**
+ * 仅在无头测试环境（`<TitleBar>` 尚未获知系统窗口控制按钮宽度时）提供 Windows 右上角安全避让。
+ * 真实桌面窗口中 `nsh/base` 的 `<TitleBar>` 已自动为重叠窗口控制按钮的一侧预留 `titleBar().right`，
+ * 此处不再重复叠加，避免右上角工具按钮异常偏左。
+ */
 export function titleBarRightInset(): number {
   const right = Math.max(0, titleBar().right);
-  if (right > 0) return right;
+  if (right > 0) return 0;
   return platform.os === "windows" ? WINDOWS_CAPTION_FALLBACK : 0;
 }
 
@@ -212,11 +216,12 @@ export function TitleBarSurface(p: {
   style?: ViewStyle;
   children: JSX.Element | (JSX.Element | null | undefined | false)[];
 }) {
+  const barHeight = () => Math.max(scaledDim.bar(), Math.max(0, titleBar().height));
   return (
     <TitleBar
       style={{
         ...row,
-        height: scaledDim.bar(),
+        height: barHeight(),
         backgroundColor: c().toolbarBg,
         ...p.style,
       }}
@@ -226,7 +231,7 @@ export function TitleBarSurface(p: {
   );
 }
 
-/** 各主视图统一顶部页头：兼具无框窗口拖拽能力，并自动避让 Windows 右上角窗口控制按钮。 */
+/** 各主视图统一顶部页头：兼具无框窗口拖拽能力，并在真实窗口与测试环境中保持水平垂直居中。 */
 export function PageHeader(p: {
   testID?: string;
   bordered?: boolean;
@@ -235,12 +240,12 @@ export function PageHeader(p: {
   children: JSX.Element | (JSX.Element | null | undefined | false)[];
 }) {
   const padX = () => p.paddingHorizontal ?? dim.pageGutter;
+  const extraRight = () => titleBarRightInset();
   return (
     <TitleBarSurface
       style={{
-        height: scaledDim.bar(),
         paddingLeft: padX(),
-        paddingRight: padX() + titleBarRightInset(),
+        paddingRight: padX() + extraRight(),
         gap: 10,
         backgroundColor: c().contentBg,
         borderBottomWidth: p.bordered === false ? 0 : 1,
@@ -255,7 +260,6 @@ export function PageHeader(p: {
           ...row,
           flex: 1,
           minWidth: 0,
-          height: "100%",
           gap: 10,
         }}
       >

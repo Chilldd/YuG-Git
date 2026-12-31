@@ -26,7 +26,7 @@ import { pathOf, splitGitPath, type Change, type FileStatus } from "../contracts
 import { fileStatusDisplay } from "../contracts/fileStatus";
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
-import { palette as c, row, fill, dim, scalePx, tabular, controlSize, scaledControlHeight, textToken, toolbarTokens } from "../design/theme";
+import { palette as c, row, fill, diffMetrics, dim, scalePx, tabular, controlSize, scaledControlHeight, textToken, toolbarTokens } from "../design/theme";
 import { shortcutBinding, shortcutLabel } from "../design/shortcuts";
 import { type RowNavigation, createRowNavigation, createVirtualViewport, createVirtualWindow, VIRTUALIZE_MIN_ITEMS } from "../ui/virtualWindow";
 import { buildFileTree, flattenFileTree, TREE_BASE_PAD, TREE_INDENT_STEP, scaledTreeRow, scaledFlatRow, type TreeRow } from "../ui/fileTree";
@@ -70,7 +70,12 @@ function FileList<T>(p: {
   path: (file: T) => string;
   filter: (query: string) => T[];
   isActive: (file: T) => boolean;
-  entry: (file: () => T, depth: () => number, navigation: RowNavigation) => JSX.Element;
+  entry: (
+    file: () => T,
+    depth: () => number,
+    navigation: RowNavigation,
+    onKeyDown?: (e: import("nsh").KeyEvent) => void,
+  ) => JSX.Element;
   selectAll?: JSX.Element | null;
   empty: string;
 }) {
@@ -269,6 +274,61 @@ function FileList<T>(p: {
   const isTree = computed(() => tree());
   const showReviewBar = computed(() => !!p.reviewControls && model.items.length > 0);
 
+  function toggleDir(dirKey: string) {
+    const prevRows = treeRows().length;
+    const next = new Set(collapsed());
+    if (next.has(dirKey)) next.delete(dirKey);
+    else next.add(dirKey);
+    const root = fileTree();
+    const nextRows = root ? flattenFileTree(root, next).length : prevRows;
+    if (Math.max(prevRows, nextRows) <= VIRTUALIZE_MIN_ITEMS) {
+      animateNextLayout({
+        target: treeContainer,
+        itemDelta: nextRows - prevRows,
+        mode: "spring",
+      });
+    }
+    collapsed.set(next);
+  }
+
+  function findParentDirIndex(rowIndex: number): number {
+    const rows = treeRows();
+    const current = rows[rowIndex];
+    if (!current || current.depth <= 0) return -1;
+    for (let i = rowIndex - 1; i >= 0; i -= 1) {
+      const candidate = rows[i];
+      if (candidate?.kind === "dir" && candidate.depth < current.depth) return i;
+    }
+    return -1;
+  }
+
+  function handleTreeDirKeyDown(slotIndex: number, dirKey: string, isCollapsed: boolean, e: import("nsh").KeyEvent) {
+    const rowIndex = win().start + slotIndex;
+    if (e.key === "ArrowRight") {
+      if (isCollapsed) {
+        toggleDir(dirKey);
+      } else {
+        const rows = treeRows();
+        const cur = rows[rowIndex];
+        const nextRow = rows[rowIndex + 1];
+        if (cur && nextRow && nextRow.depth > cur.depth) nav.focusIndex(rowIndex + 1);
+      }
+    } else if (e.key === "ArrowLeft") {
+      if (!isCollapsed) {
+        toggleDir(dirKey);
+      } else {
+        const parentIdx = findParentDirIndex(rowIndex);
+        if (parentIdx >= 0) nav.focusIndex(parentIdx);
+      }
+    }
+  }
+
+  function handleTreeFileKeyDown(slotIndex: number, e: import("nsh").KeyEvent) {
+    if (e.key !== "ArrowLeft") return;
+    const parentIdx = findParentDirIndex(win().start + slotIndex);
+    if (parentIdx >= 0) nav.focusIndex(parentIdx);
+  }
+
   return (
     <View
       style={fill}
@@ -285,19 +345,20 @@ function FileList<T>(p: {
       >
         <PanelHeader
           style={{
-            minHeight: scalePx(34),
+            minHeight: scalePx(diffMetrics.headerMinHeight),
             paddingHorizontal: 10,
-            paddingTop: 5,
-            paddingBottom: showReviewBar() ? 2 : 5,
+            paddingTop: 4,
+            paddingBottom: 4,
             gap: 4,
             flexWrap: "wrap",
+            alignContent: "center",
             borderBottomWidth: 0,
           }}
         >
           {p.selectAll}
           <View style={{ ...row, gap: 6, flexShrink: 0 }}>
             <View style={model.s.headerMotion}>
-              <SectionHeading level={2} style={{ ...textToken("captionStrong", c().ink2), fontWeight: 500, numberOfLines: 1 }}>
+              <SectionHeading level={2} style={{ ...textToken("captionStrong", c().ink2), numberOfLines: 1 }}>
                 {model.readOnly ? "变更文件" : "改动文件"}
               </SectionHeading>
             </View>
@@ -345,41 +406,6 @@ function FileList<T>(p: {
             />
           </View>
         </PanelHeader>
-        <If when={showReviewBar()}>
-          <View style={{ ...row, gap: 8, paddingHorizontal: 10, paddingTop: 1, paddingBottom: 5, flexWrap: "nowrap" }}>
-            <FadeLabel value={String(model.s.reviewedCount())}>
-              <Text testID="reviewProgress" role="status" accessibilityLiveRegion="polite"
-                style={{ ...textToken("shortcut", c().ink3), ...tabular }}>
-                {`已审阅 ${model.s.reviewedCount()}/${model.items.length}`}
-              </Text>
-            </FadeLabel>
-            <View style={{ ...fill, height: 2.5, borderRadius: 2, backgroundColor: c().line, overflow: "hidden" }}>
-              <View style={{
-                height: 2.5,
-                borderRadius: 2,
-                width: `${100 * model.s.reviewedCount() / Math.max(1, model.items.length)}%`,
-                backgroundColor: c().addBar,
-              }} />
-            </View>
-            <Btn
-              id="nextUnreviewedFile"
-              accessibilityLabel="下一未审阅"
-              density="xs"
-              size={11}
-              tip={`跳到下一个可见的未审阅文件（${shortcutLabel("nextUnreviewed")}），进度包含全部改动文件`}
-              disabled={!nextReview()}
-              style={{ paddingHorizontal: 4, height: 20, minHeight: 20, flexShrink: 0 }}
-              onPress={selectNextReview}
-            >
-              <View style={{ ...row, gap: 2 }}>
-                <Text style={textToken("shortcut", nextReview() ? c().ink2 : c().inkDisabled)}>
-                  下一未审阅
-                </Text>
-                <Icon name="right" size={10} color={nextReview() ? c().ink3 : c().inkDisabled} />
-              </View>
-            </Btn>
-          </View>
-        </If>
       </View>
       <Collapse open={search()}>
         <View style={{ paddingHorizontal: 10, paddingTop: 10, paddingBottom: 4 }}>
@@ -437,6 +463,7 @@ function FileList<T>(p: {
           >
             <If when={showEmpty()}>
               <EmptyState
+                illustration={filtering() ? "folder" : "check"}
                 label={emptyLabel()}
                 actionLabel={filtering() ? "重置筛选" : undefined}
                 onAction={filtering() ? () => q.set("") : undefined}
@@ -473,6 +500,7 @@ function FileList<T>(p: {
                             () => (item() as Extract<TreeRow<T>, { kind: "file" }>).item,
                             () => item().depth,
                             nav.bind(slot),
+                            (e) => handleTreeFileKeyDown(slot(), e),
                           )}
                         >
                           <TreeDirRow
@@ -481,22 +509,10 @@ function FileList<T>(p: {
                             name={(item() as Extract<TreeRow<T>, { kind: "dir" }>).name}
                             depth={item().depth}
                             collapsed={(item() as Extract<TreeRow<T>, { kind: "dir" }>).collapsed}
-                            onToggle={() => {
-                              const dirKey = (item() as Extract<TreeRow<T>, { kind: "dir" }>).key;
-                              const prevRows = treeRows().length;
-                              const next = new Set(collapsed());
-                              if (next.has(dirKey)) next.delete(dirKey);
-                              else next.add(dirKey);
-                              const root = fileTree();
-                              const nextRows = root ? flattenFileTree(root, next).length : prevRows;
-                              if (Math.max(prevRows, nextRows) <= VIRTUALIZE_MIN_ITEMS) {
-                                animateNextLayout({
-                                  target: treeContainer,
-                                  itemDelta: nextRows - prevRows,
-                                  mode: "spring",
-                                });
-                              }
-                              collapsed.set(next);
+                            onToggle={() => toggleDir((item() as Extract<TreeRow<T>, { kind: "dir" }>).key)}
+                            onKeyDown={(e) => {
+                              const dir = item() as Extract<TreeRow<T>, { kind: "dir" }>;
+                              handleTreeDirKeyDown(slot(), dir.key, dir.collapsed, e);
                             }}
                           />
                         </If>
@@ -515,6 +531,7 @@ function FileList<T>(p: {
                           () => (item() as Extract<TreeRow<T>, { kind: "file" }>).item,
                           () => item().depth,
                           nav.bind(slot),
+                          (e) => handleTreeFileKeyDown(slot(), e),
                         )}
                       >
                         <TreeDirRow
@@ -523,22 +540,10 @@ function FileList<T>(p: {
                           name={(item() as Extract<TreeRow<T>, { kind: "dir" }>).name}
                           depth={item().depth}
                           collapsed={(item() as Extract<TreeRow<T>, { kind: "dir" }>).collapsed}
-                          onToggle={() => {
-                            const dirKey = (item() as Extract<TreeRow<T>, { kind: "dir" }>).key;
-                            const prevRows = treeRows().length;
-                            const next = new Set(collapsed());
-                            if (next.has(dirKey)) next.delete(dirKey);
-                            else next.add(dirKey);
-                            const root = fileTree();
-                            const nextRows = root ? flattenFileTree(root, next).length : prevRows;
-                            if (Math.max(prevRows, nextRows) <= VIRTUALIZE_MIN_ITEMS) {
-                              animateNextLayout({
-                                target: treeContainer,
-                                itemDelta: nextRows - prevRows,
-                                mode: "spring",
-                              });
-                            }
-                            collapsed.set(next);
+                          onToggle={() => toggleDir((item() as Extract<TreeRow<T>, { kind: "dir" }>).key)}
+                          onKeyDown={(e) => {
+                            const dir = item() as Extract<TreeRow<T>, { kind: "dir" }>;
+                            handleTreeDirKeyDown(slot(), dir.key, dir.collapsed, e);
                           }}
                         />
                       </If>
@@ -551,6 +556,59 @@ function FileList<T>(p: {
           </View>
         </Scroll>
         )}
+        <If when={showReviewBar()}>
+          <View
+            style={{
+              ...row,
+              gap: 8,
+              paddingHorizontal: 12,
+              paddingVertical: 7,
+              borderTopWidth: 1,
+              borderColor: c().lineSoft,
+              backgroundColor: c().contentBg,
+              flexShrink: 0,
+              flexWrap: "nowrap",
+            }}
+          >
+            <FadeLabel value={String(model.s.reviewedCount())}>
+              <Text
+                testID="reviewProgress"
+                role="status"
+                accessibilityLiveRegion="polite"
+                style={{ ...textToken("microMono", c().ink3), ...tabular }}
+              >
+                {`已审阅 ${model.s.reviewedCount()}/${model.items.length}`}
+              </Text>
+            </FadeLabel>
+            <View style={{ ...fill, height: 2.5, borderRadius: 2, backgroundColor: c().line, overflow: "hidden" }}>
+              <View
+                style={{
+                  height: 2.5,
+                  borderRadius: 2,
+                  width: `${(100 * model.s.reviewedCount()) / Math.max(1, model.items.length)}%`,
+                  backgroundColor: c().addBar,
+                }}
+              />
+            </View>
+            <Btn
+              id="nextUnreviewedFile"
+              accessibilityLabel="下一未审阅"
+              density="xs"
+              size={11}
+              tip={`跳到下一个可见的未审阅文件（${shortcutLabel("nextUnreviewed")}），进度包含全部改动文件`}
+              disabled={!nextReview()}
+              style={{ paddingHorizontal: 4, height: 20, minHeight: 20, flexShrink: 0 }}
+              onPress={selectNextReview}
+            >
+              <View style={{ ...row, gap: 2 }}>
+                <Text style={textToken("microMono", nextReview() ? c().ink2 : c().inkDisabled)}>
+                  下一未审阅
+                </Text>
+                <Icon name="right" size={10} color={nextReview() ? c().ink3 : c().inkDisabled} />
+              </View>
+            </Btn>
+          </View>
+        </If>
         {model.footer ?? null}
       </View>
     </View>
@@ -562,7 +620,12 @@ export function Files(p: FileListProps<Change>) {
   const tree = computed(() => s.pref().historyTree);
   const isActive = (file: Change) => p.active === file;
 
-  function entry(f: () => Change, depth: () => number, navigation: RowNavigation) {
+  function entry(
+    f: () => Change,
+    depth: () => number,
+    navigation: RowNavigation,
+    onKeyDown?: (e: import("nsh").KeyEvent) => void,
+  ) {
     const path = () => pathOf(f());
     const active = () => isActive(f());
     const hovered = signal(false);
@@ -603,6 +666,7 @@ export function Files(p: FileListProps<Change>) {
           selected={active()}
           accessibilityLabel={f().originalPath ? `${f().originalPath} 重命名为 ${path()}` : path()}
           focusable
+          onKeyDown={onKeyDown}
           onPress={() => {
             if (active()) return;
             p.select(f());
@@ -697,7 +761,12 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
     return list;
   }
 
-  function entry(f: () => FileStatus, depth: () => number, navigation: RowNavigation) {
+  function entry(
+    f: () => FileStatus,
+    depth: () => number,
+    navigation: RowNavigation,
+    onKeyDown?: (e: import("nsh").KeyEvent) => void,
+  ) {
     const display = computed(() => splitGitPath(f().path));
     const status = computed(() => fileStatusDisplay(f()));
     const on = () => s.chosenSet().has(f().path);
@@ -787,6 +856,7 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
           role={tree() ? "treeitem" : "button"}
           selected={active()}
           focusable
+          onKeyDown={onKeyDown}
           onPress={() => {
             if (active()) return;
             p.select(f());

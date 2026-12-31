@@ -160,21 +160,23 @@ function MergeRefreshActions(props: {
 export function WorkspaceBannerSlot(props: { s: State; fallbackFocus?: () => void }) {
   const s = props.s;
   // 仅追踪当前激活的横幅键列表，避免冲突序号、概览或操作详情微调时卸载重建整个横幅子树。
+  // 概览页已内置「需要关注」卡片承载持续性状态（冲突、进行中操作、分离 HEAD），不在顶部重复堆叠。
   const entryKeys = computed((prev?: string[]): string[] => {
     const keys: string[] = [];
+    const onOverview = s.tab() === "overview" && !s.skeleton() && !s.workspaceError();
     if (s.gitError()) keys.push("gitError");
     const activeOp = s.activeOperation();
     if (activeOp?.showBanner) keys.push(`activeOp:${activeOp.id}`);
     const hasConflicts = s.conflictFiles().length > 0;
-    if (hasConflicts) keys.push("conflict");
+    if (hasConflicts && !onOverview) keys.push("conflict");
     if (s.noticeError()) keys.push("notice");
     const commitReport = s.submission.report();
     const highPriorityCommit =
       !!commitReport &&
       (commitReport.review || commitReport.refresh || !!commitReport.retryPush || commitReport.tone === "danger");
     if (highPriorityCommit) keys.push("commitReport");
-    if (s.overview()?.operation && !hasConflicts) keys.push("ongoingOp");
-    if (s.overview()?.head.kind === "detached") keys.push("detached");
+    if (s.overview()?.operation && !hasConflicts && !onOverview) keys.push("ongoingOp");
+    if (s.overview()?.head.kind === "detached" && !onOverview) keys.push("detached");
     if (commitReport && !highPriorityCommit) keys.push("commitReport");
     if (s.operationReport()) keys.push("opReport");
     if (prev && prev.length === keys.length && prev.every((item, i) => item === keys[i])) {

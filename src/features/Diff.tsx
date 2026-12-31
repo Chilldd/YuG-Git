@@ -298,13 +298,14 @@ function DiffChrome(p: {
     () => measuredPaneWidth() || Math.max(0, windowSize().width - (s.measured() ?? s.left())),
   );
   const scale = () => textScale();
+  const availWidth = computed(() => paneWidth() / scale());
   const hasTabs = () => !!p.comparisonTabs;
+  // 三档单调断点：紧凑(<580) / 标准(580~759) / 宽敞(>=760)；比较器在宽敞档内联，绝不反向挤压其他按钮。
   const tabsInSecondaryBar = () =>
-    hasTabs() && paneWidth() < (p.isNonText ? 560 : 780) * scale();
-  // 窄窗把破坏性动作和分块撤销一起收入菜单，让出文件名和换行的位置。
-  const discardInMenu = () => !p.readOnly && paneWidth() < 680 * scale();
-  const inlineReview = computed(() => paneWidth() >= 580 * scale());
-  const showReviewLabel = computed(() => paneWidth() >= 850 * scale());
+    hasTabs() && availWidth() < (p.isNonText ? 560 : 760);
+  const discardInMenu = () => !p.readOnly && availWidth() < 680;
+  const inlineReview = computed(() => availWidth() >= 580);
+  const showReviewLabel = computed(() => availWidth() >= 760);
   const stale = computed(() => !!p.reviewAction && s.review.status(p.path) === "stale");
   const reviewPrimary = computed(
     () => !!p.reviewAction && !p.reviewAction.reviewed && !stale() && !p.reviewAction.disabled && !p.switching,
@@ -387,47 +388,61 @@ function DiffChrome(p: {
                   disabled={p.reviewAction!.disabled || !!p.switching}
                   density="md"
                   weight={500}
-                  color={p.reviewAction!.reviewed ? c().addInk : stale() ? c().warnInk : c().ink}
+                  color={
+                    reviewPrimary()
+                      ? undefined
+                      : p.reviewAction!.reviewed
+                        ? c().addInk
+                        : stale()
+                          ? c().warnInk
+                          : c().ink
+                  }
                   style={{
                     paddingHorizontal: 0,
                     width: showReviewLabel() ? scalePx(88) : scaledControlHeight("md"),
                     gap: toolbarTokens.iconGap,
                     flexShrink: 0,
-                    borderWidth: 1,
-                    borderColor:
-                      p.reviewAction!.disabled || p.switching
-                        ? c().disabledBorder
-                        : p.reviewAction!.reviewed
-                          ? c().statusAddedBorder
-                          : stale()
-                            ? c().warnBorder
-                            : c().secondaryBtnBorder,
-                    boxShadow: undefined,
                     borderRadius: toolbarTokens.radius,
-                    backgroundColor:
-                      p.reviewAction!.disabled || p.switching
-                        ? c().disabledBg
-                        : p.reviewAction!.reviewed
-                          ? c().statusAddedBg
-                          : stale()
-                            ? c().warnBg
-                            : c().canvas,
+                    ...(reviewPrimary()
+                      ? {}
+                      : {
+                          borderWidth: 1,
+                          borderColor:
+                            p.reviewAction!.disabled || p.switching
+                              ? c().disabledBorder
+                              : p.reviewAction!.reviewed
+                                ? c().statusAddedBorder
+                                : stale()
+                                  ? c().warnBorder
+                                  : c().secondaryBtnBorder,
+                          boxShadow: undefined,
+                          backgroundColor:
+                            p.reviewAction!.disabled || p.switching
+                              ? c().disabledBg
+                              : p.reviewAction!.reviewed
+                                ? c().statusAddedBg
+                                : stale()
+                                  ? c().warnBg
+                                  : c().canvas,
+                        }),
                   }}
                   hoverStyle={
-                    p.reviewAction!.reviewed
-                      ? { backgroundColor: c().statusAddedBg, borderColor: c().statusAddedInk }
-                      : stale()
-                        ? { backgroundColor: c().warnBg, borderColor: c().warnInk }
-                        : !p.reviewAction!.disabled && !p.switching
-                          ? { backgroundColor: c().secondaryBtnHover, borderColor: c().lineStrong }
+                    reviewPrimary()
+                      ? undefined
+                      : p.reviewAction!.reviewed
+                        ? { backgroundColor: c().statusAddedBg, borderColor: c().statusAddedInk }
+                        : stale()
+                          ? { backgroundColor: c().warnBg, borderColor: c().warnInk }
                           : undefined
                   }
                   activeStyle={
-                    p.reviewAction!.reviewed
-                      ? { backgroundColor: c().statusAddedBorder, borderColor: c().statusAddedInk, boxShadow: undefined }
-                      : stale()
-                        ? { backgroundColor: c().warnBorder, borderColor: c().warnInk, boxShadow: undefined }
-                        : { backgroundColor: c().pressed, borderColor: c().lineStrong, boxShadow: undefined }
+                    reviewPrimary()
+                      ? undefined
+                      : p.reviewAction!.reviewed
+                        ? { backgroundColor: c().statusAddedBorder, borderColor: c().statusAddedInk, boxShadow: undefined }
+                        : stale()
+                          ? { backgroundColor: c().warnBorder, borderColor: c().warnInk, boxShadow: undefined }
+                          : { backgroundColor: c().pressed, borderColor: c().lineStrong, boxShadow: undefined }
                   }
                   onPress={() => p.reviewAction?.onPress()}
                 />
@@ -828,24 +843,21 @@ export function Diff(p: {
     keymap.bind(
       {
         [shortcutBinding("diffContext")]: () => {
-          if (canExpand()) toggleExpand();
+          if (!s.hasBlockingModal() && canExpand()) toggleExpand();
         },
         [shortcutBinding("diffPrevHunk")]: () => {
-          navigateHunk("prev");
+          if (!s.hasBlockingModal()) navigateHunk("prev");
         },
         [shortcutBinding("diffNextHunk")]: () => {
-          navigateHunk("next");
+          if (!s.hasBlockingModal()) navigateHunk("next");
         },
       },
       { when: "notEditing" },
     ),
   );
 
-  // 窄栏下保留一键换行。比较范围内联时，给三段选择器留出空间。
-  const inlineWrap = (width: number) => {
-    const available = width / textScale();
-    return available >= 600 && (!p.comparisonTabs || available < 780 || available >= 1100);
-  };
+  // 单调三档宽度控制：标准档(>=580)起即保留一键换行，不再因比较器内联而反直觉隐藏。
+  const inlineWrap = (width: number) => width / textScale() >= 580;
 
   function content() {
     const f = () => p.file!;
@@ -1191,17 +1203,15 @@ export function Diff(p: {
         comparisonTabs={p.comparisonTabs}
         reviewAction={p.reviewAction}
         headerExtra={(paneWidth) => {
-          const compactToggles = computed(
-            () => paneWidth() < (p.comparisonTabs ? 1100 : 800) * textScale(),
-          );
-          const compactLayout = computed(() => paneWidth() < 420 * textScale());
-          const compactLoading = computed(() => showLoading() && paneWidth() < 560 * textScale());
-          const showHunkNav = computed(() => hasHunks() && paneWidth() >= 360 * textScale());
-          const showHunkCounter = computed(() => hasHunks() && paneWidth() >= 520 * textScale());
-          const showFileNav = computed(() => peerFiles().length > 1 && paneWidth() >= (p.comparisonTabs ? 1110 : 900) * textScale());
-          const showSearchBtn = computed(() => paneWidth() >= 420 * textScale());
-          const showSplitSegmented = computed(() => supportsSplit() && !compactLayout());
-          const showExpandBtn = computed(() => canExpand() && !compactToggles());
+          const avail = computed(() => paneWidth() / textScale());
+          const isCompact = computed(() => avail() < 580);
+          const isWide = computed(() => avail() >= 760);
+          const compactLoading = computed(() => showLoading() && isCompact());
+          const showHunkNav = computed(() => hasHunks() && avail() >= 360);
+          const showHunkCounter = computed(() => hasHunks() && !isCompact());
+          const showSearchBtn = computed(() => !isCompact());
+          const showSplitSegmented = computed(() => supportsSplit() && !isCompact());
+          const showExpandBtn = computed(() => canExpand() && isWide());
           const showWrapBtn = computed(() => inlineWrap(paneWidth()));
           return (
             <View style={{ ...row, flexGrow: 1, flexShrink: 0, gap: 0 }}>
@@ -1252,100 +1262,54 @@ export function Diff(p: {
                   />
                 </ToolbarGroup>
               </If>
-              <If when={showSearchBtn() && (showFileNav() || showHunkNav() || showSplitSegmented() || showExpandBtn() || showWrapBtn())}>
-                <ToolbarSeparator testID="diffSepSearchNav" compact={paneWidth() < 760 * textScale()} />
+              <If when={showSearchBtn() && (showHunkNav() || showSplitSegmented() || showExpandBtn() || showWrapBtn())}>
+                <ToolbarSeparator testID="diffSepSearchNav" compact={!isWide()} />
               </If>
-              <If when={showFileNav() || showHunkNav()}>
+              <If when={showHunkNav()}>
                 <ToolbarGroup testID="diffNavGroup" gap={6}>
-                  <If when={showFileNav()}>
-                    <ToolbarCluster testID="diffFileNav" tone="subtle" gap={1} paddingHorizontal={1}>
-                      <Btn
-                        id="diffPrevFile"
-                        icon="left"
-                        density="md"
-                        tip={
-                          peerIndex() > 0
-                            ? `上一个文件（${peerIndex()}/${peerFiles().length}）`
-                            : "已是第一个文件"
-                        }
-                        accessibilityLabel="上一个文件"
-                        disabled={!canStepFile(-1)}
-                        style={diffNavButtonStyle()}
-                        onPress={() => stepFile(-1)}
-                      />
-                      <View style={diffNavCountStyle()}>
+                  <ToolbarCluster testID="diffHunkNav" tone="subtle" gap={1} paddingHorizontal={1}>
+                    <Btn
+                      id="diffPrevHunk"
+                      icon="up"
+                      density="md"
+                      tip={`上一处更改（${shortcutLabel("diffPrevHunk")}）`}
+                      accessibilityLabel="上一处更改"
+                      disabled={!!p.switching}
+                      style={diffNavButtonStyle()}
+                      onPress={() => navigateHunk("prev")}
+                    />
+                    <If when={showHunkCounter()}>
+                      <View
+                        testID={activeHunk() === null ? undefined : "diffHunkBadge-" + activeHunk()}
+                        style={diffNavCountStyle()}
+                      >
                         <Text
-                          testID="diffFilePosition"
+                          testID="diffHunkCounter"
                           style={{
                             ...textToken("monoStrong", c().ink2),
                             textAlign: "center",
                             numberOfLines: 1,
                           }}
                         >
-                          {peerIndex() + 1}/{peerFiles().length}
+                          {hunkLabel()}
                         </Text>
                       </View>
-                      <Btn
-                        id="diffNextFile"
-                        icon="right"
-                        density="md"
-                        tip={
-                          peerIndex() >= 0 && peerIndex() < peerFiles().length - 1
-                            ? `下一个文件（${peerIndex() + 2}/${peerFiles().length}）`
-                            : "已是最后一个文件"
-                        }
-                        accessibilityLabel="下一个文件"
-                        disabled={!canStepFile(1)}
-                        style={diffNavButtonStyle()}
-                        onPress={() => stepFile(1)}
-                      />
-                    </ToolbarCluster>
-                  </If>
-                  <If when={showHunkNav()}>
-                    <ToolbarCluster testID="diffHunkNav" tone="subtle" gap={1} paddingHorizontal={1}>
-                      <Btn
-                        id="diffPrevHunk"
-                        icon="up"
-                        density="md"
-                        tip={`上一处更改（${shortcutLabel("diffPrevHunk")}）`}
-                        accessibilityLabel="上一处更改"
-                        disabled={!!p.switching}
-                        style={diffNavButtonStyle()}
-                        onPress={() => navigateHunk("prev")}
-                      />
-                      <If when={showHunkCounter()}>
-                        <View
-                          testID={activeHunk() === null ? undefined : "diffHunkBadge-" + activeHunk()}
-                          style={diffNavCountStyle()}
-                        >
-                          <Text
-                            testID="diffHunkCounter"
-                            style={{
-                              ...textToken("monoStrong", c().ink2),
-                              textAlign: "center",
-                              numberOfLines: 1,
-                            }}
-                          >
-                            {hunkLabel()}
-                          </Text>
-                        </View>
-                      </If>
-                      <Btn
-                        id="diffNextHunk"
-                        icon="down"
-                        density="md"
-                        tip={`下一处更改（${shortcutLabel("diffNextHunk")}）`}
-                        accessibilityLabel="下一处更改"
-                        disabled={!!p.switching}
-                        style={diffNavButtonStyle()}
-                        onPress={() => navigateHunk("next")}
-                      />
-                    </ToolbarCluster>
-                  </If>
+                    </If>
+                    <Btn
+                      id="diffNextHunk"
+                      icon="down"
+                      density="md"
+                      tip={`下一处更改（${shortcutLabel("diffNextHunk")}）`}
+                      accessibilityLabel="下一处更改"
+                      disabled={!!p.switching}
+                      style={diffNavButtonStyle()}
+                      onPress={() => navigateHunk("next")}
+                    />
+                  </ToolbarCluster>
                 </ToolbarGroup>
               </If>
-              <If when={(showFileNav() || showHunkNav()) && (showSplitSegmented() || showExpandBtn() || showWrapBtn())}>
-                <ToolbarSeparator testID="diffSepNavView" compact={paneWidth() < 760 * textScale()} />
+              <If when={showHunkNav() && (showSplitSegmented() || showExpandBtn() || showWrapBtn())}>
+                <ToolbarSeparator testID="diffSepNavView" compact={!isWide()} />
               </If>
               <If when={showSplitSegmented() || showExpandBtn() || showWrapBtn()}>
                 <ToolbarGroup testID="diffViewGroup" gap={4}>
@@ -1380,20 +1344,20 @@ export function Diff(p: {
                   </If>
                 </ToolbarGroup>
               </If>
-              <If when={showSearchBtn() || showFileNav() || showHunkNav() || showSplitSegmented() || showExpandBtn() || showWrapBtn()}>
-                <ToolbarSeparator testID="diffSepViewActions" compact={paneWidth() < 760 * textScale()} />
+              <If when={showSearchBtn() || showHunkNav() || showSplitSegmented() || showExpandBtn() || showWrapBtn()}>
+                <ToolbarSeparator testID="diffSepViewActions" compact={!isWide()} />
               </If>
             </View>
           );
         }}
         overflowItems={(paneWidth) => {
-          const compactToggles = paneWidth() < (p.comparisonTabs ? 1100 : 800) * textScale();
-          const compactLayout = paneWidth() < 420 * textScale();
-          const compactHunkNav = paneWidth() < 360 * textScale();
-          const compactFileNav = paneWidth() < (p.comparisonTabs ? 1110 : 900) * textScale();
+          const avail = paneWidth() / textScale();
+          const isCompact = avail < 580;
+          const isWide = avail >= 760;
+          const compactHunkNav = avail < 360;
           const items: (RowActionItem | null | undefined)[] = [];
           if (p.onDiscardHunk && activeRange() !== null) items.push({
-            id: "discardActiveHunkMenuItem", label: "撤销当前代码块", destructive: true,
+            id: "discardActiveHunkMenuItem", label: "撤销当前代码块…", destructive: true,
             disabled: !!p.switching || !!s.busy(),
             onSelect: () => { const index = activeRange(); if (index !== null && !p.switching) p.onDiscardHunk?.(index); },
           });
@@ -1418,8 +1382,8 @@ export function Diff(p: {
               void s.copy(file.patch, `差异${truncated} · ${pathOf(file)}`);
             },
           });
-          // 窄窗口下保留文件导航入口，与宽窗口使用相同的选择逻辑。
-          if (peerFiles().length > 1 && compactFileNav) {
+          if (peerFiles().length > 1) {
+            items.push({ type: "separator" });
             items.push({
               id: "diffPrevFileMenuItem",
               label: "上一个文件",
@@ -1432,7 +1396,7 @@ export function Diff(p: {
               onSelect: () => stepFile(1),
             });
           }
-          if (compactLayout) {
+          if (isCompact) {
             items.push({ type: "separator" });
             items.push({
               id: "diffSearchMenuItem",
@@ -1440,7 +1404,6 @@ export function Diff(p: {
               checked: searchOpen(),
               onSelect: () => (searchOpen() ? closeSearch() : openSearch()),
             });
-            items.push({ type: "separator" });
           }
           if (hasHunks() && compactHunkNav) {
             items.push({
@@ -1455,9 +1418,9 @@ export function Diff(p: {
               disabled: !!p.switching,
               onSelect: () => navigateHunk("next"),
             });
-            items.push({ type: "separator" });
           }
-          if (supportsSplit() && compactLayout) {
+          if (supportsSplit() && isCompact) {
+            items.push({ type: "separator" });
             items.push({
               id: "diffSplitMenuItem",
               label: t("split"),
@@ -1470,9 +1433,8 @@ export function Diff(p: {
               checked: !split(),
               onSelect: () => s.save({ split: false }),
             });
-            items.push({ type: "separator" });
           }
-          if (canExpand() && compactToggles) {
+          if (canExpand() && !isWide) {
             items.push({
               id: "toggleFullContextMenuItem",
               label: isExpanded() ? "默认上下文" : "完整上下文",
@@ -1572,7 +1534,7 @@ export function Diff(p: {
                       flexShrink: 0,
                     }}
                   />
-                  <Text style={{ ...textToken("shortcut", c().ink3), fontWeight: 500, numberOfLines: 1 }}>
+                  <Text style={{ ...textToken("microMono", c().ink3), numberOfLines: 1 }}>
                     {(p.labels ?? ["修改前 · HEAD", "修改后 · 工作区"])[idx] ?? ""}
                   </Text>
                 </View>

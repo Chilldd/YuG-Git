@@ -47,6 +47,8 @@ const paths = {
   changes: "M16.5 3.8a2.5 2.5 0 0 1 3.7 3.5L8.5 19H4v-4.5Z M14 6.5l3.5 3.5",
   history: "M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17ZM12 7.5V12l3 2",
   sidebar: "M4 5h16a1.5 1.5 0 0 1 1.5 1.5v11A1.5 1.5 0 0 1 20 19H4a1.5 1.5 0 0 1-1.5-1.5v-11A1.5 1.5 0 0 1 4 5ZM9.5 5v14",
+  sidebarCollapse: "M5 5v14M19 12H9.5M13.5 8l-4 4 4 4",
+  sidebarExpand: "M5 5v14M9.5 12H19M15 8l4 4-4 4",
   chevronsUpDown: "m8 9 4-4 4 4M8 15l4 4 4-4",
   settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 9.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4ZM9 19.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4Z",
   terminal: "m5 8 5 4-5 4M12 16h7",
@@ -87,6 +89,7 @@ export function Icon(p: {
   name: IconName;
   size?: number;
   color?: string;
+  strokeWidth?: number;
   rotate?: boolean;
   solid?: boolean;
   busy?: boolean;
@@ -112,7 +115,7 @@ export function Icon(p: {
         ctx.scale(scale, scale);
         ctx.strokeStyle = p.color ?? c().ink2;
         // 勾选图标在不同尺寸下保持同一视觉线宽，避免与其它 14px 图标并排时忽粗忽细。
-        ctx.lineWidth = p.name === "check" ? (2.8 * 10) / dimSize() : 1.65;
+        ctx.lineWidth = p.strokeWidth ?? (p.name === "check" ? (2.8 * 10) / dimSize() : 1.65);
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
         const path = new Path2D(paths[p.name]);

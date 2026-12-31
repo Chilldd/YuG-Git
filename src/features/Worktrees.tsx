@@ -9,7 +9,7 @@ import {
 import { computed, effect, linkedSignal, signal, untracked, Scroll, Text, View, type ViewRef } from "nsh";
 import { repoName, type LinkedWorktree } from "../contracts/git";
 import type { State } from "../app/state";
-import { dim, fill, palette as c, row, scalePx, textToken, toolbarTokens } from "../design/theme";
+import { dim, fill, measure, palette as c, row, scalePx, textToken, toolbarTokens } from "../design/theme";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import { VIRTUALIZE_MIN_ITEMS } from "../ui/virtualWindow";
 import {
@@ -158,6 +158,7 @@ export function WorktreeList(props: { s: State; hideHeader?: boolean }) {
         </EmptyState>
       ) : !w.items().length ? (
         <EmptyState
+          illustration="worktree"
           label="暂无关联工作树"
           actionLabel="新建工作树"
           onAction={w.startCreate}
@@ -231,12 +232,11 @@ export function WorktreeList(props: { s: State; hideHeader?: boolean }) {
                       >
                         <Icon name={wt().locked ? "lock" : "branch"} size={14} color={c().tileIconInk} />
                       </View>
-                      <View style={{ ...fill, gap: 3, justifyContent: "center", minWidth: 0 }}>
+                      <View style={{ ...fill, gap: 4, justifyContent: "center", minWidth: 0 }}>
                         <View style={{ ...row, gap: 6, minWidth: 0 }}>
                           <Text
                             style={{
-                              ...textToken(active() ? "fileListSelected" : "fileList", active() ? c().ink : c().ink2),
-                              fontWeight: 600,
+                              ...textToken(active() ? "fileListSelected" : "fileTitle", active() ? c().ink : c().ink2),
                               numberOfLines: 1,
                               flexShrink: 1,
                             }}
@@ -244,20 +244,20 @@ export function WorktreeList(props: { s: State; hideHeader?: boolean }) {
                             {title()}
                           </Text>
                           {badges()
-                            .slice(0, 2)
+                            .slice(0, 3)
                             .map((badge) => (
                               <Badge label={badge.label} tone={badge.tone} />
                             ))}
-                          {badges().length > 2 ? (
+                          {badges().length > 3 ? (
                             <Badge
-                              label={`+${badges().length - 2}`}
+                              label={`+${badges().length - 3}`}
                               tone="neutral"
                               mono
                               tooltip={badges().map((b) => b.label).join(" · ")}
                             />
                           ) : null}
                         </View>
-                        <Text style={{ ...textToken("mono", c().ink3), fontSize: 11.5, textOverflow: "ellipsis-middle", numberOfLines: 1 }}>
+                        <Text style={{ ...textToken("mono", c().ink3), textOverflow: "ellipsis-middle", numberOfLines: 1 }}>
                           {repoName(wt().path)}
                         </Text>
                       </View>
@@ -349,7 +349,7 @@ export function CreateWorktreeForm(props: { s: State }) {
       </PanelHeader>
       <Scroll style={{ ...fill, padding: 24 }} smoothWheel>
         <View style={{ maxWidth: 520, gap: 16 }}>
-          <Text style={textToken("body", c().ink2)}>
+          <Text style={{ ...textToken("prose", c().ink2), maxWidth: measure.prose }}>
             基于现有分支在独立目录中创建关联工作树，适合并行处理多条分支任务而不打断当前工作区。
           </Text>
           {w.actionError() ? (

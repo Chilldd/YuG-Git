@@ -211,6 +211,7 @@ export function createState(service: GitService) {
   });
   const searchRequestSeq = signal(0);
   const diffSearchRequestSeq = signal(0);
+  const stashFocusRequestSeq = signal(0);
   const activeSearchTarget = signal<"list" | "diff">("list");
   const shortcutsOpen = signal(false);
   const currentRepo = computed(() => repos().find((entry) => entry.id === repo()));
@@ -360,9 +361,11 @@ export function createState(service: GitService) {
     const ov = overview();
     if (!ov) return 0;
     let count = 0;
-    if (conflictFiles().length > 0) count++;
+    const hasConflicts = conflictFiles().length > 0;
+    if (hasConflicts) count++;
     else if (ov.operation) count++;
     if (ov.head.kind === "detached") count++;
+    if (overviewFiles().length > 0 && !hasConflicts) count++;
     const ab = ov.head.upstream?.aheadBehind;
     if (ab && ab.behind > 0) count++;
     if ((ab && ab.ahead > 0) || (ov.head.kind === "branch" && !ov.head.upstream)) count++;
@@ -1500,6 +1503,8 @@ export function createState(service: GitService) {
     overviewFiles,
     review,
     reviewedCount,
+    hasBlockingModal: () =>
+      shortcutsOpen() || cloneOpen() || !!confirm() || !!submission.preview() || popup() === "externalTools",
     // 快捷键不能穿透弹窗，也不能在切换工作树或复核期间跳到别的文件。
     canUseReviewShortcuts: () =>
       tab() === "changes" && canEditDraft() && !busy() && !refreshing() && !review.pending() &&
@@ -1512,6 +1517,7 @@ export function createState(service: GitService) {
     selectConflict,
     searchRequestSeq,
     diffSearchRequestSeq,
+    stashFocusRequestSeq,
     activeSearchTarget,
     shortcutsOpen,
     activeOverviewFile,

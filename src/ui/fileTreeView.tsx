@@ -39,6 +39,7 @@ export function TreeDirRow(p: {
   depth: number;
   collapsed: boolean;
   onToggle: () => void;
+  onKeyDown?: (e: import("nsh").KeyEvent) => void;
 }) {
   return (
     <FocusableRow
@@ -49,6 +50,7 @@ export function TreeDirRow(p: {
       expanded={!p.collapsed}
       accessibilityLabel={`${p.name}，目录，${p.collapsed ? "已折叠" : "已展开"}`}
       onPress={p.onToggle}
+      onKeyDown={p.onKeyDown}
       style={{
         ...row,
         height: scaledTreeRow().height,

@@ -247,7 +247,7 @@ export function Select(p: {
             borderColor: p.disabled ? c().disabledBorder : p.invalid ? c().delInk : c().line,
             backgroundColor: p.disabled ? c().disabledBg : c().canvas,
             opacity: p.disabled ? 0.72 : 1,
-            cursor: p.disabled ? "not-allowed" : "pointer",
+            cursor: p.disabled ? "not-allowed" : "default",
             ...(p.width !== undefined ? { width: p.width } : {}),
             ...interactionTransition("field", "border-color, background-color"),
             ...p.style,

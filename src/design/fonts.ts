@@ -1,9 +1,10 @@
 // 集中注册与导出应用字体栈，禁止在业务组件中各自声明字体族。
-// 全部随应用打包字体均采用 SIL Open Font License 1.1，由 NSH 原生引擎在首帧前单次注册：
-// - 英文 UI：Inter（Regular 400 / Medium 500 / SemiBold 600，WOFF2）
-// - 中文 UI 与代码中文回退：Source Han Sans SC VF（思源黑体 SC 可变字体，WOFF2，连续覆盖 400/500/600）
-// - 代码与 Diff：JetBrains Mono NL（无编程连字版，含 Regular/Medium/SemiBold/Italic，避免伪粗体与伪斜体）
-// - Emoji：使用各平台系统 Emoji 字体
+// 字体策略：
+// - Windows / macOS UI 文本优先使用系统原生经像素级微调（ClearType / CoreText Hinting）的字体，
+//   避免无 hinting 的超大字面率 CJK 可变字体在 12-13px 小字号下发糊、粘连成团；
+// - Linux 等缺少系统中文 UI 字体环境自动回退到随包注册的 Inter + Source Han Sans SC VF；
+// - 代码与 Diff 英文符号使用随包打包的 JetBrains Mono NL（关闭连字），中文回退同样优先系统原生清晰中文字体。
+import { platform } from "nsh";
 import interRegular from "../../assets/fonts/Inter-Regular.woff2";
 import interMedium from "../../assets/fonts/Inter-Medium.woff2";
 import interSemiBold from "../../assets/fonts/Inter-SemiBold.woff2";
@@ -25,8 +26,8 @@ function buildFontStack(families: readonly string[]): string {
     .join(", ");
 }
 
-const uiLatinPrimary = quoteFamily(interRegular || interMedium || interSemiBold || "Inter");
-const uiCjkPrimary = quoteFamily(sourceHanSansSC || "Source Han Sans SC VF");
+const uiLatinBundled = quoteFamily(interRegular || interMedium || interSemiBold || "Inter");
+const uiCjkBundled = quoteFamily(sourceHanSansSC || "Source Han Sans SC VF");
 const monoPrimary = quoteFamily(
   jetbrainsNLRegular || jetbrainsNLMedium || jetbrainsNLSemiBold || jetbrainsNLItalic || "JetBrains Mono NL",
 );
@@ -39,27 +40,33 @@ export const registeredFonts = {
   jetbrainsMonoNL: [jetbrainsNLRegular, jetbrainsNLMedium, jetbrainsNLSemiBold, jetbrainsNLItalic] as const,
 };
 
+const nativeUiFamilies: readonly string[] =
+  platform.os === "windows"
+    ? ['"Segoe UI Variable Text"', '"Segoe UI"', '"Microsoft YaHei UI"', '"Microsoft YaHei"', uiLatinBundled, uiCjkBundled]
+    : platform.os === "macos"
+      ? ['"-apple-system"', '"SF Pro Text"', '"PingFang SC"', '"Hiragino Sans GB"', uiLatinBundled, uiCjkBundled]
+      : [uiLatinBundled, '"Noto Sans SC"', '"Source Han Sans SC"', uiCjkBundled, '"PingFang SC"', '"Microsoft YaHei UI"'];
+
+const nativeCjkForMono: readonly string[] =
+  platform.os === "windows"
+    ? ['"Microsoft YaHei UI"', '"Microsoft YaHei"', '"Noto Sans SC"', uiCjkBundled]
+    : platform.os === "macos"
+      ? ['"PingFang SC"', '"Hiragino Sans GB"', '"Noto Sans SC"', uiCjkBundled]
+      : ['"Noto Sans SC"', '"Source Han Sans SC"', uiCjkBundled, '"Microsoft YaHei UI"'];
+
 export const uiFontFamily = buildFontStack([
-  uiLatinPrimary,
-  uiCjkPrimary,
-  '"Source Han Sans SC"',
-  '"Noto Sans SC"',
-  '"PingFang SC"',
-  '"Microsoft YaHei UI"',
+  ...nativeUiFamilies,
   ...emojiFallbacks,
   "sans-serif",
 ]);
 
 export const monoFontFamily = buildFontStack([
   monoPrimary,
-  uiCjkPrimary,
+  ...nativeCjkForMono,
   '"JetBrains Mono NL"',
   '"JetBrains Mono"',
   '"Cascadia Mono"',
   '"Consolas"',
-  '"Source Han Sans SC"',
-  '"Noto Sans SC"',
-  '"Microsoft YaHei UI"',
   ...emojiFallbacks,
   "monospace",
 ]);

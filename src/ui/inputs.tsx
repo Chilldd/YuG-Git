@@ -85,7 +85,10 @@ export function Btn(p: {
   hoverDanger?: boolean;
   framed?: boolean;
   disabled?: boolean;
+  focusable?: boolean;
+  accessibilityElementsHidden?: boolean;
   onPress?: () => void;
+  onMouseEnter?: () => void;
   controlRef?: (node: ViewRef | null) => void;
   onFocusIn?: () => void;
   onFocusOut?: () => void;
@@ -154,6 +157,7 @@ export function Btn(p: {
       onMouseEnter={() => {
         if (p.hoverDanger) hovered.set(true);
         if (p.tip) tip.enter();
+        p.onMouseEnter?.();
       }}
       onMouseLeave={() => {
         if (p.hoverDanger && hovered()) hovered.set(false);
@@ -164,6 +168,8 @@ export function Btn(p: {
         p.onPress?.();
       }}
       disabled={p.disabled}
+      focusable={p.focusable}
+      accessibilityElementsHidden={p.accessibilityElementsHidden}
       ref={p.controlRef}
       onFocusIn={() => {
         if (p.hoverDanger) focused.set(true);
@@ -564,6 +570,7 @@ export function FocusableRow(p: {
   onKeyDown?: (e: KeyEvent) => void;
   style?: ViewStyle;
   hoverStyle?: ViewStyle;
+  activeStyle?: ViewStyle;
   children: JSX.Element | (JSX.Element | null)[];
 }) {
   const state = (): AccessibilityState | undefined => {
@@ -574,6 +581,16 @@ export function FocusableRow(p: {
     return Object.keys(merged).length ? merged : undefined;
   };
   const tip = createDelayedTip();
+  const pressActiveStyle = () =>
+    p.disabled
+      ? undefined
+      : (p.activeStyle ??
+        (p.onPress
+          ? {
+              backgroundColor: c().pressed,
+              ...interactionTransition("press", "background-color"),
+            }
+          : undefined));
   return (
     <View
       testID={p.id}
@@ -599,8 +616,12 @@ export function FocusableRow(p: {
       onFocus={() => { p.navigation?.onFocus(); p.onFocus?.(); }}
       onBlur={() => { tip.leave(); p.navigation?.onBlur(); p.onBlur?.(); }}
       onKeyDown={p.onKeyDown}
-      style={p.style}
-      hoverStyle={p.hoverStyle}
+      style={{
+        cursor: p.disabled ? "not-allowed" : "default",
+        ...p.style,
+      }}
+      hoverStyle={p.disabled ? undefined : p.hoverStyle}
+      activeStyle={pressActiveStyle()}
       focusVisibleStyle={focusRingStyle()}
     >
       {p.children}
