@@ -13,7 +13,7 @@ const paths = {
   down: "m6 9 6 6 6-6",
   left: "m15 18-6-6 6-6",
   right: "m9 18 6-6-6-6",
-  fetch: "M12 3v10m-4-3 4 4 4-4M4 17v2q0 2 2 2h12q2 0 2-2v-2",
+  fetch: "M3.5 12a8.5 8.5 0 0 1 14.5-6l2.5 2.5M20.5 3.5v5h-5M20.5 12a8.5 8.5 0 0 1-14.5 6L3.5 15.5M3.5 20.5v-5h5",
   pull: "M12 4v11m-4.5-4.5 4.5 4.5 4.5-4.5M5 20h14",
   push: "M12 20V9m-4.5 4.5 4.5-4.5 4.5 4.5M5 4h14",
   close: "M6 6l12 12M18 6 6 18",
@@ -108,7 +108,7 @@ export function Icon(p: {
         height: dimSize(),
         pointerEvents: "none",
         ...(p.rotate !== undefined ? rotateStyle(p.rotate) : {}),
-        ...(p.busy ? (p.name === "refresh" ? spin() : pulse("busy")) : {}),
+        ...(p.busy ? (p.name === "refresh" || p.name === "fetch" ? spin() : pulse("busy")) : {}),
       }}
       draw={(ctx) => {
         const scale = dimSize() / 24;

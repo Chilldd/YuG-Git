@@ -226,7 +226,7 @@ function WorkspaceMain(props: { s: State; accessory?: WorkspaceAccessory }) {
           </View>
         )
       ) : s.overviewTab() ? (
-        <Overview s={s} remoteSync={<RemoteSyncControls s={s} />} />
+        <Overview s={s} />
       ) : s.stashTab() ? (
         <StashView s={s} />
       ) : s.tab() === "worktrees" ? (
@@ -331,7 +331,6 @@ function WorkspaceMain(props: { s: State; accessory?: WorkspaceAccessory }) {
                 </Text>
               </If>
             </View>
-            <RemoteSyncControls s={s} />
             <View style={fill} />
           </PageHeader>
           <ResizablePanelGroup
@@ -566,6 +565,7 @@ export function Shell(props: { service: GitService; accessory?: WorkspaceAccesso
             branchesTrigger={<BranchesFlyout s={s} sidebarMode compact={effectiveSidebarCollapsed} />}
             themeControl={<SidebarThemeControl s={s} collapsed={effectiveSidebarCollapsed} />}
             settingsControl={<SidebarSettingsControl s={s} />}
+            remoteSync={<RemoteSyncControls s={s} collapsed={effectiveSidebarCollapsed} />}
           />
           <View style={{ ...fill, backgroundColor: c().contentBg }}>
             <WorkspaceBannerSlot s={s} fallbackFocus={() => overviewTabNode?.focus()} />

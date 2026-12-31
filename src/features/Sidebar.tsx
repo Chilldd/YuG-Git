@@ -392,6 +392,8 @@ export function Sidebar(props: {
   branchesTrigger: JSX.Element;
   themeControl: JSX.Element;
   settingsControl: JSX.Element;
+  /** 远端同步按钮组，位于「概览」上方并独占一行，随侧栏折叠收起。 */
+  remoteSync?: JSX.Element;
   overviewTabRef?: (node: ViewRef | null) => void;
 }) {
   const s = props.s;
@@ -735,6 +737,24 @@ export function Sidebar(props: {
         style={{ ...fill, paddingHorizontal: 6, paddingTop: 6, paddingBottom: 12 }}
         smoothWheel
       >
+        {/* 远端同步按钮组：置于「概览」上方并拉开间隔，折叠时高度收为 0 并淡出。 */}
+        <View
+          role="group"
+          accessibilityLabel="远端同步"
+          accessibilityElementsHidden={collapsed()}
+          importantForAccessibility={collapsed() ? "no-hide-descendants" : "auto"}
+          style={{
+            height: collapsed() ? 0 : undefined,
+            marginTop: collapsed() ? 0 : 2,
+            marginBottom: collapsed() ? 0 : 12,
+            overflow: "hidden",
+            flexShrink: 0,
+            pointerEvents: collapsed() ? "none" : "auto",
+            ...sidebarFadeStyle(!collapsed()),
+          }}
+        >
+          {props.remoteSync}
+        </View>
         <View
           testID="tabs"
           role="tablist"

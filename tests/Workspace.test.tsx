@@ -368,7 +368,7 @@ test("工作区横幅切换与关闭提示后保持键盘焦点", async () => {
   expect(app.texts()).toContain("1/2");
 
   // 用键盘切换横幅：重建后的“下一条”按钮仍保持焦点，可连续按回车浏览
-  for (let i = 0; i < 14; i++) await app.keyboard.press("Tab");
+  for (let i = 0; i < 17; i++) await app.keyboard.press("Tab");
   await app.keyboard.press("Enter");
   await app.waitFor("2/2");
   expect(app.texts()).toContain("成功");

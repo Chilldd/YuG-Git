@@ -1,4 +1,4 @@
-import { computed, signal, Scroll, Text, View, windowSize, type JSX } from "nsh";
+import { computed, signal, Scroll, Text, View, windowSize } from "nsh";
 import { formatHeadSummary, shortSha, type Commit, type OngoingOperation } from "../contracts/git";
 import {
   border,
@@ -320,7 +320,7 @@ function QuickActionRow(p: {
   );
 }
 
-export function Overview(props: { s: State; remoteSync: JSX.Element }) {
+export function Overview(props: { s: State }) {
   const s = props.s;
   const branchCopy = createCopyFeedback();
   const expandedKey = signal<string | null>(null);
@@ -560,7 +560,6 @@ export function Overview(props: { s: State; remoteSync: JSX.Element }) {
             <AheadBehindBadge ahead={ab()?.ahead} behind={ab()?.behind} />
           </View>
         </View>
-        {props.remoteSync}
         <View style={fill} />
       </PageHeader>
 
