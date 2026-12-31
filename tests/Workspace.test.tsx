@@ -876,6 +876,8 @@ test("长耗时拉取锁定冲突控件、失败支持安全重试、成功展�
   await app.waitFor("进行中");
   await app.waitUntil(() => app.texts().some((t) => t.includes("拉取成功")));
   expect(app.texts()).toContain("成功");
+  const dismissBox = app.layout("id:dismissOperationReport")!;
+  expect(dismissBox.x + dismissBox.width).toBeLessThan(1280 - 120);
   await app.press("id:dismissOperationReport");
   await app.waitUntil(() => !app.shows("id:dismissOperationReport"));
 

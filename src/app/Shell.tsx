@@ -9,7 +9,6 @@ import {
   DiffPaneSkeleton,
   FileListSkeleton,
   HistoryListSkeleton,
-  Icon,
   OverviewSkeleton,
   PageHeader,
   PanelHeaderSkeleton,
@@ -323,29 +322,17 @@ function WorkspaceMain(props: { s: State; accessory?: WorkspaceAccessory }) {
         <View testID="changesPage" style={fill}>
           <PageHeader testID="changesHeader">
             <View style={{ ...row, gap: 8, minWidth: 0, flexShrink: 1, ...s.headerMotion }}>
-              <If
-                when={s.overviewFiles().length > 0}
-                else={
-                  <View style={{ ...row, gap: 6 }}>
-                    <Icon name="check" size={13} color={c().successInk} />
-                    <SectionHeading level={1} style={textToken("pageTitle", c().ink)}>
-                      工作区干净
-                    </SectionHeading>
-                  </View>
-                }
-              >
-                <SectionHeading level={1} style={textToken("pageTitle", c().ink)}>
-                  改动
-                </SectionHeading>
-                <If when={!!s.overview()?.head.branch}>
-                  <Text style={{ ...textToken("caption", c().ink3), numberOfLines: 1, flexShrink: 1 }}>
-                    {s.overview()!.head.branch}
-                  </Text>
-                </If>
+              <SectionHeading level={1} style={textToken("pageTitle", c().ink)}>
+                改动
+              </SectionHeading>
+              <If when={!!s.overview()?.head.branch}>
+                <Text style={{ ...textToken("caption", c().ink3), numberOfLines: 1, flexShrink: 1 }}>
+                  {s.overview()!.head.branch}
+                </Text>
               </If>
             </View>
-            <View style={fill} />
             <RemoteSyncControls s={s} />
+            <View style={fill} />
           </PageHeader>
           <ResizablePanelGroup
             axis="horizontal"

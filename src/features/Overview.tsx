@@ -536,30 +536,32 @@ export function Overview(props: { s: State; remoteSync: JSX.Element }) {
               {branchName()}
             </SectionHeading>
           </FadeLabel>
-          <Text style={{ ...textToken("caption", c().ink3), numberOfLines: 1, flexShrink: 1 }}>
-            {upstreamLabel()}
-          </Text>
-          <If when={!!copyableBranch()}>
-            <Btn
-              id="copyOverviewBranch"
-              icon={branchCopy.copied() ? "check" : "copy"}
-              color={branchCopy.copied() ? c().successInk : c().ink3}
-              tip={branchCopy.copied() ? "已复制分支名" : "复制当前分支名"}
-              accessibilityLabel="复制当前分支名"
-              density="xs"
-              style={{ width: 24, height: 24, paddingHorizontal: 0 }}
-              onPress={() => {
-                const value = copyableBranch();
-                if (!value) return;
-                void s.copy(value, "分支名");
-                branchCopy.mark();
-              }}
-            />
-          </If>
-          <AheadBehindBadge ahead={ab()?.ahead} behind={ab()?.behind} />
+          <View style={{ ...row, gap: 9, position: "relative", top: scalePx(1) }}>
+            <Text style={{ ...textToken("caption", c().ink3), numberOfLines: 1, flexShrink: 1 }}>
+              {upstreamLabel()}
+            </Text>
+            <If when={!!copyableBranch()}>
+              <Btn
+                id="copyOverviewBranch"
+                icon={branchCopy.copied() ? "check" : "copy"}
+                color={branchCopy.copied() ? c().successInk : c().ink3}
+                tip={branchCopy.copied() ? "已复制分支名" : "复制当前分支名"}
+                accessibilityLabel="复制当前分支名"
+                density="xs"
+                style={{ width: 24, height: 24, paddingHorizontal: 0 }}
+                onPress={() => {
+                  const value = copyableBranch();
+                  if (!value) return;
+                  void s.copy(value, "分支名");
+                  branchCopy.mark();
+                }}
+              />
+            </If>
+            <AheadBehindBadge ahead={ab()?.ahead} behind={ab()?.behind} />
+          </View>
         </View>
-        <View style={fill} />
         {props.remoteSync}
+        <View style={fill} />
       </PageHeader>
 
       <Scroll style={{ ...fill, backgroundColor: c().contentBg }} smoothWheel>

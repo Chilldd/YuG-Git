@@ -4,7 +4,7 @@ import type { State } from "./state";
 import type { NoticeRetry } from "./operations";
 import { shortSha, type GitError, type OngoingOperation } from "../contracts/git";
 import { CommitReport, OperationStatusBanner } from "../features/PreviewDialog";
-import { Banner, Btn, type ControlFocusBinder } from "../ui/controls";
+import { Banner, Btn, titleBarOverlayInset, type ControlFocusBinder } from "../ui/controls";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import { fill, palette as c, row, tabular, textToken } from "../design/theme";
 
@@ -28,13 +28,14 @@ function NoticeBanner(props: {
   disabled?: () => boolean;
   onOpenStash?: () => void;
   overflow?: JSX.Element | null;
+  insetRight?: number;
   onDismiss: () => void;
   focusControl?: ControlFocusBinder;
 }) {
   const showRaw = createDiagnosticsToggle(() => props.error());
   const focus = (key: string) => props.focusControl?.(key) ?? {};
   return (
-    <Banner reveal tone="danger" style={{ gap: 6 }}>
+    <Banner reveal tone="danger" insetRight={props.insetRight} style={{ gap: 6 }}>
       <View style={{ ...row, flexWrap: "wrap", gap: 8 }}>
         <View style={{ ...fill, minWidth: 180, gap: 2 }}>
           <Text style={textToken("fileTitle", c().dangerInk)}>
@@ -159,6 +160,7 @@ function MergeRefreshActions(props: {
 
 export function WorkspaceBannerSlot(props: { s: State; fallbackFocus?: () => void }) {
   const s = props.s;
+  const bannerInsetRight = computed(() => titleBarOverlayInset());
   // 仅追踪当前激活的横幅键列表，避免冲突序号、概览或操作详情微调时卸载重建整个横幅子树。
   // 概览页已内置「需要关注」卡片承载持续性状态（冲突、进行中操作、分离 HEAD），不在顶部重复堆叠。
   const entryKeys = computed((prev?: string[]): string[] => {
@@ -234,7 +236,7 @@ export function WorkspaceBannerSlot(props: { s: State; fallbackFocus?: () => voi
     </If>
   );
 
-  const renderBannerForKey = (key: string): JSX.Element | null => {
+  const renderBannerForKey = (key: string, insetRight: number): JSX.Element | null => {
     // 仅在激活横幅键切换并卸载旧横幅子树时清空引用表；同一横幅内文本或冲突序号更新不会触发此函数。
     clearControls();
     if (!key) return null;
@@ -243,7 +245,7 @@ export function WorkspaceBannerSlot(props: { s: State; fallbackFocus?: () => voi
     switch (kind) {
       case "gitError":
         return (
-          <Banner tone="danger" style={{ ...row, gap: 10 }}>
+          <Banner tone="danger" insetRight={insetRight} style={{ ...row, gap: 10 }}>
             <Text style={{ ...fill, ...textToken("fileTitle", c().dangerInk) }}>
               Git 不可用 · {s.gitError()?.reason ?? ""}（{s.gitError()?.nextStep ?? ""}）
             </Text>
@@ -269,11 +271,12 @@ export function WorkspaceBannerSlot(props: { s: State; fallbackFocus?: () => voi
             title={s.activeOperation()?.label ?? ""}
             details={s.activeOperation()?.detail}
             overflow={overflow}
+            insetRight={insetRight}
           />
         );
       case "conflict":
         return (
-          <Banner reveal tone="danger" style={{ ...row, flexWrap: "wrap", gap: 8 }}>
+          <Banner reveal tone="danger" insetRight={insetRight} style={{ ...row, flexWrap: "wrap", gap: 8 }}>
             <Text style={{ ...fill, minWidth: 180, ...textToken("fileTitle", c().dangerInk), ...tabular }}>
               {(() => {
                 const ongoing = s.overview()?.operation;
@@ -323,15 +326,16 @@ export function WorkspaceBannerSlot(props: { s: State; fallbackFocus?: () => voi
             disabled={() => !!s.busy() || s.refreshing()}
             onOpenStash={s.capabilities.stash ? s.openStashView : undefined}
             overflow={overflow}
+            insetRight={insetRight}
             onDismiss={s.dismissNotice}
             focusControl={bindFocus}
           />
         );
       case "commitReport":
-        return <CommitReport s={s} overflow={overflow} focusControl={bindFocus} />;
+        return <CommitReport s={s} overflow={overflow} insetRight={insetRight} focusControl={bindFocus} />;
       case "ongoingOp":
         return (
-          <Banner tone="warn" style={{ ...row, flexWrap: "wrap", gap: 8 }}>
+          <Banner tone="warn" insetRight={insetRight} style={{ ...row, flexWrap: "wrap", gap: 8 }}>
             <View style={{ ...fill, minWidth: 180, gap: 2 }}>
               <Text style={textToken("fileTitle", c().warnInk)}>
                 {s.overview()?.operation ? `正在进行 ${operationLabel[s.overview()!.operation!]}，当前工作树只读` : ""}
@@ -346,7 +350,7 @@ export function WorkspaceBannerSlot(props: { s: State; fallbackFocus?: () => voi
         );
       case "detached":
         return (
-          <Banner tone="warn" style={{ ...row, gap: 10 }}>
+          <Banner tone="warn" insetRight={insetRight} style={{ ...row, gap: 10 }}>
             <Text style={{ ...fill, ...textToken("fileTitle", c().warnInk), ...tabular }}>
               当前处于分离 HEAD 状态（{shortSha(s.overview()?.head.commit ?? null)}），提交功能只读
             </Text>
@@ -361,6 +365,7 @@ export function WorkspaceBannerSlot(props: { s: State; fallbackFocus?: () => voi
             title={s.operationReport()?.title ?? ""}
             details={s.operationReport()?.details}
             overflow={overflow}
+            insetRight={insetRight}
             actions={
               <>
                 {s.operationReport()?.refresh ? (
@@ -409,7 +414,7 @@ export function WorkspaceBannerSlot(props: { s: State; fallbackFocus?: () => voi
       testID="workspaceBannerSlot"
       onFocusOut={onFocusOut}
     >
-      {renderBannerForKey(activeKey())}
+      {renderBannerForKey(activeKey(), bannerInsetRight())}
     </View>
   );
 }

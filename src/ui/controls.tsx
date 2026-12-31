@@ -7,7 +7,7 @@ export type { ControlFocusBinder, ControlFocusProps } from "./inputs";
 export { FormField, TextArea, TextField, Select } from "./fields";
 export { CodeDiffView, DiffPreview, DiffTruncatedNotice, type DiffPreviewState } from "./diff";
 export { buildSearchDecorations, searchPatch, type DiffSearchMatch, type DiffSearchScope } from "./diffSearch";
-export { Flyout, ModalDialog, PageHeader, RowActionMenu, TitleBarSurface, titleBarRightInset, type RowActionItem } from "./overlay";
+export { Flyout, ModalDialog, PageHeader, RowActionMenu, TitleBarSurface, titleBarOverlayInset, titleBarRightInset, type RowActionItem } from "./overlay";
 export { tipBubble } from "./tooltip";
 export {
   AheadBehindBadge,

@@ -1,5 +1,5 @@
 import { View, Text, windowSize } from "nsh";
-import { Btn, Icon } from "../ui/controls";
+import { Btn, Icon, ToolbarCluster } from "../ui/controls";
 import { dim, palette as c, row, scaledControlHeight, tabular, textScale, textToken } from "../design/theme";
 import type { State } from "../app/state";
 
@@ -14,15 +14,9 @@ export function RemoteSyncControls(props: { s: State; compact?: () => boolean; s
     !s.capabilities.remoteSync ||
     !s.overview();
   const itemHeight = () => scaledControlHeight("md");
+  const buttonHeight = () => itemHeight() - 4;
   return (
-    <View
-      style={{
-        ...row,
-        height: itemHeight(),
-        flexShrink: 0,
-        gap: 6,
-      }}
-    >
+    <ToolbarCluster testID="remoteSyncGroup" gap={1} paddingHorizontal={1}>
       {(["fetch", "pull", "push"] as const).map((kind) => {
         const counts = () => s.overview()?.head.upstream?.aheadBehind ?? null;
         const behind = () => counts()?.behind ?? 0;
@@ -78,32 +72,26 @@ export function RemoteSyncControls(props: { s: State; compact?: () => boolean; s
           <Btn
             id={kind}
             main={isPrimaryPush()}
-            framed={!isPrimaryPush()}
             accessibilityLabel={accessibleName()}
             accessibilityHint={tip()}
             tip={tip()}
             busy={s.busy() === kind}
             style={{
-              height: itemHeight(),
-              minHeight: itemHeight(),
-              width: iconOnly() ? itemHeight() : undefined,
-              paddingHorizontal: iconOnly() ? 0 : isPrimaryPush() ? 10 : 9,
-              borderRadius: dim.radius,
-              ...(isPrimaryPush()
-                ? {}
-                : {
-                    backgroundColor: c().secondaryBtnBg,
-                    borderColor: c().secondaryBtnBorder,
-                  }),
+              height: buttonHeight(),
+              minHeight: buttonHeight(),
+              width: iconOnly() ? buttonHeight() : undefined,
+              paddingHorizontal: iconOnly() ? 0 : 8,
+              borderRadius: dim.radius - 1,
+              borderWidth: 0,
+              flexShrink: 0,
+              boxShadow: undefined,
             }}
             disabled={remoteDisabled()}
-            onPress={() =>
-              kind === "fetch"
-                ? void s.fetchRemote()
-                : kind === "pull"
-                  ? void s.syncRemote("pull")
-                  : s.requestPush()
-            }
+            onPress={() => {
+              if (kind === "fetch") void s.fetchRemote();
+              else if (kind === "pull") void s.syncRemote("pull");
+              else s.requestPush();
+            }}
           >
             <View style={{ ...row, gap: iconOnly() ? 0 : 5 }}>
               <Icon
@@ -152,6 +140,6 @@ export function RemoteSyncControls(props: { s: State; compact?: () => boolean; s
           </Btn>
         );
       })}
-    </View>
+    </ToolbarCluster>
   );
 }

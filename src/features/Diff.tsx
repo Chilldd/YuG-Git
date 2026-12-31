@@ -24,6 +24,7 @@ import {
 import { shortcutBinding, shortcutLabel } from "../design/shortcuts";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import {
+  AniterialIcon,
   Badge,
   Banner,
   Btn,
@@ -1553,8 +1554,7 @@ export function Diff(p: {
         content()
       ) : (
         <View style={{ ...fill, alignItems: "center", justifyContent: "center", gap: 12, padding: 36 }}>
-          <Icon name="check" size={16} color={c().accent} />
-          <View style={{ width: 24, height: 1, backgroundColor: c().lineStrong, marginVertical: 2 }} />
+          <AniterialIcon name="check" size={48} playOnMount />
           <SectionHeading level={2} style={textToken("pageTitle", c().ink)}>
             {s.history() ? "暂无可预览的改动" : t("empty")}
           </SectionHeading>

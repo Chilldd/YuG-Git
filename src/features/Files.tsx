@@ -941,7 +941,7 @@ export function OverviewFiles(p: FileListProps<FileStatus>) {
       filter={filter}
       isActive={isActive}
       entry={entry}
-      empty={s.overview()?.isClean ? "工作区干净" : "暂无改动数据"}
+      empty={s.overview()?.isClean ? "" : "暂无改动数据"}
       toolbarExtra={
         conflictsCount() > 0 ? (
           <Btn

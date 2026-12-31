@@ -197,12 +197,12 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
   const cleanHeading = computed(() => {
     if (isPushing()) return "本地已提交 · 正在推送…";
     if (pushPendingRetry()) return "本地已提交 · 推送待重试";
-    return "工作区干净";
+    return "提交";
   });
   const cleanSubtitle = computed(() => {
     if (isPushing()) return "工作区无剩余改动";
     if (pushPendingRetry()) return "可在上方横幅重试推送";
-    return "暂无未提交改动";
+    return "";
   });
 
   return (
@@ -410,7 +410,7 @@ export function CommitPanel(props: { s: State; latestCommit?: LatestCommitSummar
                 >
                   {cleanHeading()}
                 </Text>
-                <If when={panelWidth() >= SHORTCUT_MIN_PANEL * textScale() && !isPushing() && !pushPendingRetry()}>
+                <If when={!!cleanSubtitle() && panelWidth() >= SHORTCUT_MIN_PANEL * textScale()}>
                   <Text style={{ ...textToken("caption", c().ink3), numberOfLines: 1, flexShrink: 1 }}>
                     {cleanSubtitle()}
                   </Text>

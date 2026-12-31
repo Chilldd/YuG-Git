@@ -278,6 +278,7 @@ export function OperationStatusBanner(props: {
   onCopy?: (value: string) => void;
   actions?: JSX.Element | (JSX.Element | null)[];
   overflow?: JSX.Element | null;
+  insetRight?: number;
   focusControl?: ControlFocusBinder;
 }) {
   return (
@@ -286,6 +287,7 @@ export function OperationStatusBanner(props: {
       label={props.label}
       busy={props.busy}
       reveal={props.reveal}
+      insetRight={props.insetRight}
       style={{ ...row, flexWrap: "wrap", gap: 8 }}
     >
       <View style={{ ...fill, minWidth: 180, gap: 4 }}>
@@ -315,7 +317,7 @@ export function OperationStatusBanner(props: {
   );
 }
 
-export function CommitReport(props: { s: State; overflow?: JSX.Element | null; focusControl?: ControlFocusBinder }) {
+export function CommitReport(props: { s: State; overflow?: JSX.Element | null; insetRight?: number; focusControl?: ControlFocusBinder }) {
   const s = props.s;
   const result = s.submission.report;
   const focus = (key: string) => props.focusControl?.(key) ?? {};
@@ -335,6 +337,7 @@ export function CommitReport(props: { s: State; overflow?: JSX.Element | null; f
       copyLabel="复制提交 SHA"
       onCopy={(value) => void s.copy(value)}
       overflow={props.overflow}
+      insetRight={props.insetRight}
       focusControl={props.focusControl}
       actions={
         <>

@@ -58,6 +58,7 @@ export function Banner(p: {
   reveal?: boolean;
   role?: "alert" | "status";
   liveRegion?: "none" | "polite" | "assertive";
+  insetRight?: number;
   style?: ViewStyle;
   children: JSX.Element | (JSX.Element | null)[];
 }) {
@@ -66,7 +67,8 @@ export function Banner(p: {
   const resolvedRole = () => p.role ?? (tone() === "danger" || tone() === "warn" ? "alert" : "status");
   const resolvedLive = () => p.liveRegion ?? (tone() === "danger" ? "assertive" : "polite");
   const boxStyle = (): ViewStyle => ({
-    paddingHorizontal: dim.pad,
+    paddingLeft: dim.pad,
+    paddingRight: dim.pad + Math.max(0, p.insetRight ?? 0),
     paddingVertical: 10,
     backgroundColor: tokens().bg,
     borderBottomWidth: 1,

@@ -1038,7 +1038,8 @@ test("CommitPanel 持续容器在提交清空后平滑形变并支持切换历�
     // 确认进入干净工作区摘要态，外层持久卡片仍保持存在
     expect(app.shows("id:commitPanelCard")).toBe(true);
     expect(app.shows("id:commitCleanHeading")).toBe(true);
-    expect(app.texts()).toContain("工作区干净");
+    expect(app.texts()).not.toContain("工作区干净");
+    expect(app.texts()).toContain("工作区干净，暂无未提交改动");
     expect(app.shows("id:latestCommitCard")).toBe(true);
     expect(app.texts()).toContain("feat: 持续容器提交测试");
 

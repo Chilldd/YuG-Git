@@ -1,4 +1,4 @@
-import { setTheme, colorScheme, fontScale, platform, signal } from "nsh";
+import { OffscreenCanvas, setTheme, colorScheme, fontScale, platform, signal } from "nsh";
 import { Scrollbar } from "nsh/base";
 import { motionTokens } from "./motion";
 import { themes, type Palette, type ThemeId } from "./palettes";
@@ -390,3 +390,29 @@ export const textToken = (role: TypographyRole, color = palette().ink) => {
     color,
   };
 };
+
+const textWidthCache = new Map<string, number>();
+let measureContext: ReturnType<OffscreenCanvas["getContext"]> | undefined;
+
+/** 按当前界面字体、字号与主题度量单行文本宽度，用于与相邻文本协调的宽度约束。 */
+export function measureTextWidth(text: string, role: TypographyRole): number {
+  if (!text) return 0;
+  const spec = typography[role];
+  const scale = textScale();
+  const isMono = spec.family === "mono";
+  const uiBreath = !isMono && spec.size <= 13 && spec.letterSpacing === 0 ? 0.12 : 0;
+  const darkTrackingBoost =
+    themeModes[activeTheme()] === "dark" && spec.size <= 13 && spec.letterSpacing >= 0 ? 0.1 : 0;
+  const spacing = (spec.letterSpacing + uiBreath + darkTrackingBoost) * scale;
+  const family = isMono ? mono : sans;
+  const size = spec.size * scale;
+  const key = `${spec.weight}|${size}|${isMono ? "m" : "s"}|${spacing.toFixed(2)}|${text}`;
+  const cached = textWidthCache.get(key);
+  if (cached !== undefined) return cached;
+  if (!measureContext) measureContext = new OffscreenCanvas(1, 1).getContext("2d");
+  measureContext.font = `${spec.weight} ${size}px ${family}`;
+  const width = measureContext.measureText(text).width + Math.max(0, spacing) * Array.from(text).length;
+  if (textWidthCache.size >= 2048) textWidthCache.clear();
+  textWidthCache.set(key, width);
+  return width;
+}

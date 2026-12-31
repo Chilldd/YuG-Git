@@ -11,7 +11,7 @@ import { Animated, cleanup, computed, effect, fontScale, Scroll, Text, View, sig
 import { t } from "nsh/i18n";
 import type { State } from "../app/state";
 import { shortSha, splitCommitMessage, type GitError } from "../contracts/git";
-import { border, dim, fill, palette as c, row, scaledDim, tabular, textScale, textToken, toolbarTokens } from "../design/theme";
+import { border, dim, fill, measureTextWidth, palette as c, row, scaledDim, tabular, textScale, textToken, toolbarTokens } from "../design/theme";
 import { createDiagnosticsToggle, DiagnosticsBox } from "../ui/diagnostics";
 import { createIncrementalGraphLayout, HistoryGraph } from "../ui/historyGraph";
 import type { IconName } from "../ui/icons";
@@ -277,13 +277,7 @@ export function History(props: { s: State; h: State["logState"] }) {
     }
   });
   const graphWidth = computed(() => Math.max(28, 22 + graphLayout().maxLane * 16));
-  // 引用区在辅助列可见时按实际占用收缩，窄窗优先保留提交说明宽度。
-  const refMaxWidth = () => {
-    const columns =
-      (showAuthor() ? 112 + 10 : 0) + (showDate() ? 72 + 10 : 0) + (showSha() ? 56 + 10 : 0);
-    const reserved = 24 + graphWidth() + 20 + 40 + columns + 96;
-    return Math.max(72, Math.min(260, Math.round(listWidth() - reserved)));
-  };
+
   const listActive = () => s.activeSearchTarget() === "list";
   const currentBranchName = () => {
     const head = s.overview()?.head;
@@ -444,6 +438,42 @@ export function History(props: { s: State; h: State["logState"] }) {
                   const rowBackground = () =>
                     active() ? (listActive() ? c().commitSelectedBg : c().commitSelectedInactiveBg) : "transparent";
                   const parsed = computed(() => parseConventionalCommit(item().subject));
+                  const subjectDisplay = () => (parsed() ? parsed()!.subject : item().subject);
+                  // 引用区先满足提交说明所需宽度，仅在行内还有余量时展开；说明过长时收窄引用区并截断徽标。
+                  const refsMaxWidth = computed(() => {
+                    const fixed: number[] = [];
+                    if (parsed()) {
+                      const typeLabel = parsed()!.type + (parsed()!.breaking ? "!" : "");
+                      fixed.push(Math.ceil(measureTextWidth(typeLabel, "badge")) + 14);
+                    }
+                    if (parsed()?.scope) {
+                      fixed.push(Math.ceil(measureTextWidth(`(${parsed()!.scope})`, "caption")) + 2);
+                    }
+                    if (showAuthor()) fixed.push(120);
+                    if (showDate()) fixed.push(Math.max(74, Math.ceil(measureTextWidth(item().time, "caption")) + 2));
+                    if (showSha()) fixed.push(Math.max(56, Math.ceil(measureTextWidth(item().sha, "mono")) + 2));
+                    const subjectWidth =
+                      Math.ceil(measureTextWidth(subjectDisplay(), active() ? "fileListSelected" : "fileList")) + 4;
+                    const children = fixed.length + 1 + (hasRefs() ? 1 : 0);
+                    const rowWidth = listWidth() - 24 - graphWidth();
+                    const fixedWidth = fixed.reduce((sum, value) => sum + value, 0);
+                    return Math.max(72, Math.floor(rowWidth - 18 - fixedWidth - 8 * (children - 1) - subjectWidth));
+                  });
+                  // 同类分支徽标共用同一最大宽度限制：短名保持自然宽度，长名在同一上限处截断，避免被按比例挤成短残片。
+                  const refBadgeMaxWidth = computed(() => {
+                    const visible = visibleRefs();
+                    const flexibleCount = visible.filter((ref) => ref.kind !== "head").length;
+                    if (flexibleCount === 0) return refsMaxWidth();
+                    const headWidth = visible.some((ref) => ref.kind === "head")
+                      ? Math.ceil(measureTextWidth("HEAD", "badge")) + 14
+                      : 0;
+                    const overflowWidth = hasHiddenRefs()
+                      ? Math.ceil(measureTextWidth("+" + hiddenRefs().length, "microMono")) + 16
+                      : 0;
+                    const gaps = 4 * Math.max(0, visible.length + (hasHiddenRefs() ? 1 : 0) - 1);
+                    const available = refsMaxWidth() - headWidth - overflowWidth - gaps;
+                    return Math.max(0, Math.floor(available / flexibleCount));
+                  });
                   return (
                     <View style={{ position: "relative" }}>
                       <FocusableRow
@@ -522,7 +552,7 @@ export function History(props: { s: State; h: State["logState"] }) {
                               gap: 4,
                               minWidth: 0,
                               flexShrink: 0,
-                              maxWidth: refMaxWidth(),
+                              maxWidth: refsMaxWidth(),
                             }}
                           >
                             <Each of={visibleRefs()} key="index">
@@ -535,7 +565,7 @@ export function History(props: { s: State; h: State["logState"] }) {
                                     : refsSet.has(ref().label);
                                 };
                                 return (
-                                  <View style={{ position: "relative", minWidth: 0, flexShrink: ref().kind === "head" ? 0 : 1 }}>
+                                  <View style={{ position: "relative", minWidth: 0, flexShrink: ref().kind === "head" ? 0 : 1, maxWidth: ref().kind === "head" ? undefined : refBadgeMaxWidth() }}>
                                     <Badge
                                       testID={
                                         ref().kind === "head"

@@ -212,6 +212,12 @@ export function titleBarRightInset(): number {
   return platform.os === "windows" ? WINDOWS_CAPTION_FALLBACK : 0;
 }
 
+/** 顶部横幅等覆盖在系统标题栏区域的内容需要让出的窗口控制按钮宽度。 */
+export function titleBarOverlayInset(): number {
+  const right = Math.max(0, titleBar().right);
+  return right > 0 ? right : titleBarRightInset();
+}
+
 export function TitleBarSurface(p: {
   style?: ViewStyle;
   children: JSX.Element | (JSX.Element | null | undefined | false)[];
